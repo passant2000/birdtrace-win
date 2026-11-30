@@ -17,7 +17,8 @@ from ..core.sharecard import (ADJUST_ZOOM_MAX, DESIGN_W, TEXT_SCALE_MAX,
                               nocrop_line, photo_placement, render_card,
                               resolve_layout)
 from ..i18n import t, sname
-from ..theme.widgets import SegmentedControl, ToggleSwitch, make_card
+from ..theme.widgets import (SegmentedControl, ToggleSwitch, make_card,
+                             square_button)
 
 
 def pinyin_spaced(cn: str) -> list[str]:
@@ -222,15 +223,15 @@ class ShareDialog(QDialog):
         left.setSpacing(8)
         bar = QHBoxLayout()
         bar.setSpacing(6)
-        self.vz_out = QPushButton("−")
-        self.vz_out.setFixedWidth(34)
+        # −/＋: 旧版固定宽34却继承了全局按钮的左右各18px内边距, 字形被裁成
+        # 两颗空胶囊; square_button 清掉内边距并定成与同行按钮等高
+        self.vz_out = square_button("−", 38)
         self.vz_out.setToolTip(t("缩小预览", "Zoom out preview"))
         self.vz_out.clicked.connect(lambda: self._view_zoom(1 / 1.25))
         self.vz_pct = QLabel(t("适应", "Fit"))
         self.vz_pct.setMinimumWidth(56)
         self.vz_pct.setAlignment(Qt.AlignCenter)
-        self.vz_in = QPushButton("＋")
-        self.vz_in.setFixedWidth(34)
+        self.vz_in = square_button("＋", 38)
         self.vz_in.setToolTip(t("放大预览", "Zoom in preview"))
         self.vz_in.clicked.connect(lambda: self._view_zoom(1.25))
         self.vz_fit = QPushButton(t("适应窗口", "Fit window"))

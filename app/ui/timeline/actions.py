@@ -2,12 +2,13 @@
 """时间线动作(c8): 批量分享卡/导出向导/查重/记录中心/静态站/「工具▾」菜单。"""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QMenu, QPushButton
+from PySide6.QtWidgets import QPushButton
 
 from ...i18n import t, sname
 from ... import theme
 from ...media import ensure_thumbnail
-from ...theme.widgets import PhotoGridItem, grid_tile_of, ThemedDateEdit
+from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
+                              make_menu)
 
 
 class ActionsMixin:
@@ -71,15 +72,19 @@ class ActionsMixin:
     # ---------- 标签/作品集(1.0冲刺⑭⑮) ----------
 
     def _build_tools_button(self):
-        """「工具 ▾」(UI重设计c8): 低频工具降级收纳——导出/查重/
-        记录中心/静态站收进菜单, 头部只留高频(选择/批量分享/连拍折叠/档位)。"""
+        """「工具」菜单按钮(UI重设计c8): 低频工具降级收纳——导出/查重/
+        记录中心/静态站收进菜单, 头部只留高频(选择/批量分享/连拍折叠/档位)。
+        右侧箭头由全局QSS(QToolButton#ToolsBtn + ::menu-indicator)用主题色
+        自绘——旧版文字里带「▾」且 QToolButton 没有任何全局样式, 深色主题下
+        是白底原生外观。"""
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QToolButton
         btn = QToolButton()
-        btn.setText(t("工具 ▾", "Tools ▾"))
+        btn.setObjectName("ToolsBtn")
+        btn.setText(t("工具", "Tools"))
         btn.setCursor(Qt.PointingHandCursor)
         btn.setPopupMode(QToolButton.InstantPopup)
-        m = QMenu(btn)
+        m = make_menu(btn)
         a_exp = m.addAction(t("导出…", "Export…"))
         a_exp.setToolTip(t("按范围/方式批量导出或原地重命名",
                            "Batch export or rename in place by range/mode"))

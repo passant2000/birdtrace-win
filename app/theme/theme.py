@@ -5,7 +5,18 @@
 必须在构建任何窗口之前调用(main.py在import ui前完成)。
 页面内联样式引用本模块的颜色常量(from ..theme import LABEL等),
 切换主题需重启(常量在ui模块import时绑定)。
+
+2026-11-30 UI审视补齐:
+- QSS 图片(下拉箭头/树形展开箭头/复选框对勾等)走磁盘 SVG——Qt 样式表的
+  url() 只认文件, data: URI 在 PySide6 实测不渲染(原先用 CSS border 画
+  三角, Qt 也不认, 结果全应用下拉箭头是实心小方块);
+- 全局 QSS 覆盖到 QMenu/QToolButton/QTreeView/QSlider/QCheckBox 等此前
+  走系统原生外观的控件;
+- 深色主题下把窗口标题栏交给 DWM 画成深色(immersive dark mode)。
 """
+from __future__ import annotations
+
+import sys
 
 FONT_FAMILIES = ["MiSans", "HarmonyOS Sans SC", "PingFang SC",
                  "Microsoft YaHei UI", "Segoe UI"]
@@ -24,6 +35,11 @@ LIGHT = {
     "PRIMARY_HOVER": "#0071EB", "PRIMARY_PRESSED": "#0062CC",
     "PRIMARY_DISABLED": "#B8D6FF", "LINK_HOVER": "#0062CC",
     "DANGER_BG": "rgba(255,59,48,26)",
+    # 开关关状态轨道(此前写死浅灰, 深色下成了整卡最亮的元素)
+    "TRACK_OFF": "#E9E9EA",
+    # 分段控件: 轨道底色 + 选中块。选中块原先用 CARD——放在白色卡片上
+    # 就和卡片同色, 选中态整个消失(设置页/鸟点详情档位)
+    "SEG_BG": "#E3E3E9", "SEG_ON": "#FFFFFF",
 }
 
 DARK = {
@@ -40,6 +56,8 @@ DARK = {
     "PRIMARY_HOVER": "#2A94FF", "PRIMARY_PRESSED": "#1180E8",
     "PRIMARY_DISABLED": "#274568", "LINK_HOVER": "#6FB2FF",
     "DANGER_BG": "rgba(255,69,58,44)",
+    "TRACK_OFF": "#39393D",
+    "SEG_BG": "#3A3A3C", "SEG_ON": "#636366",
 }
 
 # 兼容既有引用: 模块级常量在apply_theme时按当前模式覆盖
@@ -65,17 +83,81 @@ CHIP_FG = LIGHT["CHIP_FG"]
 CARD_BORDER = LIGHT["CARD_BORDER"]
 SCROLL = LIGHT["SCROLL"]            # 滚动条滑块(map侧栏细滚动条用)
 SCROLL_HOVER = LIGHT["SCROLL_HOVER"]
+TRACK_OFF = LIGHT["TRACK_OFF"]
+SEG_BG = LIGHT["SEG_BG"]
+SEG_ON = LIGHT["SEG_ON"]
 SEP = SEPARATOR   # 短别名
 
 _current = dict(LIGHT)
 _current_mode = "light"
+
+# ---- QSS 内嵌图片 ----
+# 目录名带版本号: 改了图形/配色规则后换个版本号, 旧文件不会被误用
+_IMG_VERSION = "v1"
 
 
 def current_mode() -> str:
     return _current_mode
 
 
-def _build_qss(c: dict) -> str:
+def _img_dir(mode: str):
+    """QSS 图片目录(写不成返回None, 调用方退化成不带图)。
+
+    Qt 样式表的 url() 在 PySide6 实测只认磁盘文件(data: URI 不渲染),
+    所以把几张小 SVG 按当前主题色写到临时目录, 再按绝对路径引用。
+    便携版/安装包都不用带这些文件, 临时目录不可写时只是少了箭头。
+    """
+    try:
+        from pathlib import Path
+        from PySide6.QtCore import QStandardPaths
+        base = Path(QStandardPaths.writableLocation(
+            QStandardPaths.TempLocation)) / "BirdTrace" / f"theme-{_IMG_VERSION}-{mode}"
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    except Exception:
+        return None
+
+
+def _svg_url(d, name: str, body: str, color: str):
+    """把一段 SVG( viewBox 0 0 12 12 )写到图片目录, 返回 QSS 的 url(...)。"""
+    if d is None:
+        return None
+    try:
+        svg = ("<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' "
+               "viewBox='0 0 12 12'>"
+               f"<g fill='none' stroke='{color}' stroke-width='1.5' "
+               "stroke-linecap='round' stroke-linejoin='round'>"
+               f"{body}</g></svg>")
+        p = d / f"{name}.svg"
+        if not p.exists() or p.read_text(encoding="utf-8") != svg:
+            p.write_text(svg, encoding="utf-8")
+        # 样式表里路径一律正斜杠+双引号(临时目录可能带空格/中文)
+        return f'url("{p.as_posix()}")'
+    except Exception:
+        return None
+
+
+def _build_qss(c: dict, mode: str) -> str:
+    d = _img_dir(mode)
+    col2 = c["LABEL_2"]
+    chev_down = _svg_url(d, "chev_down",
+                         "<path d='M3 4.7 L6 7.7 L9 4.7'/>", col2) or "none"
+    chev_up = _svg_url(d, "chev_up",
+                       "<path d='M3 7.3 L6 4.3 L9 7.3'/>", col2) or "none"
+    chev_right = _svg_url(d, "chev_right",
+                          "<path d='M4.3 3 L7.3 6 L4.3 9'/>", col2) or "none"
+    # 复选框对勾/横杠画在指示器中央(白色)
+    check = _svg_url(d, "check",
+                     "<path d='M2.6 6.4 L5 8.8 L9.6 3.6'/>", "#FFFFFF") or "none"
+    dash = _svg_url(d, "dash",
+                    "<path d='M3.2 6 H8.8'/>", "#FFFFFF") or "none"
+    dot = _svg_url(d, "dot",
+                   "<path d='M6 3.6 A2.4 2.4 0 1 0 6 8.4 A2.4 2.4 0 1 0 6 3.6 Z' "
+                   "fill='#FFFFFF' stroke='none'/>", "#FFFFFF") or "none"
+
+    def img(u):
+        return f"image: {u};" if u != "none" else ""
+
     return f"""
 * {{
     font-family: "MiSans", "HarmonyOS Sans SC", "PingFang SC",
@@ -90,6 +172,8 @@ QFrame#Sidebar {{
     background: {c["SIDEBAR"]};
     border-right: 1px solid {c["SEP"]};
 }}
+QWidget#SidebarScroll {{ background: transparent; }}
+QWidget#SidebarNav {{ background: transparent; }}
 QLabel#AppTitle {{
     color: {c["LABEL"]}; font-size: 20px; font-weight: 700;
     background: transparent; padding: 4px 0 0 0;
@@ -146,29 +230,87 @@ QPushButton#Primary:disabled {{ background: {c["PRIMARY_DISABLED"]}; color: whit
 QPushButton#Danger {{ background: {c["DANGER_BG"]}; color: {c["RED"]}; }}
 QPushButton#Link {{ background: transparent; color: {c["BLUE"]}; padding: 4px 8px; }}
 QPushButton#Link:hover {{ background: transparent; color: {c["LINK_HOVER"]}; }}
+/* 小胶囊按钮(快捷入口/导览条目): 比普通按钮矮一档, 一行能放好几个 */
+QPushButton#Chip {{
+    background: {c["FILL"]}; color: {c["LABEL"]}; border: none;
+    border-radius: 9px; padding: 6px 12px; font-size: 13px;
+}}
+QPushButton#Chip:hover {{ background: {c["HOVER"]}; }}
+QPushButton#Chip:pressed {{ background: {c["PRESSED"]}; }}
+/* 纯图标方按钮(− ＋ × ‹ › ★): 清掉水平内边距——全局按钮的左右各 18px
+   会让固定宽 < 36px 的按钮内容区为负, 字形整个被裁掉(只剩空框) */
+QPushButton#SquareBtn {{ padding: 0; font-size: 16px; }}
+/* 查看器打星按钮: 空框→金星(颜色不随主题, 星就是金星) */
+QPushButton#StarBtn {{
+    padding: 0; font-size: 17px; background: transparent;
+    border: 1px solid {c["SEP"]}; border-radius: 8px; color: {c["LABEL_3"]};
+}}
+QPushButton#StarBtn:hover {{ color: {c["ORANGE"]}; border-color: {c["ORANGE"]}; }}
+QPushButton#StarBtn:checked {{ color: #FFD60A; border-color: #FFD60A; }}
+
+/* 带菜单的按钮: 右侧留出箭头位, 箭头用主题色自绘(此前是系统原生小三角) */
+QPushButton[menu="true"] {{ padding-right: 30px; }}
+QPushButton::menu-indicator {{
+    {img(chev_down)} width: 10px; height: 10px;
+    subcontrol-origin: padding; subcontrol-position: center right; right: 10px;
+}}
+QToolButton {{
+    background: {c["FILL"]}; color: {c["LABEL"]}; border: none;
+    border-radius: 10px; padding: 7px 12px; font-size: 14px;
+}}
+QToolButton:hover {{ background: {c["HOVER"]}; }}
+QToolButton:pressed {{ background: {c["PRESSED"]}; }}
+QToolButton:disabled {{ color: {c["LABEL_3"]}; }}
+/* 「工具▾」(InstantPopup): 右侧留出箭头位 */
+QToolButton#ToolsBtn {{ padding-right: 28px; }}
+QToolButton::menu-indicator {{
+    {img(chev_down)} width: 10px; height: 10px;
+    subcontrol-origin: padding; subcontrol-position: center right; right: 8px;
+}}
+
+/* ---- 菜单 ---- */
+QMenu {{
+    background: {c["CARD"]}; color: {c["LABEL"]};
+    border: 1px solid {c["CARD_BORDER"]}; border-radius: 12px;
+    padding: 6px; font-size: 14px;
+}}
+QMenu::item {{ padding: 7px 30px 7px 14px; border-radius: 8px; background: transparent; }}
+QMenu::item:selected {{ background: {c["SEL_BG"]}; }}
+QMenu::item:disabled {{ color: {c["LABEL_3"]}; }}
+QMenu::separator {{ height: 1px; background: {c["SEP"]}; margin: 6px 10px; }}
+QMenu::icon {{ margin-left: 8px; }}
 
 /* ---- 输入 ---- */
 QLineEdit, QComboBox {{
     background: {c["FILL"]}; border: none; border-radius: 10px;
     padding: 9px 14px; font-size: 14px; color: {c["LABEL"]};
 }}
+QComboBox:hover {{ background: {c["HOVER"]}; }}
 QLineEdit:focus {{ background: {c["INPUT_FOCUS_BG"]}; border: 2px solid {c["BLUE"]}; padding: 7px 12px; }}
-QComboBox::drop-down {{ border: none; width: 28px; }}
-QComboBox::down-arrow {{
-    width: 0; height: 0; border-left: 5px solid transparent;
-    border-right: 5px solid transparent; border-top: 6px solid {c["LABEL_2"]};
-    margin-right: 10px;
-}}
+QComboBox::drop-down {{ border: none; width: 30px; }}
+QComboBox::down-arrow {{ {img(chev_down)} width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{
     background: {c["CARD"]}; color: {c["LABEL"]};
-    border-radius: 10px; border: 1px solid {c["SEP"]};
-    selection-background-color: {c["BLUE"]}; selection-color: white;
-    padding: 6px; outline: none;
+    border: 1px solid {c["SEP"]}; border-radius: 10px;
+    padding: 4px; outline: none;
+    selection-background-color: {c["SEL_BG"]}; selection-color: {c["LABEL"]};
 }}
+QComboBox QAbstractItemView::item {{ min-height: 30px; padding: 0 10px; border-radius: 8px; }}
+QComboBox QAbstractItemView::item:hover {{ background: {c["HOVER"]}; }}
 QSpinBox, QDoubleSpinBox {{
-    background: {c["FILL"]}; border: none; border-radius: 10px; padding: 8px 12px;
+    background: {c["FILL"]}; border: none; border-radius: 10px; padding: 8px 28px 8px 12px;
     color: {c["LABEL"]};
 }}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border; subcontrol-position: top right;
+    width: 24px; border: none; background: transparent;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border; subcontrol-position: bottom right;
+    width: 24px; border: none; background: transparent;
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ {img(chev_up)} width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ {img(chev_down)} width: 10px; height: 10px; }}
 
 /* ---- 滚动条 ---- */
 QScrollArea {{ background: transparent; border: none; }}
@@ -195,25 +337,63 @@ QProgressBar {{
 }}
 QProgressBar::chunk {{ background: {c["BLUE"]}; border-radius: 5px; }}
 
-/* ---- 列表/网格 ---- */
+/* ---- 列表/树 ---- */
 QListWidget {{
     background: transparent; border: none; color: {c["LABEL"]};
 }}
 QListWidget::item {{ border-radius: 12px; margin: 4px; }}
+QListWidget::item:hover {{ background: {c["NAV_HOVER"]}; }}
 QListWidget::item:selected {{ background: {c["SEL_BG"]}; }}
+QTreeView, QTreeWidget {{
+    background: transparent; border: none; color: {c["LABEL_2"]};
+    font-size: 14px; outline: none;
+}}
+QTreeView::item {{ padding: 4px 4px; border-radius: 8px; }}
+QTreeView::item:hover {{ background: {c["NAV_HOVER"]}; }}
+QTreeView::item:selected {{ background: {c["SEL_BG"]}; color: {c["BLUE"]}; }}
+QTreeView::branch {{ background: transparent; }}
+QTreeView::branch:has-children:closed {{ {img(chev_right)} }}
+QTreeView::branch:has-children:open {{ {img(chev_down)} }}
 
-/* ---- 表格(复核页) ---- */
+/* ---- 表格(复核页/隔离区/记录中心) ---- */
 QTableWidget {{
     background: {c["CARD"]}; border-radius: 14px; border: 1px solid {c["CARD_BORDER"]};
     gridline-color: {c["SEP"]}; color: {c["LABEL"]};
+    selection-background-color: {c["SEL_BG"]}; selection-color: {c["LABEL"]};
 }}
 QTableWidget::item {{ padding: 6px; }}
+QTableWidget::item:hover {{ background: {c["HOVER"]}; }}
 QHeaderView::section {{
     background: {c["BG"]}; border: none; border-bottom: 1px solid {c["SEP"]};
     padding: 8px; font-weight: 600; color: {c["LABEL_2"]};
 }}
 
-/* ---- 分组框行 ---- */
+/* ---- 复选框/单选 ---- */
+QCheckBox, QRadioButton {{ background: transparent; color: {c["LABEL"]}; font-size: 14px; spacing: 8px; }}
+QCheckBox::indicator {{
+    width: 18px; height: 18px; border-radius: 5px;
+    border: 1px solid {c["LABEL_3"]}; background: {c["FILL"]};
+}}
+QCheckBox::indicator:hover {{ border-color: {c["LABEL_2"]}; }}
+QCheckBox::indicator:checked {{ background: {c["BLUE"]}; border-color: {c["BLUE"]}; {img(check)} }}
+QCheckBox::indicator:indeterminate {{ background: {c["BLUE"]}; border-color: {c["BLUE"]}; {img(dash)} }}
+QRadioButton::indicator {{
+    width: 18px; height: 18px; border-radius: 9px;
+    border: 1px solid {c["LABEL_3"]}; background: {c["FILL"]};
+}}
+QRadioButton::indicator:hover {{ border-color: {c["LABEL_2"]}; }}
+QRadioButton::indicator:checked {{ border-color: {c["BLUE"]}; {img(dot)} }}
+
+/* ---- 滑杆 ---- */
+QSlider::groove:horizontal {{ height: 4px; background: {c["PROG_BG"]}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {c["BLUE"]}; border-radius: 2px; }}
+QSlider::handle:horizontal {{
+    width: 16px; height: 16px; margin: -6px 0; border-radius: 8px;
+    background: {c["CARD"]}; border: 1px solid {c["CARD_BORDER"]};
+}}
+QSlider::handle:horizontal:hover {{ background: {c["HOVER"]}; }}
+
+/* ---- 文字 ---- */
 QLabel#RowLabel {{ color: {c["LABEL"]}; font-size: 14px; background: transparent; }}
 QLabel#RowValue {{ color: {c["LABEL_2"]}; font-size: 13px; background: transparent; }}
 QLabel#Hint {{ color: {c["LABEL_3"]}; font-size: 12px; background: transparent; }}
@@ -221,7 +401,10 @@ QLabel#Badge {{
     color: white; background: {c["ORANGE"]}; border-radius: 9px;
     font-size: 11px; font-weight: 700; padding: 2px 8px;
 }}
-QToolTip {{ background: {c["CARD"]}; color: {c["LABEL"]}; border: 1px solid {c["SEP"]}; }}
+QToolTip {{
+    background: {c["CARD"]}; color: {c["LABEL"]};
+    border: 1px solid {c["SEP"]}; border-radius: 8px; padding: 6px 10px;
+}}
 """
 
 
@@ -239,6 +422,8 @@ def _set_module_colors(c: dict):
         c["VIEWER_BG"], c["CHIP_BG"], c["CHIP_FG"]
     g["CARD_BORDER"] = c["CARD_BORDER"]
     g["SCROLL"], g["SCROLL_HOVER"] = c["SCROLL"], c["SCROLL_HOVER"]
+    g["TRACK_OFF"], g["SEG_BG"], g["SEG_ON"] = \
+        c["TRACK_OFF"], c["SEG_BG"], c["SEG_ON"]
 
 
 def _apply_palette(app, c: dict):
@@ -270,6 +455,52 @@ def _apply_palette(app, c: dict):
     app.setPalette(p)
 
 
+# ---- 深色标题栏(Windows) ----
+def set_dark_title_bar(widget, dark: bool):
+    """让 DWM 把这个窗口的原生标题栏画成深色(Win10 20H1+/Win11)。
+
+    深色主题下窗口内容全黑、标题栏却是系统浅色, 一截白条很扎眼。
+    属性编号 20 是 DWMWA_USE_IMMERSIVE_DARK_MODE 的现行值, 旧预览版是 19,
+    两个都试; 非Windows/旧系统/调用失败一律静默(只是标题栏不跟随)。
+    """
+    if sys.platform != "win32" or not dark:
+        return
+    try:
+        import ctypes
+        from PySide6.QtWidgets import QWidget
+        if not isinstance(widget, QWidget) or not widget.isWindow():
+            return
+        hwnd = int(widget.winId())
+        val = ctypes.c_int(1)
+        dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        for attr in (20, 19):
+            if dwm(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val)) == 0:
+                break
+    except Exception:
+        pass
+
+
+def install_dark_title_bars(app):
+    """深色主题: 之后每个顶层窗口(主窗/对话框/菜单/提示)一显示就把
+    标题栏切深色。只在深色模式装事件过滤器——浅色模式零开销。"""
+    if sys.platform != "win32":
+        return
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QWidget
+
+    class _Filter(QObject):
+        def eventFilter(self, obj, ev):
+            # 先比事件类型(整数比较最便宜), 再做类型判断
+            if ev.type() == QEvent.Type.Show and isinstance(obj, QWidget) \
+                    and obj.isWindow():
+                set_dark_title_bar(obj, True)
+            return False
+
+    f = _Filter(app)
+    app.installEventFilter(f)
+    app._dark_title_filter = f      # 持有引用防GC
+
+
 def resolve_mode(mode: str) -> str:
     if mode in ("light", "dark"):
         return mode
@@ -288,10 +519,12 @@ def apply_theme(app, mode: str = "system"):
     _current_mode = resolved
     _current = dict(LIGHT if resolved == "light" else DARK)
     _set_module_colors(_current)
-    app.setStyleSheet(_build_qss(_current))
+    app.setStyleSheet(_build_qss(_current, resolved))
     _apply_palette(app, _current)
     from PySide6.QtGui import QFont
     f = QFont()
     f.setFamilies(FONT_FAMILIES)
     f.setPointSize(10)
     app.setFont(f)
+    if resolved == "dark":
+        install_dark_title_bars(app)

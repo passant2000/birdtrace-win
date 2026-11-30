@@ -255,11 +255,15 @@ class PhotoViewer(QDialog):
         star_row = QHBoxLayout()
         star_row.setSpacing(4)
         self.star_btns = []
+        # StarBtn 样式在全局QSS(主题色)。旧版在这里逐按钮 setStyleSheet 却
+        # 没重置 padding——继承了全局按钮的左右各 18px, 36px 宽的按钮内容区
+        # 为负, 「★」整个被裁掉=五颗空框(打过分后是五个金色空框)
         for n in range(1, 6):
             b = QPushButton("★")
+            b.setObjectName("StarBtn")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedSize(36, 30)
+            b.setFixedSize(36, 32)
             b.setToolTip(t(f"{n} 星（快捷键 {n}）", f"{n} star (shortcut {n})"))
             b.clicked.connect(lambda _=False, _n=n: self._rate(_n))
             self.star_btns.append(b)
@@ -648,12 +652,6 @@ class PhotoViewer(QDialog):
             b.blockSignals(True)
             b.setChecked(i <= rating)
             b.blockSignals(False)
-            b.setStyleSheet(
-                f"QPushButton{{font-size:16px;color:{theme.LABEL_3};"
-                f"background:transparent;border:1px solid {theme.SEP};"
-                f"border-radius:8px;}}"
-                f"QPushButton:checked{{color:#FFD60A;background:transparent;"
-                f"border:1px solid #FFD60A;}}")
         for k, b in self.pick_btns.items():
             b.blockSignals(True)
             b.setChecked(k == pick)

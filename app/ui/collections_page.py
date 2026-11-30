@@ -62,12 +62,13 @@ class CollectionsPage(QWidget):
             "Export this collection as an A4 album PDF, or export the "
             "original files via the export wizard"))
         self.export_btn.setCursor(Qt.PointingHandCursor)
-        from PySide6.QtWidgets import QMenu
-        m = QMenu(self.export_btn)
+        from ..theme.widgets import make_menu, mark_menu_button
+        m = make_menu(self.export_btn)
         m.addAction(t("导出画册 PDF…", "Album PDF…"), self._export_pdf)
         m.addAction(t("导出原图…（导出向导）", "Originals… (wizard)"),
                     self._export_this)
         self.export_btn.setMenu(m)
+        mark_menu_button(self.export_btn)     # 右侧留箭头位+主题色自绘箭头
         self.title.add_action(self.export_btn)
         self.sel_btn = QPushButton(t("选择", "Select"))
         self.sel_btn.setCheckable(True)
@@ -187,9 +188,15 @@ class CollectionsPage(QWidget):
         st = self.lib.collection_stats(cid)
         span = ""
         if st["first"]:
-            a = (st["first"] or "")[:10]
-            b = (st["last"] or "")[:10]
-            span = f" · {a}" if a == b else f" · {a}~{b}"
+            # 跨月只到月(2024-05~2025-12), 旧版两个完整日期拼起来超出卡片宽,
+            # 被截成"2024-05-12~2025-12-…"
+            a, b = (st["first"] or "")[:10], (st["last"] or "")[:10]
+            if a == b:
+                span = f" · {a}"
+            elif a[:7] == b[:7]:
+                span = f" · {a}~{b[5:]}"
+            else:
+                span = f" · {a[:7]}~{b[:7]}"
         meta = QLabel(t(f"{st['n']} 张 · {st['species']} 种{span}",
                         f"{st['n']} photos · {st['species']} species{span}"))
         meta.setObjectName("Hint")
@@ -206,7 +213,8 @@ class CollectionsPage(QWidget):
             "SELECT name FROM collections WHERE id=?", (cid,)).fetchone()
         if not name:
             return
-        m = QMenu(self)
+        from ..theme.widgets import make_menu
+        m = make_menu(self)
         a_ren = m.addAction(t("重命名…", "Rename…"))
         m.addSeparator()
         a_del = m.addAction(t("删除作品集…", "Delete collection…"))

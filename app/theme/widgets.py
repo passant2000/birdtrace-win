@@ -8,9 +8,9 @@ from PySide6.QtCore import (QDate, QEasingCurve, QEvent, QPointF, Property,
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QPainter,
                            QPainterPath, QPixmap)
 from PySide6.QtWidgets import (QCalendarWidget, QComboBox, QDialog,
-                               QHeaderView,
+                               QGridLayout, QHeaderView,
                                QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QVBoxLayout, QWidget, QLayout)
+                               QSizePolicy, QVBoxLayout, QWidget, QLayout)
 
 from . import theme
 from ..i18n import t
@@ -62,7 +62,7 @@ class ToggleSwitch(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(0, 0, self.width(), self.height())
-        track = QColor(theme.BLUE) if self._checked else QColor("#E9E9EA")
+        track = QColor(theme.BLUE) if self._checked else QColor(theme.TRACK_OFF)
         # 未选中时轨道随knob微亮, 选中时即BLUE
         p.setPen(Qt.NoPen)
         p.setBrush(track)
@@ -76,10 +76,18 @@ class ToggleSwitch(QWidget):
 
 
 class SegmentedControl(QWidget):
-    """iOS分段控件。"""
+    """iOS分段控件。
+
+    stretch=True(默认): 各段平分可用宽度(窄面板里的版式/分辨率等, 同旧版
+    行为); stretch=False: 只占内容自然宽、靠左——放在整页宽的行里(设置页
+    语言/主题、生涯四Tab、导入方式)时, 几个两字词不再被拉开几百像素。
+    选中块颜色=SEG_ON(放在白卡片上也能看见), 轨道=SEG_BG 由 paintEvent
+    自绘——旧版选中块用 CARD, 在白卡片上和卡片同色, 选中态整个消失。
+    注意setCurrent不发changed(既有坑), 初值手动对齐。"""
     changed = Signal(int)
 
-    def __init__(self, items: list[str], current: int = 0, parent=None):
+    def __init__(self, items: list[str], current: int = 0, parent=None,
+                 stretch: bool = True):
         super().__init__(parent)
         self.buttons: list[QPushButton] = []
         lay = QHBoxLayout(self)
@@ -91,9 +99,25 @@ class SegmentedControl(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedHeight(30)
             b.clicked.connect(lambda _=False, idx=i: self._on_click(idx))
-            lay.addWidget(b, 1)
+            lay.addWidget(b, 1 if stretch else 0)
             self.buttons.append(b)
         self.setCurrent(current)
+        if not stretch:
+            from PySide6.QtWidgets import QSizePolicy
+            self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        # 各段不许被布局压到比文字还窄: 压窄=文字被裁, 窄窗口下整个控件
+        # 会塌成一颗空胶囊(2026-11-30审视: 860宽下档位控件只剩空壳)
+        for b in self.buttons:
+            b.ensurePolished()
+            b.setMinimumWidth(b.sizeHint().width())
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.SEG_BG))
+        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 10, 10)
+        p.end()
 
     def _on_click(self, idx):
         self.setCurrent(idx)
@@ -104,12 +128,13 @@ class SegmentedControl(QWidget):
             b.setChecked(i == idx)
             if i == idx:
                 b.setStyleSheet(
-                    f"QPushButton{{background:{theme.CARD};color:{theme.LABEL};font-weight:600;"
+                    f"QPushButton{{background:{theme.SEG_ON};color:{theme.LABEL};font-weight:600;"
                     f"border:none;border-radius:8px;padding:5px 14px;}}")
             else:
                 b.setStyleSheet(
-                    f"QPushButton{{background:transparent;color:{theme.LABEL_3};"
-                    f"border:none;border-radius:8px;padding:5px 14px;}}")
+                    f"QPushButton{{background:transparent;color:{theme.LABEL_2};"
+                    f"border:none;border-radius:8px;padding:5px 14px;}}"
+                    f"QPushButton:hover{{color:{theme.LABEL};}}")
 
     def currentIndex(self) -> int:
         for i, b in enumerate(self.buttons):
@@ -135,36 +160,93 @@ def make_card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
 class PageHeader(QWidget):
     """页面统一标题行(UI重设计c1): 大标题 + 可选副题 + 右侧动作区。
     收敛原先 8 页各自手写的 26px 标题(见各页面顶部)。
-    动态计数用 set_title() 改文本; 动作按钮用 add_action() 塞右侧。"""
+    动态计数用 set_title() 改文本; 动作按钮用 add_action() 塞右侧。
+
+    窄窗口适配(2026-11-30审视): 动作区是可换行布局, "标题+动作"一行放不下
+    时整条动作区自动折到标题下方(再放不下继续折行)。此前窄窗口下动作区
+    控件被布局压扁, 文字成片被截。宽窗口下外观同旧版: 动作靠右一行。"""
 
     def __init__(self, title: str, subtitle: str | None = None):
         super().__init__()
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        text_col = QVBoxLayout()
-        text_col.setSpacing(2)
+        self._lay = QGridLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setHorizontalSpacing(10)
+        self._lay.setVerticalSpacing(10)
+        self.text_col = QVBoxLayout()
+        self.text_col.setSpacing(2)
         self.title_label = QLabel(title)
         self.title_label.setStyleSheet(
             f"font-size:26px;font-weight:800;color:{theme.LABEL};"
             "background:transparent;")
-        text_col.addWidget(self.title_label)
+        self.text_col.addWidget(self.title_label)
         self.subtitle_label: QLabel | None = None
         if subtitle:
             self.subtitle_label = QLabel(subtitle)
             self.subtitle_label.setObjectName("Hint")
-            text_col.addWidget(self.subtitle_label)
-        lay.addLayout(text_col)
-        lay.addStretch(1)
-        self._actions = QHBoxLayout()
-        self._actions.setSpacing(8)
-        lay.addLayout(self._actions)
+            self.text_col.addWidget(self.subtitle_label)
+        self._lay.addLayout(self.text_col, 0, 0)
+        self._lay.setColumnStretch(0, 1)
+        # 动作区放在一个宿主widget里: 折行/不折行只搬动这个宿主在网格里的
+        # 位置, 动作布局本身不动(子布局不能从父布局摘掉再加回去)
+        self._actions_host = QWidget(self)
+        self._actions = FlowLayout(self._actions_host, spacing=8,
+                                   compact_hint=True)
+        self._wrapped = False
+        self._lay.addWidget(self._actions_host, 0, 1)
         self._sync_min()
 
     def _sync_min(self):
         # 标题不参与布局压缩(否则页面按钮挤过来会把文字截断);
-        # 窗口极窄时溢出的是右侧动作区, 标题始终完整
+        # 窗口极窄时折到下一行的是动作区, 标题始终完整
         self.title_label.setMinimumSize(self.title_label.sizeHint())
+        self._relayout()
+
+    def _need_single(self) -> int:
+        """标题+动作排成一行所需的宽度。"""
+        return (self.title_label.sizeHint().width() + 10
+                + self._actions_host.sizeHint().width())
+
+    def _relayout(self):
+        # 还没显示(width()=0)时按"一行"摆, 首次resize再按真实宽度决定
+        want = self.width() > 0 and self._need_single() > self.width()
+        if want == self._wrapped:
+            self._lay.invalidate()
+            self.updateGeometry()
+            return
+        self._lay.removeWidget(self._actions_host)
+        if want:
+            self._lay.addWidget(self._actions_host, 1, 0, 1, 2)
+        else:
+            self._lay.addWidget(self._actions_host, 0, 1)
+        self._wrapped = want
+        self._lay.invalidate()
+        self.updateGeometry()
+
+    def minimumSizeHint(self) -> QSize:
+        """最小宽只按"标题"与"最宽的一个动作控件"取大——动作区自己会折行,
+        这样页面/窗口能缩到比"标题+动作一行"更窄。"""
+        w = max(self.title_label.minimumWidth(),
+                self._actions_host.minimumSizeHint().width())
+        return QSize(w, self._lay.minimumSize().height())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        want = self._need_single() > self.width()
+        if want != self._wrapped:
+            self._relayout()
+
+    def event(self, e):
+        if e.type() == QEvent.Type.LayoutRequest:
+            # 动作区里某个控件的自然宽变了(按钮换文字/下拉加项): 子布局的
+            # 宽度缓存不会自己重算, 这里发现不一致就让它重算。
+            # 只在不一致时invalidate——每次都做会和LayoutRequest互相触发
+            # 形成死循环
+            try:
+                if self._actions.sizeHint() != self._actions_host.sizeHint():
+                    self._actions.invalidate()
+            except RuntimeError:
+                pass
+        return super().event(e)
 
     def set_title(self, text: str):
         self.title_label.setText(text)
@@ -177,6 +259,95 @@ class PageHeader(QWidget):
     def add_action(self, w: QWidget):
         """右侧动作区加入一个控件(按钮/下拉等), 从左到右排列。"""
         self._actions.addWidget(w)
+        self._relayout()
+
+
+class ElideLabel(QLabel):
+    """放不下时末尾自动省略号的标签(普通QLabel放不下是硬裁半个字)。
+    只支持纯文本; 完整文字进悬停提示。"""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._full = text
+        # 水平方向允许被压到比文字窄(否则父布局会按整行文字给它留位置)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,
+                           QSizePolicy.Policy.Preferred)
+
+    def setText(self, text: str):
+        self._full = text
+        super().setText(text)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self) -> QSize:
+        s = super().minimumSizeHint()
+        return QSize(0, s.height())
+
+    def paintEvent(self, e):
+        if self.sizeHint().width() <= self.width():
+            return super().paintEvent(e)
+        from PySide6.QtGui import QFontMetrics, QPainter
+        p = QPainter(self)
+        f = self.font()
+        fm = QFontMetrics(f)
+        txt = fm.elidedText(self._full, Qt.TextElideMode.ElideRight,
+                            max(0, self.width()))
+        p.setFont(f)
+        # 颜色取palette: QSS里的color:在polish时会写进控件palette
+        p.setPen(self.palette().color(self.foregroundRole()))
+        p.drawText(self.rect(), int(self.alignment().value), txt)
+        p.end()
+
+
+class RoundedThumb(QWidget):
+    """圆角缩略图: 整图可见(信纸式, 与照片网格同一规则)+FILL衬底+圆角裁切。
+    cover=True 时改为中心裁切填满(封面用)。
+
+    QLabel 贴图不会被自己的圆角背景裁到——首页最近导入/待复核/地图弹卡/
+    作品集封面此前贴上去的图都是直角, 且首页与待复核是硬裁 4:3(鸟头可能
+    被切掉, 与网格"整图可见"的规则不一致)。"""
+
+    def __init__(self, size: QSize | int, cover: bool = False,
+                 radius: float = 10.0, parent=None):
+        super().__init__(parent)
+        if isinstance(size, int):
+            size = QSize(size, size)
+        self._cover = cover
+        self._radius = radius
+        self._disp: QPixmap | None = None
+        self.setFixedSize(size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def set_pixmap(self, pm: QPixmap | None):
+        if pm is None or pm.isNull():
+            self._disp = None
+        elif self._cover:
+            self._disp = pm.scaled(self.width(), self.height(),
+                                   Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                   Qt.TransformationMode.SmoothTransformation)
+        else:
+            self._disp = pm.scaled(self.width(), self.height(),
+                                   Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        rect = QRectF(0, 0, self.width(), self.height())
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, self._radius, self._radius)
+        p.setClipPath(clip)
+        p.fillRect(rect, QColor(theme.FILL))
+        d = self._disp
+        if d is not None:
+            x = (self.width() - d.width()) / 2
+            y = (self.height() - d.height()) / 2
+            p.drawPixmap(QPointF(x, y), d)
+        p.end()
 
 
 def badge(text: str, color: str | None = None) -> QLabel:
@@ -415,7 +586,10 @@ class _DatePopup(QDialog):
         prev_btn = QPushButton("‹")
         next_btn = QPushButton("›")
         for b in (prev_btn, next_btn):
-            b.setFixedWidth(32)
+            # SquareBtn=清掉水平内边距; 旧版固定宽32却继承全局按钮的左右各
+            # 18px 内边距, 「‹」「›」被整个裁掉=两颗空胶囊
+            b.setObjectName("SquareBtn")
+            b.setFixedSize(34, 34)
             b.setCursor(Qt.PointingHandCursor)
         bar.addWidget(self.year_combo)
         bar.addWidget(self.month_combo)
@@ -626,15 +800,53 @@ class ThemedDateEdit(QPushButton):
         self.setDate(qdate)
 
 
+# ---------------- 菜单 / 带菜单的按钮 / 纯图标方按钮 ----------------
+def make_menu(parent=None):
+    """主题化菜单。圆角/浅底/淡蓝悬停由全局QSS负责, 这里只补一件事: 弹层
+    背景透明——否则圆角外的四个角会露出窗口底色, 看着还是方角。"""
+    from PySide6.QtWidgets import QMenu
+    m = QMenu(parent)
+    m.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    m.setWindowFlags(m.windowFlags() | Qt.WindowType.FramelessWindowHint
+                     | Qt.WindowType.NoDropShadowWindowHint)
+    return m
+
+
+def mark_menu_button(btn: QPushButton):
+    """带菜单的 QPushButton: 置属性 menu=true, 全局QSS据此在右侧留出箭头位
+    并用主题色自绘箭头(此前是系统原生小三角)。属性须在polish前设——已经
+    polish过的重刷一次。"""
+    btn.setProperty("menu", "true")
+    btn.style().unpolish(btn)
+    btn.style().polish(btn)
+
+
+def square_button(text: str, size: int = 36) -> QPushButton:
+    """纯图标方按钮(− ＋ × ‹ ›): objectName=SquareBtn 清掉全局按钮的左右
+    内边距——固定宽 < 36px 的按钮一旦继承那 18px, 内容区为负, 字形整个
+    被裁掉只剩空框(2026-11-30审视: 打星/日期翻页/分享卡缩放三处同病)。"""
+    b = QPushButton(text)
+    b.setObjectName("SquareBtn")
+    b.setFixedSize(size, size)
+    b.setCursor(Qt.PointingHandCursor)
+    return b
+
+
 class FlowLayout(QLayout):
     """流式布局: 子项按宽度自动换行(鸟种胶囊/标签云用)。
-    Qt经典FlowLayout样例的PySide移植, 精简为只管item几何。"""
+    Qt经典FlowLayout样例的PySide移植, 精简为只管item几何。
 
-    def __init__(self, parent=None, margin=0, spacing=8):
+    compact_hint=True(可换行工具条用): sizeHint 按"排成一行"报宽。放进
+    QHBoxLayout 时先拿到单行宽度(与普通按钮行无异), 窗口不够宽才被压窄、
+    自动折行; 默认False保持旧行为(sizeHint=minimumSize, 胶囊云贴左)。"""
+
+    def __init__(self, parent=None, margin=0, spacing=8,
+                 compact_hint: bool = False):
         super().__init__(parent)
         self.setContentsMargins(margin, margin, margin, margin)
         self._spacing = spacing
         self._items: list = []
+        self._compact_hint = compact_hint
 
     def addItem(self, item):
         self._items.append(item)
@@ -666,6 +878,16 @@ class FlowLayout(QLayout):
         self._do_layout(rect, False)
 
     def sizeHint(self):
+        if self._compact_hint:
+            w = h = 0
+            for it in self._items:
+                s = it.sizeHint()
+                w += s.width()
+                h = max(h, s.height())
+            m = self.contentsMargins()
+            return QSize(w + max(0, len(self._items) - 1) * self._spacing
+                         + m.left() + m.right(),
+                         h + m.top() + m.bottom())
         return self.minimumSize()
 
     def minimumSize(self):
@@ -680,7 +902,9 @@ class FlowLayout(QLayout):
         m = self.contentsMargins()
         x, y = rect.x() + m.left(), rect.y() + m.top()
         line_h = 0
-        right = rect.right() - m.right()
+        # 右边界取"不含"的那一列(rect.x()+width)。Qt 样例用的是 rect.right()
+        # =最右一列, 恰好排满时最后一项会被判成超宽而折行(差 1px)
+        right = rect.x() + rect.width() - m.right()
         for it in self._items:
             hint = it.sizeHint()
             nx = x + hint.width() + self._spacing

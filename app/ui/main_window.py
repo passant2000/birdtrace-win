@@ -254,17 +254,38 @@ class MainWindow(QMainWindow):
             logo.mousePressEvent = lambda e: self.switch_to("home")
             lay.addWidget(logo)
 
+        # 品牌区整体居中: 旧版logo居中而「鸟迹」/副标题左对齐, 头部错位
         title = QLabel(t("鸟迹", "BirdTrace"))
         title.setObjectName("AppTitle")
+        title.setAlignment(Qt.AlignHCenter)
         sub = QLabel("BirdTrace for Windows")
         sub.setObjectName("AppSubtitle")
+        sub.setAlignment(Qt.AlignHCenter)
         lay.addWidget(title)
         lay.addWidget(sub)
         lay.addSpacing(18)
 
+        # 导航区可滚动(2026-11-30审视): 11个导航项+组标题自然高约761px, 而
+        # 窗口最小高540——窗口不够高时按钮被压扁、文字切成一条条(1366×768
+        # 或1080p开150%缩放都会遇到)。现在放不下就在导航区内部滚动。
+        from PySide6.QtWidgets import QScrollArea
+        self.nav_scroll = QScrollArea()
+        self.nav_scroll.setObjectName("SidebarScroll")
+        self.nav_scroll.setWidgetResizable(True)
+        self.nav_scroll.setFrameShape(QFrame.NoFrame)
+        self.nav_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav_scroll.viewport().setAutoFillBackground(False)
+        nav_host = QWidget()
+        nav_host.setObjectName("SidebarNav")
+        self._nav_lay = QVBoxLayout(nav_host)
+        self._nav_lay.setContentsMargins(0, 0, 0, 0)
+        self._nav_lay.setSpacing(4)
+        self.nav_scroll.setWidget(nav_host)
+        lay.addWidget(self.nav_scroll, 1)
+
         self._nav_buttons: dict[str, QPushButton] = {}
         self._nav_group: dict[str, str] = {}
-        self._nav_lay = lay
         # 分组渲染(UI重设计c2): 组标题+组内按钮; bottom组用分隔线不用标题
         nav_items = _nav()
         groups: list[tuple[str | None, list[tuple[str, str]]]] = []
@@ -284,39 +305,39 @@ class MainWindow(QMainWindow):
                     order = [k for k in raw.split(",") if k in names]
                     order += [k for k, _l in members if k not in order]
                     groups[gi] = (g, [(k, names[k]) for k in order])
+        nlay = self._nav_lay
         for gi, (g, members) in enumerate(groups):
             if gi:
-                lay.addSpacing(8)
+                nlay.addSpacing(8)
             glab_text = _nav_group_label(g) if g else ""
             if g == "":
                 pass   # 首页(c7): 置顶无分组, 不渲染标题/分隔线
             elif glab_text:
                 glab = QLabel(glab_text)
                 glab.setObjectName("SidebarGroup")
-                lay.addWidget(glab)
+                nlay.addWidget(glab)
             else:
                 # bottom组(设置/关于): 分隔线隔开, 不设组标题
                 sep = QFrame()
                 sep.setFrameShape(QFrame.HLine)
                 sep.setObjectName("SidebarSep")
-                lay.addWidget(sep)
+                nlay.addWidget(sep)
             for key, label in members:
                 b = QPushButton(label)
                 b.setObjectName("NavItem")
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
+                b.setMinimumHeight(38)      # 不许被布局压到比一行文字还矮
                 b.clicked.connect(lambda _=False, k=key: self._nav_click(k))
-                lay.addWidget(b)
+                nlay.addWidget(b)
                 self._nav_buttons[key] = b
                 self._nav_group[key] = g or ""
                 b.installEventFilter(self)
-        self._nav_buttons["about"].setChecked(True)
-
-        lay.addStretch()
 
         self.status_chip = QLabel("")
         self.status_chip.setObjectName("Hint")
         self.status_chip.setWordWrap(True)
+        self.status_chip.setAlignment(Qt.AlignHCenter)
         lay.addWidget(self.status_chip)
 
         self.review_badge_btn = self._nav_buttons["review"]

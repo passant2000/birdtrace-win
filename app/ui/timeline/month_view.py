@@ -131,12 +131,13 @@ class MonthViewMixin:
         w.setHeaderHidden(True)
         w.setFixedWidth(196)
         w.setIndentation(16)
+        # 只给容器上样式(与其它卡片同款边框/圆角); 行的悬停/选中/展开箭头
+        # 走全局QSS的 QTreeView 规则——旧版这里写死了浅色系的 rgba 悬停/选中,
+        # 边框也用SEP, 深色主题下比别的卡片边框亮一截
         w.setStyleSheet(
-            f"QTreeWidget{{background:{theme.CARD};border:1px solid {theme.SEP};"
-            "border-radius:12px;padding:4px;}"
-            "QTreeWidget::item{height:26px;border-radius:7px;margin:1px 2px;}"
-            "QTreeWidget::item:hover{background:rgba(127,127,127,40);}"
-            "QTreeWidget::item:selected{background:rgba(0,122,255,60);}")
+            f"QTreeWidget{{background:{theme.CARD};"
+            f"border:1px solid {theme.CARD_BORDER};"
+            "border-radius:14px;padding:6px 2px;}")
         w.itemClicked.connect(self._on_tree_click)
         return w
 

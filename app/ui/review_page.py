@@ -2,12 +2,14 @@
 """待复核页: 低置信度/整图兜底记录, 人工确认或纠正鸟种。"""
 from __future__ import annotations
 
+import html
 import json
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout,
+                               QLabel, QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from ..i18n import t, sname
 from ..media import ensure_thumbnail
@@ -65,40 +67,47 @@ class ReviewPage(QWidget):
         self.content_lay.addStretch(1)
 
     def _row(self, item: dict) -> QWidget:
-        card = QWidget()
+        from ..theme.widgets import FlowLayout, RoundedThumb
+        # 容器用 QFrame#Card(id选择器)。旧版是裸 QWidget{...} 类型选择器——
+        # 会级联到全部子控件: 鸟名/日期各被套一圈带边框的圆角框, 鸟名还呈
+        # 灰色像禁用的输入框(与test3修过的地图侧栏QFrame泄漏同类)
+        card = QFrame()
+        card.setObjectName("Card")
         h = QHBoxLayout(card)
         h.setContentsMargins(12, 10, 12, 10)
         h.setSpacing(14)
-        card.setStyleSheet(
-            f"QWidget{{background:{theme.CARD};border-radius:14px;"
-            f"border:1px solid {theme.CARD_BORDER};}}")
 
-        cover = QLabel()
-        cover.setFixedSize(72, 72)
-        cover.setAlignment(Qt.AlignCenter)
-        cover.setStyleSheet(f"background:{theme.FILL};border-radius:10px;")
+        cover = RoundedThumb(72, cover=False, radius=10)   # 整图可见+圆角
         row = self.lib.conn.execute(
             "SELECT file_hash FROM photos WHERE id=?", (item["photo_id"],)).fetchone()
         if row:
             tp = ensure_thumbnail(self.lib.root, item["path"], row["file_hash"], 160)
             if tp:
-                pm = QPixmap(str(tp))
-                cover.setPixmap(pm.scaled(72, 72, Qt.KeepAspectRatioByExpanding,
-                                          Qt.SmoothTransformation))
-        h.addWidget(cover)
+                cover.set_pixmap(QPixmap(str(tp)))
+        h.addWidget(cover, 0, Qt.AlignmentFlag.AlignVCenter)
 
         info = QVBoxLayout()
         name = QLabel(sname(item["cn"], item["en"]))
-        name.setStyleSheet("font-size:15px;font-weight:700;background:transparent;")
+        # 鸟名=这行最重要的信息, 用主文字色(旧版没设色, 渲染成了灰色)
+        name.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
+                           "background:transparent;")
         info.addWidget(name)
-        sub = QLabel(t(f"{(item['taken_at'] or '')[:16]}   置信度 "
-                       f"{item['confidence']*100:.0f}%",
-                       f"{(item['taken_at'] or '')[:16]}   Confidence "
-                       f"{item['confidence']*100:.0f}%")
-                     + ("   " + t("整图推断", "Whole-image inference")
-                        if item["source"] == "whole" else ""))
-        sub.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
+        conf = float(item["confidence"] or 0)
+        conf_txt = html.escape(t(f"置信度 {conf * 100:.0f}%",
+                                 f"Confidence {conf * 100:.0f}%"))
+        bits = (f"<span style='color:{theme.LABEL_3}'>"
+                f"{html.escape((item['taken_at'] or '')[:16])}</span>"
+                f"&nbsp;&nbsp;<span style='color:{theme.ORANGE};font-weight:600'>"
+                f"{conf_txt}</span>")
+        if item["source"] == "whole":
+            bits += (f"&nbsp;&nbsp;<span style='color:{theme.LABEL_3}'>"
+                     + html.escape(t("整图推断", "Whole-image inference"))
+                     + "</span>")
+        sub = QLabel(bits)
+        sub.setTextFormat(Qt.TextFormat.RichText)
+        sub.setStyleSheet("font-size:12px;background:transparent;")
         info.addWidget(sub)
+        info.addStretch(1)
         h.addLayout(info, 1)
 
         combo = QComboBox()
@@ -130,25 +139,36 @@ class ReviewPage(QWidget):
                 combo.addItem(f"{sname(r['cn'], r['en'])}{t('（最近）', ' (recent)')}",
                               r["code"])
                 seen.add(r["code"])
-        h.addWidget(combo)
+        # 右侧动作=可换行布局(窄窗口下旧版把「不是鸟/查看」挤出了视野)
+        right = FlowLayout(spacing=8, compact_hint=True)
+        right.addWidget(combo)
 
         ok = QPushButton(t("确认", "Confirm"))
+        ok.setObjectName("Primary")        # 这行的主操作
         ok.setCursor(Qt.PointingHandCursor)
         ok.clicked.connect(lambda _=False, it=item, cb=combo: self._confirm(it, cb))
-        h.addWidget(ok)
+        right.addWidget(ok)
 
         notbird = QPushButton(t("不是鸟", "Not a bird"))
+        # 会把照片移出鸟种统计(有确认框): 红字描边, 与普通按钮区分
+        notbird.setStyleSheet(
+            f"QPushButton{{color:{theme.RED};background:transparent;"
+            f"border:1px solid {theme.RED};border-radius:10px;}}")
         notbird.setCursor(Qt.PointingHandCursor)
         notbird.setToolTip(t("这张里没有鸟（如蛇/其他动物误检）——移到「未识别」",
                              "No bird in this photo (e.g. a snake or other "
                              "animal) — move it to \"Unidentified\""))
         notbird.clicked.connect(lambda _=False, it=item: self._not_bird(it))
-        h.addWidget(notbird)
+        right.addWidget(notbird)
 
         view = QPushButton(t("查看", "View"))
         view.setCursor(Qt.PointingHandCursor)
         view.clicked.connect(lambda _=False, it=item: self._view(it))
-        h.addWidget(view)
+        right.addWidget(view)
+        # 下拉项是后面填的, 自然宽比初建时宽: 让可换行布局重算宽度,
+        # 否则它按旧的窄宽度提前折行(1280宽下「查看」都会掉到第二行)
+        right.invalidate()
+        h.addLayout(right)
         return card
 
     def _confirm(self, item: dict, combo: QComboBox):

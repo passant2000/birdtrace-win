@@ -9,13 +9,14 @@ from PySide6.QtWidgets import (QApplication, QCheckBox,
                                QDialog, QFileDialog,
                                QFrame, QHBoxLayout,
                                QLabel, QMessageBox,
-                               QMenu, QPushButton,
+                               QPushButton,
                                QVBoxLayout)
 
 from ...i18n import t, sname
 from ... import theme
 from ...media import ensure_thumbnail
-from ...theme.widgets import PhotoGridItem, grid_tile_of, ThemedDateEdit
+from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
+                              FlowLayout, make_menu, mark_menu_button)
 
 
 class SelectBarMixin:
@@ -59,8 +60,8 @@ class SelectBarMixin:
         ids = sorted(self._selected)
         if not ids:
             return
-        from PySide6.QtWidgets import QInputDialog, QMenu
-        m = QMenu(self.col_btn)
+        from PySide6.QtWidgets import QInputDialog
+        m = make_menu(self.col_btn)
         cols = self.lib.collections_list()
         for c in cols[:12]:
             m.addAction(f"{c['name']} ({c['n']})",
@@ -653,7 +654,12 @@ class SelectBarMixin:
         self.refresh()
 
     def _build_sel_bar(self):
-        """多选工具条(c8自_build_ui切出, 纯搬家)。"""
+        """多选工具条(c8自_build_ui切出)。
+
+        2026-11-30审视: 13个按钮挤在单行QHBoxLayout里, 自然宽1357px——窗宽
+        不到约1600就被布局压窄, 文字成片被截("重新识别…"只剩"识")。现把
+        动作区换成可换行的FlowLayout: 宽时仍是一行靠右(与原布局同), 放不下
+        才折行、工具条随之变高; 按钮顺序不变。「完成」固定在右端。"""
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QHBoxLayout
         self.sel_bar = QFrame()
@@ -677,6 +683,8 @@ class SelectBarMixin:
         self.date_btn.clicked.connect(self._select_by_date)
         sb.addWidget(self.date_btn)
         sb.addStretch(1)
+        acts = FlowLayout(spacing=8, compact_hint=True)
+        sb.addLayout(acts)
         self.spot_btn = QPushButton(t("设置鸟点…", "Set spot…"))
         self.spot_btn.setCursor(Qt.PointingHandCursor)
         self.spot_btn.setToolTip(t(
@@ -684,22 +692,22 @@ class SelectBarMixin:
             "Mount the selected photos to one spot "
             "(search / create / unmount)"))
         self.spot_btn.clicked.connect(self._batch_set_spot)
-        sb.addWidget(self.spot_btn)
+        acts.addWidget(self.spot_btn)
         self.selshare_btn = QPushButton(t("分享卡…", "Share cards…"))
         self.selshare_btn.setCursor(Qt.PointingHandCursor)
         self.selshare_btn.setToolTip(t(
             "按所选照片逐张导出分享卡", "Export one share card per selected photo"))
         self.selshare_btn.clicked.connect(self._batch_share_sel)
-        sb.addWidget(self.selshare_btn)
+        acts.addWidget(self.selshare_btn)
         self.rere_btn = QPushButton(t("重新识别…", "Re-identify…"))
         self.rere_btn.setObjectName("Primary")
         self.rere_btn.setCursor(Qt.PointingHandCursor)
         self.rere_btn.clicked.connect(self._batch_rerecognize)
-        sb.addWidget(self.rere_btn)
+        acts.addWidget(self.rere_btn)
         # 标记菜单(1.0冲刺①+⑨): 三态+星级, 也可用快捷键 K/P/X/U/0-5
         self.mark_btn = QPushButton(t("标记…", "Mark…"))
         self.mark_btn.setCursor(Qt.PointingHandCursor)
-        m = QMenu(self.mark_btn)
+        m = make_menu(self.mark_btn)
         m.addAction(t("保留 (K)", "Keep (K)"),
                     lambda: self._mark_apply("keep"))
         m.addAction(t("待定 (P)", "Pending (P)"),
@@ -714,7 +722,8 @@ class SelectBarMixin:
         m.addAction(t("清除星级 (0)", "Clear rating (0)"),
                     lambda: self._rate_apply(0))
         self.mark_btn.setMenu(m)
-        sb.addWidget(self.mark_btn)
+        mark_menu_button(self.mark_btn)      # 右侧留箭头位+主题色自绘箭头
+        acts.addWidget(self.mark_btn)
         self.quar_btn = QPushButton(t("隔离区…", "Quarantine…"))
         self.quar_btn.setCursor(Qt.PointingHandCursor)
         self.quar_btn.setToolTip(t(
@@ -724,7 +733,7 @@ class SelectBarMixin:
             "(preview first, restore anytime; never overwrites existing "
             "files, no permanent delete)"))
         self.quar_btn.clicked.connect(self._open_quarantine)
-        sb.addWidget(self.quar_btn)
+        acts.addWidget(self.quar_btn)
         # 加入作品集(1.0冲刺⑮): 选中集追加, 也可现场新建
         self.col_btn = QPushButton(t("加入作品集…", "Add to collection…"))
         self.col_btn.setCursor(Qt.PointingHandCursor)
@@ -734,7 +743,7 @@ class SelectBarMixin:
             "Add selected photos to a collection (create on the fly); "
             "one photo can belong to many"))
         self.col_btn.clicked.connect(self._add_to_collection)
-        sb.addWidget(self.col_btn)
+        acts.addWidget(self.col_btn)
         # ⑪XMP回填(默认关, 开启后可用): 把当前生效鸟种批量写进原图XMP
         self.xmp_btn = QPushButton(t("写回XMP", "Write XMP"))
         self.xmp_btn.setCursor(Qt.PointingHandCursor)
@@ -745,7 +754,7 @@ class SelectBarMixin:
             "JPEG XMP segment (enable in Settings first; JPEG only, "
             "per-file failures reported)"))
         self.xmp_btn.clicked.connect(self._batch_write_xmp)
-        sb.addWidget(self.xmp_btn)
+        acts.addWidget(self.xmp_btn)
         # ⑬抽帧识别: 所选视频抽首/中/尾帧喂现有引擎, 不碰识别worker(冻结)
         self.vrec_btn = QPushButton(t("识别视频帧…", "Identify video frames…"))
         self.vrec_btn.setCursor(Qt.PointingHandCursor)
@@ -756,15 +765,17 @@ class SelectBarMixin:
             "identification; the best result is recorded (low confidence "
             "goes to pending review)"))
         self.vrec_btn.clicked.connect(self._batch_identify_videos)
-        sb.addWidget(self.vrec_btn)
+        acts.addWidget(self.vrec_btn)
         self.rm_btn = QPushButton(t("从鸟迹移除…", "Remove from BirdTrace…"))
+        # 危险动作=红字描边; 禁用态走主题的灰(旧版写死浅粉, 深色下发白)
         self.rm_btn.setStyleSheet(
-            "QPushButton{color:#FF3B30;background:transparent;"
-            "border:1px solid #FF3B30;border-radius:10px;}"
-            "QPushButton:disabled{color:#FF9F9A;border-color:#FFB3AE;}")
+            f"QPushButton{{color:{theme.RED};background:transparent;"
+            f"border:1px solid {theme.RED};border-radius:10px;}}"
+            f"QPushButton:disabled{{color:{theme.LABEL_3};"
+            f"border-color:{theme.SEP};}}")
         self.rm_btn.setCursor(Qt.PointingHandCursor)
         self.rm_btn.clicked.connect(self._batch_remove)
-        sb.addWidget(self.rm_btn)
+        acts.addWidget(self.rm_btn)
         done_btn = QPushButton(t("完成", "Done"))
         done_btn.setCursor(Qt.PointingHandCursor)
         done_btn.clicked.connect(self._toggle_select)

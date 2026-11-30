@@ -1105,9 +1105,9 @@ class MapPage(QWidget):
         meta.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
         lay.addWidget(meta)
         if s.get("lat") is not None:
-            gc = QLabel(f"{s['lat']:.4f}, {s['lon']:.4f} (GPS)")
-            gc.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
-            lay.addWidget(gc)
+            # 坐标是备查信息, 不再占一行正文(放到悬停提示里)
+            meta.setToolTip(t(f"坐标 {s['lat']:.4f}, {s['lon']:.4f}",
+                              f"Coordinates {s['lat']:.4f}, {s['lon']:.4f}"))
         row = QHBoxLayout()
         row.setSpacing(6)
         photos = self.lib.spot_photos(spot_id)[:3]
@@ -1139,9 +1139,9 @@ class MapPage(QWidget):
         b_del.setCursor(Qt.PointingHandCursor)
         b_del.clicked.connect(lambda: self._delete_spot_quick(spot_id))
         btns.addWidget(b_del)
-        b_close = QPushButton("×")
-        b_close.setFixedWidth(28)
-        b_close.setCursor(Qt.PointingHandCursor)
+        # 旧版固定宽28却继承了全局按钮的左右各18px内边距, 「×」被裁成空按钮
+        from ..theme.widgets import square_button
+        b_close = square_button("×", 38)
         b_close.clicked.connect(self._hide_popup)
         btns.addWidget(b_close)
         lay.addLayout(btns)

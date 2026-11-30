@@ -152,8 +152,8 @@ def make_group_menu(lib, win, photo_id: int, parent_widget, global_pos):
     ids = group_photo_ids(lib, photo_id)
     if len(ids) < 2:
         return False
-    from PySide6.QtWidgets import QMenu
-    menu = QMenu(parent_widget)
+    from ..theme.widgets import make_menu
+    menu = make_menu(parent_widget)
     a1 = menu.addAction(t("整组改鸟种…", "Change species for whole burst…"))
     a2 = menu.addAction(t("整组重新识别（多取景）…",
                           "Re-identify burst (multi-crop)…"))

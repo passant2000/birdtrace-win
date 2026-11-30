@@ -160,6 +160,9 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             self._refresh_tag_filter()
             self._refresh_col_filter()
             self._refresh_spot_filter()
+            if getattr(self, "fbar", None) is not None:
+                # 下拉项变了=自然宽变了, 可换行筛选条要重排
+                self.fbar.invalidate()
         # 重建前记住位置: 识别完成/库变化刷新时用户可能正浏览, 不跳顶
         self._keep_scroll = self.scroll.verticalScrollBar().value()
         self._grid_items = {}

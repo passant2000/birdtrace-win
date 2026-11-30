@@ -196,10 +196,15 @@ class FiltersMixin:
         return raw
 
     def _build_fbar(self):
-        """筛选条(c8自_build_ui切出): 六个下拉横排。"""
+        """筛选条(c8自_build_ui切出): 六个下拉横排。
+
+        2026-11-30审视: 原是单行QHBoxLayout, 窄窗口下六个下拉被压到只剩
+        "评分: ■"; 改成可换行布局——宽时仍是一行, 放不下才折行。"""
         from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QComboBox, QHBoxLayout
-        fbar = QHBoxLayout()
+        from PySide6.QtWidgets import QComboBox
+        from ...theme.widgets import FlowLayout
+        fbar = FlowLayout(spacing=10, compact_hint=True)
+        self.fbar = fbar
         self.rating_filter = QComboBox()
         self.rating_filter.addItems([
             t("评分: 全部", "Rating: all"), t("★1+", "★1+"), t("★2+", "★2+"),
@@ -247,5 +252,4 @@ class FiltersMixin:
         self.conf_filter.currentIndexChanged.connect(
             lambda _: self.refresh(force=True))
         fbar.addWidget(self.conf_filter)
-        fbar.addStretch(1)
         return fbar
