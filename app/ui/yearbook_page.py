@@ -65,9 +65,10 @@ class _Preview(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.TextAntialiasing)
-        p.fillRect(self.rect(), QColor("#E9ECEF"))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        # 预览台底色/页框线随主题(旧版写死浅灰, 深色主题下一块亮灰)
+        p.fillRect(self.rect(), QColor(theme.VIEWER_BG))
         if self.doc is None:
             return
         k = self._k()
@@ -79,7 +80,7 @@ class _Preview(QWidget):
             p.translate(x, y)
             self.doc.draw(p, i, k)
             p.restore()
-            p.setPen(QColor("#C7CDD4"))
+            p.setPen(QColor(theme.SEP))
             p.drawRect(int(x), int(y), int(pw), int(ph))
 
 
@@ -114,6 +115,16 @@ class YearbookPage(QWidget):
             self.zoom_combo.addItem(label, data)
         self.zoom_combo.currentIndexChanged.connect(self._zoom_changed)
         self.title.add_action(self.zoom_combo)
+        # 旧「年度报告」对话框现在只作为年鉴的长图导出形式保留(发朋友圈/
+        # 群里的竖版长图); 年度功能的入口统一是本页(2026-11-30审视)
+        self.poster_btn = QPushButton(t("报告长图…", "Report image…"))
+        self.poster_btn.setCursor(Qt.PointingHandCursor)
+        self.poster_btn.setToolTip(t(
+            "导出适合发朋友圈/群里的竖版年度长图（年鉴的另一种形式）",
+            "Export a tall annual report image for sharing (the yearbook "
+            "in image form)"))
+        self.poster_btn.clicked.connect(self._export_poster)
+        self.title.add_action(self.poster_btn)
         self.pdf_btn = QPushButton(t("导出年鉴 PDF…", "Export yearbook PDF…"))
         self.pdf_btn.setObjectName("Primary")
         self.pdf_btn.setCursor(Qt.PointingHandCursor)
@@ -174,10 +185,29 @@ class YearbookPage(QWidget):
                                  max_px=512)
         self.preview.set_doc(self._doc)
         self.hint.setText(t(
-            f"共 {self._doc.page_count} 页 · A4 210×297mm · "
-            f"与导出的 PDF 排版一致（页头可缩放预览）",
+            f"共 {self._doc.page_count} 页 · A4 210×297mm · 与导出的 PDF 排版"
+            f"一致；右上角可切换缩放",
             f"{self._doc.page_count} pages · A4 210×297mm · same layout as "
-            f"the exported PDF (use the zoom control to inspect)"))
+            f"the exported PDF; switch zoom in the top-right corner"))
+
+    def set_year(self, year: str):
+        """从别处(生涯页年度卡)跳过来时选中某一年。"""
+        idx = self.year_combo.findData(str(year))
+        if idx >= 0 and idx != self.year_combo.currentIndex():
+            self.year_combo.setCurrentIndex(idx)    # 触发 refresh
+        else:
+            self.refresh()
+        sb = self.scroll.verticalScrollBar()
+        if sb is not None:
+            sb.setValue(0)
+
+    def _export_poster(self):
+        """年鉴的另一种形式: 竖版年度长图(旧「年度报告」对话框)。"""
+        from .report_dialog import YearlyReportDialog
+        dlg = YearlyReportDialog(self.lib, self.win, self.win)
+        if self._year:
+            dlg.set_year(str(self._year))
+        dlg.show()
 
     def _zoom_changed(self, _i):
         fit, factor = self.zoom_combo.currentData() or (True, 1.0)

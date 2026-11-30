@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QPushButton, QScrollArea, QSizePolicy,
@@ -76,13 +76,17 @@ class _MonthBars(QWidget):
 
 
 class YearlyReportDialog(QFrame):
-    """非模态年度报告。parent=win, lib 同库。"""
+    """年度报告长图: 年份选择 + 汇总 + 月度柱状 + 年度新种 + 导出长图。
+
+    定位(2026-11-30审视): 年度功能的入口统一是「年度年鉴」页(A4 页面模型,
+    与 PDF 同版式); 本对话框只作为"竖版长图"这种分享形式保留, 从年鉴页的
+    「报告长图…」打开。parent=win, lib 同库。"""
 
     def __init__(self, lib, win, parent=None):
         super().__init__(parent or win, Qt.Window)
         self.lib = lib
         self.win = win
-        self.setWindowTitle(t("年度报告", "Annual report"))
+        self.setWindowTitle(t("年度报告长图", "Annual report image"))
         self.resize(860, 760)
         self.setObjectName("Card")
 
@@ -91,7 +95,7 @@ class YearlyReportDialog(QFrame):
         v.setSpacing(12)
 
         top = QHBoxLayout()
-        title = QLabel(t("年度报告", "Annual report"))
+        title = QLabel(t("年度报告长图", "Annual report image"))
         title.setStyleSheet(f"font-size:22px;font-weight:800;color:{theme.LABEL};"
                             "background:transparent;")
         top.addWidget(title)
@@ -101,7 +105,7 @@ class YearlyReportDialog(QFrame):
             self.year_combo.addItem(t(f"{y} 年", str(y)), y)
         self.year_combo.currentIndexChanged.connect(lambda _i: self.refresh())
         top.addWidget(self.year_combo)
-        self.export_btn = QPushButton(t("导出报告长图…", "Export report image…"))
+        self.export_btn = QPushButton(t("导出长图…", "Export image…"))
         self.export_btn.setObjectName("Primary")
         self.export_btn.setCursor(Qt.PointingHandCursor)
         self.export_btn.clicked.connect(self._export_image)
@@ -119,6 +123,14 @@ class YearlyReportDialog(QFrame):
 
         self.refresh()
 
+    def set_year(self, year: str):
+        """选中某一年(年鉴页跳转时带过来)。"""
+        idx = self.year_combo.findData(str(year))
+        if idx >= 0:
+            self.year_combo.setCurrentIndex(idx)     # 触发 refresh
+        else:
+            self.refresh()
+
     def refresh(self):
         while self.body.count():
             it = self.body.takeAt(0)
@@ -132,7 +144,7 @@ class YearlyReportDialog(QFrame):
         self.year = year
         d = self.data
 
-        # 汇总数字
+        # 汇总数字(数字用主文字色——与生涯总览的数字卡同一口径)
         busiest = t("最忙月份", "Busiest month")
         row = QHBoxLayout()
         for num, label in ((d["new"], t("年度新种", "New species")),
@@ -145,7 +157,7 @@ class YearlyReportDialog(QFrame):
             cv = QVBoxLayout(c)
             cv.setContentsMargins(16, 10, 16, 10)
             n = QLabel(str(num) + (t("月", "") if label == busiest and num else ""))
-            n.setStyleSheet(f"font-size:30px;font-weight:800;color:{theme.GREEN};"
+            n.setStyleSheet(f"font-size:30px;font-weight:800;color:{theme.LABEL};"
                             "background:transparent;")
             n.setAlignment(Qt.AlignCenter)
             lb = QLabel(label)
@@ -169,23 +181,23 @@ class YearlyReportDialog(QFrame):
         if d["grid"]:
             host = QWidget()
             from PySide6.QtWidgets import QGridLayout
+            from ..theme.widgets import RoundedThumb
             g = QGridLayout(host)
             g.setContentsMargins(0, 0, 0, 0)
             g.setSpacing(10)
+            for col in range(3):
+                g.setColumnStretch(col, 1)
             for i, item in enumerate(d["grid"]):
                 cell = QVBoxLayout()
-                thumb = QLabel()
-                thumb.setFixedSize(150, 112)
-                thumb.setAlignment(Qt.AlignCenter)
-                thumb.setStyleSheet(f"background:{theme.FILL};border-radius:10px;")
+                cell.setContentsMargins(0, 0, 0, 0)
+                # 整图可见+圆角; 照片与下方图注一起居中(旧版照片贴格左、
+                # 图注居中, 只有一张时图注飘到了卡片另一头)
+                thumb = RoundedThumb(QSize(150, 112), cover=False, radius=10)
                 if item["path"]:
                     tp = ensure_thumbnail(self.lib.root, item["path"],
                                           item["hash"], 300)
                     if tp:
-                        pm = QPixmap(str(tp))
-                        thumb.setPixmap(pm.scaled(
-                            150, 112, Qt.KeepAspectRatioByExpanding,
-                            Qt.SmoothTransformation))
+                        thumb.set_pixmap(QPixmap(str(tp)))
                 nm = QLabel(sname(item["cn"], item["en"]))
                 nm.setStyleSheet(f"font-size:13px;font-weight:700;"
                                  f"color:{theme.LABEL};background:transparent;")
@@ -194,7 +206,7 @@ class YearlyReportDialog(QFrame):
                 dt.setStyleSheet(f"font-size:11px;color:{theme.LABEL_3};"
                                  "background:transparent;")
                 dt.setAlignment(Qt.AlignCenter)
-                cell.addWidget(thumb)
+                cell.addWidget(thumb, 0, Qt.AlignmentFlag.AlignHCenter)
                 cell.addWidget(nm)
                 cell.addWidget(dt)
                 holder = QWidget()
@@ -208,33 +220,32 @@ class YearlyReportDialog(QFrame):
             cv2.addWidget(tip)
         self.body.addWidget(card2)
 
-        # 年度十八图(AI美学评选)
+        # 年度十八图(AI美学评选): 标题用单色图标(emoji 已换, 无图标字体回落)
         best = d.get("best18") or []
-        card3, cv3 = make_card(
-            t("✨ 年度十八图 · AI美学评选"
-              + (f"（已选 {len(best)} 张）" if 0 < len(best) < 18 else ""),
-              "✨ Best 18 of the year · AI aesthetic picks"
-              + (f" ({len(best)} selected)" if 0 < len(best) < 18 else "")))
+        from ..theme import icons
+        t3 = (t("年度十八图 · AI美学评选"
+                + (f"（已选 {len(best)} 张）" if 0 < len(best) < 18 else ""),
+                "Best 18 of the year · AI aesthetic picks"
+                + (f" ({len(best)} selected)" if 0 < len(best) < 18 else "")))
+        card3, cv3 = make_card(t3)
+        lab3 = card3.findChild(QLabel, "CardTitle")
+        if lab3 is not None:
+            lab3.setText(icons.markup("sparkles", "✨", theme.ORANGE, 17) + " " + t3)
+            lab3.setTextFormat(Qt.TextFormat.RichText)
         if best:
             host3 = QWidget()
             from PySide6.QtWidgets import QGridLayout as _QGL
+            from ..theme.widgets import RoundedThumb as _RT
             g3 = _QGL(host3)
             g3.setContentsMargins(0, 0, 0, 0)
             g3.setSpacing(10)
             for i, item in enumerate(best):
-                thumb = QLabel()
-                thumb.setFixedSize(120, 90)
-                thumb.setAlignment(Qt.AlignCenter)
-                thumb.setStyleSheet(f"background:{theme.FILL};border-radius:8px;")
+                thumb = _RT(QSize(120, 90), cover=False, radius=8)   # 完整显示
                 if item["path"]:
                     tp = ensure_thumbnail(self.lib.root, item["path"],
                                           item["hash"], 240)
                     if tp:
-                        pm = QPixmap(str(tp))
-                        # 完整显示(同长图, 2026-11-04用户)
-                        thumb.setPixmap(pm.scaled(
-                            120, 90, Qt.KeepAspectRatio,
-                            Qt.SmoothTransformation))
+                        thumb.set_pixmap(QPixmap(str(tp)))
                 g3.addWidget(thumb, i // 6, i % 6)
             cv3.addWidget(host3)
             cap = QLabel(t("按美学评分自动挑选 · 每种鸟最多两张",

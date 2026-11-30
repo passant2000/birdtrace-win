@@ -1,70 +1,157 @@
 # -*- coding: utf-8 -*-
-"""首页(UI重设计c7, Phase 2): 默认启动页——每日一鸟横幅(自时间线搬入) +
-最近导入 + 快速入口 + 档案速览 + 「1.0 新功能导览」卡(直击"功能太隐蔽"
-实测反馈: 关闭后写库 seen_tour=1, 不再显示)。"""
+"""首页(UI重设计c7, Phase 2): 默认启动页——每日一鸟 + 最近导入 + 快速入口 +
+档案速览 + 「1.0 新功能导览」卡(直击"功能太隐蔽"实测反馈: 关闭后写库
+seen_tour=1, 不再显示)。
+
+2026-11-30 UI审视后的调整:
+- 图标: emoji → 系统图标字体的单色图标(theme/icons), 没有该字体回落 emoji;
+- 导览卡: 11条两栏长文改成"图标胶囊条 + 一条说明行"——悬停哪条就看哪条的
+  说明, 点击直达; 原文案里「查重…」「记录中心…」还写着"时间线顶部",
+  实际早收进了「工具」菜单, 一并改正; 「版权三态」「RAW/DNG」也给了去处;
+- 每日一鸟: 库里没有这个鸟种的照片时, 原来放一只通用小鸟 emoji, 现在放
+  鸟名首字的字卡; 故事标题与摘要相同时不再重复两遍;
+- 最近导入: 缩略图改整图可见+圆角(原来硬裁 4:3 直角, 鸟头可能被切);
+- 快速开始: 蓝色主按钮原来写着"时间线 · 静态站 · 记录中心"却只跳时间线,
+  拆成"导入照片(主)/待复核 N"+ 一行各自直达的小胶囊;
+- 档案速览: 四个等宽灰按钮改成"名称+数字"的统计瓦片(仍是按钮, 可点)。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QPushButton, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..i18n import t, sname
 from ..media import cached_thumbnail, ensure_thumbnail
+from ..theme import icons
+from ..theme.widgets import FlowLayout, RoundedThumb
 
-# 1.0 新功能导览(UI重设计): (emoji, 名称(中,英对), 说明(中,英对), 跳转key)
+# 1.0 新功能导览(UI重设计): (图标名, 无图标字体时的emoji回落,
+# 名称(中,英对), 说明(中,英对), 点击跳转的页面key)
 # 双语规范第3条: 模块级常量存元组, 显示时 t(*pair) 求值——不存已翻译串
 TOUR_ITEMS = [
-    ("⭐", ("打星与选片", "Rating & culling"),
+    ("star", "⭐", ("打星与选片", "Rating & culling"),
      ("拍完先筛片：给照片打★星级，标「保留 / 待定 / 拒绝」三种状态；"
       "标「拒绝」的片不会删，可移入隔离区暂存、随时恢复。"
       "入口：时间线 → 选择",
       "Sort keepers after shooting: star photos 1-5, mark them Keep / "
       "Pending / Reject. Rejected shots are never deleted — park them in "
       "the quarantine and restore anytime. Timeline → Select"), "timeline"),
-    ("🔍", ("增量重识别", "Incremental re-identify"),
+    ("refresh", "🔄", ("增量重识别", "Incremental re-identify"),
      ("选择模式下「重新识别…」可选只跑未识别/待复核，人工确认永不覆盖",
       "Select mode → Re-identify can run only on unidentified/pending; "
       "manual verdicts are never overwritten"), "timeline"),
-    ("👀", ("视觉查重", "Visual duplicates"),
-     ("时间线顶部「查重…」找重复/相似照片，逐组确认才移除",
-      "Timeline → Find duplicates: review each group before removing"),
-      "timeline"),
-    ("📤", ("记录中心导出", "Bird report export"),
-     ("「记录中心…」导出 birdreport.cn 上报 CSV + 每鸟种最美照归集",
-      "Bird report exports CSV rows plus one best photo per species"),
-      "timeline"),
-    ("🧰", ("组合筛选", "Combined filters"),
+    ("copy", "👀", ("视觉查重", "Visual duplicates"),
+     ("时间线「工具」菜单里的「查重…」找重复/相似照片，逐组确认才移除",
+      "Timeline → Tools → Find duplicates: review each group before "
+      "removing"), "timeline"),
+    ("upload", "📤", ("记录中心导出", "Bird report export"),
+     ("时间线「工具」菜单 →「记录中心…」导出 birdreport.cn 上报 CSV + "
+      "每鸟种最美照归集",
+      "Timeline → Tools → Bird report exports CSV rows plus one best photo "
+      "per species"), "timeline"),
+    ("filter", "🧰", ("组合筛选", "Combined filters"),
      ("时间线第二行：评分×选片×标签×作品集×鸟点×置信度 多维叠加过滤视图",
       "Timeline's second row stacks rating×pick×tag×collection×spot×"
       "confidence view filters"), "timeline"),
-    ("🏷️", ("标签 & 作品集", "Tags & collections"),
+    ("tag", "🏷️", ("标签 & 作品集", "Tags & collections"),
      ("多选「标记…」打标签、「加入作品集…」；档案组「作品集」页可浏览/导出",
       "Select mode: Mark for tags, Add to collection; browse them on the "
       "Collections page"), "collections"),
-    ("📈", ("观鸟生涯", "Birding life"),
+    ("chart", "📈", ("观鸟生涯", "Birding life"),
      ("新种收录流/足迹地图/徽章/装备榜都在「观鸟生涯」页（原成就页并入）",
       "Life list stream, footprint map, badges and gear live on the "
       "Birding life page (former Achievements)"), "life"),
-    ("🌐", ("静态站", "Static site"),
-     ("时间线顶部「工具 ▾」→「静态站…」一键生成可部署的个人图库站",
-      "Timeline → Tools ▾ → Static site builds a deployable gallery site"),
-      "timeline"),
-    ("©️", ("版权三态", "Copyright tri-state"),
+    ("globe", "🌐", ("静态站", "Static site"),
+     ("时间线「工具」菜单 →「静态站…」一键生成可部署的个人图库站",
+      "Timeline → Tools → Static site builds a deployable gallery site"),
+     "timeline"),
+    ("shield", "©️", ("版权三态", "Copyright tri-state"),
      ("设置页设库级默认；查看器右栏「版权…」按照片覆盖/置空",
       "Set library defaults in Settings; the viewer's Copyright… "
-      "overrides per photo"), None),
-    ("🗄️", ("RAW/DNG 成对", "RAW/DNG pairs"),
+      "overrides per photo"), "settings"),
+    ("layers", "🗄️", ("RAW/DNG 成对", "RAW/DNG pairs"),
      ("导入时同名 RAW/DNG 自动挂在 JPG 附属，识别只跑一次",
       "Same-name RAW/DNG files attach to the JPG on import; recognition "
-      "runs once"), None),
-    ("📡", ("增量扫描", "Incremental scan"),
+      "runs once"), "import"),
+    ("sync", "📡", ("增量扫描", "Incremental scan"),
      ("导入页登记常用目录 → 「扫描增量」只导新照片/发现移动改名",
       "Register folders on the Import page → Scan for new/renamed files"),
-      "import"),
+     "import"),
 ]
+
+
+class _MonogramTile(QWidget):
+    """无照片时的"每日一鸟"占位: 浅底圆角瓦片 + 鸟名首字(衬线)。
+    旧版这里放一只通用的小鸟 emoji——和当日鸟种对不上, 还很抢戏。"""
+
+    def __init__(self, ch: str, size: int = 84, parent=None):
+        super().__init__(parent)
+        self._ch = ch[:1] or "·"
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(0, 0, self.width(), self.height())
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.FILL))
+        p.drawRoundedRect(r, 12, 12)
+        f = QFont()
+        f.setFamilies(["Georgia", "Noto Serif SC", "SimSun"])
+        f.setPixelSize(int(self.height() * 0.52))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(theme.OLIVE))
+        p.drawText(r, Qt.Alignment(Qt.AlignmentFlag.AlignCenter), self._ch)
+        p.end()
+
+
+class _StatButton(QPushButton):
+    """档案速览的统计瓦片: 上面小字名称、下面大字数字。仍是 QPushButton
+    (text()="名称 数字", 可点跳转), 只是自己画。"""
+
+    def __init__(self, label: str, value, parent=None):
+        super().__init__(f"{label} {value}", parent)
+        self._label, self._value = label, str(value)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(66)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.HOVER if self.underMouse() else theme.FILL))
+        p.drawRoundedRect(QRectF(0, 0, w, h), 12, 12)
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        p.setFont(f)
+        p.setPen(QColor(theme.LABEL_2))
+        p.drawText(QRectF(14, 10, w - 28, 18),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   self._label)
+        f.setPixelSize(23)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(theme.LABEL))
+        p.drawText(QRectF(14, 30, w - 28, 28),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   self._value)
+        p.end()
+
+
+def _chip(text: str, icon_name: str = "", emoji: str = "") -> QPushButton:
+    """小胶囊按钮(快捷入口/导览条目), 可带图标; 没有图标字体时文字前留 emoji。"""
+    if icon_name and icons.available():
+        b = QPushButton(text)
+        icons.set_icon(b, icon_name, theme.LABEL_2, 15)
+    else:
+        b = QPushButton(f"{emoji} {text}" if emoji else text)
+    b.setObjectName("Chip")
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    return b
 
 
 def daily_bird_card(lib, win) -> QFrame | None:
@@ -88,30 +175,26 @@ def daily_bird_card(lib, win) -> QFrame | None:
 
     card = QFrame()
     card.setObjectName("Card")
-    card.setCursor(Qt.PointingHandCursor)
+    card.setCursor(Qt.CursorShape.PointingHandCursor)
     h = QHBoxLayout(card)
     h.setContentsMargins(14, 12, 14, 12)
     h.setSpacing(14)
-    cover = QLabel()
-    cover.setFixedSize(84, 84)
-    cover.setAlignment(Qt.AlignCenter)
-    cover.setStyleSheet(f"background:{theme.FILL};border-radius:12px;")
     cov_row = lib.conn.execute(
         """SELECT p.path, p.file_hash FROM photos p
            WHERE p.id = (SELECT v2.photo_id FROM v_records v2
                           WHERE v2.eff_code=? ORDER BY v2.taken_at ASC LIMIT 1)""",
         (code,)).fetchone()
+    cover: QWidget
     if cov_row:
+        cover = RoundedThumb(84, cover=False, radius=12)     # 整图可见
         tp = ensure_thumbnail(lib.root, cov_row["path"], cov_row["file_hash"], 180)
         if tp:
             pm = QPixmap(str(tp))
-            cover.setPixmap(pm.scaled(84, 84, Qt.KeepAspectRatioByExpanding,
-                                      Qt.SmoothTransformation))
+            if not pm.isNull():
+                cover.set_pixmap(pm)
     else:
-        cover.setText("🐦")
-        cover.setStyleSheet(f"font-size:34px;background:{theme.FILL};"
-                            "border-radius:12px;")
-    h.addWidget(cover)
+        cover = _MonogramTile(sname(sp["cn"], sp["en"])[:1], 84)
+    h.addWidget(cover, 0, Qt.AlignmentFlag.AlignVCenter)
 
     info = QVBoxLayout()
     info.setSpacing(2)
@@ -124,8 +207,12 @@ def daily_bird_card(lib, win) -> QFrame | None:
                        "background:transparent;")
     info.addWidget(name)
     if story:
+        title = story["title"] or ""
         snippet = (story["summary"] or story["body"] or "")[:76]
-        line = QLabel(story["title"] + ("　" + snippet if snippet else ""))
+        # 摘要就是标题开头时不重复两遍
+        if snippet and title and snippet.startswith(title[:min(len(title), 12)]):
+            snippet = ""
+        line = QLabel(title + ("　" + snippet if snippet else ""))
         line.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                            "background:transparent;")
         line.setWordWrap(True)
@@ -140,7 +227,7 @@ def daily_bird_card(lib, win) -> QFrame | None:
     go = QLabel(t("查看 ›", "View ›"))
     go.setStyleSheet(f"color:{theme.BLUE};font-size:14px;font-weight:600;"
                      "background:transparent;")
-    h.addWidget(go)
+    h.addWidget(go, 0, Qt.AlignmentFlag.AlignVCenter)
     card.mousePressEvent = lambda e: win.open_species(code)
     return card
 
@@ -185,11 +272,11 @@ class HomePage(QWidget):
             if w is not None:
                 w.setParent(None)
                 w.deleteLater()
-        self._tour_card()
         self._daily_card()
         self._recent_card()
         self._quick_card()
         self._archive_row()
+        self._tour_card()
         self.content_lay.addStretch(1)
 
     # ---------- 新功能导览 ----------
@@ -200,36 +287,59 @@ class HomePage(QWidget):
         card.setObjectName("Card")
         v = QVBoxLayout(card)
         v.setContentsMargins(18, 14, 18, 16)
-        v.setSpacing(8)
+        v.setSpacing(10)
         head = QHBoxLayout()
-        hl = QLabel(t("🎉 1.0 新功能导览", "🎉 What's new in 1.0"))
+        hl = QLabel(icons.markup("sparkles", "🎉", theme.ORANGE, 17) + " "
+                    + t("1.0 新功能导览", "What's new in 1.0"))
+        hl.setTextFormat(Qt.TextFormat.RichText)
         hl.setObjectName("CardTitle")
         head.addWidget(hl)
         head.addStretch(1)
         close = QPushButton(t("知道了，不再显示", "Got it"))
-        close.setCursor(Qt.PointingHandCursor)
+        close.setObjectName("Link")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.clicked.connect(lambda: (
             self.lib.set_setting("seen_tour", "1"),
             card.setVisible(False)))
         head.addWidget(close)
         v.addLayout(head)
-        grid_host = QWidget()
-        grid = QGridLayout(grid_host)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(6)
-        cols = 2
-        for i, (em, name_pair, desc_pair, key) in enumerate(TOUR_ITEMS):
-            item = QLabel(
-                f"<b style='color:{theme.LABEL}'>{em} {t(*name_pair)}</b>　"
-                f"<span style='color:{theme.LABEL_2}'>{t(*desc_pair)}</span>")
-            item.setWordWrap(True)
-            item.setStyleSheet("background:transparent;font-size:13px;")
-            if key:
-                item.setCursor(Qt.PointingHandCursor)
-                item.mousePressEvent = lambda e, k=key: self.win.switch_to(k)
-            grid.addWidget(item, i // cols, i % cols)
-        v.addWidget(grid_host)
+        # 条目=图标胶囊(点击直达), 说明只在下面这一行按悬停显示——原来11条
+        # 两栏长文铺在首屏, 像一张更新日志
+        detail = QLabel()
+        detail.setWordWrap(True)
+        detail.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+                             "background:transparent;")
+        detail.setTextFormat(Qt.TextFormat.RichText)
+        chips = FlowLayout(spacing=8, compact_hint=True)
+        first_desc = None
+        for icon_name, emoji, name_pair, desc_pair, key in TOUR_ITEMS:
+            name = t(*name_pair)
+            desc = t(*desc_pair)
+            if first_desc is None:
+                first_desc = (name, desc)
+            item = _chip(name, icon_name, emoji)
+            item.setToolTip(f"{name} — {desc}")
+
+            def _enter(e, _n=name, _d=desc):
+                detail.setText(f"<b style='color:{theme.LABEL}'>{_n}</b>　"
+                               f"<span style='color:{theme.LABEL_2}'>{_d}</span>")
+            def _leave(e):
+                self._tour_reset(detail)
+            item.enterEvent = _enter
+            item.leaveEvent = _leave
+            item.clicked.connect(lambda _=False, k=key: self.win.switch_to(k))
+            chips.addWidget(item)
+        chips.invalidate()
+        v.addLayout(chips)
+        self._tour_first = first_desc
+        self._tour_reset(detail)
+        v.addWidget(detail)
         self.content_lay.addWidget(card)
+
+    def _tour_reset(self, detail: QLabel):
+        name, desc = getattr(self, "_tour_first", None) or ("", "")
+        detail.setText(f"<b style='color:{theme.LABEL}'>{name}</b>　"
+                       f"<span style='color:{theme.LABEL_2}'>{desc}</span>")
 
     # ---------- 每日一鸟 ----------
     def _daily_card(self):
@@ -266,7 +376,8 @@ class HomePage(QWidget):
         info.setObjectName("Hint")
         head.addWidget(info)
         seeall = QPushButton(t("查看全部 ›", "See all ›"))
-        seeall.setCursor(Qt.PointingHandCursor)
+        seeall.setObjectName("Link")     # 与别处的"查看 ›"同款(原是灰色实心钮)
+        seeall.setCursor(Qt.CursorShape.PointingHandCursor)
         seeall.clicked.connect(lambda: self.win.switch_to("timeline"))
         head.addWidget(seeall)
         v.addLayout(head)
@@ -274,11 +385,9 @@ class HomePage(QWidget):
         thumbs.setSpacing(8)
         ids = []
         for ph in phs:
-            box = QLabel()
-            box.setFixedSize(96, 72)
-            box.setAlignment(Qt.AlignCenter)
-            box.setCursor(Qt.PointingHandCursor)
-            box.setStyleSheet(f"background:{theme.FILL};border-radius:8px;")
+            # 整图可见+圆角(与照片网格同规则); 原来硬裁 4:3 直角
+            box = RoundedThumb(QSize(96, 72), cover=False, radius=8)
+            box.setCursor(Qt.CursorShape.PointingHandCursor)
             r = self.lib.conn.execute(
                 "SELECT file_hash FROM photos WHERE id=?", (ph["id"],)).fetchone()
             if r and ph["path"]:
@@ -288,9 +397,7 @@ class HomePage(QWidget):
                 if tp:
                     pm = QPixmap(str(tp))
                     if not pm.isNull():
-                        box.setPixmap(pm.scaled(
-                            box.size(), Qt.KeepAspectRatioByExpanding,
-                            Qt.SmoothTransformation))
+                        box.set_pixmap(pm)
             ids.append(ph["id"])
             box.mousePressEvent = lambda e, p_id=ph["id"], i2=list(ids): \
                 self._open(p_id, i2)
@@ -315,26 +422,48 @@ class HomePage(QWidget):
         hl = QLabel(t("快速开始", "Quick start"))
         hl.setObjectName("CardTitle")
         v.addWidget(hl)
-        row = QHBoxLayout()
-        row.setSpacing(10)
         n_review = self.lib.conn.execute(
             "SELECT COUNT(*) c FROM records WHERE rank=1 AND reviewed=0 "
             "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
         ).fetchone()["c"]
-        for text, key in ((t("📥 导入照片", "📥 Import photos"), "import"),
-                          (t(f"待复核 {n_review}", f"Review ({n_review})"),
-                           "review")):
-            b = QPushButton(text)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, k=key: self.win.switch_to(k))
-            row.addWidget(b, 1)
-        b_tl = QPushButton(t("🖼️ 时间线 · 静态站 · 记录中心", "🖼️ Timeline · Site · Report"))
-        b_tl.setCursor(Qt.PointingHandCursor)
-        b_tl.setObjectName("Primary")
-        b_tl.clicked.connect(lambda: self.win.switch_to("timeline"))
-        row.addWidget(b_tl, 1)
-        row.addStretch(0)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        # 主按钮=导入照片(新用户的第一步)。原主按钮写着"时间线 · 静态站 ·
+        # 记录中心"三个目的地却只跳时间线
+        imp = QPushButton(t("导入照片", "Import photos"))
+        imp.setObjectName("Primary")
+        imp.setCursor(Qt.CursorShape.PointingHandCursor)
+        icons.set_icon(imp, "download", "#FFFFFF", 16)
+        imp.clicked.connect(lambda: self.win.switch_to("import"))
+        row.addWidget(imp)
+        rev = QPushButton(t(f"待复核 {n_review}", f"Review ({n_review})"))
+        rev.setCursor(Qt.CursorShape.PointingHandCursor)
+        rev.setToolTip(t("识别没把握的照片在这里确认或纠正",
+                         "Confirm or correct photos the recognizer is unsure "
+                         "about"))
+        icons.set_icon(rev, "check", theme.LABEL_2, 16)
+        rev.clicked.connect(lambda: self.win.switch_to("review"))
+        row.addWidget(rev)
+        row.addStretch(1)
         v.addLayout(row)
+        # 时间线里的工具各有各的去处(原来被塞进同一个按钮)
+        tl = self.win.pages["timeline"]
+        quick = FlowLayout(spacing=8, compact_hint=True)
+
+        def go(fn):
+            return lambda _=False: (self.win.switch_to("timeline"), fn())
+        for text, fn, ic in (
+                (t("时间线", "Timeline"), None, "clock"),
+                (t("查重…", "Find duplicates…"), tl._open_dups, "copy"),
+                (t("导出…", "Export…"), tl._export_wizard, "export"),
+                (t("记录中心…", "Bird report…"), tl._open_birdreport, "upload"),
+                (t("静态站…", "Static site…"), tl._open_site, "globe")):
+            b = _chip(text, ic)
+            b.clicked.connect(go(fn) if fn else
+                              (lambda _=False: self.win.switch_to("timeline")))
+            quick.addWidget(b)
+        quick.invalidate()
+        v.addLayout(quick)
         self.content_lay.addWidget(card)
 
     # ---------- 档案速览 ----------
@@ -351,18 +480,21 @@ class HomePage(QWidget):
         v.addWidget(hl)
         row = QHBoxLayout()
         row.setSpacing(10)
-        for text, key in (
-                (t(f"生涯鸟种 {s['species']}", f"Life species {s['species']}"), "life"),
-                (t(f"照片 {s['photos']}", f"Photos {s['photos']}"), "timeline"),
-                (t(f"鸟点 {spots}", f"Spots {spots}"), "life")):
-            b = QPushButton(text)
-            b.setCursor(Qt.PointingHandCursor)
+        cols = lib_collections_count(self.lib)
+        for label, value, key in (
+                (t("生涯鸟种", "Life species"), s['species'], "life"),
+                (t("照片", "Photos"), s['photos'], "timeline"),
+                (t("鸟点", "Spots"), spots, "life"),
+                (t("作品集", "Collections"), cols, "collections")):
+            b = _StatButton(label, value)
             b.clicked.connect(lambda _=False, k=key: self.win.switch_to(k))
             row.addWidget(b, 1)
-        col_btn = QPushButton(t("作品集", "Collections"))
-        col_btn.setCursor(Qt.PointingHandCursor)
-        col_btn.clicked.connect(lambda: self.win.switch_to("collections"))
-        row.addWidget(col_btn, 1)
-        row.addStretch(0)
         v.addLayout(row)
         self.content_lay.addWidget(card)
+
+
+def lib_collections_count(lib) -> int:
+    try:
+        return len(lib.collections_list())
+    except Exception:
+        return 0

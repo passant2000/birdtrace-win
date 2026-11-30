@@ -19,7 +19,22 @@ from .. import theme
 
 # 色阶(与生涯页热力图同系绿档)
 TIERS = [(1, "#D7EEDD"), (3, "#A8E0BC"), (6, "#6FC992"), (12, "#34C759")]
-LAND = "#F0F1F4"
+# 兼容旧引用; 实际底色走 _map_colors()["land"]
+LAND = "#F1F2F5"
+
+
+def _map_colors() -> dict:
+    """足迹图配色随主题。
+
+    旧版陆地/省界/界线/标注色全是写死的浅色值: 浅色主题下省界与陆地几乎
+    同色看不见, 深色主题下整块中国是纯白大色块(2026-11-30审视)。
+    """
+    dark = theme.current_mode() == "dark"
+    if dark:
+        return {"land": "#3A3A3C", "border": "#63636A",
+                "line": "#8A8A92", "ink": "#CFE6D6"}
+    return {"land": "#F1F2F5", "border": "#BFC5CF",
+            "line": "#A9B0BC", "ink": "#1F4D3F"}
 
 # 太小省不画文字标注(悬浮可见); 名单=DataV properties.name
 # i18n:ok 以下省名对照表=数据(GeoJSON properties.name 匹配键, 不翻译)
@@ -146,7 +161,7 @@ class ChinaMapWidget(QWidget):
         return self._counts.get(rid, 0) if rid else 0
 
     def _tier_color(self, n: int) -> QColor:
-        c = QColor(LAND)
+        c = QColor(_map_colors()["land"])
         for th, col in TIERS:
             if n >= th:
                 c = QColor(col)
@@ -260,6 +275,7 @@ class ChinaMapWidget(QWidget):
             for name, adcode, rings, kind in _load_features():
                 self._paths_cache.append((name, adcode, rings, kind))
         # 底: 全部省份填色
+        mc = _map_colors()
         for name, adcode, rings, kind in self._paths_cache:
             if kind != "poly":
                 continue
@@ -273,19 +289,19 @@ class ChinaMapWidget(QWidget):
             fill = self._tier_color(n)
             if name == self._sel:
                 p.setPen(QPen(QColor(theme.GREEN), 2.2 * k))
-                fill = QColor(fill).lighter(108) if n else QColor(LAND)
+                fill = QColor(fill).lighter(108) if n else QColor(mc["land"]).lighter(104)
             elif name == self._hover:
                 p.setPen(QPen(QColor(theme.BLUE), 1.4 * k))
-                fill = QColor(fill).lighter(105) if n else QColor(LAND)
+                fill = QColor(fill).lighter(105) if n else QColor(mc["land"]).lighter(104)
             else:
-                p.setPen(QPen(QColor("#DDE1E6"), 0.7 * k))
+                p.setPen(QPen(QColor(mc["border"]), 0.8 * k))
             p.setBrush(fill)
             p.drawPath(path)
         # 九段线/界线
         for name, adcode, lines, kind in self._paths_cache:
             if kind != "line":
                 continue
-            p.setPen(QPen(QColor("#C6CDD6"), 1.0 * k))
+            p.setPen(QPen(QColor(mc["line"]), 1.0 * k))
             for line in lines:
                 pts = [QPointF(*self._proj(x, y)) for x, y in line]
                 for i in range(len(pts) - 1):
@@ -300,7 +316,7 @@ class ChinaMapWidget(QWidget):
                 continue
             cx, cy = self._ring_center(rings[0])
             short = SHORT.get(name, name[:2])
-            p.setPen(QColor("#1F4D3F"))
+            p.setPen(QColor(mc["ink"]))
             rect = QRectF(cx - 26 * k, cy - 14 * k, 52 * k, 30 * k)
             p.drawText(rect, Qt.AlignCenter,
                        t(f"{short}\n{n} 种", f"{short}\n{n}") if n else short)
@@ -312,7 +328,7 @@ class ChinaMapWidget(QWidget):
             if n <= 0:
                 continue
             cx, cy = self._ring_center(rings[0])
-            p.setPen(QPen(QColor("#1F4D3F"), 1.2 * k))
+            p.setPen(QPen(QColor(mc["ink"]), 1.2 * k))
             p.setBrush(QColor("#34C759"))
             p.drawEllipse(QPointF(cx, cy), 4.5 * k, 4.5 * k)
         p.end()

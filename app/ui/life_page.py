@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import html as _html
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea,
@@ -21,6 +21,7 @@ from .. import theme
 from ..core.camera_aliases import alias_of
 from ..i18n import t, sname
 from ..media import cached_thumbnail, ensure_thumbnail
+from ..theme import icons
 
 # (emoji, 名称(中,英对), 目标) 名称存(中,英)对, 展示时t(*对)以支持运行时切语言
 SPECIES_MILESTONES = [
@@ -46,6 +47,30 @@ RAPTOR_MILESTONES = [("🦉", ("夜行猎手", "Night hunter"), 5),
 WATERBIRD_MILESTONES = [("🦆", ("水畔常客", "Waterside regular"), 5),
                         ("🏓", ("浪里白条", "Wave rider"), 15),
                         ("🏝️", ("湿地专家", "Wetland expert"), 30)]
+
+# 徽章图标: 上面各表第一项的 emoji → 系统图标字体的图标名(theme/icons)。
+# 有图标字体就画单色图标(颜色随主题/是否达成), 没有就照旧画 emoji。
+BADGE_ICONS = {
+    "🐣": "star", "🐤": "star_fill", "🐦": "target", "🦜": "music",
+    "🦚": "book", "🦅": "layers", "👑": "diamond",
+    "📸": "camera", "🎞️": "photo", "🎬": "video", "🗂️": "folder",
+    "📍": "location", "🧭": "map", "🗺️": "globe", "🌍": "earth",
+    "🔥": "bolt", "🗓️": "calendar", "⭐": "star_fill",
+    "🦉": "moon", "🦆": "drop", "🏓": "sync", "🏝️": "map",
+}
+
+
+def _icon_label(icon_name: str, emoji: str, text: str,
+                object_name: str = "", color: str | None = None,
+                size: int = 17) -> QLabel:
+    """带图标的富文本标签: 有图标字体=单色图标+文字, 没有=emoji 前缀照旧。"""
+    body = (icons.markup(icon_name, emoji, color or theme.OLIVE, size) + " "
+            + _html.escape(text)) if icons.available() else f"{emoji} {text}"
+    lab = QLabel(body)
+    lab.setTextFormat(Qt.TextFormat.RichText)
+    if object_name:
+        lab.setObjectName(object_name)
+    return lab
 
 # 热力图色阶(GREEN系5档, GitHub贡献图式; 色板不含新颜色, 取主题绿系明度)
 HEAT_STEPS = [(0, None), (1, "#D7EEDD"), (3, "#A8E0BC"), (6, "#6FC992"),
@@ -188,18 +213,24 @@ class _Badge(QWidget):
             p.setPen(QPen(QColor(theme.ORANGE), 2))
         else:
             p.fillRect(r, QColor(theme.CARD))
-            p.setPen(QPen(QColor("#D9D9DE"), 1))
+            p.setPen(QPen(QColor(theme.SEP), 1))       # 旧版写死浅灰, 深色下发白
         p.drawPath(path)
         p.setClipping(False)
-        em = p.font()
-        ef = QFont()
-        ef.setPixelSize(30)
-        p.setFont(ef)
-        if self.done:
-            p.setPen(QColor(theme.LABEL))
+        icon_name = BADGE_ICONS.get(self.emoji)
+        if icon_name and icons.available():
+            # 单色图标(2026-11-30审视: 原来直接画 emoji, 彩色表情风、未达成
+            # 时也不变灰); 达成=橙, 未达成=灰
+            isz = 34
+            pm = icons.pixmap(icon_name, theme.ORANGE if self.done
+                              else theme.LABEL_3, isz,
+                              self.devicePixelRatioF())
+            p.drawPixmap(QPointF((self.width() - isz) / 2, 14), pm)
         else:
-            p.setPen(QColor("#B9B9BF"))
-        p.drawText(QRectF(0, 10, self.width(), 40), Qt.AlignCenter, self.emoji)
+            ef = QFont()
+            ef.setPixelSize(30)
+            p.setFont(ef)
+            p.setPen(QColor(theme.LABEL) if self.done else QColor(theme.LABEL_3))
+            p.drawText(QRectF(0, 10, self.width(), 40), Qt.AlignCenter, self.emoji)
         f = QFont()
         f.setPixelSize(13)
         f.setBold(True)
@@ -220,7 +251,7 @@ class _Badge(QWidget):
             bw = self.width() - 48
             by, bh = 92, 7
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#E6E6EB"))
+            p.setBrush(QColor(theme.SEP))               # 进度槽(旧版写死浅灰)
             p.drawRoundedRect(QRectF(24, by, bw, bh), 3, 3)
             frac = 0.0 if self.target <= 0 else min(1.0, self.cur / self.target)
             if frac > 0:
@@ -320,11 +351,14 @@ class LifePage(QWidget):
         self.ebird_btn.setCursor(Qt.PointingHandCursor)
         self.ebird_btn.clicked.connect(self._export_ebird)
         self.header.add_action(self.ebird_btn)
-        self.report_btn = QPushButton(t("年度报告…", "Annual report…"))
-        self.report_btn.setObjectName("Primary")
-        self.report_btn.setCursor(Qt.PointingHandCursor)
-        self.report_btn.clicked.connect(self._open_report)
-        self.header.add_action(self.report_btn)
+        # 年度入口统一为「年度年鉴」(2026-11-30审视: 此前这里叫"年度报告…"、
+        # 年度卡里叫"年报…"、侧栏叫"年度年鉴", 三个名字指同一类东西, 而且
+        # 旧的报告对话框和年鉴设计水平差距很大)。原来这里的蓝色主按钮去掉——
+        # 生涯页没有一个非做不可的"主操作"
+        self.yearbook_btn = QPushButton(t("年度年鉴 ›", "Yearbook ›"))
+        self.yearbook_btn.setCursor(Qt.PointingHandCursor)
+        self.yearbook_btn.clicked.connect(lambda: self._open_yearbook(None))
+        self.header.add_action(self.yearbook_btn)
         self.list_btn = QPushButton(t("导出生涯清单…", "Export life list…"))
         self.list_btn.setCursor(Qt.PointingHandCursor)
         self.list_btn.setToolTip(t(
@@ -336,10 +370,12 @@ class LifePage(QWidget):
         self.header.add_action(self.list_btn)
         lay.addLayout(head)
 
+        # 四个两字词的分段控件不再拉满整行( stretch=False: 只占内容自然宽 )
         self.seg = SegmentedControl([t("总览", "Overview"), t("时间线", "Timeline"),
-                                     t("足迹", "Footprints"), t("徽章", "Badges")])
+                                     t("足迹", "Footprints"), t("徽章", "Badges")],
+                                    stretch=False)
         self.seg.changed.connect(self._tab_changed)
-        lay.addWidget(self.seg)
+        lay.addWidget(self.seg, 0, Qt.AlignmentFlag.AlignLeft)
         # 时间线Tab筛选行(实测反馈6修复): 只建一次——原实现每次refresh
         # 重建控件, 打一个字/选一个鸟点就被清零, 搜索与下拉"不能用"
         self._tl_filter_host = self._make_tl_filters()
@@ -466,17 +502,18 @@ class LifePage(QWidget):
                 hv.addWidget(wrap)
         cv.addWidget(head_card)
 
-        # 6 数字卡(自stats_page搬家)
+        # 6 数字卡(自stats_page搬家)。数字统一主文字色——旧版六张卡六种
+        # 颜色(绿/蓝/绿/蓝/橙/橄榄)且没有规律, 像彩虹
         row = QHBoxLayout()
         row.setSpacing(12)
-        for val, label, color in (
-                (s['species'], t("生涯鸟种", "Life species"), theme.GREEN),
-                (s['photos'], t("照片总数", "Total photos"), theme.BLUE),
-                (ach['spots'], t("鸟点数", "Hotspots"), theme.GREEN),
-                (ach['shooting_days'], t("拍摄天数", "Days birding"), theme.BLUE),
-                (ys['new'], t("今年新种", "New this year"), theme.ORANGE),
-                (ys['yearbird'], t("今年回归（年鸟）", "Returning (year birds)"), "#8A9455")):
-            row.addWidget(_number_card(val, label, color))
+        for val, label in (
+                (s['species'], t("生涯鸟种", "Life species")),
+                (s['photos'], t("照片总数", "Total photos")),
+                (ach['spots'], t("鸟点数", "Hotspots")),
+                (ach['shooting_days'], t("拍摄天数", "Days birding")),
+                (ys['new'], t("今年新种", "New this year")),
+                (ys['yearbird'], t("今年回归（年鸟）", "Returning (year birds)"))):
+            row.addWidget(_number_card(val, label, theme.LABEL))
         host = QWidget()
         host.setLayout(row)
         cv.addWidget(host)
@@ -488,8 +525,8 @@ class LifePage(QWidget):
         mv = QVBoxLayout(m_card)
         mv.setContentsMargins(20, 14, 20, 14)
         mv.setSpacing(8)
-        m_lab = QLabel(t("🎯 生涯里程碑", "🎯 Life milestone"))
-        m_lab.setObjectName("CardTitle")
+        m_lab = _icon_label("target", "🎯", t("生涯里程碑", "Life milestone"),
+                            "CardTitle")
         mv.addWidget(m_lab)
         m_val = QLabel(m_txt)
         m_val.setStyleSheet(f"font-size:15px;font-weight:600;color:{theme.LABEL};"
@@ -547,9 +584,11 @@ class LifePage(QWidget):
                                  f"{ysummary['new']} new · {total} photos"))
                 ymeta.setObjectName("Hint")
                 bv.addWidget(ymeta)
-                ybtn = QPushButton(t("年报…", "Report…"))
+                ybtn = QPushButton(t("年鉴 ›", "Yearbook ›"))
                 ybtn.setCursor(Qt.PointingHandCursor)
-                ybtn.clicked.connect(lambda _=False, yy=y: self._open_report(yy))
+                ybtn.setToolTip(t("在「年度年鉴」里查看这一年的 A4 年鉴",
+                                  "Open this year's A4 yearbook"))
+                ybtn.clicked.connect(lambda _=False, yy=y: self._open_yearbook(yy))
                 bv.addWidget(ybtn)
                 yrow.addWidget(box)
             yrow.addStretch(1)
@@ -583,7 +622,7 @@ class LifePage(QWidget):
     def _life_best(self) -> QFrame | None:
         """生涯之最卡: 拍摄最多TOP3/罕见度之王/美学冠军/最常去鸟点/
         最忙一天/最早一拍。全部现成数据。"""
-        items: list[tuple[str, str]] = []
+        items: list[tuple[str, str, str, str]] = []     # (图标, emoji, 名称, 值)
         # 拍摄最多物种TOP3
         rows = self.lib.conn.execute(
             "SELECT v.eff_code, s.cn, s.en, COUNT(*) c FROM v_records v "
@@ -592,7 +631,7 @@ class LifePage(QWidget):
         if rows:
             txt = "  ·  ".join(
                 f"{sname(r['cn'], r['en'])}×{r['c']}" for r in rows)
-            items.append((t("📸 拍摄最多", "📸 Most photographed"), txt))
+            items.append(("camera", "📸", t("拍摄最多", "Most photographed"), txt))
         # 罕见度之王(rarity_score 最高; 地区=当前默认地区)
         region = self.lib.get_setting("default_region", "GLOBAL")
         if region and region != "GLOBAL":
@@ -606,7 +645,7 @@ class LifePage(QWidget):
                     best_tier = tier_display(hint.rarity_tier(li["code"], region) or "")
             if best_code is not None:
                 sp = self.lib.species_info(best_code)
-                items.append((t("👑 罕见度之王", "👑 Rarity king"),
+                items.append(("diamond", "👑", t("罕见度之王", "Rarity king"),
                               f"{sname(sp['cn'], sp['en'])} · "
                               f"{best_tier} {best_val:.1f}/10"))
         # 美学冠军(缩略图可点开查看器)
@@ -620,7 +659,7 @@ class LifePage(QWidget):
             "JOIN spots sp ON sp.id=p.spot_id GROUP BY sp.id "
             "ORDER BY c DESC LIMIT 1").fetchone()
         if srow:
-            items.append((t("📍 最常去鸟点", "📍 Top spot"),
+            items.append(("location", "📍", t("最常去鸟点", "Top spot"),
                           f"{srow['name']} ×{srow['c']}"))
         # 最忙一天(按当日新种数)
         brows = self.lib.conn.execute(
@@ -628,7 +667,7 @@ class LifePage(QWidget):
             "FROM v_records v GROUP BY substr(v.taken_at,1,10) "
             "ORDER BY c DESC LIMIT 1").fetchone()
         if brows and brows["c"] and brows["d"]:
-            items.append((t("🔥 最忙一天", "🔥 Biggest day"),
+            items.append(("bolt", "🔥", t("最忙一天", "Biggest day"),
                           t(f"{brows['d']} · 新种 {brows['c']} 个",
                             f"{brows['d']} · {brows['c']} new species")))
         if not items and arow is None:
@@ -642,22 +681,18 @@ class LifePage(QWidget):
         hl.setObjectName("CardTitle")
         v.addWidget(hl)
         body = QHBoxLayout()
-        # 美学冠军缩略图
+        # 美学冠军缩略图: 整图可见+圆角(旧版硬裁 4:3)
         if arow:
-            pic = QLabel()
-            pic.setFixedSize(96, 72)
-            pic.setAlignment(Qt.AlignCenter)
-            pic.setCursor(Qt.PointingHandCursor)
-            pic.setStyleSheet(f"background:{theme.FILL};border-radius:8px;")
+            from ..theme.widgets import RoundedThumb
+            pic = RoundedThumb(QSize(96, 72), cover=False, radius=8)
+            pic.setCursor(Qt.CursorShape.PointingHandCursor)
             tp = cached_thumbnail(self.lib.root, arow["file_hash"], 192) \
                 or ensure_thumbnail(self.lib.root, arow["path"],
                                     arow["file_hash"], 192)
             if tp:
                 pm = QPixmap(str(tp))
                 if not pm.isNull():
-                    pic.setPixmap(pm.scaled(
-                        pic.size(), Qt.KeepAspectRatioByExpanding,
-                        Qt.SmoothTransformation))
+                    pic.set_pixmap(pm)
             tip = t(f"美学冠军 ✨ {float(arow['aesthetic']):.1f}/10（点击查看）",
                     f"Aesthetic champion ✨ {float(arow['aesthetic']):.1f}/10 (click)")
             pic.setToolTip(tip)
@@ -670,10 +705,13 @@ class LifePage(QWidget):
             body.addWidget(pic)
         kv = QVBoxLayout()
         kv.setSpacing(6)
-        for k, val in items:
-            rowt = QLabel(f"<b style='color:{theme.LABEL}'>{k}</b>　"
+        for ic, em, k, val in items:
+            ktxt = (icons.markup(ic, em, theme.LABEL_2, 16) + " "
+                    + _html.escape(k)) if icons.available() else f"{em} {k}"
+            rowt = QLabel(f"<b style='color:{theme.LABEL}'>{ktxt}</b>　"
                           f"<span style='color:{theme.LABEL_2}'>"
                           f"{_html.escape(val)}</span>")
+            rowt.setTextFormat(Qt.TextFormat.RichText)
             rowt.setWordWrap(True)
             rowt.setStyleSheet("background:transparent;font-size:13px;")
             kv.addWidget(rowt)
@@ -687,7 +725,11 @@ class LifePage(QWidget):
         year_now = str(self._today().year)
         s = self.lib.stats_summary()
         m_txt, _f = self._milestone(s['species'])
-        banner = QLabel(f"🎯 {m_txt}")
+        banner = QLabel()
+        banner.setText(
+            (icons.markup("target", "🎯", theme.ORANGE, 16) + " "
+             + _html.escape(m_txt)) if icons.available() else f"🎯 {m_txt}")
+        banner.setTextFormat(Qt.TextFormat.RichText)
         banner.setStyleSheet(f"background:{theme.FILL};border-radius:10px;"
                              f"padding:10px 14px;font-size:13px;font-weight:600;"
                              f"color:{theme.LABEL_2};")
@@ -838,13 +880,13 @@ class LifePage(QWidget):
         lay = QVBoxLayout(card)
         lay.setContentsMargins(16, 12, 16, 14)
         lay.setSpacing(6)
-        hl = QLabel(t(
-            f"📍 {spot_name} · 到访 {v['days']} 天 · 鸟种 {len(v['species'])} 种"
+        hl = _icon_label("location", "📍", t(
+            f"{spot_name} · 到访 {v['days']} 天 · 鸟种 {len(v['species'])} 种"
             + (f" · 首次 {v['first_at']}" if v["first_at"] else ""),
-            f"📍 {spot_name} · {v['days']} visit day(s) · "
+            f"{spot_name} · {v['days']} visit day(s) · "
             f"{len(v['species'])} species"
-            + (f" · first {v['first_at']}" if v["first_at"] else "")))
-        hl.setObjectName("CardTitle")
+            + (f" · first {v['first_at']}" if v["first_at"] else "")),
+            "CardTitle")
         hl.setWordWrap(True)
         lay.addWidget(hl)
         sub = QLabel(t(
@@ -888,10 +930,9 @@ class LifePage(QWidget):
         lay.setContentsMargins(16, 12, 16, 14)
         lay.setSpacing(6)
         nm = sname(sp["cn"], sp["en"]) if sp else code
-        hl = QLabel(t(
-            f"🔎 {nm} · {len(rows)} 次拍摄 · 到过 {spots_n} 个鸟点",
-            f"🔎 {nm} · {len(rows)} shot(s) · {spots_n} spot(s)"))
-        hl.setObjectName("CardTitle")
+        hl = _icon_label("search", "🔎", t(
+            f"{nm} · {len(rows)} 次拍摄 · 到过 {spots_n} 个鸟点",
+            f"{nm} · {len(rows)} shot(s) · {spots_n} spot(s)"), "CardTitle")
         hl.setWordWrap(True)
         lay.addWidget(hl)
         for r in rows[:60]:
@@ -954,14 +995,20 @@ class LifePage(QWidget):
         mid.addWidget(name)
         place = li["spot_name"] or li["region"] or \
             t("未挂鸟点", "no spot")
-        meta = QLabel(t(f"{(li['first_at'] or '')[:10]} · 📍{place}",
-                        f"{(li['first_at'] or '')[:10]} · 📍{place}"))
+        date_txt = (li["first_at"] or "")[:10]
+        meta = QLabel()
+        meta.setText(
+            (f"<span style='color:{theme.LABEL_3}'>{_html.escape(date_txt)}</span> · "
+             + icons.markup("location", "📍", theme.LABEL_3, 14) + " "
+             + _html.escape(place)) if icons.available()
+            else f"{date_txt} · 📍{place}")
+        meta.setTextFormat(Qt.TextFormat.RichText)
         meta.setObjectName("Hint")
         mid.addWidget(meta)
         h.addLayout(mid, 1)
         if li["year_bird"]:
             from ..theme.widgets import badge
-            h.addWidget(badge(t("🌿年鸟", "🌿 Year bird"), theme.GREEN))
+            h.addWidget(badge(t("年鸟", "Year bird"), theme.GREEN))
         row.setCursor(Qt.PointingHandCursor)
         code = li["code"]
         row.mousePressEvent = lambda e, c=code: self.win.open_species(c)
@@ -1006,22 +1053,26 @@ class LifePage(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(14)
 
-        # 左栏: 地图 + 图例 + 点击提示
+        # 左栏: 地图(装进卡片, 与右侧鸟点卡对称) + 图例 + 点击提示
         lcol = QVBoxLayout()
         lcol.setSpacing(8)
         self._fp_map = None
         if provs:
             from .china_map_widget import ChinaMapWidget, map_legend
+            map_card = QFrame()
+            map_card.setObjectName("Card")
+            mcv = QVBoxLayout(map_card)
+            mcv.setContentsMargins(8, 8, 8, 8)
             self._fp_map = ChinaMapWidget(dict(provs))
             self._fp_map.setMinimumHeight(430)
             self._fp_map.province_clicked.connect(self._fp_on_province)
-            lcol.addWidget(self._fp_map, 1)
+            mcv.addWidget(self._fp_map, 1)
+            lcol.addWidget(map_card, 1)
             lcol.addWidget(map_legend())
-            hint = QLabel(t("点击省份 → 右侧只看该省鸟点；再点一次取消"
-                            "（滚轮缩放 / 拖动平移只影响地图）",
+            # 操作说明(滚轮缩放/拖动平移)已在图例里, 这里只留点击筛选的提示
+            hint = QLabel(t("点击省份 → 右侧只看该省鸟点；再点一次取消",
                             "Click a province to filter the list on the "
-                            "right; click again to clear (zoom/pan affect "
-                            "the map only)"))
+                            "right; click again to clear"))
             hint.setObjectName("Hint")
             hint.setWordWrap(True)
             lcol.addWidget(hint)
@@ -1179,20 +1230,24 @@ class LifePage(QWidget):
             cvv = QVBoxLayout(card)
             cvv.setContentsMargins(18, 14, 18, 16)
             cvv.setSpacing(10)
-            gl = QLabel(t("💡 点击徽章看它背后的照片/鸟种", 
-                          "💡 Click a badge to see the photos/species behind it")
-                        if gname == groups[0][0] else gname)
-            gl.setObjectName("CardTitle")
+            if gname == groups[0][0]:
+                gl = _icon_label("lightbulb", "💡", t(
+                    "点击徽章看它背后的照片/鸟种",
+                    "Click a badge to see the photos/species behind it"),
+                    "CardTitle", color=theme.OLIVE)
+            else:
+                gl = QLabel(gname)
+                gl.setObjectName("CardTitle")
             cvv.addWidget(gl)
-            grid_host = QWidget()
-            grid = QGridLayout(grid_host)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setSpacing(8)
-            cols = 5
-            for i, b in enumerate(badges):
+            # 徽章排布=可换行(旧版固定5列, 窄窗口下第4列起被裁掉)
+            from ..theme.widgets import FlowLayout
+            flow = FlowLayout(spacing=8)
+            flow.setContentsMargins(0, 0, 0, 0)
+            for b in badges:
                 b.set_click(self._badge_evidence(gname, b))
-                grid.addWidget(b, i // cols, i % cols)
-            cvv.addWidget(grid_host)
+                flow.addWidget(b)
+            flow.invalidate()
+            cvv.addLayout(flow)
             cv.addWidget(card)
 
         chart_card = QFrame()
@@ -1427,11 +1482,9 @@ class LifePage(QWidget):
             t(f"已导出 {len(feed)} 种的生涯清单。",
               f"Exported life list with {len(feed)} species."))
 
-    def _open_report(self, year: str | None = None):
-        from .report_dialog import YearlyReportDialog
-        dlg = YearlyReportDialog(self.lib, self.win, self.win)
-        if year:
-            idx = dlg.year_combo.findText(str(year))
-            if idx >= 0:
-                dlg.year_combo.setCurrentIndex(idx)
-        dlg.show()
+    def _open_yearbook(self, year: str | None):
+        """年度入口统一走「年度年鉴」页: 跳过去并选中那一年。"""
+        self.win.switch_to("yearbook")
+        page = self.win.pages.get("yearbook")
+        if year and page is not None and hasattr(page, "set_year"):
+            page.set_year(str(year))

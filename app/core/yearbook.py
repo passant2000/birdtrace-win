@@ -561,12 +561,26 @@ class YearbookDoc:
         ph_h = (avail - (rows - 1) * 8 - rows * 22) / rows
         cap = 88.0 if rows > 1 else 150.0     # 单行(收尾页)照片放大填版面
         ph_h = max(min(ph_h, cap), cw * 0.60)
+        odd_tail = len(items) % 2 == 1
+        if rows == 1 and items:
+            # 单行收尾页且这一行全是横图: 格子高度收到"刚好装下横图"。
+            # 150mm 的格子里横图只能占到约 1/3, 上下是大块中性衬底
+            # (2026-11-30审视); 竖图/方图仍用 150mm——照片放大是实测反馈②
+            # 的要求, 不动。单张通栏时按通栏宽度算。
+            wide = CONTENT_W if (odd_tail and len(items) == 1) else cw
+            asps = []
+            for s in items:
+                pm = self.photo(s.get("hash"), s.get("path"), int(wide * 8))
+                if pm is not None and pm.height() > 0:
+                    asps.append(pm.width() / pm.height())
+            if asps and min(asps) >= 1.2:            # 全是横图
+                h_need = max(wide / a for a in asps)
+                ph_h = max(min(ph_h, h_need + 8), cw * 0.60)
         row_h = ph_h + 22
         # 单行收尾页: 整行垂直居中(留白上下均分, 不显得"堆在顶上")
         base_y = top
         if rows == 1:
             base_y = top + max(0.0, (avail - (ph_h + 22)) / 2)
-        odd_tail = len(items) % 2 == 1
         for idx, s in enumerate(items):
             full = odd_tail and idx == len(items) - 1   # 单张收尾=通栏大图
             if full:
