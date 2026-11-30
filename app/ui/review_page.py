@@ -56,7 +56,15 @@ class ReviewPage(QWidget):
         queue = self.lib.review_queue()
         self.title.set_title(t(f"待复核 · {len(queue)} 张", f"Pending review · {len(queue)}"))
         if not queue:
-            done = QLabel(t("全部处理完毕 🎉", "All caught up 🎉"))
+            from ..theme import icons
+            done = QLabel()
+            if icons.available():
+                # 系统单色图标(原为 emoji 🎉)
+                done.setText(icons.markup("check", "🎉", theme.GREEN, 18)
+                             + " " + t("全部处理完毕", "All caught up"))
+                done.setTextFormat(Qt.TextFormat.RichText)
+            else:
+                done.setText(t("全部处理完毕 🎉", "All caught up 🎉"))
             done.setAlignment(Qt.AlignCenter)
             done.setStyleSheet("color:#34C759;font-size:15px;padding:60px;"
                                "background:transparent;")

@@ -60,11 +60,12 @@ _HTML_MAPLIBRE = """<!--# i18n:ok: 页面内嵌中文占位文案, 浏览器渲�
     border:3px solid #fff;color:#fff;font-weight:700;font-size:14px;
     line-height:44px;text-align:center;box-shadow:0 1px 5px rgba(0,0,0,.35);
     cursor:pointer;}
+__EXTRA_CSS__
 </style>
 <script src="maplibre-gl.js"></script>
 <script>__QWEBCHANNEL__</script>
 </head>
-<body><div id="container"></div>
+<body class="__BODYCLASS__"><div id="container"></div>
 <script>
 var map=null, bridge=null, pickMode=false, markerObjs=[], allSpots=[];
 new QWebChannel(qt.webChannelTransport, function(ch){
@@ -174,17 +175,19 @@ _HTML = """<!--# i18n:ok: 页面内嵌中文占位文案, 浏览器渲染按数�
   .clu{width:44px;height:44px;border-radius:22px;background:rgba(255,149,0,.93);
     border:3px solid #fff;color:#fff;font-weight:700;font-size:14px;
     line-height:44px;text-align:center;box-shadow:0 1px 5px rgba(0,0,0,.35);}
+__EXTRA_CSS__
 </style>
 <script>window._AMapSecurityConfig={securityJsCode:"__SECRET__"};</script>
 <script src="https://webapi.amap.com/maps?v=2.0&key=__KEY__&plugin=AMap.MarkerCluster"></script>
 <script>__QWEBCHANNEL__</script>
 </head>
-<body><div id="container"></div>
+<body class="__BODYCLASS__"><div id="container"></div>
 <script>
 var map=null, cluster=null, bridge=null, pickMode=false;
 new QWebChannel(qt.webChannelTransport, function(ch){
   bridge=ch.objects.bmap;
   map=new AMap.Map('container',{zoom:4,center:[105,35],viewMode:'2D',zooms:[3,19]});
+  __MAPSTYLE_JS__
   function report(){
     var c=map.getCenter();
     bridge.mapMoved(c.getLat(), c.getLng(), map.getZoom());
@@ -324,8 +327,11 @@ class AmapView(QWidget):
         self.placeholder = QLabel(t("地图加载中…（需要联网访问高德服务）",
                                     "Loading map… (requires access to Amap services)"))
         self.placeholder.setAlignment(Qt.AlignCenter)
+        from .. import theme
+        # 加载占位的配色随主题(旧版写死浅色底, 深色主题下一块亮灰)
         self.placeholder.setStyleSheet(
-            "color:#5B6B7A;font-size:15px;background:#DCE3EA;")
+            f"color:{theme.LABEL_2};font-size:15px;"
+            f"background:{theme.VIEWER_BG};")
         self.web = QWebEngineView(self)
         st = self.web.settings()
         st.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
@@ -396,15 +402,31 @@ class AmapView(QWidget):
             self.stack.setCurrentWidget(self.placeholder)
             return
         qc = _qwebchannel_js()
+        # 深色主题(2026-11-30审视: 此前深色下地图仍是一大块浅色底图):
+        #  · 高德官方JS引擎 → 官方 dark 样式;
+        #  · 免Key栅格瓦片引擎没有深色瓦片(style=8 实测是灰色素描风不是夜色),
+        #    对地图画布做色彩反转; 标记气泡是画布外的DOM, 不受滤镜影响。
+        from .. import theme
+        dark = theme.current_mode() == "dark"
+        body_cls = "dark" if dark else ""
+        extra_css = ("body.dark .pin .nm{background:rgba(44,44,46,.95);"
+                     "color:#F2F2F7;}"
+                     "body.dark .pin img,body.dark .pin .noimg"
+                     "{border-color:#2C2C2E;}")
         if self._engine == "maplibre_free":
             from ..paths import assets_dir
             map_js = (assets_dir() / "map" / "maplibre-gl.js").as_uri()
             map_css = (assets_dir() / "map" / "maplibre-gl.css").as_uri()
             style_js = self._AMAP_TILES_STYLE  # i18n:ok
+            canvas_css = ("  .maplibregl-canvas{filter:invert(100%) "
+                          "hue-rotate(180deg) brightness(85%) contrast(90%) "
+                          "saturate(55%);}") if dark else ""
             html = (_HTML_MAPLIBRE.replace("__STYLE__", style_js)
-                     .replace("__QWEBCHANNEL__", qc)
-                     .replace("href=\"maplibre-gl.css\"", f"href=\"{map_css}\"")
-                     .replace("src=\"maplibre-gl.js\"", f"src=\"{map_js}\""))
+                    .replace("__EXTRA_CSS__", extra_css + canvas_css)
+                    .replace("__BODYCLASS__", body_cls)
+                    .replace("__QWEBCHANNEL__", qc)
+                    .replace("href=\"maplibre-gl.css\"", f"href=\"{map_css}\"")
+                    .replace("src=\"maplibre-gl.js\"", f"src=\"{map_js}\""))
             html_path = self.lib.root / "maplibre.html"
             label = t("开源地图（免Key高德底图）", "Open map (keyless Amap tiles)")
             self.placeholder.setText(
@@ -412,8 +434,13 @@ class AmapView(QWidget):
                   f"Loading map… ({label}, internet required)"))
         else:
             html = (_HTML.replace("__SECRET__", self._secret)
-                     .replace("__KEY__", self._key)
-                     .replace("__QWEBCHANNEL__", qc))
+                    .replace("__KEY__", self._key)
+                    .replace("__EXTRA_CSS__", extra_css)
+                    .replace("__BODYCLASS__", body_cls)
+                    .replace("__MAPSTYLE_JS__",
+                             "map.setMapStyle('amap://styles/dark');"
+                             if dark else "")
+                    .replace("__QWEBCHANNEL__", qc))
             html_path = self.lib.root / "amap.html"
             self.placeholder.setText(
                 t("地图加载中…（需要联网访问高德服务）",

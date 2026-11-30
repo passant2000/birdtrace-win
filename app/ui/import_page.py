@@ -152,12 +152,15 @@ class ImportPage(QWidget):
                             "Identification results are reranked using species distribution "
                             "priors for the selected region and capture month."))
         reg_hint.setObjectName("Hint")
+        reg_hint.setWordWrap(True)   # 长说明不换行会把整页撑宽(窄窗口出横向滚动条)
         form3.addWidget(reg_hint)
         lay.addWidget(card3)
         # ---- 来源 ----
         card, form = make_card(t("来源", "Source"))
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        # 按钮行可换行(2026-11-30审视: 原来是不换行的QHBoxLayout, 860宽下
+        # 四个按钮+子文件夹开关排不下, 把整页撑出横向滚动条)
+        from ..theme.widgets import FlowLayout
+        row = FlowLayout(spacing=10, compact_hint=True)
         b_files = QPushButton(t("选择图片文件…", "Select photos…"))
         b_files.setCursor(Qt.PointingHandCursor)
         b_files.clicked.connect(self._pick_files)
@@ -175,7 +178,11 @@ class ImportPage(QWidget):
         self.go_btn.clicked.connect(self._start_import)
         row.addWidget(self.go_btn)
         # 临时识别: 截图/任选图片直接识别, 不入库
-        self.tempid_btn = QPushButton(t("🔍 临时识别…", "🔍 Quick ID…"))
+        from ..theme import icons
+        self.tempid_btn = QPushButton(
+            (t("临时识别…", "Quick ID…") if icons.available()
+             else t("🔍 临时识别…", "🔍 Quick ID…")))
+        icons.set_icon(self.tempid_btn, "search", None, 16)
         self.tempid_btn.setCursor(Qt.PointingHandCursor)
         self.tempid_btn.setToolTip(t(
             "对剪贴板截图或任选图片直接识别鸟种，不保存到照片库",
@@ -185,11 +192,16 @@ class ImportPage(QWidget):
         row.addWidget(self.tempid_btn)
 
         self.recursive = ToggleSwitch(True)
-        row.addStretch(1)
         lab = QLabel(t("包含子文件夹", "Include subfolders"))
         lab.setObjectName("RowLabel")
-        row.addWidget(lab)
-        row.addWidget(self.recursive)
+        rec = QWidget()              # 标签+开关打成一件, 折行时也居中对齐
+        rh = QHBoxLayout(rec)
+        rh.setContentsMargins(0, 0, 0, 0)
+        rh.setSpacing(8)
+        rh.addWidget(lab)
+        rh.addWidget(self.recursive)
+        row.addWidget(rec)
+        row.invalidate()
         form.addLayout(row)
 
         self.src_label = QLabel(t(
@@ -232,6 +244,7 @@ class ImportPage(QWidget):
                         "year/month taken; Move: moves files into the destination folder "
                         "(originals not kept, Lightroom-style)."))
         hint.setObjectName("Hint")
+        hint.setWordWrap(True)   # 长说明不换行会把整页撑宽(窄窗口出横向滚动条)
         form2.addWidget(hint)
         lay.addWidget(card2)
 
@@ -260,11 +273,24 @@ class ImportPage(QWidget):
         # ---- 常用目录增量扫描(1.0冲刺⑯): 手动触发, 不做后台监控 ----
         card_s, form_s = make_card(t("常用目录增量扫描", "Scan library folders"))
         srow = QHBoxLayout()
+        from PySide6.QtWidgets import QStackedWidget
         self.scan_list = QListWidget()
         self.scan_list.setMaximumHeight(88)
-        for r in scan_roots_get(self.lib):
-            self.scan_list.addItem(r)
-        srow.addWidget(self.scan_list, 1)
+        # 空态(2026-11-30审视: 一个目录都没登记时这里是一块空白, 没有任何提示)
+        self.scan_empty = QLabel(t(
+            "还没有登记常用目录——点「添加目录…」选一个你拍完经常往里存照片的"
+            "文件夹，以后点「扫描增量」就只导入新照片。",
+            "No folders registered yet — click \"Add folder…\" to pick one you "
+            "copy new photos into; \"Scan for changes\" then imports only "
+            "what's new."))
+        self.scan_empty.setObjectName("Hint")
+        self.scan_empty.setWordWrap(True)
+        self.scan_empty.setAlignment(Qt.AlignCenter)
+        self.scan_stack = QStackedWidget()
+        self.scan_stack.addWidget(self.scan_list)
+        self.scan_stack.addWidget(self.scan_empty)
+        srow.addWidget(self.scan_stack, 1)
+        self._scan_refresh()
         sbtns = QVBoxLayout()
         b_add = QPushButton(t("添加目录…", "Add folder…"))
         b_add.setCursor(Qt.PointingHandCursor)
@@ -302,6 +328,7 @@ class ImportPage(QWidget):
             "missing."))
         scan_hint.setWordWrap(True)
         scan_hint.setObjectName("Hint")
+        scan_hint.setWordWrap(True)   # 长说明不换行会把整页撑宽(窄窗口出横向滚动条)
         form_s.addWidget(scan_hint)
         lay.addWidget(card_s)
 
@@ -346,9 +373,16 @@ class ImportPage(QWidget):
         if d not in roots:
             roots.append(d)
             scan_roots_set(self.lib, roots)
+        self._scan_refresh()
+
+    def _scan_refresh(self):
+        """重填常用目录列表; 一个都没有时显示空态说明而不是空白。"""
+        roots = scan_roots_get(self.lib)
         self.scan_list.clear()
-        for r in scan_roots_get(self.lib):
+        for r in roots:
             self.scan_list.addItem(r)
+        self.scan_stack.setCurrentWidget(
+            self.scan_list if roots else self.scan_empty)
 
     def _scan_remove(self):
         for it in self.scan_list.selectedItems():
@@ -356,9 +390,7 @@ class ImportPage(QWidget):
             if it.text() in roots:
                 roots.remove(it.text())
                 scan_roots_set(self.lib, roots)
-        self.scan_list.clear()
-        for r in scan_roots_get(self.lib):
-            self.scan_list.addItem(r)
+        self._scan_refresh()
 
     def _scan_run(self):
         roots = scan_roots_get(self.lib)
@@ -446,8 +478,8 @@ class ImportPage(QWidget):
         self.spot_combo.addItem(t("不挂鸟点", "No spot"), self.NONE)
         for sp in self.lib.spots_overview():
             self.spot_combo.addItem(
-                t(f"📍 {sp['name']}（{sp['n_photos']} 张）",
-                  f"📍 {sp['name']} ({sp['n_photos']} photos)"), sp["id"])
+                t(f"{sp['name']}（{sp['n_photos']} 张）",
+                  f"{sp['name']} ({sp['n_photos']} photos)"), sp["id"])
         self.spot_combo.addItem(t("＋ 新建鸟点…", "＋ New spot…"), self.NEW)
         idx = self.spot_combo.findData(cur) if cur is not None else 0
         self.spot_combo.setCurrentIndex(max(0, idx))
@@ -468,7 +500,8 @@ class ImportPage(QWidget):
             sid = self.lib.create_spot(name.strip())
             n = self.spot_combo.count()
             self.spot_combo.insertItem(
-                n - 1, t(f"📍 {name.strip()}（0 张）", f"📍 {name.strip()} (0 photos)"), sid)
+                n - 1, t(f"{name.strip()}（0 张）",
+                         f"{name.strip()} (0 photos)"), sid)
             self.spot_combo.setCurrentIndex(n - 1)
         else:
             self.spot_combo.setCurrentIndex(0)

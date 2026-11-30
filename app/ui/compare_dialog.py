@@ -212,7 +212,13 @@ class CompareDialog(QDialog):
         if not f:
             return t("（空）", "(empty)")
         stars = "★" * int(f["rating"] or 0) if f["rating"] else ""
-        pickc = {"keep": "🟢", "pending": "🟠", "reject": "🔴"}.get(f["pick"], "")
+        # 选片三态: 彩色圆点+文字(颜色与网格角标/查看器一致); 原来是 emoji 🟢🟠🔴
+        from .. import theme
+        pickc = {"keep": (theme.GREEN, t("保留", "Keep")),
+                 "pending": (theme.ORANGE, t("待定", "Pending")),
+                 "reject": (theme.RED, t("拒绝", "Reject"))}.get(f.get("pick") or "")
+        pick_html = (f"<span style='color:{pickc[0]}'>●</span> {pickc[1]}"
+                     if pickc else "")
         marks = []
         if not f["nrec"]:
             marks.append(t("未识别", "unidentified"))
@@ -223,7 +229,7 @@ class CompareDialog(QDialog):
         if is_b and self.rec_state == "loose" and f in self.ranked:
             recommend = t(" · 荐（须复核）", " · suggested (review)")
         return (f"<b>{tag}</b> {Path(f['path']).name}"
-                f"{'  ' + stars if stars else ''}{'  ' + pickc if pickc else ''}"
+                f"{'  ' + stars if stars else ''}{'  ' + pick_html if pick_html else ''}"
                 f"<br>{t('美学', 'aesthetic')} "
                 f"{(f['aesthetic'] or 0):.1f} × "
                 f"{t('置信', 'conf')} {(f['conf'] or 0):.0%}"

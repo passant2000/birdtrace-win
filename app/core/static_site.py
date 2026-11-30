@@ -262,7 +262,8 @@ def build_site(lib, dest: Path) -> dict:
     def page(name: str, extra: dict) -> str:
         src = _TMPL / name
         if not src.is_file():
-            raise FileNotFoundError(f"缺少站点模板: {src}")
+            raise FileNotFoundError(t(f"缺少站点模板: {src}",
+                                      f"Site template missing: {src}"))
         tmpl = src.read_text(encoding="utf-8")
         html = _fill(tmpl, {**common, **extra})
         (dest / name).write_text(html, encoding="utf-8")

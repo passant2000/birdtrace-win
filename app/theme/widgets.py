@@ -102,6 +102,11 @@ class SegmentedControl(QWidget):
             lay.addWidget(b, 1 if stretch else 0)
             self.buttons.append(b)
         self.setCurrent(current)
+        from PySide6.QtWidgets import QSizePolicy
+        # 竖向固定高度: 同行有会折行的控件把行撑高时, 分段控件不会被拉成两行高
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding if stretch else QSizePolicy.Policy.Maximum,
+            QSizePolicy.Policy.Fixed)
         if not stretch:
             from PySide6.QtWidgets import QSizePolicy
             self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
@@ -830,6 +835,83 @@ def square_button(text: str, size: int = 36) -> QPushButton:
     b.setFixedSize(size, size)
     b.setCursor(Qt.PointingHandCursor)
     return b
+
+
+class AdaptiveGrid(QLayout):
+    """一行等宽瓦片(生涯总览的 6 个数字卡这类): 列数随可用宽度变(每格不窄于
+    min_w), 行数定下来后各行列数均衡(6 格在窄窗口下是 3+3, 不是 4+2), 每格
+    拉伸填满整行。宽窗口下就是原来的一行等宽卡片。"""
+
+    def __init__(self, parent=None, min_w: int = 140, spacing: int = 12,
+                 margin: int = 0):
+        super().__init__(parent)
+        self.setContentsMargins(margin, margin, margin, margin)
+        self._min_w, self._gap = min_w, spacing
+        self._items: list = []
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientations(Qt.Orientation.Horizontal)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def _cols(self, avail: int) -> int:
+        n = max(1, len(self._items))
+        cols = max(1, (avail + self._gap) // (self._min_w + self._gap))
+        cols = min(cols, n)
+        rows = -(-n // cols)                      # ceil
+        return min(n, -(-n // rows))              # 各行均衡
+
+    def _item_h(self) -> int:
+        return max([it.sizeHint().height() for it in self._items] or [0])
+
+    def heightForWidth(self, w):
+        m = self.contentsMargins()
+        n = max(1, len(self._items))
+        cols = self._cols(max(1, w - m.left() - m.right()))
+        rows = -(-n // cols)
+        return rows * self._item_h() + (rows - 1) * self._gap \
+            + m.top() + m.bottom()
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        if not self._items:
+            return
+        m = self.contentsMargins()
+        avail = max(1, rect.width() - m.left() - m.right())
+        cols = self._cols(avail)
+        w = max(self._min_w, (avail - (cols - 1) * self._gap) // cols)
+        h = self._item_h()
+        x0, y0 = rect.x() + m.left(), rect.y() + m.top()
+        for i, it in enumerate(self._items):
+            r, c = divmod(i, cols)
+            it.setGeometry(QRect(QPoint(x0 + c * (w + self._gap),
+                                        y0 + r * (h + self._gap)),
+                                 QSize(w, h)))
+
+    def sizeHint(self):
+        m = self.contentsMargins()
+        n = max(1, len(self._items))
+        return QSize(n * self._min_w + (n - 1) * self._gap
+                     + m.left() + m.right(),
+                     self._item_h() + m.top() + m.bottom())
+
+    def minimumSize(self):
+        m = self.contentsMargins()
+        return QSize(self._min_w + m.left() + m.right(),
+                     self._item_h() + m.top() + m.bottom())
 
 
 class FlowLayout(QLayout):

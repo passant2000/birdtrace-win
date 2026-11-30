@@ -274,13 +274,23 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             ob.setObjectName("Card")
             oh = QHBoxLayout(ob)
             oh.setContentsMargins(14, 10, 14, 10)
-            ot = QLabel(t(f"📴 {fs['n_offline']} 张原图离线（{drives} 未接入）"
-                          "——缩略图、标注、统计照常可用；插回硬盘后自动恢复，"
-                          "只有查看大图/重新识别/分享卡需要原图。",
-                          f"📴 {fs['n_offline']} originals offline ({drives} "
-                          "not connected) — thumbnails, labels and stats still "
-                          "work; reconnect the drive to restore. Only full-size "
-                          "view / re-identify / share cards need the originals."))
+            ot = QLabel()
+            txt = t(f"{fs['n_offline']} 张原图离线（{drives} 未接入）"
+                    "——缩略图、标注、统计照常可用；插回硬盘后自动恢复，"
+                    "只有查看大图/重新识别/分享卡需要原图。",
+                    f"{fs['n_offline']} originals offline ({drives} "
+                    "not connected) — thumbnails, labels and stats still "
+                    "work; reconnect the drive to restore. Only full-size "
+                    "view / re-identify / share cards need the originals.")
+            from ...theme import icons
+            if icons.available():
+                # 系统单色图标(原为 emoji 📴); 文案走富文本
+                import html as _h
+                ot.setText(icons.markup("warning", "📴", theme.ORANGE, 17)
+                           + " " + _h.escape(txt))
+                ot.setTextFormat(Qt.RichText)
+            else:
+                ot.setText(f"📴 {txt}")
             ot.setWordWrap(True)
             ot.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                              "background:transparent;")

@@ -739,8 +739,12 @@ img = list((site / "images").glob("*.webp"))
 check(len(img) >= 2, "两档图落盘")
 check(any(p.name.endswith(".256.webp") for p in img) and
       any(p.name.endswith(".1280.webp") for p in img), "256+1280两档")
-html = (site / "index.html").read_text(encoding="utf-8")
-check("prefers-color-scheme" in html and "loading=\"lazy\"" in html,
+# 多页站点(2026-11-20重做): 深浅跟随写在 style.css, 懒加载在各页模板——
+# 断言看整站产物而不是只看 index.html
+site_text = "".join(
+    p.read_text(encoding="utf-8")
+    for p in sorted(site.glob("*.html")) + sorted(site.glob("*.css")))
+check("prefers-color-scheme" in site_text and 'loading="lazy"' in site_text,
       "深浅跟随系统+懒加载")
 # 原图绝不出库: images里没有全尺寸文件(只webp两档)
 check(all(p.suffix == ".webp" for p in img), "出库只有webp两档")

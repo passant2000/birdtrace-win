@@ -115,12 +115,15 @@ class SpotSearchList(QWidget):
         for sp in self._spots:
             if q and q not in sp["name"].lower():
                 continue
+            # 列表行只放鸟点名/张数/种数; 坐标是备查信息, 进悬停提示
+            # (2026-11-30审视: 原来每行末尾都挂一串经纬度, 前面还有 emoji 📍)
+            coord = format_coord(sp["lat"], sp["lon"])
             it = QListWidgetItem(
-                t(f"📍 {sp['name']}    {sp['n_photos']} 张 · {sp['n_species']} 种"
-                  f" · {format_coord(sp['lat'], sp['lon'])}",
-                  f"📍 {sp['name']}    {sp['n_photos']} photos · "
-                  f"{sp['n_species']} species"
-                  f" · {format_coord(sp['lat'], sp['lon'])}"))
+                t(f"{sp['name']}    {sp['n_photos']} 张 · {sp['n_species']} 种",
+                  f"{sp['name']}    {sp['n_photos']} photos · "
+                  f"{sp['n_species']} species"))
+            if coord:
+                it.setToolTip(t(f"坐标 {coord}", f"Coordinates {coord}"))
             it.setData(Qt.UserRole, {"kind": "spot", "id": sp["id"],
                                      "name": sp["name"]})
             self.listw.addItem(it)
@@ -171,8 +174,8 @@ class SpotSearchList(QWidget):
                 addr = p.get("addr") or ((p.get("pname") or "")
                                          + (p.get("cityname") or "")
                                          + (p.get("adname") or ""))
-                label = f"🔎 {p.get('name')}  ·  {addr}" if addr \
-                    else f"🔎 {p.get('name')}"
+                label = f"{p.get('name')}  ·  {addr}" if addr \
+                    else f"{p.get('name')}"
                 it = QListWidgetItem(label)
                 w = poi_location_wgs84(p)
                 it.setData(Qt.UserRole, {

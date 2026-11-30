@@ -44,23 +44,29 @@ class SettingsPage(QWidget):
         lang_row = QHBoxLayout()
         lang_lab = QLabel(t("语言 Language", "Language 语言"))
         lang_lab.setObjectName("RowLabel")
-        self.lang_seg = SegmentedControl(["中文", "English"])  # i18n:ok
+        # 分段控件用紧凑模式(2026-11-30审视: 拉满整行时"中文/English"两个词
+        # 相隔四百多像素); 输入框限最大宽(900px 宽的框里只有两三个字)
+        self.lang_seg = SegmentedControl(["中文", "English"],  # i18n:ok
+                                         stretch=False)
         self.lang_seg.setCurrent(1 if self.lib.get_setting("lang", "zh") == "en" else 0)
         self.lang_seg.changed.connect(self._save_lang)
         lang_row.addWidget(lang_lab)
-        lang_row.addWidget(self.lang_seg, 1)
+        lang_row.addWidget(self.lang_seg)
+        lang_row.addStretch(1)
         form_ap.addLayout(lang_row)
 
         ap_row = QHBoxLayout()
         ap_lab = QLabel(t("主题", "Theme"))
         ap_lab.setObjectName("RowLabel")
         self.theme_seg = SegmentedControl(
-            [t("跟随系统", "System"), t("浅色", "Light"), t("深色", "Dark")])
+            [t("跟随系统", "System"), t("浅色", "Light"), t("深色", "Dark")],
+            stretch=False)
         saved_theme = self.lib.get_setting("theme", "system")
         self.theme_seg.setCurrent({"system": 0, "light": 1, "dark": 2}.get(saved_theme, 0))
         self.theme_seg.changed.connect(self._save_theme)
         ap_row.addWidget(ap_lab)
-        ap_row.addWidget(self.theme_seg, 1)
+        ap_row.addWidget(self.theme_seg)
+        ap_row.addStretch(1)
         form_ap.addLayout(ap_row)
         ap_hint = QLabel(t("切换语言或主题立即生效（窗口自动重建）。",
                            "Language and theme take effect immediately "
@@ -96,6 +102,7 @@ class SettingsPage(QWidget):
             l2 = QLabel(lab_t)
             l2.setObjectName("RowLabel")
             e2 = QLineEdit(defaults.get(key, ""))
+            e2.setMaximumWidth(520)
             e2.setPlaceholderText(ph or t("可省", "optional"))
             e2.editingFinished.connect(self._save_copyright)
             self.cp_edits[key] = e2
@@ -167,12 +174,14 @@ class SettingsPage(QWidget):
         lab3.setObjectName("RowLabel")
         self.sens_seg = SegmentedControl(
             [t("低（少误检）", "Low (fewer false hits)"),
-             t("中", "Medium"), t("高（多检出）", "High (more detections)")])
+             t("中", "Medium"), t("高（多检出）", "High (more detections)")],
+            stretch=False)
         conf = self.lib.get_setting("detect_conf", "0.25")
         self.sens_seg.setCurrent({"0.35": 0, "0.25": 1, "0.15": 2}.get(conf, 1))
         self.sens_seg.changed.connect(self._save_sens)
         row3.addWidget(lab3)
-        row3.addWidget(self.sens_seg, 1)
+        row3.addWidget(self.sens_seg)
+        row3.addStretch(1)
         form2.addLayout(row3)
         hint = QLabel(
             t("灵敏度影响检测器的鸟框召回，新导入的照片生效。",
@@ -244,7 +253,8 @@ class SettingsPage(QWidget):
         eng_lab = QLabel(t("地图引擎", "Map engine"))
         eng_lab.setObjectName("RowLabel")
         self.engine_seg = SegmentedControl(
-            [t("免Key高德底图", "Keyless Amap tiles"), t("高德官方", "Amap official")])
+            [t("免Key高德底图", "Keyless Amap tiles"), t("高德官方", "Amap official")],
+            stretch=False)
         eng_saved = self.lib.get_setting("map_engine", "maplibre_free")
         # 旧值 maplibre/maptiler(MapTiler引擎已移除, 政治合规)→默认引擎
         if eng_saved in ("maplibre", "maptiler"):
@@ -252,7 +262,8 @@ class SettingsPage(QWidget):
         self.engine_seg.setCurrent({"maplibre_free": 0, "amap": 1}.get(eng_saved, 0))
         self.engine_seg.changed.connect(self._save_engine)
         eng_row.addWidget(eng_lab)
-        eng_row.addWidget(self.engine_seg, 1)
+        eng_row.addWidget(self.engine_seg)
+        eng_row.addStretch(1)
         form5.addLayout(eng_row)
 
         row5 = QHBoxLayout()
@@ -264,6 +275,7 @@ class SettingsPage(QWidget):
         # 形式把Key带进界面
         stored = self.lib.get_setting("amap_key", "")
         self.key_edit = QLineEdit("")
+        self.key_edit.setMaximumWidth(520)
         self.key_edit.setEchoMode(QLineEdit.Password)
         if stored:
             self.key_edit.setPlaceholderText(
@@ -286,6 +298,7 @@ class SettingsPage(QWidget):
         lab6.setObjectName("RowLabel")
         # 同Web Key: 不回填已存值(用户要求不显式显示), 留空=保持现状
         self.jskey_edit = QLineEdit("")
+        self.jskey_edit.setMaximumWidth(520)
         self.jskey_edit.setEchoMode(QLineEdit.Password)   # Key不明文回显
         self.jskey_edit.setPlaceholderText(
             t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
@@ -300,6 +313,7 @@ class SettingsPage(QWidget):
         lab7 = QLabel(t("安全密钥（securityJsCode）", "Security code (securityJsCode)"))
         lab7.setObjectName("RowLabel")
         self.jssec_edit = QLineEdit("")
+        self.jssec_edit.setMaximumWidth(520)
         self.jssec_edit.setEchoMode(QLineEdit.Password)
         self.jssec_edit.setPlaceholderText(
             t("已内置（隐藏）；与高德JS Key成对使用，留空保持",

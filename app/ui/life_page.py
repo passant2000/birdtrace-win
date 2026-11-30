@@ -15,7 +15,8 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QSizePolicy, QStackedWidget, QVBoxLayout,
+                               QWidget)
 
 from .. import theme
 from ..core.camera_aliases import alias_of
@@ -267,10 +268,13 @@ def _badge_row(items, cur: int, unlock_fn) -> list[_Badge]:
 
 class HeatMap(QWidget):
     """观鸟热力图(UI重设计c5): 近12个月 日×照片数, GitHub贡献图式。
-    数据=lib.day_counts() 的 {YYYY-MM-DD: n}; hover 显示日期与张数。"""
+    数据=lib.day_counts() 的 {YYYY-MM-DD: n}; hover 显示日期与张数。
 
-    CELL = 13
+    格子大小随可用宽度收缩(2026-11-30审视: 原来固定 13px 格=整图 858px 宽,
+    窄窗口下把整页撑出横向滚动条); 宽时仍是 13px。"""
+
     GAP = 3
+    WEEKS = 53
 
     def __init__(self, counts: dict[str, int]):
         super().__init__()
@@ -281,15 +285,20 @@ class HeatMap(QWidget):
         self._start = self._today - __import__("datetime").timedelta(
             days=self._today.weekday() + 7 * 52)
         self._cells: list[tuple[int, int, str, int]] = []   # x,y,date,n
-        weeks = 53
-        w = weeks * (self.CELL + self.GAP) + 10
-        h = 7 * (self.CELL + self.GAP) + 10
-        self.setFixedSize(w, h)
+        self._cell = 13
+        # 最小=5px格(约434px宽), 高度按最小格留足, 行高不随宽度变
+        self.setMinimumSize(self.WEEKS * (5 + self.GAP) + 10,
+                            7 * (13 + self.GAP) + 10)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
+
+    def _cell_size(self) -> int:
+        return max(5, min(13, (self.width() - 10) // self.WEEKS - self.GAP))
 
     def _cell_at(self, pos):
         for x, y, d, n in self._cells:
-            if x <= pos.x() <= x + self.CELL and y <= pos.y() <= y + self.CELL:
+            if x <= pos.x() <= x + self._cell and y <= pos.y() <= y + self._cell:
                 return d, n
         return None, 0
 
@@ -307,6 +316,10 @@ class HeatMap(QWidget):
         p.setPen(Qt.NoPen)
         import datetime
         self._cells = []
+        cell = self._cell_size()
+        self._cell = cell
+        # 行方向整体垂直居中(格子变小时不至于全挤在顶上)
+        oy = (self.height() - (7 * (cell + self.GAP) - self.GAP)) // 2
         d0 = self._start
         col = 0
         while d0 <= self._today:
@@ -320,10 +333,10 @@ class HeatMap(QWidget):
                 for th, c in HEAT_STEPS:
                     if th and n >= th:
                         color = QColor(c)
-                x = 5 + col * (self.CELL + self.GAP)
-                y = 5 + dow * (self.CELL + self.GAP)
+                x = 5 + col * (cell + self.GAP)
+                y = oy + dow * (cell + self.GAP)
                 p.setBrush(color)
-                p.drawRoundedRect(QRectF(x, y, self.CELL, self.CELL), 3, 3)
+                p.drawRoundedRect(QRectF(x, y, cell, cell), 3, 3)
                 self._cells.append((x, y, key, n))
             d0 = d0 + datetime.timedelta(days=7)
             col += 1
@@ -503,9 +516,11 @@ class LifePage(QWidget):
         cv.addWidget(head_card)
 
         # 6 数字卡(自stats_page搬家)。数字统一主文字色——旧版六张卡六种
-        # 颜色(绿/蓝/绿/蓝/橙/橄榄)且没有规律, 像彩虹
-        row = QHBoxLayout()
-        row.setSpacing(12)
+        # 颜色(绿/蓝/绿/蓝/橙/橄榄)且没有规律, 像彩虹。
+        # 排布=自适应等宽网格: 宽时一行六卡, 窄窗口下折成两行(原单行
+        # QHBoxLayout 在 860 宽下把整页撑出横向滚动条)
+        from ..theme.widgets import AdaptiveGrid
+        row = AdaptiveGrid(min_w=140, spacing=12)
         for val, label in (
                 (s['species'], t("生涯鸟种", "Life species")),
                 (s['photos'], t("照片总数", "Total photos")),

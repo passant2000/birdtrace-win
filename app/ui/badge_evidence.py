@@ -3,7 +3,7 @@
 点击条目直达(照片→查看器, 鸟种→详情页, 鸟点→地图)。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
                                QScrollArea, QVBoxLayout, QWidget)
@@ -19,8 +19,9 @@ class BadgeEvidenceDialog(QDialog):
         self.lib = lib
         self.win = win
         self.items = items
-        self.setWindowTitle(t(f"🏆 {badge_name} · 达成证据",
-                              f"🏆 {badge_name} · Evidence"))
+        # 标题/条目里的 emoji(2026-11-30审视) → 纯文字或系统单色图标
+        self.setWindowTitle(t(f"{badge_name} · 达成证据",
+                              f"{badge_name} · Evidence"))
         self.resize(560, 560)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)
@@ -39,18 +40,15 @@ class BadgeEvidenceDialog(QDialog):
         v = QVBoxLayout(content)
         v.setContentsMargins(0, 0, 8, 8)
         v.setSpacing(4)
-        for it in items[:120]:
+        for i, it in enumerate(items[:120], 1):
             row = QFrame()
             row.setObjectName("Card")
             h = QHBoxLayout(row)
             h.setContentsMargins(10, 6, 10, 6)
             h.setSpacing(10)
             if it["kind"] == "photo":
-                pic = QLabel()
-                pic.setFixedSize(44, 34)
-                pic.setAlignment(Qt.AlignCenter)
-                pic.setStyleSheet(f"background:{theme.FILL};"
-                                  "border-radius:6px;")
+                from ..theme.widgets import RoundedThumb
+                pic = RoundedThumb(QSize(44, 34), cover=True, radius=6)
                 r = lib.conn.execute(
                     "SELECT path, file_hash FROM photos WHERE id=?",
                     (it["id"],)).fetchone()
@@ -59,31 +57,19 @@ class BadgeEvidenceDialog(QDialog):
                         or ensure_thumbnail(lib.root, r["path"],
                                             r["file_hash"], 88)
                     if tp:
-                        pm = QPixmap(str(tp))
-                        if not pm.isNull():
-                            pic.setPixmap(pm.scaled(
-                                pic.size(), Qt.KeepAspectRatioByExpanding,
-                                Qt.SmoothTransformation))
-                h.addWidget(pic)
-                lab = QLabel(t(f"📷 第 {items.index(it) + 1} 张 · "
-                               f"{it['label']}",
-                               f"📷 #{items.index(it) + 1} · {it['label']}"))
-            elif it["kind"] == "species":
-                pic = QLabel("🐦")
-                pic.setStyleSheet(f"font-size:20px;background:{theme.FILL};"
-                                  "border-radius:6px;")
-                pic.setAlignment(Qt.AlignCenter)
-                pic.setFixedSize(44, 34)
-                h.addWidget(pic)
-                lab = QLabel(f"🐦 {it['label']}")
+                        pic.set_pixmap(QPixmap(str(tp)))
+                h.addWidget(pic, 0, Qt.AlignmentFlag.AlignVCenter)
+                lab = QLabel(t(f"第 {i} 张 · {it['label']}",
+                               f"#{i} · {it['label']}"))
             else:
-                pic = QLabel("📍")
-                pic.setStyleSheet(f"font-size:20px;background:{theme.FILL};"
-                                  "border-radius:6px;")
-                pic.setAlignment(Qt.AlignCenter)
-                pic.setFixedSize(44, 34)
-                h.addWidget(pic)
-                lab = QLabel(f"📍 {it['label']}")
+                # 鸟种/鸟点条目的图标瓦片(原为 emoji 小鸟/图钉)
+                from ..theme import icons
+                pic = icons.IconTile("star_fill" if it["kind"] == "species"
+                                     else "location",
+                                     "🐦" if it["kind"] == "species" else "📍",
+                                     34, theme.BLUE, theme.SEG_BG)
+                h.addWidget(pic, 0, Qt.AlignmentFlag.AlignVCenter)
+                lab = QLabel(str(it["label"]))
             lab.setStyleSheet(f"font-size:13px;color:{theme.LABEL};"
                               "background:transparent;")
             lab.setWordWrap(True)

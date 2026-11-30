@@ -202,7 +202,11 @@ class ExportDialog(QDialog):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels([t("预览（原 → 新）", "Preview (old → new)"),
                                    ""])
-        self.tree.setColumnWidth(0, 480)
+        self.tree.setColumnWidth(0, 360)
+        # 目标路径列吃掉剩余宽度; 路径过长时中间省略(两头都看得见)——
+        # 原来首列固定480、次列超出对话框右缘被硬裁
+        self.tree.header().setStretchLastSection(True)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.tree.setRootIsDecorated(True)
         lay.addWidget(self.tree, 1)
 

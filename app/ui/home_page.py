@@ -381,8 +381,8 @@ class HomePage(QWidget):
         seeall.clicked.connect(lambda: self.win.switch_to("timeline"))
         head.addWidget(seeall)
         v.addLayout(head)
-        thumbs = QHBoxLayout()
-        thumbs.setSpacing(8)
+        # 缩略图行可换行(窄窗口下 8 张排不下时折到第二行, 不再撑出横向滚动条)
+        thumbs = FlowLayout(spacing=8, compact_hint=True)
         ids = []
         for ph in phs:
             # 整图可见+圆角(与照片网格同规则); 原来硬裁 4:3 直角
@@ -402,7 +402,7 @@ class HomePage(QWidget):
             box.mousePressEvent = lambda e, p_id=ph["id"], i2=list(ids): \
                 self._open(p_id, i2)
             thumbs.addWidget(box)
-        thumbs.addStretch(1)
+        thumbs.invalidate()
         v.addLayout(thumbs)
         self.content_lay.addWidget(card)
 

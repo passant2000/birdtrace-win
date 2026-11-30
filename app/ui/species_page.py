@@ -2,9 +2,10 @@
 """鸟种库: 卡片流(首见时间排序) + 搜索 + 鸟种详情(概览/图鉴/文化标签页)。"""
 from __future__ import annotations
 
+import html as _html
 import json
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, Signal
+from PySide6.QtCore import QSize, QObject, QRunnable, QThreadPool, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QPushButton,
@@ -17,6 +18,8 @@ from ..core.prior_hint import get_hint, tier_display, value_tier
 from ..i18n import t, sname
 from ..media import cached_thumbnail, ensure_thumbnail
 from .. import theme
+from ..theme import icons
+from ..theme.widgets import FlowLayout, RoundedThumb
 from .viewer import PhotoViewer
 
 IUCN_CN = {"LC": "无危", "NT": "近危", "VU": "易危", "EN": "濒危", "CR": "极危",  # i18n:ok
@@ -59,11 +62,25 @@ def _info_row(label: str, value_html: str) -> QWidget:
     return w
 
 
-def _pill(text: str, bg: str, fg: str) -> QLabel:
-    lab = QLabel(text)
+def _pill(text: str, bg: str, fg: str, icon: str = "", emoji: str = "") -> QLabel:
+    """胶囊徽章; 可带单色图标(没有图标字体时文字前保留 emoji)。"""
+    if icon and icons.available():
+        lab = QLabel(icons.markup(icon, emoji, fg, 15) + " "
+                     + _html.escape(text))
+        lab.setTextFormat(Qt.TextFormat.RichText)
+    else:
+        lab = QLabel(f"{emoji} {text}" if emoji else text)
     lab.setStyleSheet(f"font-size:12px;font-weight:700;color:{fg};"
                       f"background:{bg};border-radius:11px;padding:5px 12px;")
     return lab
+
+
+def _icon_text(icon: str, emoji: str, text: str, color: str | None = None,
+               size: int = 16) -> str:
+    """图标+文字的富文本片段(没有图标字体时保留 emoji 前缀)。"""
+    if icons.available():
+        return icons.markup(icon, emoji, color or theme.LABEL_2, size) + " " + text
+    return f"{emoji} {text}"
 
 
 _HEAT_LO = (0xED, 0xF2, 0xDF)   # 浅橄榄(丰度低)
@@ -135,8 +152,12 @@ class _HeatTable(QFrame):
         head.addWidget(title)
         head.addStretch(1)
 
-        def _chip(text_pair):
-            btn = QPushButton(t(*text_pair))
+        def _chip(text_pair, icon="", emoji=""):
+            if icon and icons.available():
+                btn = QPushButton(t(*text_pair))
+                icons.set_icon(btn, icon, theme.BLUE, 14)
+            else:
+                btn = QPushButton((emoji + " " if emoji else "") + t(*text_pair))
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
                 f"font-size:12px;font-weight:600;color:{theme.BLUE};"
@@ -144,10 +165,10 @@ class _HeatTable(QFrame):
                 "padding:5px 12px;")
             return btn
 
-        mig_btn = _chip(("🌍 迁徙地图…", "🌍 Migration map…"))
+        mig_btn = _chip(("迁徙地图…", "Migration map…"), "globe", "🌍")
         mig_btn.clicked.connect(self._on_open_migration)
         head.addWidget(mig_btn)
-        map_btn = _chip(("🗺️ 分布地图…", "🗺️ Distribution map…"))
+        map_btn = _chip(("分布地图…", "Distribution map…"), "map", "🗺️")
         map_btn.clicked.connect(self._on_open_map)
         head.addWidget(map_btn)
         v.addLayout(head)
@@ -164,14 +185,18 @@ class _HeatTable(QFrame):
         for r, rid in enumerate(rows):
             val = peaks[rid]
             disp = regions.region_display(rid)
-            if rid == region_id:
-                disp = "📍 " + disp
+            is_default = rid == region_id
+            if is_default:
+                # 默认地区行: 圆点+加粗(原来是 emoji 📍)
+                disp = "● " + disp
             name_lab = QLabel(disp)
             name_lab.setObjectName("HeatName")
             name_lab.setFixedWidth(self.NAME_W)
             name_lab.setToolTip(disp)
-            name_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
-                                   "background:transparent;")
+            name_lab.setStyleSheet(
+                (f"color:{theme.LABEL};font-weight:700;" if is_default
+                 else f"color:{theme.LABEL_2};")
+                + "font-size:12px;background:transparent;")
             fm = name_lab.fontMetrics()
             name_lab.setText(fm.elidedText(disp, Qt.ElideRight, self.NAME_W - 8))
             grid.addWidget(name_lab, r, 0)
@@ -271,6 +296,11 @@ class SpeciesPage(QWidget):
         self._thumb_items: dict[str, object] = {}   # file_hash -> 网格项
         self._thumb_sig = _ThumbSignals(self)
         self._thumb_sig.ready.connect(self._thumb_ready)
+        self._cols_used = None                 # 列表当前列数(窗口变宽窄时重排)
+        self._relayout_timer = QTimer(self)
+        self._relayout_timer.setSingleShot(True)
+        self._relayout_timer.setInterval(220)
+        self._relayout_timer.timeout.connect(self._relayout_list)
         self._build_ui()
 
     def _build_ui(self):
@@ -298,6 +328,10 @@ class SpeciesPage(QWidget):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        # 竖滚动条出现/消失会改变视口宽度 → 重新核对列数(定时器防抖, 列数
+        # 没变就什么也不做)
+        self.scroll.verticalScrollBar().rangeChanged.connect(
+            lambda *_: self._relayout_timer.start())
         self.content = QWidget()
         self.content_lay = QVBoxLayout(self.content)
         self.content_lay.setContentsMargins(0, 0, 16, 24)
@@ -306,6 +340,26 @@ class SpeciesPage(QWidget):
         lay.addWidget(self.scroll, 1)
 
     # ---------- 列表 ----------
+    def _list_cols(self) -> int:
+        """卡片列数随视口宽度(2026-11-30审视: 原来固定5列=内容最小宽约1014px,
+        窄窗口下整页出横向滚动条; 宽窗口下仍是5列)。
+
+        可用宽要扣掉内容右边距16, 并预留竖滚动条的8px: 列数先按"还没出滚动条"
+        的宽视口算出3列、内容一高出滚动条后视口又变窄, 反而多出一条横向滚动条。"""
+        w = self.scroll.viewport().width() if hasattr(self, "scroll") \
+            else self.width()
+        return max(2, (max(w, 300) - 26 + 12) // (190 + 12))
+
+    def _relayout_list(self):
+        if self._mode == "list" and self._cols_used is not None \
+                and self._cols_used != self._list_cols():
+            self._show_list()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._mode == "list":
+            self._relayout_timer.start()
+
     def on_page_hidden(self):
         """被切走时(main_window.switch_to钩子)停掉后台缩略图任务:
         释放线程池与磁盘IO——地图等重页首开时不再与缩略图解码抢资源。
@@ -433,12 +487,14 @@ class SpeciesPage(QWidget):
             if unid["n"] > 0:
                 grid.addWidget(self._unidentified_card(unid), 0, 0)
                 cell = 1
+        cols = self._list_cols()
+        self._cols_used = cols
         for i, sp in enumerate(items):
             grid.addWidget(self._species_card(sp, lifer.get(sp["code"]),
                                               sp["code"] in year_codes),
-                           (cell + i) // CARD_COLS, (cell + i) % CARD_COLS)
-        for c in range(CARD_COLS):
-            grid.setColumnStretch(c, 1)
+                           (cell + i) // cols, (cell + i) % cols)
+        # 末尾加一列弹性列: 卡片从左往右紧排(各列不拉伸), 余量留在最右边
+        grid.setColumnStretch(cols, 1)
         self.content_lay.addWidget(grid_widget)
         self.content_lay.addStretch(1)
         self._schedule_restore(self._list_scroll)
@@ -466,11 +522,11 @@ class SpeciesPage(QWidget):
                 tp = ensure_thumbnail(self.lib.root, row["path"],
                                       row["file_hash"], COVER_W * 2)
                 if tp:
-                    pm = QPixmap(str(tp))
-                    cover.setPixmap(pm.scaled(COVER_W, COVER_H,
-                                              Qt.KeepAspectRatioByExpanding,
-                                              Qt.SmoothTransformation))
-                    cover.setText("")
+                    # 有照片=圆角裁切填满(原 QLabel 贴图是直角)
+                    pic = RoundedThumb(QSize(COVER_W, COVER_H), cover=True,
+                                       radius=10)
+                    pic.set_pixmap(QPixmap(str(tp)))
+                    cover = pic
         v.addWidget(cover)
         name = QLabel(t("未识别", "Unidentified"))
         name.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
@@ -493,10 +549,8 @@ class SpeciesPage(QWidget):
         v = QVBoxLayout(card)
         v.setContentsMargins(10, 10, 10, 12)
         v.setSpacing(4)
-        cover = QLabel()
-        cover.setFixedSize(COVER_W, COVER_H)
-        cover.setAlignment(Qt.AlignCenter)
-        cover.setStyleSheet(f"background:{theme.FILL};border-radius:10px;")
+        # 封面: 圆角裁切填满(QLabel 贴图不会被自己的圆角背景裁到, 原来是直角)
+        cover = RoundedThumb(QSize(COVER_W, COVER_H), cover=True, radius=10)
         if sp["cover_photo_id"]:
             row = self.lib.conn.execute(
                 "SELECT path, file_hash FROM photos WHERE id=?",
@@ -504,18 +558,20 @@ class SpeciesPage(QWidget):
             if row:
                 tp = ensure_thumbnail(self.lib.root, row["path"], row["file_hash"], COVER_W * 2)
                 if tp:
-                    pm = QPixmap(str(tp))
-                    cover.setPixmap(pm.scaled(COVER_W, COVER_H,
-                                              Qt.KeepAspectRatioByExpanding,
-                                              Qt.SmoothTransformation))
+                    cover.set_pixmap(QPixmap(str(tp)))
         v.addWidget(cover)
         badges = []
         if li:
-            badges.append(f"👑#{li['lifer_no']}")
+            badges.append(_icon_text("star_fill", "👑",
+                                     t(f"生涯 #{li['lifer_no']}",
+                                       f"Lifer #{li['lifer_no']}"),
+                                     theme.OLIVE, 14))
         if is_year:
-            badges.append(t("🌿年鸟", "🌿 Year bird"))
+            badges.append(_icon_text("leaf", "🌿", t("年鸟", "Year bird"),
+                                     theme.OLIVE, 14))
         if badges:
-            b = QLabel(" ".join(badges))
+            b = QLabel("　".join(badges))
+            b.setTextFormat(Qt.TextFormat.RichText)
             b.setStyleSheet(f"font-size:12px;font-weight:700;color:{theme.OLIVE};"
                             "background:transparent;")
             v.addWidget(b)
@@ -638,6 +694,9 @@ class SpeciesPage(QWidget):
         if not restore:
             self._pending_scroll = 0   # 新进的详情从顶部看
         from ..db import Library
+        # 「选择」按钮要挂的标签页行工具区: 每次进详情先清空引用——未识别详情
+        # 没有标签页行, 沿用上一次(已被清理循环排删)的布局会撞已删除对象
+        self._tab_tools = None
         if code == getattr(Library, "UNIDENTIFIED_CODE", "__unid__"):
             self._show_unidentified_detail()
             return
@@ -663,13 +722,22 @@ class SpeciesPage(QWidget):
         hv.setSpacing(6)
         badges = []
         if li:
-            badges.append(t(f"👑 生涯 #{li['lifer_no']}", f"👑 Lifer #{li['lifer_no']}"))
+            badges.append(_icon_text(
+                "star_fill", "👑",
+                t(f"生涯 #{li['lifer_no']}", f"Lifer #{li['lifer_no']}"),
+                theme.OLIVE, 16))
         if code in set(self.lib.year_bird_codes(
                 __import__('datetime').date.today().strftime('%Y'))):
-            badges.append(t("🌿 年鸟", "🌿 Year bird"))
-        t1_text = sname(sp_info["cn"], sp_info["en"]) \
-            + ("    " + "   ".join(badges) if badges else "")
-        t1 = QLabel(t1_text)
+            badges.append(_icon_text("leaf", "🌿", t("年鸟", "Year bird"),
+                                     theme.OLIVE, 16))
+        # 鸟名 22px 粗体, 徽章跟在后面小一号(富文本, 图标为系统单色图标)
+        t1 = QLabel(
+            f"<span style='font-size:22px;font-weight:800'>"
+            f"{_html.escape(sname(sp_info['cn'], sp_info['en']))}</span>"
+            + (f"　　<span style='font-size:14px;font-weight:700;"
+               f"color:{theme.OLIVE}'>{'　'.join(badges)}</span>"
+               if badges else ""))
+        t1.setTextFormat(Qt.TextFormat.RichText)
         t1.setStyleSheet(f"font-size:22px;font-weight:800;color:{theme.LABEL};"
                          "background:transparent;")
         hv.addWidget(t1)
@@ -693,6 +761,10 @@ class SpeciesPage(QWidget):
         tab_row = QHBoxLayout()
         tab_row.addWidget(seg)
         tab_row.addStretch(1)
+        # 右侧工具=可换行(评分/选片/档位/「选择」): 宽时靠右一行, 窄时折行——
+        # 原来是不换行的QHBoxLayout, 「选择」被挤到单独一行孤零零挂在右边
+        self._tab_tools = FlowLayout(spacing=8, compact_hint=True)
+        tab_row.addLayout(self._tab_tools)
         # 评分/选片筛选(1.0冲刺①+⑨): 每次现场重建(页面清理循环会
         # deleteLater宿主, 持久持有QComboBox=已删C++对象崩溃), 状态存
         # int 跨鸟种保持
@@ -721,10 +793,11 @@ class SpeciesPage(QWidget):
         self.sp_pick_filter.setToolTip(t(
             "只显示所选选片状态的照片（作用于概览网格）",
             "Show only photos in the picked state (overview grid)"))
-        tab_row.addWidget(self.sp_rating_filter)
-        tab_row.addWidget(self.sp_pick_filter)
-        tab_row.addWidget(make_grid_tier_control(
+        self._tab_tools.addWidget(self.sp_rating_filter)
+        self._tab_tools.addWidget(self.sp_pick_filter)
+        self._tab_tools.addWidget(make_grid_tier_control(
             self.lib, lambda: self._show_detail(code, restore=True)))
+        self._tab_tools.invalidate()
         # 宿主widget: 本页清理循环只deleteLater(it.widget()), 裸layout会整行
         # 漏删——旧档位控件以旧几何残留+新行叠加=重影(0.8.5实测)
         tab_host = QWidget()
@@ -742,8 +815,23 @@ class SpeciesPage(QWidget):
 
     # ---------- 照片流多选(概览/未识别共用) ----------
     def _render_sel_bar(self):
-        """照片流顶部多选工具条: 非多选=右侧一个「选择」; 多选=计数+全选+
-        动作按钮+完成。动作来自 self._sel_actions(渲染前设置)。"""
+        """照片流多选: 多选模式=单独一条工具条(计数+全选+动作按钮+完成);
+        非多选=「选择」按钮挂到标签页行右端(2026-11-30审视: 原来不管什么
+        模式都单独占一行, 非多选时那一行只有它一个按钮)。动作来自
+        self._sel_actions(渲染前设置)。"""
+        if not self._sel_mode:
+            tools = getattr(self, "_tab_tools", None)
+            if tools is not None:
+                done = QPushButton(t("选择", "Select"))
+                done.setObjectName("Primary")
+                done.setCursor(Qt.PointingHandCursor)
+                done.clicked.connect(self._toggle_sel)
+                tools.addWidget(done)
+                tools.invalidate()
+                self._sel_cnt_lbl = None
+                self._sel_all_btn = None
+                self._sel_act_btns = []
+                return
         bar = QHBoxLayout()
         bar.addStretch(1)
         self._sel_cnt_lbl = None
@@ -1163,8 +1251,8 @@ class SpeciesPage(QWidget):
                 reg = regions.region_display(region_id)
                 tier = tier_display(mt)
                 pills.append(_pill(
-                    t(f"📍 {reg}：{tier}", f"📍 {reg}: {tier}"),
-                    theme.FILL, theme.LABEL_2))
+                    t(f"{reg}：{tier}", f"{reg}: {tier}"),
+                    theme.FILL, theme.LABEL_2, "location", "📍"))
             rt = hint.rarity_tier(code, region_id)
             if rt:
                 shown = tier_display(rt)
@@ -1173,12 +1261,13 @@ class SpeciesPage(QWidget):
                     if rt in tiers:  # i18n:ok
                         bg, fg = colors
                 pills.append(_pill(
-                    t(f"🎯 罕见度·{shown}", f"🎯 Rarity · {shown}"), bg, fg))
+                    t(f"罕见度·{shown}", f"Rarity · {shown}"), bg, fg,
+                    "target", "🎯"))
         if not in_classifier:
             pills.append(_pill(
-                t("ℹ️ 该物种不在AI识别范围(图鉴-only)",
-                  "ℹ️ Not covered by AI recognition (field-guide only)"),
-                theme.FILL, theme.LABEL_2))
+                t("该物种不在AI识别范围(图鉴-only)",
+                  "Not covered by AI recognition (field-guide only)"),
+                theme.FILL, theme.LABEL_2, "info", "ℹ️"))
         return pills
 
     def _heat_card(self, hint, code: str, region_id: str | None):
@@ -1244,11 +1333,12 @@ class SpeciesPage(QWidget):
             return
         for a in assocs:
             if a.get("label"):
-                txt = f"📌 {a['label']}"
+                txt = _icon_text("pushpin", "📌", _html.escape(a["label"]),
+                                 theme.OLIVE, 16)
                 if a.get("caveat"):
-                    txt += f"　<span style='color:{theme.LABEL_3}'>{a['caveat']}</span>"
+                    txt += f"　<span style='color:{theme.LABEL_3}'>{_html.escape(a['caveat'])}</span>"
                 lab = QLabel(txt)
-                lab.setTextFormat(Qt.RichText)
+                lab.setTextFormat(Qt.TextFormat.RichText)
                 lab.setWordWrap(True)
                 lab.setStyleSheet(f"color:{theme.OLIVE};font-size:13px;background:transparent;"
                                   "padding:2px 4px;")

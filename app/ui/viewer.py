@@ -573,40 +573,59 @@ class PhotoViewer(QDialog):
             cam = model
         else:
             cam = " ".join(x for x in [make, model] if x)
-        params = "  ".join(x for x in [
+        params = [x for x in [
             f"ISO{photo['iso']}" if photo.get("iso") else None,
             photo.get("exposure") or None,
             f"ƒ/{photo['fnum']:g}" if photo.get("fnum") else None,
             f"{photo['focal_len']:g}mm" if photo.get("focal_len") else None,
-        ] if x)
+        ] if x]
         region = regions.region_display(photo.get("region_id"))
         fname = Path(photo["path"]).name
-        lines = [f"<b>{fname}</b>",
-                 f"<a href='open-path' style='text-decoration:none'>"
-                 f"{photo['path']}</a>",
-                 f"<b>{taken[:19]}</b>"]
+        # 信息区(2026-11-30审视重排): 原来文件名下面整行蓝色完整路径、各行的
+        # 格式也不统一(有的带标签有的不带), 像一段调试输出。现在=文件名+
+        # 「打开位置」小链接(完整路径进悬停提示), 下面是"标签 | 值"两列表格;
+        # 坐标这类备查信息降一档颜色, 仍在。
+        import html as _html
+        from ..theme import icons
+        open_link = (icons.markup("folder", "📂", theme.LABEL_3, 16)
+                     if icons.available() else t("打开位置", "Show in folder"))
+        head = (f"<span style='font-size:15px;font-weight:700'>"
+                f"{_html.escape(fname)}</span>　"
+                f"<a href='open-path' style='text-decoration:none'>"
+                f"{open_link}</a>")
+
+        def _row(lab: str, value: str, dim: bool = False):
+            vc = f" style='color:{theme.LABEL_3}'" if dim else ""
+            return (f"<tr><td width='48' style='color:{theme.LABEL_3}'>"
+                    f"{lab}</td><td{vc}>{value}</td></tr>")
+
+        rows = [_row(t("拍摄", "Taken"), _html.escape(taken[:19]))]
         if cam:
-            lines.append(cam)
+            rows.append(_row(t("相机", "Camera"), _html.escape(cam)))
         if params:
-            lines.append(params)
+            rows.append(_row(t("参数", "Settings"),
+                             _html.escape(" · ".join(params))))
         if photo.get("lens"):
-            lines.append(str(photo["lens"]))
-        lines.append(t(f"地区：{region}", f"Region: {region}"))
-        lines.append(t(f"位置：{photo.get('spot_name') or '未挂鸟点'}",
-                       f"Location: {photo.get('spot_name') or t('未挂鸟点', 'no birding spot')}"))
+            rows.append(_row(t("镜头", "Lens"), _html.escape(str(photo["lens"]))))
+        rows.append(_row(t("地区", "Region"), _html.escape(region)))
+        rows.append(_row(t("位置", "Location"), _html.escape(
+            photo.get("spot_name") or t("未挂鸟点", "no birding spot"))))
         if photo.get("aesthetic") is not None:
-            lines.append(t(f"美学：✨ {float(photo['aesthetic']):.1f} / 10",
-                           f"Aesthetic: ✨ {float(photo['aesthetic']):.1f} / 10"))
+            rows.append(_row(t("美学", "Aesthetic"),
+                             icons.markup("sparkles", "✨", theme.ORANGE, 15)
+                             + f" {float(photo['aesthetic']):.1f} / 10"))
         if photo.get("gps_lat") is not None and photo.get("gps_lon") is not None:
-            lines.append(t(f"GPS：{photo['gps_lat']:.4f}, {photo['gps_lon']:.4f}",
-                           f"GPS: {photo['gps_lat']:.4f}, {photo['gps_lon']:.4f}"))
+            rows.append(_row(t("坐标", "GPS"),
+                             f"{photo['gps_lat']:.4f}, {photo['gps_lon']:.4f}",
+                             dim=True))
         # RAW/DNG附属(1.0冲刺⑧): 成对编目后主文件行显示附属位置
         rp = (photo.get("raw_path") or "").strip()
         if rp:
-            lines.append(t(
-                f"附属RAW/DNG：{Path(rp).name}",
-                f"Attached RAW/DNG: {Path(rp).name}"))
-        self.info.setText("<br/>".join(lines))
+            rows.append(_row(t("RAW/DNG", "RAW/DNG"),
+                             _html.escape(Path(rp).name), dim=True))
+        self.info.setText(head + "<br/>"
+                          f"<table cellspacing='3'>{''.join(rows)}</table>")
+        self.info.setToolTip(str(photo["path"]))
 
         self._render_records()
         self._sync_pick_ui()

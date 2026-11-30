@@ -50,11 +50,17 @@ class TempIdDialog(QDialog):
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        b_clip = QPushButton(t("📋 粘贴截图", "📋 Paste screenshot"))
+        from ..theme import icons
+        has_ic = icons.available()
+        b_clip = QPushButton(t("粘贴截图", "Paste screenshot") if has_ic
+                             else t("📋 粘贴截图", "📋 Paste screenshot"))
+        icons.set_icon(b_clip, "copy", None, 16)
         b_clip.setCursor(Qt.PointingHandCursor)
         b_clip.clicked.connect(self._paste_clipboard)
         row.addWidget(b_clip)
-        b_file = QPushButton(t("🖼️ 选择图片…", "🖼️ Choose image…"))
+        b_file = QPushButton(t("选择图片…", "Choose image…") if has_ic
+                             else t("🖼️ 选择图片…", "🖼️ Choose image…"))
+        icons.set_icon(b_file, "photo", None, 16)
         b_file.setCursor(Qt.PointingHandCursor)
         b_file.clicked.connect(self._pick_file)
         row.addWidget(b_file)

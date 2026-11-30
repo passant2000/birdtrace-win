@@ -157,7 +157,8 @@ def main():
              if w.objectName() == "HeatName"]
     check(len(names) == len(rows), f"行名 {len(names)} = 选行数")
     labels = [w.toolTip() for w in tables[0].findChildren(QLabel)]
-    check(any("📍" in x for x in labels), "默认地区行带📍标记")
+    # 默认地区行标记: 2026-11-30 起由 emoji 📍 改为"● +加粗"(emoji→系统单色图标那轮)
+    check(any(x.startswith("● ") for x in labels), "默认地区行带●标记")
     all_text = [w.text() for w in tables[0].findChildren(QLabel)]
     check(not any(re.search(r"\d+月|Jan", x) for x in all_text),
           "无月份字样残留(月份维度已去)")
@@ -166,8 +167,10 @@ def main():
           "色块tooltip为 地区：档位(+值) 格式")
 
     # 徽章: 地区档位 + 罕见度(绿头鸭在北京为常见系=灰; 找一个稀有种验证红)
+    # 地区徽章文字=「地区：档位」(前缀是系统图标字体的定位图标或回落emoji, 不再断言emoji)
     pills = page._dex_badges(hint, "mallar3", "CN-BJ", True)
-    check(any("📍" in p.text() and "本月" not in p.text() for p in pills)
+    check(any(("：" in p.text() or ": " in p.text())
+              and "本月" not in p.text() for p in pills)
           and any("罕见度" in p.text() for p in pills),
           "绿头鸭出 地区+罕见度 两枚徽章, 且无『本月』字样")
     rare_code = None

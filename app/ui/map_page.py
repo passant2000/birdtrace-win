@@ -190,6 +190,7 @@ class SpotEditDialog(QDialog):
         btns = QHBoxLayout()
         if spot:                      # 编辑态: 删除入口(用户要求随处可删)
             b_del = QPushButton(t("删除鸟点", "Delete spot"))
+            b_del.setObjectName("Danger")      # 危险动作: 淡红底红字, 与普通按钮区分
             b_del.setCursor(Qt.PointingHandCursor)
             b_del.clicked.connect(self._delete)
             btns.addWidget(b_del)
@@ -485,13 +486,17 @@ class SpotDetailDialog(QDialog):
                          "background:transparent;")
         t1.setWordWrap(True)
         self.head_lay.addWidget(t1)
-        t2_text = format_coord(sp["lat"], sp["lon"])
+        # 头部第二行=备注+最近记录; 坐标进悬停提示(原来开头就是一串经纬度)
+        coord = format_coord(sp["lat"], sp["lon"])
+        t2_bits = []
         if sp["note"]:
-            t2_text += "  ·  " + sp["note"]
+            t2_bits.append(sp["note"])
         if overview and overview["last_at"]:
-            t2_text += t(f"  ·  最近记录 {(overview['last_at'] or '')[:10]}",
-                         f"  ·  Last record {(overview['last_at'] or '')[:10]}")
-        t2 = QLabel(t2_text)
+            t2_bits.append(t(f"最近记录 {(overview['last_at'] or '')[:10]}",
+                             f"Last record {(overview['last_at'] or '')[:10]}"))
+        t2 = QLabel("  ·  ".join(t2_bits))
+        if coord:
+            t2.setToolTip(t(f"坐标 {coord}", f"Coordinates {coord}"))
         t2.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                          "background:transparent;")
         t2.setWordWrap(True)
@@ -502,6 +507,7 @@ class SpotDetailDialog(QDialog):
         b_edit.clicked.connect(self._edit)
         ops.addWidget(b_edit)
         b_del = QPushButton(t("删除鸟点", "Delete spot"))
+        b_del.setObjectName("Danger")          # 危险动作: 淡红底红字
         b_del.setCursor(Qt.PointingHandCursor)
         b_del.clicked.connect(self._delete)
         ops.addWidget(b_del)
@@ -1024,12 +1030,14 @@ class MapPage(QWidget):
         meta = QLabel("  ·  ".join(bits))
         meta.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
         v.addWidget(meta)
-        coord = QLabel(format_coord(s["lat"], s["lon"])
-                       or t("无坐标", "No coordinates"))
-        coord.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
-        v.addWidget(coord)
+        # 坐标是备查信息: 进悬停提示, 不再每张卡占一行(2026-11-30审视)
+        tip = t("单击定位到地图 · 双击重命名",
+                "Click to locate · Double-click to rename")
+        coord = format_coord(s["lat"], s["lon"])
+        if coord:
+            tip += "\n" + t(f"坐标 {coord}", f"Coordinates {coord}")
         card.setCursor(Qt.PointingHandCursor)
-        card.setToolTip(t("单击定位到地图 · 双击重命名", "Click to locate · Double-click to rename"))
+        card.setToolTip(tip)
         card.mousePressEvent = lambda e, sid=s["id"]: self._locate(sid)
         card.mouseDoubleClickEvent = lambda e, sid=s["id"], \
             nm=s["name"]: self._rename_spot(sid, nm)
@@ -1267,6 +1275,7 @@ class MapPage(QWidget):
 
     # ---- 选点 ----
     def _toggle_pick(self, on: bool):
+        self._picking = bool(on)
         self.amap.set_pick(on)
         if on:
             self.pick_chip.setText(
@@ -1303,6 +1312,10 @@ class MapPage(QWidget):
 
     def _update_coord_label(self, lat=None, lon=None, z=None):
         w_lat, w_lon, w_z = self.amap._center_state
-        self.coord_label.setText(t(
-            f"中心 {w_lat:.4f}, {w_lon:.4f} · 缩放 {w_z:.0f}",
-            f"Center {w_lat:.4f}, {w_lon:.4f} · Zoom {w_z:.0f}"))
+        if getattr(self, "_picking", False):
+            self.coord_label.setText(t(
+                f"中心 {w_lat:.4f}, {w_lon:.4f} · 缩放 {w_z:.0f}",
+                f"Center {w_lat:.4f}, {w_lon:.4f} · Zoom {w_z:.0f}"))
+        else:
+            # 坐标只在选点时有意义; 平时给用户看一串经纬度是开发者信息
+            self.coord_label.setText(t(f"缩放 {w_z:.0f}", f"Zoom {w_z:.0f}"))

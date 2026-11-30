@@ -116,8 +116,11 @@ def main():
 
     info_txt = dlg.info.text()
     check(Path(dlg.photo["path"]).name in info_txt, "信息面板含文件名")
-    check(dlg.photo["path"] in info_txt and "open-path" in info_txt,
-          "信息面板含完整路径(可点击链接)")
+    # 2026-11-30 UI审视: 完整路径不再占一整行显示(改成悬停提示), 文件名旁的
+    # 文件夹图标就是同一条 open-path 链接(点击=在资源管理器中定位)
+    check(dlg.photo["path"] in (dlg.info.toolTip() or "")
+          and "open-path" in info_txt,
+          "信息面板含完整路径(悬停可见)+可点击的定位链接")
     row_widgets = [dlg.records_box.itemAt(i).widget()
                    for i in range(dlg.records_box.count())]
     has_thumb = any(
