@@ -484,15 +484,14 @@ class MigrationMapDialog(QDialog):
         # 控制条: 上一周/播放/下一周 + 季段时间线 + 周标签(含季段胶囊)
         crow = QHBoxLayout()
         crow.setSpacing(8)
-        self._prev_btn = QPushButton(t("‹ 上周", "‹ Prev"))
-        self._next_btn = QPushButton(t("下周 ›", "Next ›"))
-        self._play_btn = QPushButton("▶")
+        # ▶ 与 ‹› 的字形会被全局按钮的左右各18px内边距裁掉(44px宽的内容区
+        # 只剩8px——截图实锤"▶挤成小点、›整个消失"), square_button清掉内边距
+        from ..theme.widgets import square_button
+        self._prev_btn = square_button(t("‹ 上周", "‹ Prev"), 72)
+        self._next_btn = square_button(t("下周 ›", "Next ›"), 72)
+        self._play_btn = square_button("▶", 44)
         for btn in (self._prev_btn, self._play_btn, self._next_btn):
             btn.setEnabled(False)
-            btn.setCursor(Qt.PointingHandCursor)
-        self._play_btn.setFixedWidth(44)
-        self._prev_btn.setFixedWidth(64)
-        self._next_btn.setFixedWidth(64)
         self._prev_btn.setToolTip(t("上一周", "Previous week"))
         self._next_btn.setToolTip(t("下一周", "Next week"))
         self._play_btn.setToolTip(t("播放 / 暂停", "Play / Pause"))
