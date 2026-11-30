@@ -384,9 +384,10 @@ class BatchSpotDialog(QDialog):
         b_un = QPushButton(t("取消挂载", "Unmount all"))
         b_un.setCursor(Qt.PointingHandCursor)
         b_un.setStyleSheet(
-            "QPushButton{color:#FF3B30;background:transparent;"
-            "border:1px solid #FF3B30;border-radius:10px;}"
-            "QPushButton:disabled{color:#FF9F9A;border-color:#FFB3AE;}")
+            f"QPushButton{{color:{theme.RED};background:transparent;"
+            f"border:1px solid {theme.RED};border-radius:10px;}}"
+            f"QPushButton:disabled{{color:{theme.LABEL_3};"
+            f"border-color:{theme.SEP};}}")
         b_un.clicked.connect(self._unmount_all)
         row.addWidget(b_un)
         v.addLayout(row)

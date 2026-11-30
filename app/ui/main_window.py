@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow,
 
 from ..db import Library
 from ..i18n import t
+from .. import theme
 from . import life_page, map_page, species_page
 from .timeline import TimelinePage
 from .home_page import HomePage
@@ -80,6 +81,13 @@ class MainWindow(QMainWindow):
         # 顿着走, 且交换后按钮跳位会让阈值反复触发(用户反馈不顺畅)。
         # 现在直接按光标Y相对各按钮中心算目标位置, 一次到位、无抖动。
         from PySide6.QtCore import QEvent, Qt
+        nav_vp = getattr(self, "nav_scroll", None)
+        if nav_vp is not None and obj is nav_vp.viewport():
+            # 导航滚动区视口: 画完内容后叠顶/底淡出带(放不下要滚时)
+            r = super().eventFilter(obj, ev)
+            if ev.type() == QEvent.Type.Paint:
+                self._paint_nav_fades(obj)
+            return r
         if obj not in self._nav_buttons.values():
             return super().eventFilter(obj, ev)
         et = ev.type()
@@ -340,8 +348,44 @@ class MainWindow(QMainWindow):
         self.status_chip.setAlignment(Qt.AlignHCenter)
         lay.addWidget(self.status_chip)
 
+        # 导航区上下淡出带: 放不下要滚时, 露半截的那一项看着像被压住
+        # (150%缩放实测); 朝那一边还能滚就画一条渐变到侧栏底色的过渡带
+        self.nav_scroll.viewport().installEventFilter(self)
+        self.nav_scroll.verticalScrollBar().valueChanged.connect(
+            lambda _v: self.nav_scroll.viewport().update())
+
         self.review_badge_btn = self._nav_buttons["review"]
         return side
+
+    def _paint_nav_fades(self, vp):
+        """导航区顶/底淡出带: 各画一条从侧栏底色渐变到透明的窄带。"""
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+        sb = self.nav_scroll.verticalScrollBar()
+        h = 22
+        base = QColor(theme.SIDEBAR_BG)
+        p = QPainter(vp)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(Qt.PenStyle.NoPen))
+        if sb.value() > sb.minimum():
+            g = QLinearGradient(0, 0, 0, h)
+            c0, c1 = QColor(base), QColor(base)
+            c0.setAlpha(255)
+            c1.setAlpha(0)
+            g.setColorAt(0.0, c0)
+            g.setColorAt(1.0, c1)
+            p.setBrush(g)
+            p.drawRect(QRectF(0, 0, vp.width(), h))
+        if sb.value() < sb.maximum():
+            g = QLinearGradient(0, vp.height() - h, 0, vp.height())
+            c0, c1 = QColor(base), QColor(base)
+            c0.setAlpha(0)
+            c1.setAlpha(255)
+            g.setColorAt(0.0, c0)
+            g.setColorAt(1.0, c1)
+            p.setBrush(g)
+            p.drawRect(QRectF(0, vp.height() - h, vp.width(), h))
+        p.end()
 
     # ---------- 行为 ----------
     def switch_to(self, key: str):
@@ -361,6 +405,11 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.pages["map"])
         for k, b in self._nav_buttons.items():
             b.setChecked(k == key)
+        # 选中的导航项滚入可视范围(侧栏放不下要滚时, 否则当前页对应的
+        # 那一项可能被淡出带盖住半截——150%缩放实测)
+        btn = self._nav_buttons.get(key)
+        if btn is not None:
+            self.nav_scroll.ensureWidgetVisible(btn, 0, 8)
         # 离开时间线时退出多选模式(用户预期: 切页回来=浏览状态)
         if key != "timeline":
             tl = self.pages.get("timeline")

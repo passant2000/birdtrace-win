@@ -73,13 +73,15 @@ class FiltersMixin:
             if it.widget():
                 it.widget().deleteLater()
 
+        from PySide6.QtWidgets import QPushButton
         def _chip(text, code):
+            # 胶囊=可勾选的 QPushButton#Chip(2026-11-30审视: 选中态原来各页
+            # 各写各的 QLabel 内联样式, 现统一走全局QSS的 :checked)
             sel = (self._tl_sp == code)
-            c = QLabel(text)
-            c.setStyleSheet(
-                "font-size:13px;padding:4px 14px;border-radius:14px;"
-                + (f"background:{theme.BLUE};color:white;" if sel else
-                   f"background:{theme.FILL};color:{theme.LABEL};"))
+            c = QPushButton(text)
+            c.setObjectName("Chip")
+            c.setCheckable(True)
+            c.setChecked(sel)
             c.setCursor(Qt.PointingHandCursor)
             c.mousePressEvent = lambda e, cd=code: self._pick_species(cd)
             self.chips_lay.addWidget(c)

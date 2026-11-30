@@ -197,10 +197,18 @@ class CollectionsPage(QWidget):
                 span = f" · {a}~{b[5:]}"
             else:
                 span = f" · {a[:7]}~{b[:7]}"
-        meta = QLabel(t(f"{st['n']} 张 · {st['species']} 种{span}",
-                        f"{st['n']} photos · {st['species']} species{span}"))
+        from ..i18n import tn
+        meta = QLabel(
+            tn(f"{st['n']} 张 · {st['species']} 种",
+               f"{st['n']} photo · {st['species']} species",
+               f"{st['n']} photos · {st['species']} species", st['n']))
         meta.setObjectName("Hint")
         v.addWidget(meta)
+        if span:
+            # 时间范围单独一行: 和张数挤一行时英文放不下被截("2024-05~20")
+            sp_lab = QLabel(span.lstrip(" ·"))
+            sp_lab.setObjectName("Hint")
+            v.addWidget(sp_lab)
         # 点击→detail; 右键→重命名/删除
         card.mousePressEvent = lambda e, _cid=cid: (
             self._context_menu(_cid) if e.button() == Qt.RightButton

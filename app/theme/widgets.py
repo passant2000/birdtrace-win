@@ -6,7 +6,7 @@ from PySide6.QtCore import (QDate, QEasingCurve, QEvent, QPointF, Property,
                             QPropertyAnimation, QRectF, QSize, Qt, Signal,
                                QPoint, QRect)
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QPainter,
-                           QPainterPath, QPixmap)
+                           QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QCalendarWidget, QComboBox, QDialog,
                                QGridLayout, QHeaderView,
                                QFrame, QHBoxLayout, QLabel, QPushButton,
@@ -61,17 +61,19 @@ class ToggleSwitch(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(0, 0, self.width(), self.height())
+        r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         track = QColor(theme.BLUE) if self._checked else QColor(theme.TRACK_OFF)
         # 未选中时轨道随knob微亮, 选中时即BLUE
         p.setPen(Qt.NoPen)
         p.setBrush(track)
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        d = r.height() - 4
-        x = 2 + self._pos * (r.width() - d - 4)
+        d = r.height() - 6
+        x = 3 + self._pos * (r.width() - d - 6)
+        # 旋钮四周留3px轨道 + 一圈极淡描边: 150%缩放下旋钮几乎撑满轨道,
+        # 蓝底上看不出这是个"可以拨的圆钮"
         p.setBrush(QColor("white"))
-        p.drawEllipse(QPointF(x + d / 2, r.height() / 2), d / 2, d / 2)
-        # 阴影省略, iOS开关本体无描边
+        p.setPen(QPen(QColor(0, 0, 0, 38), 1))
+        p.drawEllipse(QPointF(x + d / 2, r.height() / 2 + 0.5), d / 2, d / 2)
         p.end()
 
 
@@ -360,7 +362,7 @@ def badge(text: str, color: str | None = None) -> QLabel:
     lb.setObjectName("Badge")
     if color:
         lb.setStyleSheet(f"color:white;background:{color};border-radius:9px;"
-                         "font-size:11px;font-weight:700;padding:2px 8px;")
+                         "font-size:12px;font-weight:700;padding:2px 8px;")
     lb.setAlignment(Qt.AlignCenter)
     return lb
 
@@ -636,7 +638,7 @@ class _DatePopup(QDialog):
             f"color:{theme.LABEL};selection-background-color:{theme.BLUE};}}"
             f"QCalendarWidget QHeaderView::section{{background:{theme.CARD};"
             f"color:{theme.LABEL_2};border:none;padding:4px 2px;"
-            f"font-size:11px;}}"
+            f"font-size:12px;}}"
             f"QCalendarWidget QToolButton{{background:transparent;"
             f"color:{theme.LABEL};border:none;padding:4px 8px;}}")
         self.year_combo.currentIndexChanged.connect(self._sync_page)
@@ -660,7 +662,7 @@ class _DatePopup(QDialog):
             color = theme.RED if idx >= 5 else theme.LABEL_2
             lab.setAlignment(Qt.AlignCenter)
             lab.setStyleSheet(
-                f"color:{color};font-size:11px;background:transparent;")
+                f"color:{color};font-size:12px;background:transparent;")
             row.addWidget(lab, 1)
         return row
 

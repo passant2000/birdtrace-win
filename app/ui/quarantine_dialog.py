@@ -94,7 +94,16 @@ class QuarantineDialog(QDialog):
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
-        lay.addWidget(self.tree, 3)
+        # 空态=独立标签(原来把"（隔离区为空）"塞进树的第一列单元格里, 列宽
+        # 不够被截成"(隔离区为…"; 跨列在该树的样式下也不生效)
+        from PySide6.QtWidgets import QStackedWidget
+        self.quar_stack = QStackedWidget()
+        self.quar_stack.addWidget(self.tree)
+        self.quar_empty = QLabel(t("（隔离区为空）", "(quarantine is empty)"))
+        self.quar_empty.setObjectName("Hint")
+        self.quar_empty.setAlignment(Qt.AlignCenter)
+        self.quar_stack.addWidget(self.quar_empty)
+        lay.addWidget(self.quar_stack, 3)
 
         btns = QHBoxLayout()
         self.restore_btn = QPushButton(t("恢复所选到原路径", "Restore selected"))
@@ -134,9 +143,8 @@ class QuarantineDialog(QDialog):
             QTreeWidgetItem(self.tree, [
                 Path(q["quar_path"]).name, q["orig_path"], q["op_no"],
                 q["moved_at"], (q["file_hash"] or "")[:16]])
-        if not self.tree.topLevelItemCount():
-            QTreeWidgetItem(self.tree, [
-                t("（隔离区为空）", "(quarantine is empty)"), "", "", "", ""])
+        self.quar_stack.setCurrentWidget(
+            self.tree if self.tree.topLevelItemCount() else self.quar_empty)
 
     def _do_move(self):
         rows = self._preview_rows()

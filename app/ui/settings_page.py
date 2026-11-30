@@ -101,13 +101,15 @@ class SettingsPage(QWidget):
             r2 = QHBoxLayout()
             l2 = QLabel(lab_t)
             l2.setObjectName("RowLabel")
+            l2.setFixedWidth(150)        # 标签列定宽: 各行输入框左缘对齐
             e2 = QLineEdit(defaults.get(key, ""))
-            e2.setMaximumWidth(520)
+            e2.setFixedWidth(520)       # 不拉伸: 弹性空间留在右边而不是夹在中间
             e2.setPlaceholderText(ph or t("可省", "optional"))
             e2.editingFinished.connect(self._save_copyright)
             self.cp_edits[key] = e2
             r2.addWidget(l2)
-            r2.addWidget(e2, 1)
+            r2.addWidget(e2)
+            r2.addStretch(1)
             form_cp.addLayout(r2)
         cp_hint = QLabel(t(
             "库级默认，全部照片共用；只存鸟迹库与 sidecar，不改原图 EXIF。",
@@ -275,7 +277,7 @@ class SettingsPage(QWidget):
         # 形式把Key带进界面
         stored = self.lib.get_setting("amap_key", "")
         self.key_edit = QLineEdit("")
-        self.key_edit.setMaximumWidth(520)
+        self.key_edit.setFixedWidth(520)
         self.key_edit.setEchoMode(QLineEdit.Password)
         if stored:
             self.key_edit.setPlaceholderText(
@@ -289,7 +291,8 @@ class SettingsPage(QWidget):
                   "optionally enter your own"))
         self.key_edit.editingFinished.connect(self._save_amap_key)
         row5.addWidget(lab5)
-        row5.addWidget(self.key_edit, 1)
+        row5.addWidget(self.key_edit)
+        row5.addStretch(1)
         form5.addLayout(row5)
 
         row6 = QHBoxLayout()
@@ -298,7 +301,7 @@ class SettingsPage(QWidget):
         lab6.setObjectName("RowLabel")
         # 同Web Key: 不回填已存值(用户要求不显式显示), 留空=保持现状
         self.jskey_edit = QLineEdit("")
-        self.jskey_edit.setMaximumWidth(520)
+        self.jskey_edit.setFixedWidth(520)
         self.jskey_edit.setEchoMode(QLineEdit.Password)   # Key不明文回显
         self.jskey_edit.setPlaceholderText(
             t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
@@ -306,14 +309,15 @@ class SettingsPage(QWidget):
               "to keep, type to replace"))
         self.jskey_edit.editingFinished.connect(self._save_js_key)
         row6.addWidget(lab6)
-        row6.addWidget(self.jskey_edit, 1)
+        row6.addWidget(self.jskey_edit)
+        row6.addStretch(1)
         form5.addLayout(row6)
 
         row7 = QHBoxLayout()
         lab7 = QLabel(t("安全密钥（securityJsCode）", "Security code (securityJsCode)"))
         lab7.setObjectName("RowLabel")
         self.jssec_edit = QLineEdit("")
-        self.jssec_edit.setMaximumWidth(520)
+        self.jssec_edit.setFixedWidth(520)
         self.jssec_edit.setEchoMode(QLineEdit.Password)
         self.jssec_edit.setPlaceholderText(
             t("已内置（隐藏）；与高德JS Key成对使用，留空保持",
@@ -321,7 +325,8 @@ class SettingsPage(QWidget):
               "blank to keep"))
         self.jssec_edit.editingFinished.connect(self._save_js_key)
         row7.addWidget(lab7)
-        row7.addWidget(self.jssec_edit, 1)
+        row7.addWidget(self.jssec_edit)
+        row7.addStretch(1)
         form5.addLayout(row7)
 
         key_hint = QLabel(

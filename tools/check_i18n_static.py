@@ -21,7 +21,8 @@ from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
 CJK = re.compile(r"[\u4e00-\u9fff]")
-ALLOWED_CALLERS = {"t", "sname"}
+# tn(中, 英单数, 英复数, n)=带数量的文案(2026-11-30): 中文半边同样是已配对的
+ALLOWED_CALLERS = {"t", "sname", "tn"}
 MARKER = "# i18n:ok"
 # 整文件豁免(有意保持中文的模块):
 #  gpu_probe: 隐藏诊断工具, 报告刻意中文; theme.py: QSS样式串内注释

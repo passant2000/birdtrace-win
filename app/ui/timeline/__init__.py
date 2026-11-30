@@ -10,7 +10,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from ...i18n import t
+from ...i18n import t, tn
 from ... import theme
 from ...theme.widgets import (PhotoGridItem, grid_tile_of,
                               make_grid_tier_control)
@@ -257,7 +257,8 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         import datetime
         year_ids = self.lib.year_bird_photo_ids(datetime.date.today().strftime('%Y'))
         total = sum(counts.values())
-        self.title.set_title(t(f"时间线 · {total} 张照片", f"Timeline · {total} photos"))
+        self.title.set_title(tn(f"时间线 · {total} 张照片", f"Timeline · {total} photo",
+                                  f"Timeline · {total} photos", total))
         self._sync_sel_ui()
         # 原图可用性(0.8-②): 离线卷(移动硬盘没插)与真丢失分开——离线不是
         # 丢失, 缩略图/标注/统计照常, 插回即恢复, 不引导"重新链接"。

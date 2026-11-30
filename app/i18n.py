@@ -31,3 +31,12 @@ def sname(cn: str | None, en: str | None) -> str:
     if _LANG == "en":
         return (en or cn or "")
     return (cn or en or "")
+
+
+def tn(zh: str, en_one: str, en_many: str, n: int) -> str:
+    """带数量的文案: 中文没有单复数, 英文按 n 选单数/复数。
+    tn(f"{n} 张照片", f"{n} photo", f"{n} photos", n) —— 调用方自己把 n
+    套进去(英文界面此前一律 "1 photos")。"""
+    if _LANG == "en":
+        return en_one if n == 1 else en_many
+    return zh

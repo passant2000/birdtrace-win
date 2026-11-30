@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QHeaderView, QLabel,
                                QTreeWidgetItem, QVBoxLayout)
 
 from .. import theme
-from ..i18n import t
+from ..i18n import t, tn
 
 
 class DupDialog(QDialog):
@@ -91,7 +91,8 @@ class DupDialog(QDialog):
         self.rm_btn.setEnabled(True)
 
         def add_group(top, ids):
-            node = QTreeWidgetItem(top, [t(f"{len(ids)} 张", f"{len(ids)} photos"),
+            node = QTreeWidgetItem(top, [tn(f"{len(ids)} 张", f"{len(ids)} photo",
+                                          f"{len(ids)} photos", len(ids)),
                                          ""])
             node.setExpanded(True)
             for pid in ids:

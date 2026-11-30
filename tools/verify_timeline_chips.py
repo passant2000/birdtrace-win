@@ -110,7 +110,9 @@ b_chip = next(page.chips_lay.itemAt(i).widget()
               for i in range(page.chips_lay.count())
               if page.chips_lay.itemAt(i).widget() is not None
               and page.chips_lay.itemAt(i).widget().text().startswith(nb))
-check(theme.BLUE in b_chip.styleSheet(), "被筛鸟种胶囊高亮")
+# 2026-11-30: 胶囊由内联样式的QLabel改成可勾选的 QPushButton#Chip, 高亮走全局
+# QSS 的 :checked —— 断言"勾上"而不是"样式表里有蓝色"
+check(b_chip.isChecked(), "被筛鸟种胶囊高亮(checked)")
 page._pick_species(B)
 app.processEvents()
 check(page._tl_sp is None and len(page._grid_items) == 3,

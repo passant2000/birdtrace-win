@@ -244,14 +244,16 @@ class ShareDialog(QDialog):
                   self.vz_100):
             bar.addWidget(w)
         bar.addStretch(1)
-        self.crop_hint = QLabel(
+        # 放不下时末尾省略号(普通QLabel是硬裁; 英文这句更长, 原被裁成"…resize te")
+        from ..theme.widgets import ElideLabel
+        self.crop_hint = ElideLabel(
             t("照片区拖动平移 · 滚轮缩放构图 · 拖交界线调文字区 · 双击复位 · "
               "Ctrl+滚轮缩放预览",
               "Drag the photo to pan · wheel to zoom framing · drag the "
               "divider to resize text · double-click resets · "
               "Ctrl+wheel zooms the preview"))
         self.crop_hint.setObjectName("Hint")
-        bar.addWidget(self.crop_hint)
+        bar.addWidget(self.crop_hint, 1)
         left.addLayout(bar)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)

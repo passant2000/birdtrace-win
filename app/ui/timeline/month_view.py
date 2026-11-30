@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout,
                                QTreeWidgetItemIterator,
                                QVBoxLayout, QWidget)
 
-from ...i18n import t, sname
+from ...i18n import t, sname, tn
 from ... import theme
 from ...media import ensure_thumbnail
 from ...theme.widgets import PhotoGridItem, grid_tile_of, ThemedDateEdit
@@ -29,8 +29,9 @@ class MonthViewMixin:
         year, month = (ym.split("-") + [""])[:2]
         n_ym = counts.get(ym, len(photos))
         if head_txt is None:
-            head_txt = (t(f"{year}年{int(month)}月 · {n_ym} 张",
-                          f"{year}-{int(month):02d} · {n_ym} photos")
+            head_txt = (tn(f"{year}年{int(month)}月 · {n_ym} 张",
+                           f"{year}-{int(month):02d} · {n_ym} photo",
+                           f"{year}-{int(month):02d} · {n_ym} photos", n_ym)
                         if month else ym)
         head = QLabel(head_txt)
         head.setStyleSheet(f"font-size:17px;font-weight:700;color:{theme.LABEL_2};"
@@ -39,8 +40,9 @@ class MonthViewMixin:
         self._ym_head[ym] = head   # 时间树跳转锚点
         if day_label:
             n_d = len(photos)
-            dl = QLabel(t(f"{int(day_label[8:10])}日 · {n_d} 张",
-                          f"Day {int(day_label[8:10])} · {n_d} photos"))
+            dl = QLabel(tn(f"{int(day_label[8:10])}日 · {n_d} 张",
+                           f"Day {int(day_label[8:10])} · {n_d} photo",
+                           f"Day {int(day_label[8:10])} · {n_d} photos", n_d))
             dl.setStyleSheet(f"font-size:14px;font-weight:600;color:{theme.LABEL_3};"
                              "background:transparent;padding:2px 2px 0 2px;")
             self.content_lay.addWidget(dl)

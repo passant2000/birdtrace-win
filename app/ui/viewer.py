@@ -75,7 +75,7 @@ class ZoomableView(QGraphicsView):
             ov.setWordWrap(True)
             ov.setAlignment(Qt.AlignCenter)
             ov.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
-                             "background:#F7F7FA;border-radius:10px;"
+                             f"background:{theme.CARD};border-radius:10px;"
                              "padding:20px;")
             self._overlay = ov
         ov.setText(text)
@@ -805,7 +805,7 @@ class PhotoViewer(QDialog):
                         lambda _=False, rid=rec["record_id"]: self._set_main(rid))
                     head.addWidget(main_btn)
             title = QLabel(f"{sname(rec['cn'], rec['en'])}  "
-                           f"<span style='color:#AEAEB2'>{conf_pct}</span>")
+                           f"<span style='color:{theme.LABEL_3}'>{conf_pct}</span>")
             title.setTextFormat(Qt.RichText)
             # 纯展示标签: 点鸟种名弹候选改鸟的功能已按用户要求移除
             # (2026-11-05)——改鸟种走下方候选下拉或「改鸟种…」按钮

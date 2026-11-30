@@ -62,7 +62,7 @@ class _MonthBars(QWidget):
             cx = slot * i + slot / 2
             bh = (h - pad_t - pad_b) * n / mx
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(theme.BLUE) if n else QColor("#D9D9DE"))
+            p.setBrush(QColor(theme.BLUE) if n else QColor(theme.SEP))
             p.drawRoundedRect(QRectF(cx - bw / 2, h - pad_b - max(bh, 3 if n else 2),
                                      bw, max(bh, 3 if n else 2)), 3, 3)
             p.setPen(QColor(theme.LABEL_2))
@@ -203,7 +203,7 @@ class YearlyReportDialog(QFrame):
                                  f"color:{theme.LABEL};background:transparent;")
                 nm.setAlignment(Qt.AlignCenter)
                 dt = QLabel(item["date"])
-                dt.setStyleSheet(f"font-size:11px;color:{theme.LABEL_3};"
+                dt.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
                                  "background:transparent;")
                 dt.setAlignment(Qt.AlignCenter)
                 cell.addWidget(thumb, 0, Qt.AlignmentFlag.AlignHCenter)

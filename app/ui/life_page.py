@@ -12,7 +12,8 @@ from __future__ import annotations
 import html as _html
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath,
+                           QPen, QPixmap)
 from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QScrollArea,
                                QSizePolicy, QStackedWidget, QVBoxLayout,
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout,
 
 from .. import theme
 from ..core.camera_aliases import alias_of
-from ..i18n import t, sname
+from ..i18n import t, sname, tn
 from ..media import cached_thumbnail, ensure_thumbnail
 from ..theme import icons
 
@@ -232,25 +233,54 @@ class _Badge(QWidget):
             p.setFont(ef)
             p.setPen(QColor(theme.LABEL) if self.done else QColor(theme.LABEL_3))
             p.drawText(QRectF(0, 10, self.width(), 40), Qt.AlignCenter, self.emoji)
+        # 名称行: 英文比中文长得多("Five hundred feathers"原被左右截掉),
+        # 放不下先缩字号到11, 再放不下按词折成两行(下方各行随之下移)
+        avail_w = self.width() - 12
         f = QFont()
-        f.setPixelSize(13)
         f.setBold(True)
+        name_lines = [self.name]
+        for px in (13, 12, 11):
+            f.setPixelSize(px)
+            fm = QFontMetrics(f)
+            if fm.horizontalAdvance(self.name) <= avail_w:
+                break
+        else:
+            # 折行: 在能放下的词边界处切
+            words = self.name.split(" ")
+            lines, cur_line = [], ""
+            for w_ in words:
+                cand = (cur_line + " " + w_).strip()
+                if fm.horizontalAdvance(cand) <= avail_w or not cur_line:
+                    cur_line = cand
+                else:
+                    lines.append(cur_line)
+                    cur_line = w_
+            if cur_line:
+                lines.append(cur_line)
+            name_lines = lines[:2]
+            if len(lines) > 2:                 # 兜底: 仍太长则末行中间省略
+                name_lines[1] = fm.elidedText(
+                    " ".join(lines[1:]), Qt.ElideMiddle, avail_w)
         p.setFont(f)
         p.setPen(QColor(theme.LABEL) if self.done else QColor(theme.LABEL_3))
-        p.drawText(QRectF(6, 52, self.width() - 12, 18), Qt.AlignCenter, self.name)
+        name_y = 52 if len(name_lines) == 1 else 50
+        for k, ln in enumerate(name_lines):
+            p.drawText(QRectF(6, name_y + k * 15, avail_w, 16),
+                       Qt.AlignCenter, ln)
+        dy = 15 * (len(name_lines) - 1)       # 下方各行下移量
         sf = QFont()
         sf.setPixelSize(11)
         p.setFont(sf)
         if self.done:
             p.setPen(QColor(theme.GREEN))
             txt = self.unlock_date or t("已达成", "Achieved")
-            p.drawText(QRectF(6, 70, self.width() - 12, 16), Qt.AlignCenter, txt)
+            p.drawText(QRectF(6, 70 + dy, self.width() - 12, 16), Qt.AlignCenter, txt)
         else:
             p.setPen(QColor(theme.LABEL_3))
-            p.drawText(QRectF(6, 68, self.width() - 12, 14), Qt.AlignCenter,
+            p.drawText(QRectF(6, 68 + dy, self.width() - 12, 14), Qt.AlignCenter,
                        f"{self.cur} / {self.target}")
             bw = self.width() - 48
-            by, bh = 92, 7
+            by, bh = 92 + dy, 7
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(theme.SEP))               # 进度槽(旧版写死浅灰)
             p.drawRoundedRect(QRectF(24, by, bw, bh), 3, 3)
@@ -794,8 +824,10 @@ class LifePage(QWidget):
             else:
                 n_ph_year = sum(self.lib.day_counts(y).values())
                 head = QPushButton(
-                    t(f"▾ {y} · 新种 {len(group)} · 照片 {n_ph_year}",
-                      f"▾ {y} · {len(group)} new · {n_ph_year} photos"))
+                    tn(f"▾ {y} · 新种 {len(group)} · 照片 {n_ph_year}",
+                       f"▾ {y} · {len(group)} new · {n_ph_year} photo",
+                       f"▾ {y} · {len(group)} new · {n_ph_year} photos",
+                       n_ph_year))
             head.setCursor(Qt.PointingHandCursor)
             head.setStyleSheet(f"text-align:left;background:{theme.FILL};"
                                "border-radius:10px;padding:8px 12px;"

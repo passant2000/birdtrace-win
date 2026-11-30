@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QFrame,
 
 from ..core.gcj02 import gcj02_to_wgs84
 from ..core.spots import format_coord
-from ..i18n import t, sname
+from ..i18n import t, sname, tn
 from ..media import ensure_thumbnail
 from .. import theme
 from ..version import VERSION
@@ -436,12 +436,12 @@ class SpotDetailDialog(QDialog):
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setFixedWidth(210)
+        # 容器只留底色/边框/圆角(与其它卡片同款); 行的悬停/选中/展开箭头走
+        # 全局QSS——这里原先写死了一套浅色 rgba 悬停/选中色, 深色下发白
         self.tree.setStyleSheet(
-            f"QTreeWidget{{background:{theme.CARD};border:1px solid {theme.SEP};"
-            "border-radius:12px;padding:4px;}"
-            "QTreeWidget::item{height:26px;border-radius:7px;margin:1px 2px;}"
-            "QTreeWidget::item:hover{background:rgba(127,127,127,40);}"
-            "QTreeWidget::item:selected{background:rgba(0,122,255,60);}")
+            f"QTreeWidget{{background:{theme.CARD};"
+            f"border:1px solid {theme.CARD_BORDER};"
+            "border-radius:14px;padding:6px 2px;}")
         self.tree.itemClicked.connect(self._on_tree_click)
         body_h.addWidget(self.tree)
         # 0.8.6惰性: 滚动接近的月组按需建(大鸟点不再整页卡死)
@@ -547,12 +547,12 @@ class SpotDetailDialog(QDialog):
                 w.deleteLater()
 
         def _chip(text, code):
+            # 胶囊=可勾选的 QPushButton#Chip(选中态走全局QSS, 与时间线同款)
             sel = (self._sp_code == code)
-            c = QLabel(text)
-            c.setStyleSheet(
-                "font-size:13px;padding:4px 14px;border-radius:14px;"
-                + (f"background:{theme.BLUE};color:white;" if sel else
-                   f"background:{theme.FILL};color:{theme.LABEL};"))
+            c = QPushButton(text)
+            c.setObjectName("Chip")
+            c.setCheckable(True)
+            c.setChecked(sel)
             c.setCursor(Qt.PointingHandCursor)
             c.mousePressEvent = lambda e, cd=code: self._pick_species(cd)
             self.chips_lay.addWidget(c)
@@ -875,7 +875,7 @@ class MapPage(QWidget):
             "QScrollBar:vertical{width:6px;margin:6px 6px 6px 0;"
             "background:transparent;}"
             "QScrollBar::handle:vertical{background:" + theme.SCROLL +
-            ";border-radius:3px;min-height:32px;}"
+            ";border-radius:4px;min-height:32px;}"
             "QScrollBar::handle:vertical:hover{background:" +
             theme.SCROLL_HOVER + ";}"
             "QScrollBar::add-line,QScrollBar::sub-line{height:0;}"
@@ -922,7 +922,7 @@ class MapPage(QWidget):
         fit_btn.clicked.connect(self._fit_all)
         bar.addWidget(fit_btn)
         self.pick_chip = QLabel("")
-        self.pick_chip.setStyleSheet("font-size:13px;font-weight:600;color:#007AFF;"
+        self.pick_chip.setStyleSheet(f"font-size:13px;font-weight:600;color:{theme.BLUE};"
                                      f"background:{theme.CHIP_BG};border-radius:10px;"
                                      "padding:4px 12px;")
         self.pick_chip.setVisible(False)
@@ -1022,7 +1022,8 @@ class MapPage(QWidget):
                            "background:transparent;")
         name.setWordWrap(True)
         v.addWidget(name)
-        bits = [t(f"{s['n_photos']} 张", f"{s['n_photos']} photos"),
+        bits = [tn(f"{s['n_photos']} 张", f"{s['n_photos']} photo",
+                   f"{s['n_photos']} photos", s['n_photos']),
                 t(f"{s['n_species']} 种", f"{s['n_species']} species")]
         if s["last_at"]:
             bits.append(t(f"最近 {(s['last_at'] or '')[:10]}",

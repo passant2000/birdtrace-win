@@ -520,9 +520,9 @@ class MigrationMapDialog(QDialog):
             color, pair = _PHASES[key]
             dot = QWidget()
             dot.setFixedSize(10, 10)
-            dot.setStyleSheet(f"background:{color};border-radius:3px;")
+            dot.setStyleSheet(f"background:{color};border-radius:4px;")
             lb = QLabel(t(*pair))
-            lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:11px;"
+            lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                              "background:transparent;")
             lb.setObjectName(f"phaselegend_{key}")
             lrow.addWidget(dot)
@@ -539,11 +539,12 @@ class MigrationMapDialog(QDialog):
         lrow.addWidget(many)
         res_dot = QWidget()
         res_dot.setFixedSize(12, 12)
+        # 常驻标记的底/描边随主题(原先写死深灰, 深色主题下看不见)
         res_dot.setStyleSheet(
-            "background:rgba(38,50,56,0.12);"
-            "border:2px solid rgba(38,50,56,0.9);border-radius:2px;")
+            f"background:{theme.FILL};"
+            f"border:2px solid {theme.LABEL};border-radius:4px;")
         res_lb = QLabel(t("全年常驻", "Year-round resident"))
-        res_lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:11px;"
+        res_lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                              "background:transparent;")
         lrow.addWidget(res_dot)
         lrow.addWidget(res_lb)

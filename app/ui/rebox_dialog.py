@@ -192,7 +192,7 @@ class ReboxDialog(QDialog):
         head = QHBoxLayout()
         head.addWidget(badge(t("画框", "Box"), "#FF9500"))
         title = QLabel(f"<b>{cn}</b>  "
-                       f"<span style='color:#AEAEB2'>"
+                       f"<span style='color:{theme.LABEL_3}'>"
                        f"{rec['confidence']*100:.0f}%</span>")
         title.setTextFormat(Qt.RichText)
         head.addWidget(title, 1)

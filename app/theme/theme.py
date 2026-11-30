@@ -230,13 +230,23 @@ QPushButton#Primary:disabled {{ background: {c["PRIMARY_DISABLED"]}; color: whit
 QPushButton#Danger {{ background: {c["DANGER_BG"]}; color: {c["RED"]}; }}
 QPushButton#Link {{ background: transparent; color: {c["BLUE"]}; padding: 4px 8px; }}
 QPushButton#Link:hover {{ background: transparent; color: {c["LINK_HOVER"]}; }}
-/* 小胶囊按钮(快捷入口/导览条目): 比普通按钮矮一档, 一行能放好几个 */
+/* 小胶囊按钮(快捷入口/导览条目/鸟种筛选): 比普通按钮矮一档, 一行能放好几个。
+   :checked = 选中的筛选项(蓝底白字)——此前各页胶囊的选中态各写各的 */
 QPushButton#Chip {{
     background: {c["FILL"]}; color: {c["LABEL"]}; border: none;
     border-radius: 9px; padding: 6px 12px; font-size: 13px;
 }}
 QPushButton#Chip:hover {{ background: {c["HOVER"]}; }}
 QPushButton#Chip:pressed {{ background: {c["PRESSED"]}; }}
+QPushButton#Chip:checked {{
+    background: {c["BLUE"]}; color: white; font-weight: 600;
+}}
+QPushButton#Chip:checked:hover {{ background: {c["PRIMARY_HOVER"]}; }}
+/* 可勾选的切换按钮(选点模式/连拍折叠/各页「选择」): 勾上要有反馈——
+   此前 setCheckable 的普通按钮勾上后外观不变, 看不出开着没有 */
+QPushButton:checked {{
+    background: {c["SEL_BG"]}; color: {c["BLUE"]}; font-weight: 600;
+}}
 /* 纯图标方按钮(− ＋ × ‹ › ★): 清掉水平内边距——全局按钮的左右各 18px
    会让固定宽 < 36px 的按钮内容区为负, 字形整个被裁掉(只剩空框) */
 QPushButton#SquareBtn {{ padding: 0; font-size: 16px; }}
@@ -332,10 +342,10 @@ QScrollBar::handle:horizontal {{
 
 /* ---- 进度条 ---- */
 QProgressBar {{
-    background: {c["PROG_BG"]}; border: none; border-radius: 5px;
+    background: {c["PROG_BG"]}; border: none; border-radius: 4px;
     height: 10px; text-align: center; color: transparent; font-size: 9px;
 }}
-QProgressBar::chunk {{ background: {c["BLUE"]}; border-radius: 5px; }}
+QProgressBar::chunk {{ background: {c["BLUE"]}; border-radius: 4px; }}
 
 /* ---- 列表/树 ---- */
 QListWidget {{
@@ -371,7 +381,7 @@ QHeaderView::section {{
 /* ---- 复选框/单选 ---- */
 QCheckBox, QRadioButton {{ background: transparent; color: {c["LABEL"]}; font-size: 14px; spacing: 8px; }}
 QCheckBox::indicator {{
-    width: 18px; height: 18px; border-radius: 5px;
+    width: 18px; height: 18px; border-radius: 4px;
     border: 1px solid {c["LABEL_3"]}; background: {c["FILL"]};
 }}
 QCheckBox::indicator:hover {{ border-color: {c["LABEL_2"]}; }}
@@ -385,8 +395,8 @@ QRadioButton::indicator:hover {{ border-color: {c["LABEL_2"]}; }}
 QRadioButton::indicator:checked {{ border-color: {c["BLUE"]}; {img(dot)} }}
 
 /* ---- 滑杆 ---- */
-QSlider::groove:horizontal {{ height: 4px; background: {c["PROG_BG"]}; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {c["BLUE"]}; border-radius: 2px; }}
+QSlider::groove:horizontal {{ height: 4px; background: {c["PROG_BG"]}; border-radius: 4px; }}
+QSlider::sub-page:horizontal {{ background: {c["BLUE"]}; border-radius: 4px; }}
 QSlider::handle:horizontal {{
     width: 16px; height: 16px; margin: -6px 0; border-radius: 8px;
     background: {c["CARD"]}; border: 1px solid {c["CARD_BORDER"]};
@@ -399,7 +409,7 @@ QLabel#RowValue {{ color: {c["LABEL_2"]}; font-size: 13px; background: transpare
 QLabel#Hint {{ color: {c["LABEL_3"]}; font-size: 12px; background: transparent; }}
 QLabel#Badge {{
     color: white; background: {c["ORANGE"]}; border-radius: 9px;
-    font-size: 11px; font-weight: 700; padding: 2px 8px;
+    font-size: 12px; font-weight: 700; padding: 2px 8px;
 }}
 QToolTip {{
     background: {c["CARD"]}; color: {c["LABEL"]};

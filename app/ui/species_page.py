@@ -15,7 +15,7 @@ from ..core import regions
 from ..core.birddex import get_dex
 from ..core.culture import get_culture
 from ..core.prior_hint import get_hint, tier_display, value_tier
-from ..i18n import t, sname
+from ..i18n import t, sname, tn
 from ..media import cached_thumbnail, ensure_thumbnail
 from .. import theme
 from ..theme import icons
@@ -208,7 +208,7 @@ class _HeatTable(QFrame):
             cell.setToolTip(_cell_tip(rid, val))
             grid.addWidget(cell, r, 1)
             tier_lab = QLabel(tier_display(value_tier(val)))
-            tier_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:11px;"
+            tier_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                    "background:transparent;")
             grid.addWidget(tier_lab, r, 2)
         grid.setColumnStretch(3, 1)
@@ -217,15 +217,15 @@ class _HeatTable(QFrame):
         leg = QHBoxLayout()
         leg.setSpacing(8)
         lo = QLabel(t("少", "Less"))
-        lo.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;background:transparent;")
+        lo.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
         grad = QLabel()
         grad.setFixedSize(120, 10)
         grad.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
-                           "stop:0 #EDF2DF, stop:1 #55631F);border-radius:5px;")
+                           "stop:0 #EDF2DF, stop:1 #55631F);border-radius:4px;")
         hi = QLabel(t("多", "More"))
-        hi.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;background:transparent;")
+        hi.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
         note = QLabel(t("浅色 = 无记录", "Pale = no records"))
-        note.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;background:transparent;")
+        note.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
         leg.addWidget(lo)
         leg.addWidget(grad)
         leg.addWidget(hi)
@@ -234,7 +234,7 @@ class _HeatTable(QFrame):
         if hidden > 0:
             more = QLabel(t(f"另有 {hidden} 个地区有记录",
                             f"+ {hidden} more regions with records"))
-            more.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;"
+            more.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
                                "background:transparent;")
             leg.addSpacing(14)
             leg.addWidget(more)
@@ -580,7 +580,7 @@ class SpeciesPage(QWidget):
                            "background:transparent;")
         name.setWordWrap(True)
         v.addWidget(name)
-        meta_bits = [t(f"{sp['n']} 张", f"{sp['n']} photos")]
+        meta_bits = [tn(f"{sp['n']} 张", f"{sp['n']} photo", f"{sp['n']} photos", sp['n'])]
         if sp["iucn"]:
             meta_bits.append(t(IUCN_CN.get(sp["iucn"], sp["iucn"]),
                                IUCN_EN.get(sp["iucn"], sp["iucn"])))
@@ -744,8 +744,11 @@ class SpeciesPage(QWidget):
         iucn = sp_info["iucn"]
         iucn_txt = ("    IUCN " + t(IUCN_CN.get(iucn, iucn), IUCN_EN.get(iucn, iucn))
                     if iucn else "")
+        from ..i18n import lang as _lang
         t2 = QLabel(f"{sp_info['en']}  ·  {sp_info['sci']}{iucn_txt}"
-                    + (f"    {sp_info['family_cn']}" if sp_info["family_cn"] else ""))
+                    # 科名库里只有中文(没有英文字段); 英文界面下不显示, 免得中英混排
+                    + (f"    {sp_info['family_cn']}"
+                       if sp_info["family_cn"] and _lang() == "zh" else ""))
         t2.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};background:transparent;")
         t2.setWordWrap(True)
         hv.addWidget(t2)
@@ -1383,7 +1386,7 @@ class SpeciesPage(QWidget):
             if foot_bits:
                 foot = QLabel(t("　", "   ").join(foot_bits))
                 foot.setWordWrap(True)
-                foot.setStyleSheet(f"font-size:11px;color:{theme.LABEL_3};background:transparent;")
+                foot.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
                 v.addWidget(foot)
             self.content_lay.addWidget(card)
         self.content_lay.addStretch(1)

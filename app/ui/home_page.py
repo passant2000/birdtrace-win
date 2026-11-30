@@ -199,7 +199,7 @@ def daily_bird_card(lib, win) -> QFrame | None:
     info = QVBoxLayout()
     info.setSpacing(2)
     tag = QLabel(t("每日一鸟 · 文化故事", "Bird of the day · Culture story"))
-    tag.setStyleSheet(f"color:{theme.OLIVE};font-size:11px;font-weight:700;"
+    tag.setStyleSheet(f"color:{theme.OLIVE};font-size:12px;font-weight:700;"
                       "background:transparent;")
     info.addWidget(tag)
     name = QLabel(sname(sp["cn"], sp["en"]))
