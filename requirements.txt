@@ -6,3 +6,4 @@ pillow-heif
 pypinyin
 babel
 rawpy>=0.27
+blake3>=1.0  # 静态站同步Cloudflare Pages直传哈希(wrangler同款); 清华镜像缺装时 -i https://pypi.org/simple

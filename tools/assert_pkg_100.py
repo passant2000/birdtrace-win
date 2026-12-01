@@ -656,6 +656,22 @@ for name, suffix, sym in [
     check(name, c is not None and sym in symbols(c),
           f"({suffix}.{sym})")
 
+# ---- 同步到云端(2026-12-01): 静态站直传 Cloudflare Pages ----
+for name, suffix, sym in [
+    ("同步: deploy_folder", "app.core.site_sync", "deploy_folder"),
+    ("同步: wrangler同款哈希file_hash", "app.core.site_sync", "file_hash"),
+    ("同步: 取消异常SyncCancelled", "app.core.site_sync", "SyncCancelled"),
+    ("同步: check-missing端点", "app.core.site_sync", "check-missing"),
+    ("同步: upsert-hashes端点", "app.core.site_sync", "upsert-hashes"),
+    ("同步: token混淆存储", "app.core.site_sync", "cf_pages_token"),
+    ("同步: 工具菜单入口", "app.ui.timeline.actions", "_sync_site_cloud"),
+    ("同步: 设置页token保存", "app.ui.settings_page", "_save_cf_token"),
+    ("同步: 设置页检查连接", "app.ui.settings_page", "_cf_check_connection"),
+]:
+    c = code_of(suffix)
+    check(name, c is not None and sym in symbols(c),
+          f"({suffix}.{sym})")
+
 print(f"\n===== 断言汇总: PASS={ok} FAIL={fail} =====")
 sys.exit(1 if fail else 0)
 

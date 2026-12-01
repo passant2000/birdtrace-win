@@ -2,6 +2,20 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-01 · **「同步到云端」一键上线静态站（Cloudflare Pages 直传）开发完成，birdtrace.pages.dev 已通链路（未打包、未 push）**
+
+**背景**：用户 2026-11-16 定案"一键同步为默认"，1.0 冲刺只做了「静态站…」导出+手动拖 CF；本次用户在 CF 注册并提供了 Account ID 与 Pages-Edit API Token，拍板"直接开发"。**真机已通**：项目 `birdtrace` 自动创建，[birdtrace.pages.dev](https://birdtrace.pages.dev) 现挂着占位测试页（正式内容用户从软件里点同步即覆盖），二次部署验证增量生效（零上传）。
+
+**实现**：
+- `app/core/site_sync.py`：**wrangler 3.100.0 同款直传五步**（upload-token → check-missing → assets/upload 分桶补传 → upsert-hashes → POST deployments multipart(manifest) 无 branch=生产）。**哈希=blake3(base64(内容)+扩展名无点) 前32hex**（wrangler hash.ts 核实，不是对原始字节）——新增依赖 `blake3`（requirements 注明清华镜像缺装用 `-i https://pypi.org/simple`）。项目 404 自动创建（production_branch=main）；401 自动换 jwt 重试一次；网络"系统代理失败→绕过代理直连重试一次"（本机 Clash 半死不活实测教训）；设置存取=cf_account_id 明文 / **cf_pages_token 混淆（异或+base64，与高德Key同款）/ cf_pages_project 默认 birdtrace**；超限预检（>2万文件 / 单文件>25MB 友好报错）；check-missing 千个一片，上传桶=30文件且≤24MB。
+- 设置页新增「同步到云端（静态站）」卡：Account ID / Token（密码态不回填，留空保持）/ 项目名（非法回落并警告）+「检查连接」（token 状态+项目存在与否一句话）。
+- 时间线「工具」菜单新增「同步到云端…」：确认框（显示将部署的 .pages.dev 网址）→ 后台线程（QObject 信号回主线程）→ 进度对话框（生成站点→指纹→增量补传→创建部署，可取消；取消在部署创建前，无副作用）→ 完成框带「打开网页」。
+- **顺带修潜伏真 bug**：`actions.py` 的 `_open_site`（静态站菜单）用 `Qt`/`QMessageBox`/`Path` 却从未导入——点了必 NameError（`py_compile` 查不出，"改完必须跑起来"再次坐实）。
+
+**验证**：`tools/verify_site_sync.py` 离线 27 断言 ALL PASS（mock HTTP：请求顺序/manifest 键与 upload 值解 base64 回原/增量零上传/自动建项目/401 403 呈现/31 文件分 2 桶/取消不建部署/token 混淆落库/1005 哈希分 2 片）；`data/_site_sync/ui_probe.py` UI 探针 13 项 PASS（offscreen——**QMessageBox 模态阻塞的坑又中一次**，patch 后过）；真实 API 全链路演练 `data/_site_sync/live_drill.py`（token→建项目→部署→增量→部署列表）；i18n static CLEAN；assert_pkg_100 新增 9 锚点（同步模块/菜单/设置页，148→157，随下次打包生效）；全量回归批见 data/_site_sync/regress_log.txt。**打包断言版本锚点仍是 test6，本次未打包**（打包先问规矩）。
+
+**用户侧剩余动作**（功能做好后）：软件里 设置 → 同步到云端 → 粘 Account ID 与 Token（已在对话里交付过一份，若担心聊天记录泄露可在 CF 后台 Roll）→ 时间线 → 工具 → 同步到云端…。**国内访问 pages.dev 时快时慢**（11-16 调研旧结论，上线后观察再定）。
+
 ## 2026-12-01 · **1.0.0-test6 打包完成（内容=UI审视四批全部落地），待用户真机实测**
 
 打包链全绿：版本三连跳（version.py / assert_pkg_100:149 锚点 / 使用说明母本新建 test6）→ make_release（prune 省 138MB）→ **assert_pkg_100 148/148** → **frozen_check_100 14/14**（识别+美学 20s、署名链 creator=冻结测试者、渐进迁移、选片打星三态、查重、记录中心、静态站 5 种，全部在冻结库路径通过）→ 发布目录 **releases/鸟迹BirdTrace-1.0.0-test6**（1.22GB，robocopy；exe 中文名完好，assets/templates/site 七文件在）→ 使用说明.txt 进包（含 2026-11-30 两轮界面打磨段）→ 发布副本 Popen 冒烟 **25s 存活 PASS**。

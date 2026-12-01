@@ -2,7 +2,13 @@
 """时间线动作(c8): 批量分享卡/导出向导/查重/记录中心/静态站/「工具▾」菜单。"""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QPushButton
+import shutil
+import tempfile
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from ...i18n import t, sname
 from ... import theme
@@ -69,6 +75,133 @@ class ActionsMixin:
               f"{res['dest']}\n\nDrag the folder to Cloudflare Pages to "
               "publish; index.html also opens locally."))
 
+    def _sync_site_cloud(self):
+        """同步到云端(2026-12-01): 静态站直传 Cloudflare Pages,
+        wrangler同款直传+增量(check-missing只补缺)。后台线程+进度对话框。"""
+        from ...core import site_sync
+        cfg = site_sync.read_config(self.lib)
+        if not cfg["account"] or not cfg["token"]:
+            QMessageBox.information(
+                self, t("先配置同步", "Set up sync first"),
+                t("请先到 设置 → 同步到云端（静态站）填写 Account ID 与 "
+                  "API Token。",
+                  "Fill in the Account ID and API token under Settings → "
+                  "Cloud sync (static site) first."))
+            return
+        if getattr(self, "_sync_in_progress", False):
+            QMessageBox.information(
+                self, t("正在同步", "Sync in progress"),
+                t("上一次同步还在后台进行，请等它结束。",
+                  "The previous sync is still running; please wait."))
+            return
+        if QMessageBox.question(
+                self, t("同步到云端", "Sync to cloud"),
+                t(f"重建静态站并部署到 https://{cfg['project']}.pages.dev ？\n"
+                  "增量上传：云端已有内容自动跳过；首次部署自动创建项目。",
+                  f"Rebuild the site and deploy to "
+                  f"https://{cfg['project']}.pages.dev?\n"
+                  "Incremental: existing assets are skipped; the project is "
+                  "created automatically on first deploy."),
+                ) != QMessageBox.Yes:
+            return
+
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtCore import Signal as QSignal
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtWidgets import QProgressDialog
+
+        class _Worker(QObject):
+            progress = QSignal(int, str)
+            finished = QSignal(bool, str, str, str)   # ok, title, body, url
+
+            def __init__(self, lib, cfg):
+                super().__init__()
+                self.lib = lib
+                self.cfg = cfg
+                self._cancel = threading.Event()
+
+            def cancel(self):
+                self._cancel.set()
+
+            def run(self):
+                from ...core.static_site import build_site
+                tmp = Path(tempfile.mkdtemp(prefix="birdtrace-sync-"))
+                try:
+                    self.progress.emit(2, t("正在生成站点…", "Building site…"))
+                    res = build_site(self.lib, tmp)
+
+                    def cb(stage, done, total, detail):
+                        if stage == "hash":
+                            pct = 5 + int(25 * done / max(total, 1))
+                            self.progress.emit(pct, f"{done}/{total}  {detail}")
+                        elif stage == "upload":
+                            pct = 35 + int(60 * done / max(total, 1))
+                            self.progress.emit(pct, detail)
+                        else:
+                            self.progress.emit(
+                                32 if stage == "missing" else 97, detail)
+
+                    out = site_sync.deploy_folder(
+                        self.cfg["account"], self.cfg["token"],
+                        self.cfg["project"], tmp, progress=cb,
+                        cancel_check=self._cancel.is_set)
+                    body = t(
+                        f"已部署 {res['species']} 个鸟种 / {res['thumb']} 张图。\n\n"
+                        f"正式网址：{out['project_url']}\n"
+                        f"本次部署：{out['url'] or out['project_url']}",
+                        f"Deployed {res['species']} species / "
+                        f"{res['thumb']} images.\n\nSite: "
+                        f"{out['project_url']}\nThis deployment: "
+                        f"{out['url'] or out['project_url']}")
+                    self.finished.emit(True, t("同步完成", "Sync complete"),
+                                       body, out["project_url"])
+                except site_sync.SyncCancelled:
+                    self.finished.emit(
+                        False, t("已取消", "Cancelled"),
+                        t("同步已取消，站点未上线。",
+                          "Sync cancelled; nothing was published."), "")
+                except Exception as e:      # SyncError与意外错误同样呈现
+                    self.finished.emit(False, t("同步失败", "Sync failed"),
+                                        str(e), "")
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+
+        self._sync_in_progress = True
+        self._sync_worker = w = _Worker(self.lib, cfg)
+        pd = QProgressDialog("", t("取消", "Cancel"), 0, 100, self)
+        pd.setWindowModality(Qt.WindowModal)
+        pd.setMinimumDuration(300)
+        pd.setMinimumWidth(430)
+
+        def on_prog(pct, label):
+            if not pd.wasCanceled():
+                pd.setValue(min(int(pct), 99))   # 100会让进度框自动收尾
+                pd.setLabelText(label)
+
+        def on_fin(ok, title, body, url):
+            self._sync_in_progress = False
+            pd.cancel()
+            if not ok:
+                QMessageBox.warning(self, title, body)
+                return
+            if not url:
+                QMessageBox.information(self, title, body)
+                return
+            box = QMessageBox(self)
+            box.setWindowTitle(title)
+            box.setText(body)
+            open_btn = box.addButton(t("打开网页", "Open site"),
+                                     QMessageBox.AcceptRole)
+            box.addButton(t("关闭", "Close"), QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is open_btn:
+                QDesktopServices.openUrl(QUrl(url))
+
+        w.progress.connect(on_prog)
+        w.finished.connect(on_fin)
+        pd.canceled.connect(w.cancel)
+        threading.Thread(target=w.run, daemon=True).start()
+
     # ---------- 标签/作品集(1.0冲刺⑭⑮) ----------
 
     def _build_tools_button(self):
@@ -108,9 +241,17 @@ class ActionsMixin:
             "Generate a static gallery site (mobile-first, three views); "
             "spot names/coordinates never included, originals never "
             "exported"))
+        a_sync = m.addAction(t("同步到云端…", "Sync to cloud…"))
+        a_sync.setToolTip(t(
+            "把静态站一键发布到 Cloudflare Pages（增量，只传新图）；"
+            "需先在设置页填 Account ID 与 API Token",
+            "Publish the static site to Cloudflare Pages in one click "
+            "(incremental); set the Account ID and API token in Settings "
+            "first"))
         a_exp.triggered.connect(self._export_wizard)
         a_dup.triggered.connect(self._open_dups)
         a_rep.triggered.connect(self._open_birdreport)
         a_site.triggered.connect(self._open_site)
+        a_sync.triggered.connect(self._sync_site_cloud)
         btn.setMenu(m)
         return btn

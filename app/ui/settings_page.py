@@ -366,6 +366,84 @@ class SettingsPage(QWidget):
         lay.addWidget(card_m)
         self._refresh_mig_size()
 
+        # 同步到云端(静态站, 2026-12-01): Cloudflare Pages 直传
+        card_s, form_s = make_card(t("同步到云端（静态站）",
+                                     "Cloud sync (static site)"))
+        row_a = QHBoxLayout()
+        lab_a = QLabel(t("Account ID", "Account ID"))
+        lab_a.setObjectName("RowLabel")
+        self.cf_acc_edit = QLineEdit()
+        self.cf_acc_edit.setFixedWidth(520)
+        self.cf_acc_edit.setPlaceholderText(
+            t("粘贴 Cloudflare 控制台右侧的 Account ID（32位码）",
+              "Paste the Account ID from the Cloudflare dashboard (32 chars)"))
+        self.cf_acc_edit.editingFinished.connect(self._save_cf_account)
+        row_a.addWidget(lab_a)
+        row_a.addWidget(self.cf_acc_edit)
+        row_a.addStretch(1)
+        form_s.addLayout(row_a)
+
+        row_t = QHBoxLayout()
+        lab_t = QLabel(t("API Token", "API Token"))
+        lab_t.setObjectName("RowLabel")
+        # 不回填(与高德Key同款): 留空=保持现状, 输入新值=替换
+        self.cf_tok_edit = QLineEdit("")
+        self.cf_tok_edit.setFixedWidth(520)
+        self.cf_tok_edit.setEchoMode(QLineEdit.Password)
+        if self.lib.get_setting("cf_pages_token", ""):
+            self.cf_tok_edit.setPlaceholderText(
+                t("已保存（不显示）——留空保持，输入新值替换",
+                  "A token is saved (hidden) — leave blank to keep, "
+                  "type to replace"))
+        else:
+            self.cf_tok_edit.setPlaceholderText(
+                t("未保存——粘贴仅含 Pages 编辑权限的 API Token",
+                  "Not saved — paste an API token with Pages edit access"))
+        self.cf_tok_edit.editingFinished.connect(self._save_cf_token)
+        row_t.addWidget(lab_t)
+        row_t.addWidget(self.cf_tok_edit)
+        row_t.addStretch(1)
+        form_s.addLayout(row_t)
+
+        row_p = QHBoxLayout()
+        lab_p = QLabel(t("项目名", "Project name"))
+        lab_p.setObjectName("RowLabel")
+        self.cf_proj_edit = QLineEdit(
+            self.lib.get_setting("cf_pages_project", "") or "birdtrace")
+        self.cf_proj_edit.setFixedWidth(520)
+        self.cf_proj_edit.editingFinished.connect(self._save_cf_project)
+        row_p.addWidget(lab_p)
+        row_p.addWidget(self.cf_proj_edit)
+        row_p.addStretch(1)
+        form_s.addLayout(row_p)
+
+        check_row = QHBoxLayout()
+        check_btn = QPushButton(t("检查连接", "Check connection"))
+        check_btn.clicked.connect(self._cf_check_connection)
+        check_row.addWidget(check_btn)
+        check_row.addStretch(1)
+        form_s.addLayout(check_row)
+
+        self.cf_status = QLabel()
+        self.cf_status.setObjectName("Hint")
+        self.cf_status.setWordWrap(True)
+        form_s.addWidget(self.cf_status)
+
+        sync_hint = QLabel(t(
+            "「时间线 → 工具 → 同步到云端…」把静态站发布到 Cloudflare Pages，"
+            "网址 = https://<项目名>.pages.dev，\n增量上传（只传新图）。"
+            "Token 只需 Pages 编辑权限，存本照片库、不回显；"
+            "首次部署会自动创建项目。",
+            "Timeline → Tools → Sync to cloud publishes the static site to "
+            "Cloudflare Pages at https://<project>.pages.dev,\nwith "
+            "incremental uploads. The token only needs Pages edit access; "
+            "it stays in this library and is never shown. The project is "
+            "created automatically on first sync."))
+        sync_hint.setObjectName("Hint")
+        sync_hint.setWordWrap(True)
+        form_s.addWidget(sync_hint)
+        lay.addWidget(card_s)
+
         card4, form4 = make_card(t("关于", "About"))
         from ..version import VERSION
         about = QLabel(
@@ -494,6 +572,47 @@ class SettingsPage(QWidget):
             t("已保存自填Key（不显示）——留空保持，输入新值替换",
               "A custom key is saved (hidden) — leave blank to keep, "
               "type to replace"))
+
+    # ---- 同步到云端(静态站, Cloudflare Pages) ----
+    def _save_cf_account(self):
+        from ..core import site_sync
+        site_sync.save_account(self.lib, self.cf_acc_edit.text())
+
+    def _save_cf_token(self):
+        from ..core import site_sync
+        txt = self.cf_tok_edit.text().strip()
+        if not txt:
+            return          # 留空=保持现状, 不清空
+        site_sync.save_token(self.lib, txt)
+        self.cf_tok_edit.clear()
+        self.cf_tok_edit.setPlaceholderText(
+            t("已保存（不显示）——留空保持，输入新值替换",
+              "A token is saved (hidden) — leave blank to keep, "
+              "type to replace"))
+
+    def _save_cf_project(self):
+        from ..core import site_sync
+        from PySide6.QtWidgets import QMessageBox
+        try:
+            site_sync.save_project(self.lib, self.cf_proj_edit.text())
+        except site_sync.SyncError as e:
+            QMessageBox.warning(self, t("项目名不合法", "Invalid project name"),
+                                str(e))
+            self.cf_proj_edit.setText(
+                self.lib.get_setting("cf_pages_project", "") or "birdtrace")
+
+    def _cf_check_connection(self):
+        from ..core import site_sync
+        # 先把没失焦的输入落库(editingFinished在点按钮时可能还没触发)
+        self._save_cf_account()
+        self._save_cf_token()
+        try:
+            site_sync.save_project(self.lib, self.cf_proj_edit.text())
+        except site_sync.SyncError as e:
+            self.cf_status.setText(f"✗ {e}")
+            return
+        ok, msg = site_sync.connection_status(self.lib)
+        self.cf_status.setText(("✓ " if ok else "✗ ") + msg)
 
     # ---- 迁徙缓存 ----
     def _refresh_mig_size(self):
