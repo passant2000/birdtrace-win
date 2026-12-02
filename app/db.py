@@ -2098,113 +2098,243 @@ class Library:
         return {"exact": exact, "similar": similar, "scanned": n}
 
     def site_data(self, max_species_per_page: int = 100000) -> dict:
-        """静态图库站数据(1.0冲刺⑩): 按鸟种聚合+时间轴+地区列表。
-        gallery.json schema 预留 tags/collections 字段(拍板: 筛选视图
-        1.0前补, 不阻塞交付)。隐私: 只出省市(region), 鸟点名/坐标
-        绝不进数据(用户可后补开关)。"""
-        species = []
+        """静态图库站数据(静态站v2, 规格docs/执行规格-静态站v2 §二):
+        按鸟种聚合+时间轴(年月日)+地区+标签/作品集+年度+关于+灯箱索引。
+        口径: SITE_OK(非视频非拒绝)+CONF_OK(已确认或置信>=0.5), 全部记录
+        都不过门的鸟种整体不上站(meta.excluded_species计数)。
+        隐私: 只出省市(region); 鸟点名/坐标/本地路径/原图/pick_note/
+        EXIF artist 绝不进数据(查询不SELECT这些列)。"""
         from .core import regions as _regions
-        # 每鸟种×月份张数(设计稿详情页月份柱; 一次聚合免 N+1)
-        # 静态站v2 Step1口径: SITE_OK(非视频非拒绝)+CONF_OK(过置信门)
-        # 与主聚合/照片清单同口径 → sum(months)==count 不变量成立
-        sp_months: dict[str, list[int]] = {}
+        # ---- 上站照片元数据(一条大查询; 隐私列不SELECT) ----
+        pm: dict[str, dict] = {}                 # h -> 内部元数据
+        code_photos: dict[str, list[str]] = {}   # code -> [h](按photo id序)
         for r in self.conn.execute(
-                "SELECT v.eff_code code, substr(v.taken_at,6,2) m, "
-                "  COUNT(DISTINCT v.photo_id) n FROM v_records v "
-                "  JOIN photos p ON p.id=v.photo_id "
-                "  WHERE v.rank=1 "
+                "SELECT p.id pid, p.file_hash h, p.width w, p.height ht, "
+                "  p.rating r, p.pick pk, p.aesthetic ae, v.confidence cf, "
+                "  v.eff_code code, COALESCE(s.cn, s.en, v.eff_code) cn, "
+                "  s.en en, b.region_id rid, "
+                "  substr(COALESCE(e.dt_original, p.added_at),1,10) d, "
+                "  e.make mk, e.model md, e.lens ln, e.fnum f, "
+                "  e.exposure tv, e.iso iso, e.focal_len fl "
+                "FROM photos p "
+                "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
                 "  AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                "  AND IFNULL(p.is_video,0)=0 "
-                "  AND (p.pick IS NULL OR p.pick<>'reject') "
-                "  GROUP BY code, m"):
-            arr = sp_months.setdefault(r["code"], [0] * 12)
-            try:
-                arr[int(r["m"]) - 1] = r["n"]
-            except (ValueError, IndexError, TypeError):
-                pass
-        for r in self.conn.execute(
-                "SELECT v.eff_code AS code, COALESCE(s.cn, s.en, v.eff_code) "
-                "AS cn, s.en AS en, COUNT(DISTINCT v.photo_id) AS n, "
-                "MAX(p.aesthetic * v.confidence) AS best_score, "
-                "MIN(substr(COALESCE(e.dt_original, p.added_at),1,10)) AS first, "
-                "MAX(substr(COALESCE(e.dt_original, p.added_at),1,10)) AS last "
-                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
-                "LEFT JOIN exif e ON e.photo_id=p.id "
                 "LEFT JOIN species s ON s.code=v.eff_code "
-                "WHERE v.rank=1 "
-                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                "AND IFNULL(p.is_video,0)=0 "
-                "AND (p.pick IS NULL OR p.pick<>'reject') "
-                "GROUP BY v.eff_code "
-                "ORDER BY best_score DESC").fetchall():
-            # 每鸟种代表照+照片hash清单(file_hash命名, 增量上传天然去重)
-            best = self.conn.execute(
-                "SELECT p.file_hash AS h, p.width, p.height, p.aesthetic, "
-                "  b.region_id AS rid "
-                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
                 "LEFT JOIN batches b ON b.id=p.batch_id "
-                "WHERE v.eff_code=? AND v.rank=1 AND p.aesthetic IS NOT NULL "
-                "  AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                "  AND IFNULL(p.is_video,0)=0 "
-                "  AND (p.pick IS NULL OR p.pick<>'reject') "
-                "ORDER BY p.aesthetic * v.confidence DESC LIMIT 1",
-                (r["code"],)).fetchone()
-            photos = [{"h": x["h"]} for x in self.conn.execute(
-                "SELECT DISTINCT p.file_hash AS h FROM v_records v "
-                "JOIN photos p ON p.id=v.photo_id WHERE v.eff_code=? "
-                "AND v.rank=1 "
-                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                "AND IFNULL(p.is_video,0)=0 "
-                "AND (p.pick IS NULL OR p.pick<>'reject')",
-                (r["code"],)).fetchall()]
-            species.append({
-                "code": r["code"], "cn": r["cn"], "en": r["en"] or "",
-                "count": r["n"], "first": r["first"], "last": r["last"],
-                "region": (_regions.region_display(best["rid"])
-                           if best and best["rid"] else ""),
-                "months": sp_months.get(r["code"], [0] * 12),
-                "best": best["h"] if best else (photos[0]["h"] if photos else ""),
-                "photos": photos})
-        # 时间轴: 每月张数 + 每月最多3张代表图(设计稿时间轴屏)
-        # Step1口径: 只取已识别且过置信门的非视频非拒绝照片(与meta.photos同口径)
-        m_photos: dict[str, list[str]] = {}
-        for r in self.conn.execute(
-                "SELECT substr(v.taken_at,1,7) ym, p.file_hash h "
-                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
-                "WHERE v.rank=1 "
-                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                "AND IFNULL(p.is_video,0)=0 "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                "WHERE IFNULL(p.is_video,0)=0 "
                 "AND (p.pick IS NULL OR p.pick<>'reject') "
                 "AND p.file_hash IS NOT NULL "
-                "ORDER BY ym, COALESCE(p.aesthetic,0) DESC"):
-            arr = m_photos.setdefault(r["ym"], [])
-            if r["ym"] and len(arr) < 8 and r["h"] not in arr:
-                arr.append(r["h"])
+                "ORDER BY p.id").fetchall():
+            h = r["h"]
+            if h in pm:                # 同hash理论唯一, 防御重复
+                continue
+            body = lens = None
+            from .core.camera_aliases import alias_of
+            if (r["mk"] or "").strip() or (r["md"] or "").strip():
+                body = alias_of(f"{(r['mk'] or '').strip()} "
+                                f"{(r['md'] or '').strip()}".strip()) or None
+            if (r["ln"] or "").strip():
+                lens = alias_of(r["ln"]) or None
+            ex = None
+            if any(x is not None for x in
+                   (body, lens, r["f"], r["fl"], r["iso"], r["tv"])):
+                ex = {"body": body, "lens": lens, "f": r["f"],
+                      "fl": r["fl"], "iso": r["iso"], "t": r["tv"]}
+            pm[h] = {"h": h, "d": r["d"] or "", "r": r["r"] or 0,
+                     "k": 1 if r["pk"] == "keep" else 0,
+                     "w": r["w"], "ht": r["ht"], "ex": ex,
+                     "_score": ((r["ae"] or 0) * (r["cf"] or 0)),
+                     "_ae": r["ae"], "_rid": r["rid"],
+                     "_code": r["code"], "_cn": r["cn"] or "",
+                     "_en": r["en"] or ""}
+            code_photos.setdefault(r["code"], []).append(h)
 
-        regions = [{"region": r["region"],
-                    "name": _regions.region_display(r["region"]),
-                    "n": r["n"]} for r in self.conn.execute(
+        def _export(h: str) -> dict:
+            """species[].photos 元素(规格§二: {h,d,r,k,w,ht,ex})。"""
+            m = pm[h]
+            return {"h": h, "d": m["d"], "r": m["r"], "k": m["k"],
+                    "w": m["w"], "ht": m["ht"], "ex": m["ex"]}
+
+        # ---- 鸟种分类字典(一条查询, 避免逐种小查询) ----
+        sp_info: dict[str, dict] = {r["code"]: dict(r) for r in
+                                    self.conn.execute(
+                                        "SELECT code, en, sci, order_cn, "
+                                        "family_cn, iucn, cn_pinyin, "
+                                        "cn_initials FROM species").fetchall()}
+        # ---- 稀有度(地区相对; try包住: geo_prior缺失不阻断建站) ----
+        rid_set = (self.get_setting("default_region") or "GLOBAL").strip()
+        rarity_hint = None
+        if rid_set and rid_set != "GLOBAL":
+            try:
+                from .core import prior_hint
+                rarity_hint = prior_hint.get_hint()
+            except Exception:
+                rarity_hint = None
+        rarity_region = (_regions.region_display(rid_set)
+                         if rid_set and rid_set != "GLOBAL" else "")
+
+        # ---- 鸟种聚合(全部从 pm 派生: first/last/月柱/best/策展分) ----
+        species = []
+        for code, hs in code_photos.items():
+            info = sp_info.get(code) or {}
+            best_cand = [pm[h] for h in hs if pm[h]["_ae"] is not None]
+            best_m = (max(best_cand, key=lambda m: m["_score"])
+                      if best_cand else pm[hs[0]])
+            months = [0] * 12
+            for h in hs:
+                d = pm[h]["d"]
+                try:
+                    months[int(d[5:7]) - 1] += 1
+                except (ValueError, IndexError):
+                    pass
+            regs: dict[str, int] = {}
+            for h in hs:
+                rid = pm[h]["_rid"]
+                if rid:
+                    regs[rid] = regs.get(rid, 0) + 1
+            region_names = [_regions.region_display(rid)
+                            for rid, _n in sorted(regs.items(),
+                                                  key=lambda kv: -kv[1])]
+            order_cn = info.get("order_cn") or ""
+            cat = ("raptor" if order_cn in self.RAPTOR_ORDERS else
+                   "waterbird" if order_cn in self.WATERBIRD_ORDERS
+                   else "other")
+            rt = rs = None
+            if rarity_hint is not None:
+                try:
+                    rt = rarity_hint.rarity_tier(code, rid_set)
+                    rs = rarity_hint.rarity_score(code, rid_set)
+                except Exception:
+                    rt = rs = None
+            sp = {
+                "code": code,
+                "cn": pm[hs[0]]["_cn"], "en": pm[hs[0]]["_en"],
+                "sci": info.get("sci") or "",
+                "family": info.get("family_cn") or "",
+                "order": order_cn, "iucn": info.get("iucn") or "",
+                "py": info.get("cn_pinyin") or "",
+                "ini": info.get("cn_initials") or "",
+                "cat": cat,
+                "count": len(hs),
+                "first": min((pm[h]["d"] for h in hs if pm[h]["d"]),
+                             default=""),
+                "last": max((pm[h]["d"] for h in hs if pm[h]["d"]),
+                            default=""),
+                "regions": region_names,
+                "rarity_tier": rt, "rarity_score": rs,
+                "rarity_region": rarity_region if rt else "",
+                "months": months,
+                "best": best_m["h"],
+                "curated": sum(1 for h in hs
+                               if pm[h]["r"] >= 4 or pm[h]["k"] == 1),
+                "photos": [_export(h) for h in hs],
+            }
+            species.append(sp)
+        species.sort(key=lambda s: -(pm[s["best"]]["_score"]))
+        code_best = {s["code"]: s["best"] for s in species}
+        code_cn = {s["code"]: s["cn"] for s in species}
+
+        # ---- 时间轴: 月(墙≤12按score) + 日(≤4) ----
+        by_ym: dict[str, list[str]] = {}
+        by_day: dict[str, list[str]] = {}
+        for h, m in pm.items():
+            if m["d"]:
+                by_ym.setdefault(m["d"][:7], []).append(h)
+                by_day.setdefault(m["d"], []).append(h)
+        months = []
+        for ym in sorted(by_ym):
+            hs = sorted(by_ym[ym], key=lambda h: -pm[h]["_score"])
+            wall = [{"h": h, "cn": pm[h]["_cn"], "en": pm[h]["_en"],
+                     "code": pm[h]["_code"], "d": pm[h]["d"]}
+                    for h in hs[:12]]
+            months.append({"ym": ym, "n": len(hs),
+                           "ns": len({pm[h]["_code"] for h in hs}),
+                           "photos": wall})
+        days = []
+        for d in sorted(by_day):
+            hs = sorted(by_day[d], key=lambda h: -pm[h]["_score"])
+            sp_count: dict[str, int] = {}
+            for h in hs:
+                sp_count[pm[h]["_code"]] = sp_count.get(pm[h]["_code"], 0) + 1
+            sp_list = [{"code": c, "cn": code_cn.get(c, c)}
+                       for c, _n in sorted(sp_count.items(),
+                                           key=lambda kv: -kv[1])]
+            days.append({"d": d, "n": len(hs), "sp": sp_list,
+                         "photos": [{"h": h, "cn": pm[h]["_cn"],
+                                     "code": pm[h]["_code"]}
+                                    for h in hs[:4]]})
+
+        # ---- 年度(yearly_report口径=全部记录, 页面文案用「记录」) ----
+        years_site = [r["y"] for r in self.conn.execute(
+            "SELECT DISTINCT substr(COALESCE(e.dt_original, p.added_at),1,4) y "
+            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            "WHERE IFNULL(p.is_video,0)=0 "
+            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            "AND y IS NOT NULL AND y<>'' ORDER BY y DESC").fetchall()]
+        # available_years 空库 fallback 会返回"今年"——过滤掉无记录的
+        # 年份, 保证空库 years==[](规格§十.1[8])
+        avail = [y for y in self.available_years()
+                 if self.conn.execute(
+                     "SELECT 1 FROM v_records "
+                     "WHERE substr(taken_at,1,4)=? LIMIT 1", (y,)).fetchone()]
+        yrs = sorted({*years_site, *avail}, reverse=True)
+        years_out = []
+        for y in yrs:
+            rep = self.yearly_report(y)
+            ys_rows = self.year_species(y)
+            best18 = []
+            for b in (rep.get("best18") or []):
+                best18.append({"h": b.get("hash") or "",
+                               "cn": b.get("name") or "",
+                               "en": (sp_info.get(b.get("eff_code")
+                                                  or "") or {}).get("en")
+                               or "",
+                               "code": b.get("eff_code") or "",
+                               "d": (b.get("taken_at") or "")[:10]})
+            lifers = [{"code": x["code"], "cn": x["cn"],
+                       "en": x.get("en") or "",
+                       "d": (x.get("first") or "")[:10],
+                       "first_record": bool(x.get("first_record"))}
+                      for x in ys_rows]
+            provs = [{"region": p["rid"], "name": p["name"], "n": p["n"]}
+                     for p in (self.year_geo(y).get("provinces") or [])]
+            years_out.append({
+                "y": y, "photos": rep.get("photos") or 0,
+                "species": len(ys_rows), "new": rep.get("new") or 0,
+                "days": rep.get("days") or 0,
+                "monthly": rep.get("monthly") or [0] * 12,
+                "monthly_species": rep.get("monthly_species") or [0] * 12,
+                "best18": best18, "lifers": lifers, "provinces": provs})
+
+        # ---- 地区(照片级SITE_OK口径; ns=鸟种数; 前8鸟种代表照墙) ----
+        region_rows = self.conn.execute(
             "SELECT b.region_id AS region, COUNT(*) AS n FROM photos p "
             "JOIN batches b ON b.id=p.batch_id "
             "WHERE IFNULL(p.is_video,0)=0 "
             "AND (p.pick IS NULL OR p.pick<>'reject') "
-            "GROUP BY b.region_id "
-            "ORDER BY n DESC").fetchall()]
-        # 标签/作品集筛选视图(10a兑现预留字段): 只收站内照片(排除拒绝片),
-        # 每张带主鸟种名做卡片说明; 空组不进数据
-        # Step1口径: 同 SITE_OK+CONF_OK(低置信照片不上站, 与鸟种清单一致)
-        h2cn: dict[str, str] = {}
-        h2code: dict[str, str] = {}
-        for r in self.conn.execute(
-                "SELECT p.file_hash h, COALESCE(s.cn, s.en, '') cn, "
-                "  v.eff_code code "
-                "FROM photos p JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
-                "LEFT JOIN species s ON s.code=v.eff_code "
-                "WHERE IFNULL(p.is_video,0)=0 "
-                "AND (p.pick IS NULL OR p.pick<>'reject') "
-                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5)"):
-            h2cn.setdefault(r["h"], r["cn"] or "")
-            h2code.setdefault(r["h"], r["code"] or "")
+            "GROUP BY b.region_id ORDER BY n DESC").fetchall()
+        rid_sp: dict[str, dict[str, int]] = {}
+        for m in pm.values():
+            if m["_rid"]:
+                d = rid_sp.setdefault(m["_rid"], {})
+                d[m["_code"]] = d.get(m["_code"], 0) + 1
+        psc = dict(self.province_species_counts())
+        regions = []
+        for r in region_rows:
+            rid = r["region"]
+            top = sorted((rid_sp.get(rid) or {}).items(),
+                         key=lambda kv: -kv[1])[:8]
+            wall = [{"h": code_best[c], "cn": code_cn.get(c, c), "code": c}
+                    for c, _n in top if code_best.get(c)]
+            regions.append({"region": rid,
+                            "name": _regions.region_display(rid),
+                            "n": r["n"], "ns": psc.get(rid, 0),
+                            "photos": wall})
+
+        # ---- 标签/作品集(空组不进数据) ----
+        h2cn = {h: m["_cn"] for h, m in pm.items()}
+        h2code = {h: m["_code"] for h, m in pm.items()}
 
         def _grp_photos(member_pids: list[int]) -> list[dict]:
             out, seen = [], set()
@@ -2215,35 +2345,10 @@ class Library:
                     "(pick IS NULL OR pick<>'reject')", (pid,)).fetchone()
                 if r and r["h"] in h2cn and r["h"] not in seen:
                     seen.add(r["h"])
-                    out.append({"h": r["h"], "cn": h2cn[r["h"]]})
+                    out.append({"h": r["h"], "cn": h2cn[r["h"]],
+                                "code": h2code.get(r["h"], "")})
             return out
 
-        def _dedup(hs: list[str]) -> list[dict]:
-            out, seen = [], set()
-            for h in hs:
-                key = h2code.get(h) or h
-                if key in seen:
-                    continue
-                seen.add(key)
-                out.append({"h": h, "cn": h2cn.get(h, ""),
-                            "code": h2code.get(h, "")})
-                if len(out) >= 3:
-                    break
-            return out
-
-        # Step1口径: 月计数改为已识别+过置信门(与meta.photos同口径,
-        # 保证 sum(months[].n)==meta.photos 不变量)
-        months = [{"ym": r["ym"], "n": r["n"],
-                   "photos": _dedup(m_photos.get(r["ym"], []))}
-                  for r in self.conn.execute(
-                      "SELECT substr(v.taken_at,1,7) AS ym, "
-                      "COUNT(DISTINCT v.photo_id) AS n "
-                      "FROM v_records v JOIN photos p ON p.id=v.photo_id "
-                      "WHERE v.rank=1 "
-                      "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                      "AND IFNULL(p.is_video,0)=0 "
-                      "AND (p.pick IS NULL OR p.pick<>'reject') "
-                      "GROUP BY ym ORDER BY ym").fetchall() if r["ym"]]
         tags = []
         for r in self.conn.execute(
                 "SELECT t.id, t.name FROM tags t ORDER BY t.name"):
@@ -2254,25 +2359,35 @@ class Library:
                 (r["id"],)).fetchall()
             photos = _grp_photos([x["id"] for x in rows])
             if photos:
-                tags.append({"name": r["name"], "photos": photos})
+                tags.append({"name": r["name"], "n": len(photos),
+                             "photos": photos})
         collections = []
         for r in self.conn.execute(
                 "SELECT id, name FROM collections ORDER BY name"):
+            stats = self.collection_stats(r["id"])
             photos = _grp_photos(self.collection_photos_of(r["id"]))
-            if photos:
-                collections.append({"name": r["name"], "photos": photos})
-        # Step1口径: 作品数=已识别+过置信门+非视频+非拒绝(与species[].photos同口径)
-        n_site = self.conn.execute(
-            "SELECT COUNT(DISTINCT v.photo_id) FROM v_records v "
-            "JOIN photos p ON p.id=v.photo_id "
-            "WHERE v.rank=1 "
-            "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-            "AND IFNULL(p.is_video,0)=0 "
-            "AND (p.pick IS NULL OR p.pick<>'reject')").fetchone()[0]
-        # Hero 代表照(设计稿首页): 全库美学最高的一张可用照片
+            if not photos:
+                continue
+            cover = ""
+            cov_pid = self.collection_cover(r["id"])
+            if cov_pid:
+                cr = self.conn.execute(
+                    "SELECT file_hash h FROM photos WHERE id=?",
+                    (cov_pid,)).fetchone()
+                if cr and cr["h"] in pm:
+                    cover = cr["h"]
+            collections.append({
+                "id": r["id"], "name": r["name"], "n": stats.get("n", 0),
+                "species": stats.get("species", 0),
+                "first": (stats.get("first") or "")[:10],
+                "last": (stats.get("last") or "")[:10],
+                "cover": cover, "photos": photos})
+
+        # ---- Hero(焦点回落链: eye_json→box中心→None; 不触发推理) ----
         hero_row = self.conn.execute(
                 "SELECT p.file_hash h, COALESCE(s.cn, s.en, '') cn, "
-                "  s.en AS en, substr(COALESCE(e.dt_original, p.added_at),1,10) d "
+                "  s.en AS en, substr(COALESCE(e.dt_original, p.added_at),1,10)"
+                "  d, p.width w, p.height ht, v.eye_json, v.box_json "
                 "FROM v_records v JOIN photos p ON p.id=v.photo_id "
                 "LEFT JOIN species s ON s.code=v.eff_code "
                 "LEFT JOIN exif e ON e.photo_id=p.id "
@@ -2283,19 +2398,38 @@ class Library:
                 "AND p.aesthetic IS NOT NULL AND p.width IS NOT NULL "
                 "ORDER BY (p.width > p.height) DESC, "
                 "  p.aesthetic * v.confidence DESC LIMIT 1").fetchone()
+        fx = fy = None
+        hero = None
+        if hero_row and hero_row["h"]:
+            try:
+                v = json.loads(hero_row["eye_json"]) \
+                    if hero_row["eye_json"] else None
+                if v:
+                    fx, fy = float(v[0]), float(v[1])
+            except Exception:
+                fx = fy = None
+            if fx is None and hero_row["box_json"] \
+                    and hero_row["w"] and hero_row["ht"]:
+                try:
+                    b = json.loads(hero_row["box_json"])
+                    fx = (b[0] + b[2]) / 2 / hero_row["w"]
+                    fy = (b[1] + b[3]) / 2 / hero_row["ht"]
+                except Exception:
+                    fx = fy = None
+            hero = {"h": hero_row["h"], "cn": hero_row["cn"] or "",
+                    "en": hero_row["en"] or "",
+                    "date": hero_row["d"] or "",
+                    "w": hero_row["w"], "h_px": hero_row["ht"],
+                    "fx": fx, "fy": fy}
+
+        n_site = len(pm)
         n_spots = self.conn.execute(
             "SELECT COUNT(DISTINCT spot_id) FROM photos "
             "WHERE spot_id IS NOT NULL AND IFNULL(is_video,0)=0 "
             "AND (pick IS NULL OR pick<>'reject')"
         ).fetchone()[0]
-        years = [r["y"] for r in self.conn.execute(
-            "SELECT DISTINCT substr(COALESCE(e.dt_original, p.added_at),1,4) y "
-            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
-            "WHERE IFNULL(p.is_video,0)=0 "
-            "AND (p.pick IS NULL OR p.pick<>'reject') "
-            "AND y IS NOT NULL AND y<>'' ORDER BY y DESC").fetchall()]
-        # 低置信鸟种数(拍板#8: 全部记录都不过置信门的鸟种整体不上站)
-        site_codes = {sp["code"] for sp in species}
+        # 低置信鸟种数(全部记录都不过置信门的鸟种, 整种不上站)
+        site_codes = set(code_photos)
         q_marks = ",".join("?" * len(site_codes)) if site_codes else "?"
         excluded_species = self.conn.execute(
             "SELECT COUNT(DISTINCT v.eff_code) FROM v_records v "
@@ -2306,21 +2440,55 @@ class Library:
             "AND (p.pick IS NULL OR p.pick<>'reject') "
             f"AND v.eff_code NOT IN ({q_marks})",
             tuple(site_codes) or ("",)).fetchone()[0]
-        meta = {"photos": n_site,   # 与鸟种照片同口径: 拒绝片/视频/低置信不上站
-                "species": len(species),
+
+        # ---- 关于页(器材过别名; 版权走单源) ----
+        from .core.camera_aliases import alias_of as _alias
+        gear = {"body": [], "lens": []}
+        for key, rows in self.gear_stats().items():
+            gear[key] = [{"name": _alias(n) or n, "n": c} for n, c in rows]
+        cp_def = self.copyright_defaults_get() or {}
+        about = {
+            "bio": self.get_setting("site_bio", ""),
+            "gear": gear,
+            "hours": [x["total"] for x in self.hour_stats()],
+            "copyright": {k: cp_def.get(k) or "" for k in self.CP_FIELDS},
+        }
+
+        # ---- 灯箱索引 + 1280档清单(big=1: 精选照片, 生成器Step3按此出档) ----
+        big = {h for h, m in pm.items() if m["r"] >= 4 or m["k"] == 1}
+        big |= set(code_best.values())
+        big |= {b["h"] for y in years_out for b in y["best18"] if b["h"]}
+        if hero:
+            big.add(hero["h"])
+        photos_by_h = {}
+        for h, m in pm.items():
+            photos_by_h[h] = {
+                "cn": m["_cn"], "en": m["_en"], "code": m["_code"],
+                "d": m["d"],
+                "region": (_regions.region_display(m["_rid"])
+                           if m["_rid"] else ""),
+                "r": m["r"], "ex": m["ex"],
+                "big": 1 if h in big else 0}
+
+        creator = self.effective_copyright(
+            self.conn.execute(
+                "SELECT id FROM photos ORDER BY id DESC LIMIT 1"
+            ).fetchone()["id"]).get("creator", "") if self.photo_count() else ""
+        site_title = (self.get_setting("site_title", "") or "").strip() \
+            or creator
+        bio = self.get_setting("site_bio", "")
+        tagline = (bio.splitlines() or [""])[0].strip()[:60]
+        meta = {"photos": n_site, "species": len(species),
                 "spots": n_spots,
-                "years": len(years),
-                "year_list": years,
+                "years": len(years_site), "year_list": years_site,
+                "provinces": len(regions),
                 "excluded_species": excluded_species,
-                "hero": ({"h": hero_row["h"], "cn": hero_row["cn"] or "",
-                          "en": hero_row["en"] or "", "date": hero_row["d"] or ""}
-                         if hero_row else None),
-                "creator": self.effective_copyright(
-                    self.conn.execute(
-                        "SELECT id FROM photos ORDER BY id DESC LIMIT 1"
-                    ).fetchone()["id"]).get("creator", "") if self.photo_count() else ""}
+                "hero": hero, "creator": creator,
+                "site_title": site_title, "tagline": tagline}
         return {"meta": meta, "species": species, "months": months,
-                "regions": regions, "tags": tags, "collections": collections}
+                "days": days, "years": years_out, "regions": regions,
+                "tags": tags, "collections": collections, "about": about,
+                "photos_by_h": photos_by_h}
 
     def gear_stats(self) -> dict:
         """装备榜(1.0冲刺⑥): 机身/镜头出片数(数据全在exif表)。

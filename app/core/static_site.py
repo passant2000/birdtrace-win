@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""静态图库站生成(1.0, 2026-11-20 按设计稿重做): 多页纯静态站
-—— index 首页(沉浸 Hero) / gallery 鸟种图鉴(筛选胶囊+搜索) /
-species 鸟种详情(大图+月份分布+作品) / timeline 时间轴 / regions 地区点位图。
+"""静态图库站生成(静态站v2, 规格docs/执行规格-静态站v2-2026-12-02):
+多页纯静态站 + 灯箱 + 年度/作品集/关于页 + 站内中英切换。
 
 约束(设计规范 §4.1/§4.10): 纯 HTML/CSS/JS 零框架; 可拖到任意静态空间;
 手机优先; 深浅跟随系统 + 手动切换; 懒加载 + 固定比例占位防 CLS;
-图片两档(256/1280 webp), 原图绝不出库。
-隐私: 站点数据只到省市; 地区点位**只落在省会/省域中心**, 不含鸟点坐标与名称。
+图片档位(256全量/640代表/1280精选/1920仅Hero, Step3), 原图绝不出库。
+隐私: 站点数据只到省市; 地区点位**只落在省会/省域中心**, 不含鸟点坐标
+与名称; 本地路径/EXIF artist/pick_note 绝不进数据。
 """
 from __future__ import annotations
 
@@ -19,6 +19,98 @@ from ..paths import assets_dir
 
 # 模板目录: 打包态 assets 在 exe 旁(paths.assets_dir), 开发态=项目 assets
 _TMPL = assets_dir() / "templates" / "site"
+
+# 站点文案表(规格§七; check_i18n_static 只认 t() 调用内的中文,
+# 字典字面量行尾统一 # i18n:ok)
+LABELS: dict[str, tuple[str, str]] = {
+    "photos": ("作品", "Photos"),                                   # i18n:ok
+    "unit": ("张", "photos"),                                       # i18n:ok
+    "species": ("鸟种", "Species"),                                 # i18n:ok
+    "spots": ("鸟点", "Sites"),                                     # i18n:ok
+    "years": ("年份", "Years"),                                     # i18n:ok
+    "provinces": ("省市", "Provinces"),                             # i18n:ok
+    "featured": ("精选鸟种", "Featured species"),                    # i18n:ok
+    "recent": ("最近记录", "Recent"),                                # i18n:ok
+    "all": ("全部", "All"),                                         # i18n:ok
+    "gallery": ("鸟种图鉴", "Species"),                              # i18n:ok
+    "timeline": ("时间轴", "Timeline"),                              # i18n:ok
+    "regions": ("地区", "Regions"),                                  # i18n:ok
+    "year": ("年度回顾", "Year in review"),                          # i18n:ok
+    "collection": ("作品集", "Collections"),                         # i18n:ok
+    "about": ("关于", "About"),                                      # i18n:ok
+    "theme": ("切换深浅主题", "Toggle theme"),                        # i18n:ok
+    "lang": ("切换语言", "Switch language"),                          # i18n:ok
+    "search": ("搜索鸟种 / 拼音 / 英文名",
+               "Search species / pinyin / English"),                 # i18n:ok
+    "firstLast": ("首见 / 最近", "First / Last"),                    # i18n:ok
+    "region": ("地区", "Region"),                                    # i18n:ok
+    "sciName": ("学名", "Scientific name"),                          # i18n:ok
+    "taxonomy": ("科 · 目", "Family · Order"),                       # i18n:ok
+    "rarity": ("稀有度", "Rarity"),                                  # i18n:ok
+    "count": ("拍摄次数", "Photos"),                                 # i18n:ok
+    "works": ("作品", "Works"),                                      # i18n:ok
+    "months": ("拍摄月份", "Photos by month"),                        # i18n:ok
+    "groups": ("标签 · 作品集", "Tags · Collections"),                # i18n:ok
+    "sort": ("排序", "Sort"),                                        # i18n:ok
+    "sortBest": ("最美", "Best"),                                    # i18n:ok
+    "sortMost": ("最多", "Most"),                                    # i18n:ok
+    "sortNew": ("最新首见", "Recently added"),                        # i18n:ok
+    "catRaptor": ("猛禽", "Raptors"),                                # i18n:ok
+    "catWater": ("水鸟", "Waterbirds"),                              # i18n:ok
+    "catOther": ("其他", "Others"),                                  # i18n:ok
+    "more": ("显示更多", "Show more"),                                # i18n:ok
+    "prevSp": ("上一鸟种", "Previous"),                               # i18n:ok
+    "nextSp": ("下一鸟种", "Next"),                                   # i18n:ok
+    "byDay": ("按日查看", "By day"),                                  # i18n:ok
+    "newLifer": ("新", "New"),                                       # i18n:ok
+    "photosYear": ("照片", "Photos"),                                # i18n:ok
+    "newSpecies": ("新种", "New species"),                            # i18n:ok
+    "shootDays": ("拍摄天数", "Shooting days"),                       # i18n:ok
+    "best18": ("年度十八图", "Best 18"),                              # i18n:ok
+    "newList": ("今年新种", "New this year"),                         # i18n:ok
+    "gear": ("器材", "Gear"),                                        # i18n:ok
+    "body": ("机身", "Bodies"),                                      # i18n:ok
+    "lens": ("镜头", "Lenses"),                                      # i18n:ok
+    "hours": ("拍摄时段", "Time of day"),                             # i18n:ok
+    "copyright": ("版权", "Copyright"),                               # i18n:ok
+    "owner": ("版权方", "Owner"),                                    # i18n:ok
+    "credit": ("署名", "Credit"),                                    # i18n:ok
+    "usage": ("使用条款", "Usage terms"),                             # i18n:ok
+    "notFound": ("页面不存在", "Page not found"),                     # i18n:ok
+    "backHome": ("回首页", "Back to home"),                           # i18n:ok
+    "emptySpecies": ("还没有已识别的鸟种。",
+                     "No identified species yet."),                   # i18n:ok
+    "emptySearch": ("没有匹配的鸟种。", "No matching species."),      # i18n:ok
+    "emptyMonths": ("还没有照片。", "No photos yet."),                # i18n:ok
+    "emptyYear": ("这一年还没有记录。", "No records this year."),     # i18n:ok
+    "emptyCollection": ("作品集不存在。", "Collection not found."),   # i18n:ok
+    "emptyRegions": ("还没有带地区的照片。",
+                     "No photos with a region yet."),                 # i18n:ok
+    "privacy": ("仅显示省市 · 不公开精确地点",
+                "Province only · exact locations hidden"),            # i18n:ok
+    "privacyNote": (
+        "地区鸟点只列到省级中心，不包含鸟点名称与精确坐标；"
+        "原图不出库，站点只含缩略图与展示图。",
+        "Sites are shown at province level only, without names or "
+        "coordinates; originals stay local."),                        # i18n:ok
+    "tagline": ("用镜头，记录鸟语花香", "Birds, through the lens"),   # i18n:ok
+    "taglineDefault": ("用镜头，记录鸟语花香",
+                       "Birds, through the lens"),                    # i18n:ok
+    "generatedBy": ("由 BirdTrace 生成", "Generated by BirdTrace"),  # i18n:ok
+    "description": ("用镜头记录的鸟类摄影作品集",
+                    "A personal bird photography gallery"),           # i18n:ok
+    "view": ("查看", "View"),                                        # i18n:ok
+    "mapTitle": ("地区分布", "Regional distribution"),                # i18n:ok
+}
+
+# IUCN 文案(自 app/ui/species_page.py:25-31 原样复制; 不 import 该模块
+# ——会拖进 PySide6 Widgets)
+IUCN_CN = {"LC": "无危", "NT": "近危", "VU": "易危", "EN": "濒危", "CR": "极危",  # i18n:ok
+           "EW": "野外灭绝", "EX": "灭绝", "DD": "数据缺乏", "NE": "未评估"}  # i18n:ok
+IUCN_EN = {"LC": "Least Concern", "NT": "Near Threatened", "VU": "Vulnerable",
+           "EN": "Endangered", "CR": "Critically Endangered",
+           "EW": "Extinct in the Wild", "EX": "Extinct", "DD": "Data Deficient",
+           "NE": "Not Evaluated"}
 
 
 def _e(s) -> str:
@@ -34,46 +126,45 @@ def _zh() -> bool:
     return i18n.lang() != "en"
 
 
-def _labels() -> dict:
-    """模板占位与前端标签(集中一处, 保证真模板里没有硬编码文案)。"""
+def _region_names_both(data: dict | None) -> dict:
+    """站点地区名双语(规格§三.5): 临时切 i18n 语言各取一次。
+    返回 {"zh": {名: zh名}, "en": {名: en名}} —— 键含构建期两种语言名,
+    JS 端 L["regions_"+lang][导出名] || 导出名 即可显示目标语言。"""
+    from . import regions as _regions
+    from .. import i18n
+    rids: set[str] = set()
+    for r in (data or {}).get("regions") or []:
+        if r.get("region"):
+            rids.add(r["region"])
+    for y in (data or {}).get("years") or []:
+        for p in y.get("provinces") or []:
+            if p.get("region"):
+                rids.add(p["region"])
+    out = {"zh": {}, "en": {}}
+    old = i18n.lang()
+    try:
+        for rid in rids:
+            i18n.set_lang("zh")
+            zh = _regions.region_display(rid)
+            i18n.set_lang("en")
+            en = _regions.region_display(rid)
+            for k in (zh, en):
+                out["zh"][k] = zh
+                out["en"][k] = en
+    finally:
+        i18n.set_lang(old)
+    return out
+
+
+def _labels(data: dict | None = None) -> dict:
+    """模板占位与前端标签(集中一处, 保证真模板里没有硬编码文案)。
+    静态站v2: 从 LABELS 字典拼当前语言单语(双语结构 Step4 才切,
+    现有前端仍读扁平 L.xxx)。"""
     zh = _zh()
-    d = {
-        "photos": t("作品", "works"),
-        "unit": t("张", "photos"),
-        "groups": t("标签 · 作品集", "Tags · Collections"),
-        "species": t("鸟种", "species"),
-        "spots": t("鸟点", "hotspots"),
-        "years": t("年份", "years"),
-        "featured": t("精选鸟种", "Featured species"),
-        "recent": t("最近记录", "Recent"),
-        "all": t("全部", "All"),
-        "gallery": t("鸟种图鉴", "Species Gallery"),
-        "timeline": t("时间轴", "Timeline"),
-        "regions": t("地区", "Regions"),
-        "theme": t("切换深浅主题", "Toggle theme"),
-        "search": t("搜索鸟种 / 英文名", "Search species / English"),
-        "firstLast": t("首见 / 最近", "First / last"),
-        "region": t("地区", "Region"),
-        "count": t("拍摄次数", "Photos"),
-        "works": t("该鸟种的作品", "Photos of this species"),
-        "months": t("拍摄月份", "Months"),
-        "all_species": t("全部鸟种", "All species"),
-        "emptySpecies": t("还没有已识别的鸟种。", "No identified species yet."),
-        "emptySearch": t("没有匹配的鸟种。", "No matching species."),
-        "emptyMonths": t("还没有照片记录。", "No photos yet."),
-        "privacy": t("仅显示省市 · 不公开精确地点",
-                     "Provinces only · no exact locations"),
-        "privacyNote": t(
-            "地区点点只到省级中心，不包含鸟点名称与精确坐标；"
-            "原图不出库，站点只含缩略图与展示图。",
-            "Map dots are placed at province level only — no hotspot names "
-            "or exact coordinates. Originals never leave the library."),
-        "tagline": t("用镜头，记录鸟语花香", "Record · Explore · Share"),
-    }
-    d["navSpecies"] = d["gallery"]
-    d["description"] = t("用镜头记录的鸟类摄影作品集", 
-                         "A personal bird photography gallery")
-    d["published"] = t("发布于", "Published")
+    d = {k: (v[0] if zh else v[1]) for k, v in LABELS.items()}
+    both = _region_names_both(data)
+    d["regions_zh"] = both["zh"]
+    d["regions_en"] = both["en"]
     return d
 
 
@@ -221,6 +312,10 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
         sp["count"] = len(photos)
         if sp.get("best") not in have:
             sp["best"] = photos[0]["h"]
+            # best 顺延后同步灯箱索引: 新 best 也有 1280 档
+            pbh = data.get("photos_by_h")
+            if isinstance(pbh, dict) and sp["best"] in pbh:
+                pbh[sp["best"]]["big"] = 1
         ds = [p["d"] for p in photos if p.get("d")]
         if len(ds) == len(photos):
             arr = [0] * 12
@@ -330,7 +425,7 @@ def build_site(lib, dest: Path) -> dict:
     # 修破图: 未落盘的照片从数据整体剔除, 引用与 images/ 落盘一致
     data, n_pruned = _prune_missing(data, have)
 
-    L = _labels()
+    L = _labels(data)
     m = data["meta"]
     foot = t(f"© {_e(m['creator'])} · 由 BirdTrace 生成",
              f"© {_e(m['creator'])} · Generated by BirdTrace") \
