@@ -2,6 +2,21 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-03 · **1.0.0-test8 打包完成（自用自测包 = test7 + 静态图库站 v2 + 鸟名多音字拼音修复，未 push）**
+
+**本地分组提交与版本三连跳**：先将上一轮静态站 v2 验收与拼音修复按三组本地提交落盘（`5c15d43` 静态站 v2 验收修复与模板驱动/中英并建、`31a098f` 鸟名多音字拼音单源修复与机身品牌去重、`e038db7` 验收记档），再完成 `1.0.0-test8` 版本三连跳：`app/version.py` 升 `1.0.0-test8`；`tools/assert_pkg_100.py` 版本锚点升 `1.0.0-test8` 并补充 2 条守护锚点（`app.core.pinyin.bird_pinyin_normal`、`app.core.static_site._render_body`）；新建 `packaging/使用说明-1.0.0-test8-母本.txt` 并同步覆盖 `packaging/使用说明.txt`（全部 100% CRLF）。
+
+**打包链全绿（个人自用包，已内置 `app/core/credentials_local.py`）**：
+- `tools/check_i18n_static.py`：`I18N_STATIC CLEAN`。
+- `packaging/make_release.py`：`prune freed 138MB`，`RELEASE READY: D:\tmp2\birdtrace-win\packaging\dist\birdtrace`。
+- `tools/assert_pkg_100.py`：**`PASS=170 FAIL=0`**（版本=`1.0.0-test8`、12 个静态站模板、鸟名拼音与模板驱动新锚点、`blake3`、`credentials_local` 已进 PYZ、`site_sync` 开源树无混淆/明文残留全部通过）。
+- `tools/frozen_check_100.py`：**`PASS=14 FAIL=0`**（exit=0；识别+美学完成 @20s，90s+ 存活，冻结库静态站生成 5 种）。
+- **发布包组装与 25s 冒烟**：`robocopy`（rc=1）镜像至 `releases/鸟迹BirdTrace-1.0.0-test8` 并写入 `使用说明.txt`，核对 `鸟迹BirdTrace.exe`、`使用说明.txt`、`assets/templates/site/`（12 个模板）齐全，共 255 文件、**1.133 GB（1160.4 MB）**；发布副本 `Popen --library <临时目录>` 存活 25.5s（`poll=None`），`terminate()` 正常退出并清理临时冒烟库。
+
+**临时验收产物清理**：全部 9 项已安全删除（`data/_fix`、`data/_tmpl_golden`、`data/_tmpl_after`、`data/_accept_scale`、`data/ui_shots/_review`、`data/ui_shots/_site_v2`、`data/_site_v2_accept.log`、`data/_site_v2`、`data/_site_v2_lib`），零占用跳过；基础测试资产与用户真实库未触碰。
+
+**提交状态**：所有 commit 均仅留在本地 `dev-0.8.0` 分支，**未 push**；`credentials_local.py`、`data/`、`releases/` 均未纳入 git。
+
 ## 2026-12-02 · **静态图库站 v2 验收通过（C 段 GLM-5.4 验收 + GLM-5.3-Flash 四轮修复与重构，本地未 commit 未 push 未打包）**
 
 按 `docs/执行规格-静态站v2-2026-12-02.md` §十三 完成全项验收，所有代码/模板/测试修复均由 GLM-5.4 出规格并委派 GLM-5.3-Flash 子代理实施、GLM-5.4 独立复核。

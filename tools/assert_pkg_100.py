@@ -146,7 +146,7 @@ def symbols(code):
 # 版本
 v = code_of("app.version")
 syms = symbols(v) if v else set()
-check("版本=1.0.0-test7", "1.0.0-test7" in syms)
+check("版本=1.0.0-test8", "1.0.0-test8" in syms)
 
 # SP引擎
 e = code_of("app.ai.sp_engine")
@@ -653,6 +653,8 @@ for name, suffix, sym in [
     ("记录中心对话框", "app.ui.birdreport_dialog", "BirdReportDialog"),
     ("标签编辑", "app.ui.tag_pick_dialog", "TagPickDialog"),
     ("网格角标stars", "app.theme.widgets", "stars"),
+    ("鸟名拼音: bird_pinyin_normal", "app.core.pinyin", "bird_pinyin_normal"),
+    ("静态站模板驱动: _render_body", "app.core.static_site", "_render_body"),
 ]:
     c = code_of(suffix)
     check(name, c is not None and sym in symbols(c),
