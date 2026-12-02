@@ -2285,7 +2285,10 @@ class Library:
             ys_rows = self.year_species(y)
             best18 = []
             for b in (rep.get("best18") or []):
-                best18.append({"h": b.get("hash") or "",
+                h = b.get("hash") or ""
+                if h not in pm:
+                    continue     # 拒绝片/离线/低置信不上站(与全站口径一致)
+                best18.append({"h": h,
                                "cn": b.get("name") or "",
                                "en": (sp_info.get(b.get("eff_code")
                                                   or "") or {}).get("en")

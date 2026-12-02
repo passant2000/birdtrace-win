@@ -43,6 +43,9 @@ def main():
     import app.media as media
     lib = Library(D)
     lib.fill_species()
+    # 版权默认(真实库必有署名): about 版权块/页脚/站名回落都用它
+    lib.copyright_defaults_set(creator="测试摄影师",
+                               copyright_notice="未经许可不得转载。")
     lib.conn.execute(
         "INSERT INTO batches(mode,dest,region_id,count) "
         "VALUES('copy',?,'CN-AH',7)", (str(D / "src"),))
@@ -129,15 +132,18 @@ def main():
     gjs = (dest / "gallery.js").read_text(encoding="utf-8")
     g = json.loads((dest / "gallery.json").read_text(encoding="utf-8"))
 
-    # ---------- [1] 结构(页面清单 STEP3 扩为9页; 此处查现有5页+产物) ----------
+    # ---------- [1] 结构(静态站v2: 9页+SEO文件) ----------
     print("[1] 结构")
     expected = ["index.html", "gallery.html", "species.html",
-                "timeline.html", "regions.html"]
+                "timeline.html", "regions.html", "year.html",
+                "collection.html", "about.html", "404.html"]
     check(all((dest / n).is_file() for n in expected),
-          f"页面齐 ({ret.get('pages')})")
+          f"9 页齐 ({ret.get('pages')})")
     check(all((dest / n).is_file() for n in
-              ("style.css", "app.js", "gallery.js", "gallery.json")),
-          "样式/脚本/数据齐")
+              ("style.css", "app.js", "gallery.js", "gallery.json",
+               "robots.txt", "sitemap.xml", "favicon-32.png",
+               "favicon-180.png", "_redirects")),
+          "样式/脚本/数据/SEO 文件齐")
     leftover = []
     for n in expected:
         hits = TOKEN_RE.findall((dest / n).read_text(encoding="utf-8"))
@@ -211,12 +217,36 @@ def main():
     check(g["meta"].get("excluded_species", 0) >= 1,
           f"excluded_species>=1 ({g['meta'].get('excluded_species')})")
 
-    # ---------- [6] 档位(STEP3 改为 640/1280/1920 策略断言) ----------
+    # ---------- [6] 档位(规格§四: 256全量/640代表/1280精选/1920仅Hero) ----------
     print("[6] 档位")
     n256 = len(list((dest / "images").glob("*.256.webp")))
+    n640 = len(list((dest / "images").glob("*.640.webp")))
     n1280 = len(list((dest / "images").glob("*.1280.webp")))
-    check(n256 == 3 and n1280 == 3, f"256/1280 (Step2 全量档) {n256}/{n1280}")
-    check(ret["thumb"] == 3 and ret["web"] == 3, "返回统计 thumb/web")
+    n1920 = len(list((dest / "images").glob("*.1920.webp")))
+    # 预期: 256=上站照片数; 640=best∪月墙∪best18∪封面∩have; 1280=photos_by_h
+    # big==1(含 prune 顺延同步); 1920 = hero 有则 1
+    mids = {s["best"] for s in g["species"]}
+    for mm in g["months"]:
+        mids |= {p["h"] for p in mm["photos"]}
+    for y in g["years"]:
+        mids |= {b["h"] for b in y["best18"]}
+    for c in g["collections"]:
+        if c.get("cover"):
+            mids.add(c["cover"])
+    have = {p.name.split(".")[0] for p in (dest / "images").glob("*.256.webp")}
+    exp640 = len(mids & have)
+    bigs = {h for h, v in g["photos_by_h"].items() if v["big"] == 1}
+    exp1280 = len(bigs & have)
+    exp1920 = 1 if g["meta"].get("hero") else 0
+    check(n256 == len(referenced),
+          f"256 数==上站照片数 ({n256}=={len(referenced)})")
+    check(n640 == exp640, f"640 数==代表/月墙/best18/封面 ({n640}=={exp640})")
+    check(n1280 == exp1280, f"1280 数==big 清单 ({n1280}=={exp1280})")
+    check(n1920 == exp1920, f"1920 仅 Hero ({n1920}=={exp1920})")
+    check(ret["thumb"] == n256 and ret["mid"] == n640
+          and ret["web"] == n1280 and ret["xl"] == n1920,
+          f"返回统计 thumb/mid/web/xl ({ret['thumb']}/{ret['mid']}/"
+          f"{ret['web']}/{ret['xl']})")
 
     # ---------- [7] 隐私 ----------
     print("[7] 隐私")
@@ -295,6 +325,46 @@ def main():
     check(g["meta"]["provinces"] == 1, "meta.provinces")
     check(g["meta"]["site_title"] == g["meta"]["creator"],
           f"site_title 回落署名 ('{g['meta']['site_title']}')")
+
+    # ---------- [9] 构建期渲染(爬虫可见) ----------
+    print("[9] 构建期渲染")
+    idx = (dest / "index.html").read_text(encoding="utf-8")
+    check('<b>3</b>' in idx.replace(" ", ""), "首页统计来自真实数据(3 作品)")
+    check('class="card"' in idx, "首页精选为构建期渲染(卡片在 HTML 里)")
+    check("data-i18n=" in idx, "首页含 i18n 切换锚")
+    tml = (dest / "timeline.html").read_text(encoding="utf-8")
+    check(tml.count('class="yearh"') >= 1, "时间轴: 年份大标题")
+    check(tml.count('class="mgroup"') >= 1, "时间轴: 月份分组")
+    check("<details" in tml, "时间轴: 日级 details 展开")
+    check('class="mwall"' in tml and "2026-05" in tml, "时间轴: 月墙+日期")
+    rgn = (dest / "regions.html").read_text(encoding="utf-8")
+    check(rgn.count("<path") >= 30, f"地区: 省界路径 ({rgn.count('<path')})")
+    check('class="dot"' in rgn, "地区: 点位(省域中心)")
+    check('class="rwall"' in rgn, "地区: 鸟种封面墙")
+    check('href="gallery.html?r=' in rgn, "地区: 可点击链接")
+    ab = (dest / "about.html").read_text(encoding="utf-8")
+    check('class="ab-sec cp"' in ab, "关于: 版权块")
+    yb = (dest / "year.html").read_text(encoding="utf-8")
+    check('id="ybody"' in yb and 'id="ychips"' in yb, "年度页壳")
+    co = (dest / "collection.html").read_text(encoding="utf-8")
+    check('id="cbody"' in co, "作品集页壳")
+
+    # ---------- [10] SEO ----------
+    print("[10] SEO")
+    seo_bad = []
+    for n in expected:
+        h = (dest / n).read_text(encoding="utf-8")
+        for token in ("og:title", "og:image", "twitter:card",
+                      'rel="canonical"', 'rel="icon"'):
+            if token not in h:
+                seo_bad.append((n, token))
+    check(not seo_bad, f"9 页 SEO meta 齐 ({seo_bad[:3]})")
+    sm = (dest / "sitemap.xml").read_text(encoding="utf-8")
+    locs = sm.count("<loc>")
+    exp_locs = 6 + len(g["years"]) + len(g["collections"])
+    check(locs == exp_locs, f"sitemap 条数 {locs}=={exp_locs}")
+    check("Sitemap:" in (dest / "robots.txt").read_text(encoding="utf-8"),
+          "robots.txt 含 Sitemap")
 
     # ---------- [8] 空库 ----------
     print("[8] 空库")

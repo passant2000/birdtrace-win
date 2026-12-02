@@ -32,44 +32,16 @@
 
   /* ---------- 卡片 ---------- */
   function card(s) {
-    var sub = [nPhotos(s.count)];
-    if (s.region) sub.push(s.region);
+    var regs = s.regions || [];
+    var sub = [s.count + " " + (L.unit || "")];
+    if (regs.length) {
+      sub.push(regs[0] + (regs.length > 1 ? "+" + (regs.length - 1) : ""));
+    }
     return '<a class="card" href="' + speciesUrl(s.code) + '">' +
       '<div class="ph">' + phImg(s.best, 256, s.cn) + "</div>" +
       '<div class="cap"><div class="cn">' + esc(s.cn) + "</div>" +
       (s.en ? '<div class="en">' + esc(s.en) + "</div>" : "") +
       '<div class="n">' + esc(sub.join(" · ")) + "</div></div></a>";
-  }
-
-  /* ---------- 首页: 精选 ---------- */
-  function renderFeatured() {
-    var host = document.getElementById("featured");
-    if (!host) return;
-    var list = G.species.slice(0, 12);
-    host.innerHTML = list.length
-      ? list.map(card).join("")
-      : '<div class="empty">' + esc(L.emptySpecies || "") + "</div>";
-  }
-
-  /* ---------- 首页: 最近更新 ---------- */
-  function renderRecent() {
-    var host = document.getElementById("recent");
-    if (!host) return;
-    var months = G.months.slice().reverse().slice(0, 3);
-    if (!months.length) {
-      host.innerHTML = '<div class="empty">' + esc(L.emptyMonths || "") +
-        "</div>";
-      return;
-    }
-    host.innerHTML = months.map(function (m) {
-      var ph = (m.photos || []).map(function (p) {
-        return '<div class="ph" style="width:86px;height:64px">' +
-          phImg(p.h, 256, p.cn || m.ym) + "</div>";
-      }).join("");
-      return '<a class="entry" href="timeline.html">' + ph +
-        "<div><b>" + esc(m.ym) + "</b><span>" + esc(nPhotos(m.n)) +
-        "</span></div></a>";
-    }).join("");
   }
 
   /* ---------- 图鉴: 筛选 ---------- */
@@ -86,7 +58,8 @@
       chips.dataset.ready = "1";
       var regions = [];
       G.species.forEach(function (s) {
-        if (s.region && regions.indexOf(s.region) < 0) regions.push(s.region);
+        var r0 = (s.regions && s.regions[0]) || "";
+        if (r0 && regions.indexOf(r0) < 0) regions.push(r0);
       });
       var html = '<button class="chip' + (F.r ? "" : " on") +
         '" data-r="">' + esc(L.all || "") + "</button>";
@@ -170,7 +143,7 @@
         return;
       }
       var list = G.species.filter(function (s) {
-        if (F.r && s.region !== F.r) return false;
+        if (F.r && (s.regions || []).indexOf(F.r) < 0) return false;
         if (!F.q) return true;
         return (s.cn + " " + (s.en || "") + " " + (s.code || ""))
           .toLowerCase().indexOf(F.q) >= 0;
@@ -213,7 +186,7 @@
     var metaRows = [
       [L.count, nPhotos(s.count)],
       [L.firstLast, (s.first || "—") + " · " + (s.last || "—")],
-      [L.region, s.region || "—"],
+      [L.region, (s.regions || []).join("、") || "—"],
     ].map(function (r) {
       return '<div class="mrow"><span>' + esc(r[0]) + "</span><b>" +
         esc(r[1]) + "</b></div>";
@@ -246,8 +219,7 @@
         localStorage.setItem("bt-theme", th);
       }
     } catch (e) {}
-    renderFeatured();
-    renderRecent();
+    // 首页精选/最近为构建期渲染(爬虫可见), JS 不再重绘
     renderGallery();
     renderDetail();
     var t = document.getElementById("theme");

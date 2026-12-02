@@ -609,9 +609,11 @@ check("rebox追加落库append_record(0.8.6修旧bug)",
       and "append_record" in (symbols(code_of("app.ui.rebox_dialog")) or set()))
 # 静态站模板目录(多页)必须在 exe 旁的 assets 里(旧实现 __file__ 推导在
 # frozen 下落到 _internal → 静默用内嵌 fallback, 这里做打包级守护)
+# 静态站v2: +_shell骨架 +year/collection/about/404 四新页(12文件)
 _tpl = DIST / "assets" / "templates" / "site"
 for _n in ("index.html", "gallery.html", "species.html", "timeline.html",
-           "regions.html", "style.css", "app.js"):
+           "regions.html", "style.css", "app.js", "_shell.html",
+           "year.html", "collection.html", "about.html", "404.html"):
     check(f"站点模板 {_n}", (_tpl / _n).is_file(), f"({_tpl})")
 
 
