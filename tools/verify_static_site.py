@@ -152,19 +152,24 @@ def main():
     check(not leftover, f"模板占位符零残留 ({leftover[:3]})")
     check("window.G=" in gjs and "window.L=" in gjs, "gallery.js 注入数据+标签")
 
-    # ---------- [2] 标签(双语结构 STEP4; 此处查 LABELS 全键+地区双语) ----------
+    # ---------- [2] 标签(双语: zh/en 键一致 + app.js 的 T.* 全存在) ----------
     print("[2] 标签")
     from app.core.static_site import LABELS
     L = json.loads(gjs.split("window.L=", 1)[1].rstrip(";\n"))
-    missing = sorted(set(LABELS) - set(L))
-    check(not missing, f"LABELS 全部键进 window.L (缺 {missing})")
-    check(isinstance(L.get("regions_zh"), dict)
-          and isinstance(L.get("regions_en"), dict), "地区双语键存在")
-    check(L.get("regions_zh", {}).get("中国·安徽") == "中国·安徽"
-          and L.get("regions_en", {}).get("中国·安徽"),
-          f"地区名双语可查 ({L.get('regions_en', {}).get('中国·安徽')})")
-    check(L.get("gallery") and L.get("timeline") and L.get("regions"),
+    check(set(L) == {"zh", "en", "regions_zh", "regions_en"},
+          f"window.L 双语结构 ({sorted(L)})")
+    zh_k, en_k = set(L["zh"]), set(L["en"])
+    check(zh_k == en_k == set(LABELS),
+          f"zh/en 键与 LABELS 一致 (差 {list(zh_k ^ set(LABELS))[:4]})")
+    appjs = (dest / "app.js").read_text(encoding="utf-8")
+    used = set(re.findall(r"T\.([a-zA-Z_0-9]+)", appjs))
+    missing = sorted(k for k in used if k not in zh_k)
+    check(not missing, f"app.js 引用的 T.* 键全部存在 (缺 {missing})")
+    check(L["zh"].get("gallery") and L["en"].get("timeline"),
           "导航/页面标签已本地化")
+    check(L["regions_zh"].get("中国·安徽") == "中国·安徽"
+          and L["regions_en"].get("中国·安徽"),
+          f"地区名双语可查 ({L['regions_en'].get('中国·安徽')})")
 
     # ---------- [3] 破图零残留 ----------
     print("[3] 破图零残留")
