@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+                               QLineEdit, QPlainTextEdit, QPushButton,
+                               QScrollArea, QVBoxLayout, QWidget)
 
 from ..core import regions
 from .. import theme
@@ -366,6 +366,60 @@ class SettingsPage(QWidget):
         lay.addWidget(card_m)
         self._refresh_mig_size()
 
+        # 站点(静态站v2, 2026-12-02): 站名/简介/网址——个人站身份信息
+        card_st, form_st = make_card(t("站点", "Site"))
+        st_title = QLabel(t("站名", "Site title"))
+        st_title.setObjectName("RowLabel")
+        self.site_title_edit = QLineEdit()
+        self.site_title_edit.setFixedWidth(520)
+        _creator0 = (self.lib.copyright_defaults_get() or {}).get(
+            "creator", "")
+        self.site_title_edit.setPlaceholderText(
+            t(f"留空使用署名（{_creator0 or '版权信息-署名'}）",
+              f"Leave blank to use your name ({_creator0 or 'credit'})"))
+        self.site_title_edit.editingFinished.connect(self._save_site_title)
+        st_row1 = QHBoxLayout()
+        st_row1.addWidget(st_title)
+        st_row1.addWidget(self.site_title_edit)
+        st_row1.addStretch(1)
+        form_st.addLayout(st_row1)
+        st_bio = QLabel(t("简介", "Bio"))
+        st_bio.setObjectName("RowLabel")
+        st_bio.setFixedWidth(150)
+        self.site_bio_edit = QPlainTextEdit()
+        self.site_bio_edit.setFixedWidth(520)
+        self.site_bio_edit.setFixedHeight(72)
+        self.site_bio_edit.setPlaceholderText(
+            t("一句话简介 + 更详细的介绍（可多行）。",
+              "One-line tagline + longer intro (multi-line)."))
+        self.site_bio_edit.textChanged.connect(self._save_site_bio)
+        st_row2 = QHBoxLayout()
+        st_row2.addWidget(st_bio)
+        st_row2.addWidget(self.site_bio_edit)
+        st_row2.addStretch(1)
+        form_st.addLayout(st_row2)
+        st_url = QLabel(t("网站地址", "Site URL"))
+        st_url.setObjectName("RowLabel")
+        self.site_url_edit = QLineEdit()
+        self.site_url_edit.setFixedWidth(520)
+        self.site_url_edit.setPlaceholderText("https://birdtrace.pages.dev")
+        self.site_url_edit.editingFinished.connect(self._save_site_url)
+        st_row3 = QHBoxLayout()
+        st_row3.addWidget(st_url)
+        st_row3.addWidget(self.site_url_edit)
+        st_row3.addStretch(1)
+        form_st.addLayout(st_row3)
+        st_hint = QLabel(t(
+            "用于静态站与线上站：站名显示在首页大标题与页眉；留空时用"
+            "版权信息里的署名。改动后重新生成或同步站点生效。",
+            "Used by the static site and the online site: the title shows "
+            "as the home headline; leave blank to use the copyright "
+            "credit. Regenerate or sync to apply."))
+        st_hint.setObjectName("Hint")
+        st_hint.setWordWrap(True)
+        form_st.addWidget(st_hint)
+        lay.addWidget(card_st)
+
         # 同步到云端(静态站, 2026-12-01): Cloudflare Pages 直传
         card_s, form_s = make_card(t("同步到云端（静态站）",
                                      "Cloud sync (static site)"))
@@ -575,6 +629,16 @@ class SettingsPage(QWidget):
               "type to replace"))
 
     # ---- 同步到云端(静态站, Cloudflare Pages) ----
+    def _save_site_title(self):
+        self.lib.set_setting("site_title", self.site_title_edit.text().strip())
+
+    def _save_site_bio(self):
+        self.lib.set_setting("site_bio", self.site_bio_edit.toPlainText())
+
+    def _save_site_url(self):
+        self.lib.set_setting(
+            "site_url", self.site_url_edit.text().strip().rstrip("/"))
+
     def _save_cf_account(self):
         from ..core import site_sync
         site_sync.save_account(self.lib, self.cf_acc_edit.text())
