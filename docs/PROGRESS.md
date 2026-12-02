@@ -2,6 +2,28 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-02 · **凭据管理改版：本地密钥文件替代源码内置 + push 前本地历史重写（用户拍板：自用包带 Key、git 包无 Key；高德旧 Key 已公开=即成事实不重置）**
+
+**审计结论**：CF Token 只在本地未推送提交 3247624（1 处）；高德三 Key 已随公开历史公开（v0.7.0 起混淆可逆+掩码在源码）——用户拍板旧 Key 不重置（即成事实），自用；releases\ 已 gitignored 不受影响。
+
+**① 本地密钥文件模式**：新增 `app/core/credentials_local.py`（**.gitignore 排除，只存在构建机**：CF_ACCOUNT/CF_TOKEN 明文）——`site_sync.py` 改 `try: from .credentials_local import ...` / `except ImportError: 空默认值`。**个人版打包**=构建机有此文件→PyInstaller 打进 exe，内置行为与旧版完全一致（换机零配置不变）；**开源 fresh clone**=无此文件→默认空值，同步/搜索需设置页自填，构建照常成功。PyInstaller 静态分析能抓 try 内的 import，spec 零改动。高德 Key 按拍板保留在 amap_view.py 不动。
+
+**② 历史重写（push 前必做，已执行）**：`local-backup-token-do-not-push` 备份分支 → 从 origin/dev-0.8.0 起 cherry-pick 9 个干净提交（含 db13286=无凭据版 site_sync）→ 末提交 restore 自 dev-0.8.0 最终树（含①改造）合并为"1.0.0-test7+凭据本地密钥文件"一个提交 → `git -S <token>` 验证 origin..HEAD 范围**0 命中**、`git diff` 前后树一致。含 token 的旧提交只活在本地 backup 分支/reflog——**永远不 push，push 只推 dev-0.8.0**。
+
+**assert_pkg_100 凭据守护随之改版**：旧"混淆常量还原→扫发布包明文"（个人包现在**有意**含凭据，此检查作废）→ 新两道：`个人包已内置凭据（credentials_local 进 PYZ 且含 CF_ACCOUNT/CF_TOKEN 名）`+`开源树守护（site_sync 无混淆常量残留、无明文 cfut_ 串）`。锚点名 DEFAULT_CF_ACCOUNT/DEFAULT_CF_TOKEN 不变（import 绑定仍进 co_names）。随下次打包生效。
+
+**验证**：py_compile 全过；verify_site_sync 29 断言（[8e/8f] 空库回落内置凭据=credentials_local 生效）；ui_probe 14 项（内置凭据直接进确认框）；i18n CLEAN。**工作流定案**：以后个人包=本机构建（带密钥文件）；push=只推 dev-0.8.0（密钥文件被 gitignore，历史已重写干净）；换 Key=改 credentials_local.py 重打包，或设置页粘贴覆盖。
+
+## 2026-12-01 · **1.0.0-test7 打包完成（= test6 全部 + 「同步到云端」+ CF 凭据内置），待真机实测**
+
+用户指示"帮我打包"+"另外一台电脑没有 id/token，像高德 key 一样内置"。**凭据内置**（用户拍板，与 amap_view 内置高德三 Key 同款性质：异或+base64 混淆存放防明文 grep、非对抗逆向、设置页不回显）：`DEFAULT_CF_ACCOUNT/DEFAULT_CF_TOKEN` 混淆常量进 `site_sync.py`，`read_config` 自填优先、留空回落内置——**换机零配置**；用户日后 Roll 新 Token 粘贴即覆盖。空库端到端验证：`connection_status(空库)`="Token 有效（active）；项目「birdtrace」已存在"。安全守护：assert 新增**发布包明文凭据扫描**（从 PYZ 混淆常量还原真实凭据后全包 rglob 扫明文，0 泄漏）——真实凭据本身不进 git（在 data/_site_sync，gitignored）。
+
+**打包链全绿**：版本三连跳（version.py→1.0.0-test7 / assert 版本锚点 / 使用说明-1.0.0-test7-母本）→ make_release（prune 省 138MB）→ **assert_pkg_100 162/162**（148+同步锚点+内置凭据2锚+blake3 打包守护+明文扫描；中途抓一个锚点bug：端点常量是"/pages/assets/check-missing"全串，集合判断是全等不是子串）→ **frozen_check_100 14/14** → 发布目录 **releases/鸟迹BirdTrace-1.0.0-test7**（1.13GB，robocopy rc=1，exe 中文名完好、模板七件齐、使用说明进包）→ 发布副本 **Popen 冒烟 25s 存活 PASS**。
+
+**本轮测试资产更新**：verify_site_sync 27→29（+空库回落内置 Account/Token、内置凭据未明文落库）；ui_probe 13→14（占位文案改"已内置"；**内置凭据下 `_sync_site_cloud` 直接进确认框**——顺手踩回 offscreen QMessageBox 模态阻塞坑，patch question 后过）。**未执行如实标注**：冻结 exe 内 GUI 同步全流程未脚本驱动（凭据/模块/blake3 三层打包守护+源码级真实 API 全链路已覆盖）。
+
+**待用户真机实测（重点）**：另一台电脑装 test7 → 工具 → 同步到云端… 直接用（不用配 id/token、不用 VPN）；同步进度框/取消/完成打开网页。修完反馈 bump 1.0.0 正式；**push 待指示**（本地领先远端 9 commits）。
+
 ## 2026-12-01 · **「同步到云端」一键上线静态站（Cloudflare Pages 直传）开发完成，birdtrace.pages.dev 已通链路（未打包、未 push）**
 
 **背景**：用户 2026-11-16 定案"一键同步为默认"，1.0 冲刺只做了「静态站…」导出+手动拖 CF；本次用户在 CF 注册并提供了 Account ID 与 Pages-Edit API Token，拍板"直接开发"。**真机已通**：项目 `birdtrace` 自动创建，[birdtrace.pages.dev](https://birdtrace.pages.dev) 现挂着占位测试页（正式内容用户从软件里点同步即覆盖），二次部署验证增量生效（零上传）。

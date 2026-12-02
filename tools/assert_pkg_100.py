@@ -146,7 +146,7 @@ def symbols(code):
 # 版本
 v = code_of("app.version")
 syms = symbols(v) if v else set()
-check("版本=1.0.0-test6", "1.0.0-test6" in syms)
+check("版本=1.0.0-test7", "1.0.0-test7" in syms)
 
 # SP引擎
 e = code_of("app.ai.sp_engine")
@@ -661,16 +661,44 @@ for name, suffix, sym in [
     ("同步: deploy_folder", "app.core.site_sync", "deploy_folder"),
     ("同步: wrangler同款哈希file_hash", "app.core.site_sync", "file_hash"),
     ("同步: 取消异常SyncCancelled", "app.core.site_sync", "SyncCancelled"),
-    ("同步: check-missing端点", "app.core.site_sync", "check-missing"),
-    ("同步: upsert-hashes端点", "app.core.site_sync", "upsert-hashes"),
+    ("同步: check-missing端点", "app.core.site_sync", "/pages/assets/check-missing"),
+    ("同步: upsert-hashes端点", "app.core.site_sync", "/pages/assets/upsert-hashes"),
     ("同步: token混淆存储", "app.core.site_sync", "cf_pages_token"),
     ("同步: 工具菜单入口", "app.ui.timeline.actions", "_sync_site_cloud"),
     ("同步: 设置页token保存", "app.ui.settings_page", "_save_cf_token"),
     ("同步: 设置页检查连接", "app.ui.settings_page", "_cf_check_connection"),
+    ("同步: 内置CF凭据常量", "app.core.site_sync", "DEFAULT_CF_TOKEN"),
+    ("同步: 内置Account常量", "app.core.site_sync", "DEFAULT_CF_ACCOUNT"),
 ]:
     c = code_of(suffix)
     check(name, c is not None and sym in symbols(c),
           f"({suffix}.{sym})")
+
+# 同步功能依赖 blake3(Rust扩展), 必须真进包(此前新依赖漏打包无守护)
+_b3 = list(DIST.glob("_internal/blake3*")) + list(DIST.glob("_internal/blake3/**"))
+check("blake3 已打入包", bool(_b3), f"({_b3[:2]})")
+
+# 凭据模式(2026-12-02): 个人包=credentials_local.py(本地文件,gitignored)打进
+# PYZ——内置行为不变; 开源树=site_sync 无任何凭据常量。守护两点:
+_cl = code_of("app.core.credentials_local")
+check("个人包已内置凭据(credentials_local进PYZ)", _cl is not None
+      and {"CF_ACCOUNT", "CF_TOKEN"} <= (symbols(_cl) or set()))
+# 开源树守护: site_sync 不得再写回混淆常量或明文cfut_串
+_ss2 = symbols(code_of("app.core.site_sync")) or set()
+import base64 as _b64
+_MASK = b"BirdTraceWin-CF-2026"
+_resid = []
+for _s in _ss2:
+    try:
+        _raw = _b64.b64decode(_s)
+        _dec = bytes(a ^ _MASK[i % len(_MASK)] for i, a in enumerate(_raw))
+        if len(_dec) >= 16 and all(32 <= b < 127 for b in _dec):
+            _resid.append(_s[:24])
+    except Exception:
+        pass
+check("site_sync无混淆凭据残留(开源树干净)", not _resid, f"({_resid[:2]})")
+check("site_sync无明文cfut_串", not any(
+    s.startswith("cfut_") for s in _ss2))
 
 print(f"\n===== 断言汇总: PASS={ok} FAIL={fail} =====")
 sys.exit(1 if fail else 0)

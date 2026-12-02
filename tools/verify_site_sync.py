@@ -257,6 +257,15 @@ def main():
     except ss.SyncError:
         check("[8d] 非法项目名拒绝", True)
 
+    # [8e] 空库回落内置凭据(2026-12-01用户指示内置, 换机零配置)
+    fl2 = FakeLib()
+    cfg2 = ss.read_config(fl2)
+    check("[8e] 空库回落内置Account", len(cfg2["account"]) >= 16,
+          f"len={len(cfg2['account'])}")
+    check("[8f] 空库回落内置Token", len(cfg2["token"]) >= 20,
+          f"len={len(cfg2['token'])}")
+    check("[8g] 内置凭据未明文落库", "cf_pages_token" not in fl2.store)
+
     # [9] check-missing分片
     with tempfile.TemporaryDirectory() as td:
         from app.core.site_sync import scan_folder, file_hash, content_type_for

@@ -68,10 +68,25 @@ def deobfuscate(s: str) -> str:
         return ""
 
 
+# 2026-12-02: 内置凭据改为**本地密钥文件**模式——credentials_local.py 已入
+# .gitignore, 只存在构建机; 个人版打包时被 PyInstaller 打进 exe(成品行为
+# 与旧"混淆常量写死源码"完全一致), git 仓库永远看不到凭据。fresh clone
+# (开源版)无此文件 → 默认值为空, 同步/搜索需在设置页自填, 构建照常成功。
+# 换 Key: 改 credentials_local.py 重打包, 或运行期设置页粘贴覆盖(存库)。
+try:
+    from .credentials_local import CF_ACCOUNT as DEFAULT_CF_ACCOUNT
+    from .credentials_local import CF_TOKEN as DEFAULT_CF_TOKEN
+except ImportError:          # 开源版/fresh clone: 无本地凭据文件
+    DEFAULT_CF_ACCOUNT = ""
+    DEFAULT_CF_TOKEN = ""
+
+
 def read_config(lib) -> dict:
-    """(account_id, token, project) —— token 混淆存储，读时还原。"""
-    acc = (lib.get_setting("cf_account_id", "") or "").strip()
-    token = deobfuscate(lib.get_setting("cf_pages_token", "")).strip()
+    """(account_id, token, project) —— 自填优先, 留空用内置值。"""
+    acc = ((lib.get_setting("cf_account_id", "") or "").strip()
+           or DEFAULT_CF_ACCOUNT)
+    token = (deobfuscate(lib.get_setting("cf_pages_token", "")).strip()
+             or DEFAULT_CF_TOKEN)
     project = (lib.get_setting("cf_pages_project", "") or "").strip() or "birdtrace"
     return {"account": acc, "token": token, "project": project}
 

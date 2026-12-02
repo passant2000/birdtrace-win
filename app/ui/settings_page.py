@@ -375,8 +375,8 @@ class SettingsPage(QWidget):
         self.cf_acc_edit = QLineEdit()
         self.cf_acc_edit.setFixedWidth(520)
         self.cf_acc_edit.setPlaceholderText(
-            t("粘贴 Cloudflare 控制台右侧的 Account ID（32位码）",
-              "Paste the Account ID from the Cloudflare dashboard (32 chars)"))
+            t("已内置（隐藏）——留空保持，输入新值替换",
+              "Built-in (hidden) — leave blank to keep, type to replace"))
         self.cf_acc_edit.editingFinished.connect(self._save_cf_account)
         row_a.addWidget(lab_a)
         row_a.addWidget(self.cf_acc_edit)
@@ -397,8 +397,9 @@ class SettingsPage(QWidget):
                   "type to replace"))
         else:
             self.cf_tok_edit.setPlaceholderText(
-                t("未保存——粘贴仅含 Pages 编辑权限的 API Token",
-                  "Not saved — paste an API token with Pages edit access"))
+                t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
+                  "Built-in token (hidden) works out of the box; "
+                  "leave blank to keep, type to replace"))
         self.cf_tok_edit.editingFinished.connect(self._save_cf_token)
         row_t.addWidget(lab_t)
         row_t.addWidget(self.cf_tok_edit)
@@ -432,13 +433,13 @@ class SettingsPage(QWidget):
         sync_hint = QLabel(t(
             "「时间线 → 工具 → 同步到云端…」把静态站发布到 Cloudflare Pages，"
             "网址 = https://<项目名>.pages.dev，\n增量上传（只传新图）。"
-            "Token 只需 Pages 编辑权限，存本照片库、不回显；"
-            "首次部署会自动创建项目。",
+            "凭据已内置，换机零配置；也可粘贴自己的 Account ID / Token 覆盖。"
+            "首次部署自动创建项目。",
             "Timeline → Tools → Sync to cloud publishes the static site to "
             "Cloudflare Pages at https://<project>.pages.dev,\nwith "
-            "incremental uploads. The token only needs Pages edit access; "
-            "it stays in this library and is never shown. The project is "
-            "created automatically on first sync."))
+            "incremental uploads. Credentials are built in (works on any "
+            "machine); you can paste your own Account ID / Token to "
+            "override. The project is created automatically on first sync."))
         sync_hint.setObjectName("Hint")
         sync_hint.setWordWrap(True)
         form_s.addWidget(sync_hint)
