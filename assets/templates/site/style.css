@@ -49,6 +49,9 @@ a{color:inherit;text-decoration:none}
 img{display:block}
 button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+html[lang="en"] [data-l="zh"]{display:none!important}
+html[lang="zh"] [data-l="en"]{display:none!important}
+html[lang="en"] .en[data-i18n]{display:none}
 
 /* ---------- 玻璃导航 ---------- */
 .nav{position:sticky;top:0;z-index:20;height:64px;display:flex;align-items:center;
@@ -192,8 +195,7 @@ select.chip{padding-right:var(--s3)}
 .mgroup{display:grid;grid-template-columns:110px 1fr;gap:26px;
   padding:22px 0;border-top:1px solid var(--line)}
 .mgroup .mlab{font-family:var(--serif);font-size:26px}
-.mgroup .mlab span{display:block;font-size:var(--f-xs);color:var(--ink3);
-  letter-spacing:.16em;margin-top:4px}
+.mgroup .mlab > .msub{display:block;font-size:var(--f-xs);color:var(--ink3);letter-spacing:.16em;margin-top:4px}
 .mgroup .mlab em{font-style:normal;font-size:var(--f-xs);color:var(--ink3);
   display:block;margin-top:6px;letter-spacing:.04em}
 .entries{display:block}
@@ -222,12 +224,12 @@ select.chip{padding-right:var(--s3)}
   position:relative;overflow:hidden}
 .mapbox svg{position:absolute;left:50%;top:50%;
   transform:translate(-50%,-50%);width:88%;height:auto}
-.mapbox svg path{fill:var(--card);stroke:var(--provline);stroke-width:1}
-.mapbox svg path.hi{fill:var(--hiprov)}
-.mapbox svg a{cursor:pointer}
-.mapbox svg a:hover path{fill:var(--accent);opacity:.55}
-.mapbox svg .dot{fill:var(--accent);stroke:var(--card);stroke-width:1.6}
-.mapbox svg a:hover .dot{stroke-width:3}
+.mapbox svg path,.ymapbox svg path{fill:var(--card);stroke:var(--provline);stroke-width:1}
+.mapbox svg path.hi,.ymapbox svg path.hi{fill:var(--hiprov)}
+.mapbox svg a,.ymapbox svg a{cursor:pointer}
+.mapbox svg a:hover path,.ymapbox svg a:hover path{fill:var(--accent);opacity:.55}
+.mapbox svg .dot,.ymapbox svg .dot{fill:var(--accent);stroke:var(--card);stroke-width:1.6}
+.mapbox svg a:hover .dot,.ymapbox svg a:hover .dot{stroke-width:3}
 .rrow{padding:var(--s4) 2px;border-bottom:1px solid var(--line);font-size:var(--f-s)}
 .rrow .rmain{display:flex;justify-content:space-between;align-items:baseline;
   gap:var(--s4)}
@@ -248,19 +250,24 @@ select.chip{padding-right:var(--s3)}
 .ybscroll{display:flex;gap:var(--s2);overflow-x:auto;margin-top:var(--s4);
   padding-bottom:var(--s2);scrollbar-width:thin}
 .ybscroll .ph{flex:none;width:160px;height:160px;border-radius:var(--r-m);
-  overflow:hidden;background:var(--chip);cursor:zoom-in;border:none;padding:0}
+  overflow:hidden;background:var(--chip);cursor:zoom-in;border:none;padding:0;
+  position:relative}
 .ybscroll .ph img{width:100%;height:100%;object-fit:cover}
 .recent{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3) var(--s6);
   margin-top:var(--s4)}
 .rentry{display:flex;gap:var(--s3);align-items:center;padding:var(--s2) 0;
   border-radius:var(--r-m)}
 .rentry:hover{background:var(--chip)}
-.rthumbs{display:flex;gap:var(--s1)}
+.rthumbs{display:flex;gap:var(--s1);flex-wrap:wrap;min-width:0}
 .rthumbs .ph{width:72px;height:54px;border-radius:8px;overflow:hidden;
-  background:var(--chip)}
-.rthumbs img{width:100%;height:100%;object-fit:cover}
+  background:var(--chip);border:none;padding:0;cursor:zoom-in;
+  position:relative;flex:none}
+.rthumbs .ph img{width:100%;height:100%;object-fit:cover}
+.rthumbs .ph img.missing{visibility:hidden}
+.rinfo{display:flex;flex-direction:column;justify-content:center;
+  min-height:var(--tap);text-decoration:none;color:inherit;flex:1;min-width:0}
 .rinfo b{font-size:var(--f-b)}
-.rinfo span{display:block;font-size:var(--f-xs);color:var(--ink3);margin-top:3px}
+.rinfo > span{display:block;font-size:var(--f-xs);color:var(--ink3);margin-top:3px}
 
 /* ---------- 年度回顾页 ---------- */
 .y4{display:flex;gap:var(--s6);margin-top:var(--s4);flex-wrap:wrap}
@@ -272,12 +279,14 @@ select.chip{padding-right:var(--s3)}
 .ydual .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;
   margin-right:6px;vertical-align:-1px}
 .ybars{display:flex;align-items:flex-end;gap:var(--s2);height:120px}
-.ybars .grp{flex:1;display:flex;align-items:flex-end;gap:3px;height:100%}
+.ybars .grp{flex:1;min-width:0;display:flex;align-items:flex-end;gap:3px;
+  height:100%}
 .ybars i{flex:1;border-radius:2px 2px 0 0;min-height:2px}
 .ybars i.a{background:var(--accent)}
 .ybars i.d{background:var(--data)}
 .yruler{display:flex;gap:var(--s2);margin-top:6px}
 .yruler span{flex:1;text-align:center;font-size:var(--f-xs);color:var(--ink3)}
+.rel .grid.ybest{grid-template-columns:repeat(6,1fr)}
 .ylifers{margin-top:var(--s5)}
 .ylifers .lf{display:flex;gap:var(--s2);align-items:baseline;padding:6px 0;
   border-bottom:1px solid var(--line);font-size:var(--f-s)}
@@ -324,7 +333,10 @@ select.chip{padding-right:var(--s3)}
 .lb{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.94);color:#fff;
   display:flex;align-items:center;justify-content:center}
 .lb[hidden]{display:none}
-.lb-img{max-width:100%;max-height:calc(100% - 96px);object-fit:contain;
+.lb-stage{position:absolute;inset:0;display:flex;align-items:center;
+  justify-content:center;padding:56px 0 calc(88px + env(safe-area-inset-bottom))}
+.lb-img{max-width:100%;max-height:calc(100vh - 144px);
+  max-height:calc(100dvh - 144px);object-fit:contain;
   transition:transform .12s ease}
 .lb button{width:44px;height:44px;border-radius:var(--r-pill);
   background:rgba(255,255,255,.12);color:#fff;font-size:var(--f-l)}
@@ -357,7 +369,7 @@ footer .cp-note{opacity:.8}
   .mapbox{height:460px}
   .mwall{grid-template-columns:repeat(4,1fr)}
   .grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
-  .ybars .grp{min-width:24px}
+  .rel .grid.ybest{grid-template-columns:repeat(4,1fr)}
 }
 @media (max-width:767px){
   body{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
@@ -403,12 +415,18 @@ footer .cp-note{opacity:.8}
   .dthumbs{grid-column:1/-1}
   .yearh{font-size:44px}
   .grid{grid-template-columns:repeat(2,1fr);gap:var(--s3) var(--s3)}
+  .rel .grid.ybest{grid-template-columns:repeat(3,1fr)}
+  .ybars,.yruler{gap:var(--s1)}
+  .ybars .grp{gap:2px}
   .mapbox{height:340px}
   .detail h3{font-size:24px}
   .recent{grid-template-columns:1fr}
   .gcols{grid-template-columns:1fr}
   .y4{gap:var(--s5)} .y4 b{font-size:28px}
   .lb-prev,.lb-next{display:none}
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .tabbar{background:var(--bg)}
 }
 @media (max-width:480px){
   .wrap{padding:0 var(--s4)}

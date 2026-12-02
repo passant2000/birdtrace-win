@@ -5,6 +5,7 @@ Step 2 版: 数据层全量断言(v2 schema/口径/置信门/破图剔除/隐私
 夹具: 3真图鸟种 + 离线原图 + 视频 + reject(高星) + 低置信独种。"""
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -16,7 +17,7 @@ PROJ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJ))
 
 FAILED = {"v": False}
-TOKEN_RE = re.compile(r"__[A-Z][A-Z0-9_]{2,}__")
+TOKEN_RE = re.compile(r"__[A-Z0-9_]+__")
 
 
 def check(cond, msg):
@@ -85,28 +86,34 @@ def main():
         lib.set_aesthetic(pid, 7.0 + i)
         pids.append(pid)
         hashes[pid] = media.file_hash(p)
+    # 写入品牌+含品牌前缀型号 EXIF, 验证机身名不重复品牌
+    lib.conn.execute(
+        "UPDATE exif SET make=?, model=? WHERE photo_id=?",
+        ("Canon", "Canon EOS R7", pids[0]))
     # 第4张: 同鸟种, 入库后删原图(模拟离线) → _prune_missing 剔除
+    # 合成图运行时自造(不落 data/test_images, 免污染 smoke_test 目录遍历)
     p4 = D / "b3.jpg"
-    shutil.copy(PROJ / "data/test_images" / "_synth_3.jpg", p4)
+    from PIL import Image as _PImage
+    _PImage.new("RGB", (940, 640), (200, 150, 60)).save(p4, quality=88)
     pid4 = add_photo(p4, codes[0], 0.9, "2026-05-21 09:00:00")
     lib.set_aesthetic(pid4, 1.0)     # 低分: 不抢 hero(它会被离线剔除)
     hashes[pid4] = media.file_hash(p4)
     # 第5张: 视频(is_video=1) → 数据层剔除
     p5 = D / "b4.jpg"
-    shutil.copy(PROJ / "data/test_images" / "_synth_4.jpg", p5)
+    _PImage.new("RGB", (980, 660), (150, 90, 170)).save(p5, quality=88)
     pid5 = add_photo(p5, codes[1], 0.9, "2026-05-22 09:00:00")
     lib.conn.execute("UPDATE photos SET is_video=1 WHERE id=?", (pid5,))
     hashes[pid5] = media.file_hash(p5)
     # 第6张: reject 且 rating=5 → 剔除且不得有 1280 档
     p6 = D / "b5.jpg"
-    shutil.copy(PROJ / "data/test_images" / "_synth_5.jpg", p6)
+    _PImage.new("RGB", (960, 650), (60, 150, 140)).save(p6, quality=88)
     pid6 = add_photo(p6, codes[2], 0.9, "2026-05-23 09:00:00",
                      rating=5, pick="reject")
     lib.set_aesthetic(pid6, 9.5)
     hashes[pid6] = media.file_hash(p6)
     # 第7张: 低置信未确认, 独占鸟种 → 整种不上站
     p7 = D / "b6.jpg"
-    shutil.copy(PROJ / "data/test_images" / "_synth_6.jpg", p7)
+    _PImage.new("RGB", (1000, 670), (170, 60, 110)).save(p7, quality=88)
     pid7 = add_photo(p7, code_lowconf, 0.3, "2026-05-24 09:00:00")
     lib.set_aesthetic(pid7, 8.0)
     hashes[pid7] = media.file_hash(p7)
@@ -126,9 +133,21 @@ def main():
     lib.collection_set_photos(cid, lib.collection_photos_of(cid) + pids)
     lib.conn.commit()
 
+    import app.core.static_site as static_site
     from app.core.static_site import build_site
     dest = D / "site"
-    ret = build_site(lib, dest)
+    rendered_tmpls: set[str] = set()
+    _orig_render_body = static_site._render_body
+
+    def _track_render_body(name: str, mapping: dict | None = None) -> str:
+        rendered_tmpls.add(name)
+        return _orig_render_body(name, mapping)
+
+    static_site._render_body = _track_render_body
+    try:
+        ret = build_site(lib, dest)
+    finally:
+        static_site._render_body = _orig_render_body
     gjs = (dest / "gallery.js").read_text(encoding="utf-8")
     g = json.loads((dest / "gallery.json").read_text(encoding="utf-8"))
 
@@ -170,6 +189,11 @@ def main():
     check(L["regions_zh"].get("中国·安徽") == "中国·安徽"
           and L["regions_en"].get("中国·安徽"),
           f"地区名双语可查 ({L['regions_en'].get('中国·安徽')})")
+    new_label_keys = ("tierCommon", "tierFairly", "tierUncommon", "tierRare",
+                      "tierVagrant", "notice", "creditLine",
+                      "monthUnit", "tagPrefix", "backGallery")
+    check(all(L["zh"].get(k) and L["en"].get(k) for k in new_label_keys),
+          f"LABELS {len(new_label_keys)} 个新键在 zh/en 两套均存在")
 
     # ---------- [3] 破图零残留 ----------
     print("[3] 破图零残留")
@@ -262,9 +286,15 @@ def main():
                 '"pick_note"']
     hit_keys = [k for k in bad_keys if k in gjs]
     check(not hit_keys, f"隐私键名不出现 ({hit_keys})")
-    leak = [pat for pat in (":\\\\", "/Users/", "/home/", "tmp2")
-            if pat in gjs or pat in rgn]
-    check(not leak, f"无本机路径片段 ({leak})")
+    all_site_text = {
+        p.name: p.read_text(encoding="utf-8")
+        for p in sorted(dest.iterdir())
+        if p.is_file() and p.suffix in (".html", ".css", ".js")
+    }
+    leak = [(fn, pat) for fn, txt in all_site_text.items()
+            for pat in (":\\", "/Users/", "/home/", "tmp2", "zhaohp", "file://")
+            if pat in txt]
+    check(not leak, f"全站 html/css/js 无本机路径片段 ({leak[:4]})")
 
     # ---------- [7b] v2 schema ----------
     print("[7b] v2 schema")
@@ -357,19 +387,157 @@ def main():
     # ---------- [10] SEO ----------
     print("[10] SEO")
     seo_bad = []
+    og_bad = []
     for n in expected:
         h = (dest / n).read_text(encoding="utf-8")
         for token in ("og:title", "og:image", "twitter:card",
                       'rel="canonical"', 'rel="icon"'):
             if token not in h:
                 seo_bad.append((n, token))
+        m_og = re.search(r'<meta property="og:image" content="([^"]*)"', h)
+        og_val = m_og.group(1) if m_og else ""
+        m_rel = re.search(r"(images/[^\"'\s]+)", og_val)
+        if not m_rel or not (dest / m_rel.group(1)).is_file():
+            og_bad.append((n, og_val))
     check(not seo_bad, f"9 页 SEO meta 齐 ({seo_bad[:3]})")
+    check(not og_bad, f"每页 og:image 指向文件真实存在 ({og_bad[:3]})")
     sm = (dest / "sitemap.xml").read_text(encoding="utf-8")
     locs = sm.count("<loc>")
     exp_locs = 6 + len(g["years"]) + len(g["collections"])
     check(locs == exp_locs, f"sitemap 条数 {locs}=={exp_locs}")
     check("Sitemap:" in (dest / "robots.txt").read_text(encoding="utf-8"),
           "robots.txt 含 Sitemap")
+
+    # ---------- [10b] 导航高亮 / data-i18n / 最近记录 / 时间轴 / 页脚 / 空壳 / 机身 ----------
+    print("[10b] 静态站 v2 专项检查")
+
+    def _on_links(page_html: str):
+        m_nav = re.search(r'<header class="nav">(.*?)</header>', page_html, re.S)
+        m_tab = re.search(r'<nav class="tabbar">(.*?)</nav>', page_html, re.S)
+        nav_on = re.findall(r'<a\b[^>]*class="on"[^>]*>.*?</a>',
+                            m_nav.group(1) if m_nav else "", re.S)
+        tab_on = re.findall(r'<a\b[^>]*class="on"[^>]*>.*?</a>',
+                            m_tab.group(1) if m_tab else "", re.S)
+        return nav_on, tab_on
+
+    y_nav_on, y_tab_on = _on_links(yb)
+    check(len(y_nav_on) == 1 and 'href="year.html"' in y_nav_on[0]
+          and len(y_tab_on) == 0,
+          f"year.html 仅顶导年度回顾高亮、底栏无高亮 (nav={len(y_nav_on)} tab={len(y_tab_on)})")
+    c_nav_on, c_tab_on = _on_links(co)
+    nf = (dest / "404.html").read_text(encoding="utf-8")
+    n_nav_on, n_tab_on = _on_links(nf)
+    check(not c_nav_on and not c_tab_on and not n_nav_on and not n_tab_on,
+          "collection.html 与 404.html 顶导/底栏均无高亮")
+
+    def _check_i18n_eq(site_dir: Path, L_map: dict, lang_key: str):
+        tag_re = re.compile(
+            r'<([a-zA-Z0-9]+)\b[^>]*\bdata-i18n="([^"]+)"[^>]*>([^<]*)</\1>')
+        mismatches = []
+        month_keys = []
+        nested_bad = []
+        for fn in expected:
+            txt = (site_dir / fn).read_text(encoding="utf-8")
+            all_k = re.findall(r'\bdata-i18n="([^"]+)"', txt)
+            for k in all_k:
+                if k.startswith("month_"):
+                    month_keys.append((fn, k))
+            leaves = tag_re.findall(txt)
+            if len(leaves) != len(all_k):
+                nested_bad.append((fn, len(leaves), len(all_k)))
+            for _tag, k, inner in leaves:
+                exp_txt = L_map[lang_key].get(k)
+                got_txt = html.unescape(inner)
+                if exp_txt is None or got_txt != exp_txt:
+                    mismatches.append((fn, k, got_txt, exp_txt))
+        return mismatches, month_keys, nested_bad
+
+    mm_zh, mk_zh, nb_zh = _check_i18n_eq(dest, L, "zh")
+    check(not mm_zh and not nb_zh,
+          f"中文构建全部 data-i18n 文本与 L.zh 逐字相等 ({mm_zh[:3]} {nb_zh[:3]})")
+    check(not mk_zh, f"不存在 data-i18n='month_*' ({mk_zh[:3]})")
+
+    check('<a class="rentry"' not in idx, "最近记录不再使用 <a class='rentry'>")
+    rthumbs = re.findall(r'<div class="rthumbs"([^>]*)>(.*?)</div>', idx, re.S)
+    exp_recent = min(len(g["months"]), 3)
+    btn_re = re.compile(
+        r'<button class="ph"[^>]*\bdata-h="[^"]+"[^>]*><img[^>]*></button>')
+    rthumbs_ok = (len(rthumbs) == exp_recent and exp_recent >= 1
+                  and all("data-list" in attrs
+                          and btn_re.findall(body)
+                          and btn_re.sub("", body).strip() == ""
+                          for attrs, body in rthumbs))
+    check(rthumbs_ok,
+          f"最近记录 .rthumbs 全带 data-list 且子元素全为 button.ph[data-h] (n={len(rthumbs)})")
+    rinfo_bs = re.findall(r'<a class="rinfo"[^>]*><b>(.*?)</b>', idx, re.S)
+    check(len(rinfo_bs) == exp_recent
+          and all('data-l="zh"' in b and 'data-l="en"' in b for b in rinfo_bs),
+          f"最近记录 .rinfo b 含成对 data-l=zh/en ({len(rinfo_bs)}=={exp_recent})")
+
+    mwalls = re.findall(r'<div\b[^>]*class="mwall"[^>]*>', tml)
+    dthumbs = re.findall(r'<div\b[^>]*class="dthumbs"[^>]*>', tml)
+    check(bool(mwalls) and all("data-list" in x for x in mwalls)
+          and bool(dthumbs) and all("data-list" in x for x in dthumbs),
+          f"时间轴 .mwall({len(mwalls)}) 与 .dthumbs({len(dthumbs)}) 全带 data-list")
+
+    m_foot = re.search(r"<footer>(.*?)</footer>", idx, re.S)
+    foot_html = m_foot.group(1) if m_foot else ""
+    check(foot_html.count("测试摄影师") == 1 and "©" in foot_html
+          and re.search(
+              r'<[a-zA-Z0-9]+\b[^>]*\bdata-i18n="generatedBy"[^>]*>由 BirdTrace 生成</',
+              foot_html) is not None,
+          f"页脚 creator 不重复、含 © 且 generatedBy 可翻译")
+
+    check(re.search(
+        r'<div id="ybody"><div class="empty"[^>]*\bdata-i18n="emptyYear"[^>]*>[^<]+</div></div>',
+        yb) is not None, "year.html #ybody 含默认空状态元素")
+    check(re.search(
+        r'<div id="cbody"><div class="empty"[^>]*\bdata-i18n="emptyCollection"[^>]*>[^<]+</div></div>',
+        co) is not None, "collection.html #cbody 含默认空状态元素")
+
+    h0 = hashes[pids[0]]
+    body0 = (g["photos_by_h"].get(h0, {}).get("ex") or {}).get("body")
+    check(body0 == "Canon EOS R7", f"photos_by_h ex.body 去品牌重复 ({body0!r})")
+    gear_bodies = [x["name"] for x in (g["about"].get("gear", {}).get("body") or [])]
+
+    def _has_dup_brand(nm: str) -> bool:
+        toks = nm.lower().split()
+        return len(toks) >= 2 and toks[0] == toks[1]
+
+    check("Canon EOS R7" in gear_bodies
+          and all(not _has_dup_brand(x) for x in gear_bodies),
+          f"about.gear.body 无品牌重复 ({gear_bodies})")
+
+    # ---------- [10c] 稀有度地区双语 + 英文构建冒烟 ----------
+    print("[10c] 稀有度地区双语 + 英文构建冒烟")
+    lib.set_setting("default_region", "CN-BJ")
+    dest_bj = D / "site_bj"
+    build_site(lib, dest_bj)
+    g_bj = json.loads((dest_bj / "gallery.json").read_text(encoding="utf-8"))
+    gjs_bj = (dest_bj / "gallery.js").read_text(encoding="utf-8")
+    L_bj = json.loads(gjs_bj.split("window.L=", 1)[1].rstrip(";\n"))
+    rr_list = [s["rarity_region"] for s in g_bj["species"] if s.get("rarity_region")]
+    check(bool(rr_list) and all(
+        rr in L_bj["regions_zh"] and rr in L_bj["regions_en"] for rr in rr_list),
+          f"非空 rarity_region 全部覆盖 regions_zh/regions_en ({set(rr_list)})")
+    lib.set_setting("default_region", "GLOBAL")
+
+    dest_en = D / "site_en"
+    try:
+        i18n.set_lang("en")
+        build_site(lib, dest_en)
+        gjs_en = (dest_en / "gallery.js").read_text(encoding="utf-8")
+        L_en = json.loads(gjs_en.split("window.L=", 1)[1].rstrip(";\n"))
+        mm_en, mk_en, nb_en = _check_i18n_eq(dest_en, L_en, "en")
+        check(not mm_en and not mk_en and not nb_en,
+              f"英文构建全部 data-i18n 文本与 L.en 逐字相等 ({mm_en[:3]} {nb_en[:3]})")
+        idx_en = (dest_en / "index.html").read_text(encoding="utf-8")
+        m_foot_en = re.search(r"<footer>(.*?)</footer>", idx_en, re.S)
+        foot_en = m_foot_en.group(1) if m_foot_en else ""
+        check("©" in foot_en and "Generated by BirdTrace" in foot_en,
+              "英文构建页脚含 © 与英文署名")
+    finally:
+        i18n.set_lang("zh")
 
     # ---------- [8] 空库 ----------
     print("[8] 空库")
@@ -390,13 +558,84 @@ def main():
     check(g2["months"] == [] and g2["days"] == [] and g2["years"] == []
           and g2["photos_by_h"] == {}, "空库数组全空")
     check(ret2["species"] == 0 and ret2["photos"] == 0, "空库返回统计")
+    empty_missing = [
+        fn for fn in ("timeline.html", "regions.html", "year.html", "about.html")
+        if 'class="empty"' not in (dest2 / fn).read_text(encoding="utf-8")
+    ]
+    check(not empty_missing,
+          f"空库 时间轴/地区/年度/关于四页均有空状态 ({empty_missing})")
+    check((dest2 / "sitemap.xml").is_file()
+          and "<urlset" in (dest2 / "sitemap.xml").read_text(encoding="utf-8"),
+          "空库 sitemap.xml 仍生成")
     lib2.close()
 
     # ---------- [11] 返回值 ----------
     print("[11] 返回值")
-    need_ret = {"species", "photos", "thumb", "web", "dest", "pages",
-                "months", "pruned", "excluded_species"}
+    need_ret = {"species", "photos", "thumb", "mid", "web", "xl", "dest",
+                "pages", "months", "pruned", "excluded_species"}
     check(need_ret <= set(ret), f"返回键齐 (缺 {need_ret - set(ret)})")
+
+    # ---------- [12] 模板驱动 ----------
+    print("[12] 模板驱动")
+    check(rendered_tmpls == set(expected),
+          f"_render_body 覆盖全部 9 个模板 ({len(rendered_tmpls)}/{len(expected)}, "
+          f"差 {sorted(rendered_tmpls ^ set(expected))})")
+    fill_got = static_site._fill(
+        "<h1>__A__</h1><p>__B__</p>", {"__A__": "__B__", "__B__": "OK"})
+    check(fill_got == "<h1>__B__</h1><p>OK</p>",
+          f"_fill 单次替换防二次替换注入 ({fill_got!r})")
+
+    # ---------- [13] 中英并建 + CSS 切换 ----------
+    print("[13] 中英并建 + CSS 切换")
+    css_txt = (dest / "style.css").read_text(encoding="utf-8")
+    check('html[lang="en"] [data-l="zh"]' in css_txt
+          and 'html[lang="zh"] [data-l="en"]' in css_txt
+          and 'html[lang="en"] .en[data-i18n]' in css_txt,
+          "style.css 含 data-l 与 .en[data-i18n] 切换规则")
+    check(".mgroup .mlab span{" not in css_txt
+          and ".rinfo span{" not in css_txt
+          and ".mgroup .mlab > .msub{" in css_txt
+          and ".rinfo > span{" in css_txt,
+          "style.css 避免 .mlab/.rinfo 后代 span 与 data-l 串味")
+    shell_ok = all(
+        "bt-lang" in (dest / fn).read_text(encoding="utf-8")
+        and f'<body data-page="{fn[:-5]}">' in (dest / fn).read_text(encoding="utf-8")
+        for fn in expected
+    )
+    check(shell_ok, "全部 9 页含 bt-lang 首绘脚本和 <body data-page=...>")
+
+    def _check_bi_pages(site_dir: Path, label: str):
+        nested = []
+        pair_bad = []
+        for fn in ("index.html", "timeline.html", "regions.html"):
+            txt = (site_dir / fn).read_text(encoding="utf-8")
+            n_zh = txt.count('data-l="zh"')
+            n_en = txt.count('data-l="en"')
+            if n_zh == 0 or n_zh != n_en:
+                pair_bad.append((fn, n_zh, n_en))
+            # 不可嵌套 data-l
+            for m_sp in re.finditer(r'<span data-l="(?:zh|en)">(.*?)</span>', txt, re.S):
+                if 'data-l="' in m_sp.group(1):
+                    nested.append((fn, m_sp.group(1)[:40]))
+        check(not pair_bad and not nested,
+              f"{label} index/timeline/regions data-l 成对且无嵌套 ({pair_bad} {nested[:2]})")
+
+    _check_bi_pages(dest, "中文构建")
+    en_leaks = []
+    bad_zh_tokens = ("张", "鸟种", "个月", "中国·")
+    for fn in ("index.html", "timeline.html", "regions.html"):
+        txt = (dest / fn).read_text(encoding="utf-8")
+        for m_en in re.finditer(r'<span data-l="en">(.*?)</span>', txt, re.S):
+            seg = m_en.group(1)
+            for tok in bad_zh_tokens:
+                if tok in seg:
+                    en_leaks.append((fn, tok, seg[:40]))
+    check(not en_leaks, f"data-l=en 内部无中文残留 ({en_leaks[:3]})")
+    check('"标签："' not in appjs and '"返回图鉴"' not in appjs,
+          "app.js 无硬编码中文标签文案")
+    idx_en_txt = (dest_en / "index.html").read_text(encoding="utf-8")
+    check('<html lang="en">' in idx_en_txt, "英文构建 <html lang='en'>")
+    _check_bi_pages(dest_en, "英文构建")
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

@@ -370,8 +370,10 @@ class SettingsPage(QWidget):
         card_st, form_st = make_card(t("站点", "Site"))
         st_title = QLabel(t("站名", "Site title"))
         st_title.setObjectName("RowLabel")
+        st_title.setFixedWidth(150)
         self.site_title_edit = QLineEdit()
         self.site_title_edit.setFixedWidth(520)
+        self.site_title_edit.setText(self.lib.get_setting("site_title", "") or "")
         _creator0 = (self.lib.copyright_defaults_get() or {}).get(
             "creator", "")
         self.site_title_edit.setPlaceholderText(
@@ -389,19 +391,24 @@ class SettingsPage(QWidget):
         self.site_bio_edit = QPlainTextEdit()
         self.site_bio_edit.setFixedWidth(520)
         self.site_bio_edit.setFixedHeight(72)
+        self.site_bio_edit.setPlainText(self.lib.get_setting("site_bio", "") or "")
         self.site_bio_edit.setPlaceholderText(
             t("一句话简介 + 更详细的介绍（可多行）。",
               "One-line tagline + longer intro (multi-line)."))
         self.site_bio_edit.textChanged.connect(self._save_site_bio)
         st_row2 = QHBoxLayout()
         st_row2.addWidget(st_bio)
+        st_row2.setAlignment(st_bio, Qt.AlignTop)
         st_row2.addWidget(self.site_bio_edit)
+        st_row2.setAlignment(self.site_bio_edit, Qt.AlignTop)
         st_row2.addStretch(1)
         form_st.addLayout(st_row2)
         st_url = QLabel(t("网站地址", "Site URL"))
         st_url.setObjectName("RowLabel")
+        st_url.setFixedWidth(150)
         self.site_url_edit = QLineEdit()
         self.site_url_edit.setFixedWidth(520)
+        self.site_url_edit.setText(self.lib.get_setting("site_url", "") or "")
         self.site_url_edit.setPlaceholderText("https://birdtrace.pages.dev")
         self.site_url_edit.editingFinished.connect(self._save_site_url)
         st_row3 = QHBoxLayout()
@@ -410,11 +417,11 @@ class SettingsPage(QWidget):
         st_row3.addStretch(1)
         form_st.addLayout(st_row3)
         st_hint = QLabel(t(
-            "用于静态站与线上站：站名显示在首页大标题与页眉；留空时用"
-            "版权信息里的署名。改动后重新生成或同步站点生效。",
-            "Used by the static site and the online site: the title shows "
-            "as the home headline; leave blank to use the copyright "
-            "credit. Regenerate or sync to apply."))
+            "用于静态站与线上站：站名显示在首页大标题、浏览器标签与页脚；"
+            "留空时用版权信息里的署名。改动后重新生成或同步站点生效。",
+            "Used by the static site and the online site: the title appears "
+            "as the home headline, in browser tabs and in the footer; leave "
+            "blank to use the copyright credit. Regenerate or sync to apply."))
         st_hint.setObjectName("Hint")
         st_hint.setWordWrap(True)
         form_st.addWidget(st_hint)

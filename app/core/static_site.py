@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from ..i18n import t
 from ..paths import assets_dir
@@ -111,6 +113,16 @@ LABELS: dict[str, tuple[str, str]] = {
     "eyYear": ("YEAR IN REVIEW", "YEAR IN REVIEW"),                  # i18n:ok
     "eyCollection": ("COLLECTIONS", "COLLECTIONS"),                  # i18n:ok
     "eyAbout": ("ABOUT", "ABOUT"),                                   # i18n:ok
+    "tierCommon": ("常见", "Common"),                                 # i18n:ok
+    "tierFairly": ("较常见", "Fairly common"),                        # i18n:ok
+    "tierUncommon": ("不常见", "Uncommon"),                           # i18n:ok
+    "tierRare": ("稀有", "Rare"),                                     # i18n:ok
+    "tierVagrant": ("罕见", "Very rare"),                             # i18n:ok
+    "notice": ("版权声明", "Notice"),                                 # i18n:ok
+    "creditLine": ("署名行", "Credit line"),                          # i18n:ok
+    "monthUnit": ("个月", "months"),                                  # i18n:ok
+    "tagPrefix": ("标签：", "Tag: "),                                 # i18n:ok
+    "backGallery": ("返回图鉴", "Back to gallery"),                   # i18n:ok
 }
 
 # IUCN 文案(自 app/ui/species_page.py:25-31 原样复制; 不 import 该模块
@@ -127,6 +139,22 @@ def _e(s) -> str:
     """Python端渲染的HTML转义(鸟种名/地区名/creator等用户数据)。"""
     return html.escape("" if s is None else str(s), quote=True)
 
+
+def _bi(zh_html: str, en_html: str) -> str:
+    """双语并建 span(CSS 按 html[lang] 切换; 不可嵌套 data-l)。"""
+    if zh_html == en_html:
+        return zh_html
+    return f'<span data-l="zh">{zh_html}</span><span data-l="en">{en_html}</span>'
+
+
+def _bi_attr(attr: str, zh_val: str, en_val: str, lang: str) -> str:
+    """双语属性输出(alt/title/aria-label; JS 切语言时同步)。"""
+    cur = zh_val if lang == "zh" else en_val
+    if zh_val == en_val:
+        return f'{attr}="{_e(cur)}"'
+    return (f'{attr}="{_e(cur)}" '
+            f'data-{attr}-zh="{_e(zh_val)}" data-{attr}-en="{_e(en_val)}"')
+
 _MON_EN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP",
            "OCT", "NOV", "DEC"]
 
@@ -136,7 +164,8 @@ def _zh() -> bool:
     return i18n.lang() != "en"
 
 
-def _region_names_both(data: dict | None) -> dict:
+def _region_names_both(data: dict | None,
+                       extra_rids=None) -> dict:
     """站点地区名双语(规格§三.5): 临时切 i18n 语言各取一次。
     返回 {"zh": {名: zh名}, "en": {名: en名}} —— 键含构建期两种语言名,
     JS 端 L["regions_"+lang][导出名] || 导出名 即可显示目标语言。"""
@@ -150,6 +179,9 @@ def _region_names_both(data: dict | None) -> dict:
         for p in y.get("provinces") or []:
             if p.get("region"):
                 rids.add(p["region"])
+    for rid in extra_rids or ():
+        if rid and rid != "GLOBAL":
+            rids.add(rid)
     out = {"zh": {}, "en": {}}
     old = i18n.lang()
     try:
@@ -166,22 +198,22 @@ def _region_names_both(data: dict | None) -> dict:
     return out
 
 
-def _labels_flat(data: dict | None = None) -> dict:
+def _labels_flat(data: dict | None = None, extra_rids=None) -> dict:
     """构建期文案(当前App语言单语; 页面占位符/nav/tabbar 用)。"""
     zh = _zh()
     d = {k: (v[0] if zh else v[1]) for k, v in LABELS.items()}
-    both = _region_names_both(data)
+    both = _region_names_both(data, extra_rids)
     d["regions_zh"] = both["zh"]
     d["regions_en"] = both["en"]
     return d
 
 
-def _labels_both(data: dict | None = None) -> dict:
+def _labels_both(data: dict | None = None, extra_rids=None) -> dict:
     """前端双语标签(gallery.js 的 window.L; app.js 按访客语言取
     T=L[lang], 地区名读顶层 regions_zh/regions_en[显示名])。"""
     zh_d = {k: v[0] for k, v in LABELS.items()}
     en_d = {k: v[1] for k, v in LABELS.items()}
-    both = _region_names_both(data)
+    both = _region_names_both(data, extra_rids)
     return {"zh": zh_d, "en": en_d,
             "regions_zh": both["zh"], "regions_en": both["en"]}
 
@@ -201,19 +233,25 @@ def _simplify(pts, tol=2.0):
     return out
 
 
-def _map_svg(regions: list[dict]) -> str:
+def _map_svg(regions: list[dict], L: dict | None = None,
+             lang: str = "zh") -> str:
     """省界 SVG(可点): 有数据的省包 <a href=gallery?r=名>; 点位落省中心。"""
     from urllib.parse import quote
     from .yearbook import (map_box, province_centers, province_rings,
                            region_province_name)
     rid_name = region_province_name()
     centers = province_centers()
+    rz = (L or {}).get("regions_zh") or {}
+    re_ = (L or {}).get("regions_en") or {}
     hi_url: dict[str, str] = {}
+    hi_names: dict[str, tuple[str, str]] = {}
     for r in regions:
         pn = rid_name.get(r.get("region"))
         nm = r.get("name") or ""
         if pn:
             hi_url[pn] = f"gallery.html?r={quote(nm)}"
+            if L:
+                hi_names[pn] = (rz.get(nm, nm), re_.get(nm, nm))
     parts = []
     for name, rings in province_rings():
         d = []
@@ -224,70 +262,109 @@ def _map_svg(regions: list[dict]) -> str:
             d.append("M" + " ".join(f"{x:.0f},{y:.0f}" for x, y in pts) + "Z")
         if not d:
             continue
-        path = f'<path d="{"".join(d)}"><title>{_e(name)}</title></path>'
-        if name in hi_url:
-            path = f'<a href="{_e(hi_url[name])}">' \
-                   f'<path class="hi" d="{"".join(d)}">' \
-                   f"<title>{_e(name)}</title></path></a>"
+        if name in hi_names:
+            p_zh, p_en = hi_names[name]
+            p_cur = p_zh if lang == "zh" else p_en
+            if p_zh != p_en:
+                title_el = (f'<title data-title-zh="{_e(p_zh)}" '
+                            f'data-title-en="{_e(p_en)}">{_e(p_cur)}</title>')
+            else:
+                title_el = f"<title>{_e(p_cur)}</title>"
         else:
-            path = f'<path d="{"".join(d)}"><title>{_e(name)}</title></path>'
+            title_el = f"<title>{_e(name)}</title>"
+        if name in hi_url:
+            path = (f'<a href="{_e(hi_url[name])}">'
+                    f'<path class="hi" d="{"".join(d)}">'
+                    f'{title_el}</path></a>')
+        else:
+            path = f'<path d="{"".join(d)}">{title_el}</path>'
         parts.append(path)
     dots = []
     for r in regions:
         c = centers.get(rid_name.get(r.get("region")))
         if not c:
             continue
-        nm = _e(r.get("name") or "")
+        raw_nm = r.get("name") or ""
+        n = r.get("n", 0)
         url = hi_url.get(rid_name.get(r.get("region")), "")
+        if L:
+            r_zh = rz.get(raw_nm, raw_nm)
+            r_en = re_.get(raw_nm, raw_nm)
+            cur_r = r_zh if lang == "zh" else r_en
+            dot_title = (f'<title data-title-zh="{_e(r_zh)}: {n}" '
+                         f'data-title-en="{_e(r_en)}: {n}">'
+                         f'{_e(cur_r)}: {n}</title>')
+        else:
+            dot_title = f"<title>{_e(raw_nm)}: {n}</title>"
         dot = (f'<circle class="dot" cx="{c[0]:.0f}" cy="{c[1]:.0f}" r="7">'
-               f"<title>{nm}: {r.get('n', 0)}</title></circle>")
+               f"{dot_title}</circle>")
         if url:
             dot = f'<a href="{_e(url)}">{dot}</a>'
         dots.append(dot)
     w, h = map_box()
-    return (f'<svg viewBox="0 0 {w:.0f} {h:.0f}" role="img" '
-            f'aria-label="{_e(t("地区分布", "Regional distribution"))}">'
+    if L:
+        aria = _bi_attr("aria-label", L["zh"]["mapTitle"],
+                        L["en"]["mapTitle"], lang)
+    else:
+        aria = f'aria-label="{_e(t("地区分布", "Regional distribution"))}"'
+    return (f'<svg viewBox="0 0 {w:.0f} {h:.0f}" role="img" {aria}>'
             + "".join(parts) + "".join(dots) + "</svg>")
 
 
-def _region_rows(data: dict, L: dict) -> str:
+def _region_rows(data: dict, L: dict, lang: str = "zh") -> str:
     """地区行(构建期): 主链接 + 鸟种数 + 该省前8鸟种代表照墙。"""
+    Lz, Le = L["zh"], L["en"]
+    Lf = L[lang]
+    rz, re_ = L["regions_zh"], L["regions_en"]
     regions = data.get("regions") or []
     if not regions:
-        return f'<div class="empty">{_e(L["emptyRegions"])}</div>'
+        return (f'<div class="empty" data-i18n="emptyRegions">'
+                f'{_e(Lf["emptyRegions"])}</div>')
     best_by_code = {s["code"]: s for s in data.get("species") or []}
     out = []
     for r in regions:
         nm = r.get("name") or r.get("region") or ""
+        r_zh = rz.get(nm, nm)
+        r_en = re_.get(nm, nm)
         wall = []
         for p in (r.get("photos") or [])[:8]:
             sp = best_by_code.get(p.get("code"))
             if not sp:
                 continue
+            sp_cn = sp.get("cn") or sp.get("en") or ""
+            sp_en = sp.get("en") or sp_cn
             wall.append(
-                f'<a href="species.html?code={_e(sp["code"])}" '
-                f'title="{_e(sp["cn"])}"><img loading="lazy" '
+                f'<a href="species.html?code={_e(quote(sp["code"], safe=""))}" '
+                f'{_bi_attr("title", sp_cn, sp_en, lang)}><img loading="lazy" '
                 f'decoding="async" src="images/{p["h"]}.256.webp" '
-                f'alt="{_e(sp["cn"])}" onerror="imgErr(this)"></a>')
+                f'{_bi_attr("alt", sp_cn, sp_en, lang)} onerror="imgErr(this)"></a>')
         wall_html = (f'<span class="rwall">{"".join(wall)}</span>'
                      if wall else "")
         ns = r.get("ns")
-        ns_txt = (f' · {ns} {L["species"]}' if ns else "")
+        ns_zh = f'{ns} {_e(Lz["species"])}' if ns else ""
+        ns_en = f'{ns} {_e(Le["species"])}' if ns else ""
         out.append(
             f'<div class="rrow">'
             f'<a class="rmain" href="gallery.html?r={_e(nm)}">'
-            f'<b>{r["n"]}</b><span class="rn">{_e(nm)}</span>'
-            f'<span class="rcount">{_e(ns_txt.lstrip(" · "))}</span>'
-            f'<span class="sub">{_e(L["view"])} →</span></a>'
+            f'<b>{r["n"]}</b><span class="rn">{_bi(_e(r_zh), _e(r_en))}</span>'
+            f'<span class="rcount">{_bi(ns_zh, ns_en)}</span>'
+            f'<span class="sub"><span data-i18n="view">{_e(Lf["view"])}'
+            f'</span> →</span></a>'
             f'{wall_html}</div>')
     return "".join(out)
 
 
 # ---------------- 时间轴(构建期: 年→月→日) ----------------
-def _timeline_html(data: dict, L: dict) -> str:
+def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
+    Lz, Le = L["zh"], L["en"]
+    Lf = L[lang]
     months = data.get("months") or []
     if not months:
-        return f'<div class="empty">{_e(L["emptyMonths"])}</div>'
+        return (f'<div class="empty" data-i18n="emptyMonths">'
+                f'{_e(Lf["emptyMonths"])}</div>')
+    sp_en = {s["code"]: (s.get("en") or s.get("cn") or "")
+             for s in data.get("species") or []}
+    pbh = data.get("photos_by_h") or {}
     day_by_ym: dict[str, list[dict]] = {}
     for d in data.get("days") or []:
         day_by_ym.setdefault(d["d"][:7], []).append(d)
@@ -303,63 +380,97 @@ def _timeline_html(data: dict, L: dict) -> str:
             en = _MON_EN[int(mm) - 1] if mm.isdigit() and 1 <= int(mm) <= 12 \
                 else ""
             ns = m.get("ns")
-            ns_txt = (f' · {ns} {L["species"]}' if ns else "")
+            ns_zh = f' · {ns} {_e(Lz["species"])}' if ns else ""
+            ns_en = f' · {ns} {_e(Le["species"])}' if ns else ""
             wall = []
             for p in (m.get("photos") or [])[:12]:
+                p_cn = p.get("cn") or ""
+                p_en = ((pbh.get(p["h"]) or {}).get("en")
+                        or sp_en.get(p.get("code") or "") or p_cn)
                 wall.append(
                     f'<button class="ph" data-h="{_e(p["h"])}">'
                     f'<img loading="lazy" decoding="async" '
-                    f'src="images/{p["h"]}.256.webp" alt="{_e(p.get("cn"))}" '
+                    f'src="images/{p["h"]}.256.webp" '
+                    f'{_bi_attr("alt", p_cn, p_en, lang)} '
                     f'onerror="imgErr(this)"></button>')
             day_rows = []
             for d in day_by_ym.get(ym) or []:
-                sp_txt = "、".join(x["cn"] for x in (d.get("sp") or [])[:6])
-                thumbs = "".join(
-                    f'<button class="ph" data-h="{_e(p["h"])}">'
-                    f'<img loading="lazy" decoding="async" '
-                    f'src="images/{p["h"]}.256.webp" alt="{_e(p.get("cn"))}" '
-                    f'onerror="imgErr(this)"></button>'
-                    for p in (d.get("photos") or [])[:4])
+                sps = (d.get("sp") or [])[:6]
+                sp_zh = "、".join(x["cn"] for x in sps)  # i18n:ok
+                sp_en_txt = ", ".join(
+                    (sp_en.get(x.get("code") or "") or x["cn"]) for x in sps)
+                thumbs_list = []
+                for p in (d.get("photos") or [])[:4]:
+                    p_cn = p.get("cn") or ""
+                    p_en = ((pbh.get(p["h"]) or {}).get("en")
+                            or sp_en.get(p.get("code") or "") or p_cn)
+                    thumbs_list.append(
+                        f'<button class="ph" data-h="{_e(p["h"])}">'
+                        f'<img loading="lazy" decoding="async" '
+                        f'src="images/{p["h"]}.256.webp" '
+                        f'{_bi_attr("alt", p_cn, p_en, lang)} '
+                        f'onerror="imgErr(this)"></button>')
+                thumbs = "".join(thumbs_list)
+                d_zh = f'{d["n"]} {_e(Lz["unit"])}'
+                d_en = f'{d["n"]} {_e(Le["unit"])}'
                 day_rows.append(
                     f'<div class="day"><b>{_e(d["d"][5:])}</b>'
-                    f'<span>{_e(sp_txt)}</span><em>{d["n"]} '
-                    f'{_e(L["unit"])}</em>'
-                    f'<div class="dthumbs">{thumbs}</div></div>')
+                    f'<span>{_bi(_e(sp_zh), _e(sp_en_txt))}</span>'
+                    f'<em>{_bi(d_zh, d_en)}</em>'
+                    f'<div class="dthumbs" data-list>{thumbs}</div></div>')
             days_html = ""
             if day_rows:
-                days_html = (f'<details class="days"><summary>'
-                             f'{_e(L["byDay"])}</summary>'
+                days_html = (f'<details class="days">'
+                             f'<summary data-i18n="byDay">'
+                             f'{_e(Lf["byDay"])}</summary>'
                              f'{"".join(day_rows)}</details>')
+            if mm.isdigit() and 1 <= int(mm) <= 12 and en:
+                mon_head = _bi(_e(f"{int(mm)}月"), _e(en.title()))  # i18n:ok
+                mon_sub = _bi(_e(f"{en} {ym[:4]}"), _e(ym[:4]))
+            else:
+                mon_head = _e(mm)
+                mon_sub = _e(ym[:4])
+            m_zh = f'{m["n"]} {_e(Lz["unit"])}{ns_zh}'
+            m_en = f'{m["n"]} {_e(Le["unit"])}{ns_en}'
             out.append(
                 f'<div class="mgroup" id="m-{ym}">'
-                f'<a class="mlab" href="#m-{ym}">{int(mm)}{_e(t("月", ""))}'
-                f'<span>{en} {ym[:4]}</span>'
-                f'<em>{m["n"]} {_e(L["unit"])}{_e(ns_txt)}</em></a>'
-                f'<div class="entries"><div class="mwall">{"".join(wall)}'
+                f'<a class="mlab" href="#m-{ym}">{mon_head}'
+                f'<span class="msub">{mon_sub}</span>'
+                f'<em>{_bi(m_zh, m_en)}</em></a>'
+                f'<div class="entries"><div class="mwall" data-list>'
+                f'{"".join(wall)}'
                 f"</div>{days_html}</div></div>")
         out.append("</section>")
     return "".join(out)
 
 
 # ---------------- 首页(构建期渲染, 爬虫可见) ----------------
-def _card_html(sp: dict, unit: str) -> str:
+def _card_html(sp: dict, L: dict, lang: str = "zh") -> str:
     """鸟种卡(与 app.js card() 输出一致; 代表照带 640 srcset)。"""
+    Lz, Le = L["zh"], L["en"]
+    rz, re_ = L["regions_zh"], L["regions_en"]
+    cn = sp.get("cn") or sp.get("en") or ""
+    en = sp.get("en") or sp.get("cn") or ""
     regs = sp.get("regions") or []
-    sub = f'{sp["count"]} {_e(unit)}'
+    extra = f'+{len(regs) - 1}' if len(regs) > 1 else ""
+    sub_zh = f'{sp["count"]} {_e(Lz["unit"])}'
+    sub_en = f'{sp["count"]} {_e(Le["unit"])}'
     if regs:
-        extra = f'+{len(regs) - 1}' if len(regs) > 1 else ""
-        sub += f' · {_e(regs[0])}{_e(extra)}'
+        sub_zh += f' · {_e(rz.get(regs[0], regs[0]))}{_e(extra)}'
+        sub_en += f' · {_e(re_.get(regs[0], regs[0]))}{_e(extra)}'
     b = sp.get("best") or ""
-    return (f'<a class="card" href="species.html?code={_e(sp["code"])}">'
+    sub_name = (f'<div class="en">{_bi(_e(en), _e(cn))}</div>'
+                if cn and en and cn != en else "")
+    return (f'<a class="card" href="species.html?code='
+            f'{_e(quote(sp["code"], safe=""))}">'
             f'<div class="ph"><img loading="lazy" decoding="async" '
             f'src="images/{b}.256.webp" '
             f'srcset="images/{b}.256.webp 256w, images/{b}.640.webp 640w" '
             f'sizes="(max-width:767px) 50vw, (max-width:1023px) 33vw, 240px" '
-            f'alt="{_e(sp["cn"])}" onerror="imgErr(this)"></div>'
-            f'<div class="cap"><div class="cn">{_e(sp["cn"])}</div>'
-            + (f'<div class="en">{_e(sp["en"])}</div>' if sp.get("en")
-               else "")
-            + f'<div class="n">{sub}</div></div></a>')
+            f'{_bi_attr("alt", cn, en, lang)} onerror="imgErr(this)"></div>'
+            f'<div class="cap"><div class="cn">{_bi(_e(cn), _e(en))}</div>'
+            + sub_name
+            + f'<div class="n">{_bi(sub_zh, sub_en)}</div></div></a>')
 
 
 def _stats_html(m: dict, L: dict) -> str:
@@ -373,45 +484,70 @@ def _stats_html(m: dict, L: dict) -> str:
                    for k, v in cells)
 
 
-def _year_brief_html(y0: dict | None, L: dict) -> str:
+def _year_brief_html(y0: dict | None, L: dict, lang: str = "zh") -> str:
     if not y0:
         return ""
+    Lf = L[lang]
     nums = [("photosYear", y0["photos"]), ("species", y0["species"]),
             ("newSpecies", y0["new"]), ("shootDays", y0["days"])]
     cells = "".join(f'<div><b>{v}</b>'
-                    f'<label data-i18n="{k}">{_e(L[k])}</label></div>'
+                    f'<label data-i18n="{k}">{_e(Lf[k])}</label></div>'
                     for k, v in nums)
-    imgs = "".join(
-        f'<button class="ph" data-h="{_e(b["h"])}" title="{_e(b["cn"])}">'
-        f'<img loading="lazy" decoding="async" '
-        f'src="images/{b["h"]}.256.webp" alt="{_e(b["cn"])}" '
-        f'onerror="imgErr(this)"></button>'
-        for b in (y0.get("best18") or [])[:18] if b.get("h"))
+    imgs_list = []
+    for b in (y0.get("best18") or [])[:18]:
+        if not b.get("h"):
+            continue
+        b_cn = b.get("cn") or b.get("en") or ""
+        b_en = b.get("en") or b_cn
+        imgs_list.append(
+            f'<button class="ph" type="button" data-h="{_e(b["h"])}" '
+            f'{_bi_attr("title", b_cn, b_en, lang)}>'
+            f'<img loading="lazy" decoding="async" '
+            f'src="images/{b["h"]}.256.webp" '
+            f'{_bi_attr("alt", b_cn, b_en, lang)} '
+            f'onerror="imgErr(this)"></button>')
+    imgs = "".join(imgs_list)
     return (f'<section class="block"><div class="wrap">'
-            f'<div class="head"><div><h2 data-i18n="year">{_e(L["year"])}'
-            f' {y0["y"]}</h2><div class="en" data-i18n="eyYear">'
-            f'{_e(L["eyYear"])}</div></div>'
-            f'<a class="more" href="year.html?y={y0["y"]}">'
-            f'{_e(L["year"])} →</a></div>'
+            f'<div class="head"><div><h2><span data-i18n="year">'
+            f'{_e(Lf["year"])}</span> <span>{_e(y0["y"])}</span></h2>'
+            f'<div class="en" data-i18n="eyYear">'
+            f'{_e(Lf["eyYear"])}</div></div>'
+            f'<a class="more" href="year.html?y={_e(y0["y"])}">'
+            f'<span data-i18n="year">{_e(Lf["year"])}</span> →</a></div>'
             f'<div class="ystats">{cells}</div>'
-            f'<div class="ybscroll">{imgs}</div></div></section>')
+            f'<div class="ybscroll" data-list>{imgs}</div></div></section>')
 
 
-def _recent_html(months: list, L: dict) -> str:
+def _recent_html(months: list, L: dict, pbh: dict | None = None,
+                 lang: str = "zh") -> str:
+    Lz, Le = L["zh"], L["en"]
     out = []
     for m in list(reversed(months))[:3]:
         ym = m["ym"]
-        thumbs = "".join(
-            f'<div class="ph">{phImg(p["h"], 256, p.get("cn") or ym)}'
-            f"</div>" for p in (m.get("photos") or [])[:6])
+        mi = int(ym[5:7]) if len(ym) >= 7 and ym[5:7].isdigit() else 0
+        if 1 <= mi <= 12:
+            mon_html = _bi(_e(f"{mi}月"), _e(f"{_MON_EN[mi - 1].title()} {ym[:4]}"))  # i18n:ok
+        else:
+            mon_html = _e(ym)
+        thumbs_list = []
+        for p in (m.get("photos") or [])[:6]:
+            zh_alt = p.get("cn") or ym
+            en_alt = ((pbh or {}).get(p["h"]) or {}).get("en") or zh_alt
+            thumbs_list.append(
+                f'<button class="ph" type="button" data-h="{_e(p["h"])}">'
+                f'{phImg(p["h"], 256, zh_alt, alt_attr=_bi_attr("alt", zh_alt, en_alt, lang))}</button>')
+        thumbs = "".join(thumbs_list)
         ns = m.get("ns")
-        ns_txt = (f' · {ns} {L["species"]}' if ns else "")
+        ns_zh = f' · {ns} {_e(Lz["species"])}' if ns else ""
+        ns_en = f' · {ns} {_e(Le["species"])}' if ns else ""
+        sub_zh = f'{m["n"]} {_e(Lz["unit"])}{ns_zh}'
+        sub_en = f'{m["n"]} {_e(Le["unit"])}{ns_en}'
         out.append(
-            f'<a class="rentry" href="timeline.html#m-{ym}">'
-            f'<div class="rthumbs">{thumbs}</div>'
-            f'<div class="rinfo"><b data-i18n="month_{ym}">{int(ym[5:7])}'
-            f'{_e(t("月", ""))}</b>'
-            f'<span>{m["n"]} {_e(L["unit"])}{_e(ns_txt)}</span></div></a>')
+            f'<div class="rentry">'
+            f'<div class="rthumbs" data-list>{thumbs}</div>'
+            f'<a class="rinfo" href="timeline.html#m-{_e(ym)}">'
+            f'<b>{mon_html}</b>'
+            f'<span>{_bi(sub_zh, sub_en)}</span></a></div>')
     return "".join(out)
 
 
@@ -425,6 +561,8 @@ def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
     cols = []
     for key, lab_key in (("body", "body"), ("lens", "lens")):
         rows = gear.get(key) or []
+        if not rows:
+            continue
         mx = max((r["n"] for r in rows), default=1) or 1
         bars = "".join(
             f'<div class="gbar"><span class="gname">{_e(r["name"])}</span>'
@@ -436,7 +574,7 @@ def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
     gear_html = (f'<div class="ab-sec"><div class="ct" data-i18n="gear">'
                  f'{_e(L["gear"])}</div>'
                  f'<div class="gcols">{"".join(cols)}</div></div>'
-                 if any(cols) else "")
+                 if cols else "")
     hrs = about.get("hours") or []
     if any(hrs):
         mx = max(hrs) or 1
@@ -454,9 +592,9 @@ def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
     cp = about.get("copyright") or {}
     rows = []
     for key, lab in (("creator", "credit"), ("copyright_owner", "owner"),
-                     ("copyright_notice", "copyright"),
-                     ("credit_line", "credit"), ("rights_usage_terms",
-                                                 "usage")):
+                     ("copyright_notice", "notice"),
+                     ("credit_line", "creditLine"), ("rights_usage_terms",
+                                                     "usage")):
         v = (cp.get(key) or "").strip()
         if v:
             rows.append(f'<div class="cprow"><span data-i18n="{lab}">'
@@ -464,6 +602,9 @@ def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
     cp_html = (f'<div class="ab-sec cp"><div class="ct" '
                f'data-i18n="copyright">{_e(L["copyright"])}</div>'
                f'{"".join(rows)}</div>' if rows else "")
+    if not (bio_html or gear_html or hours_html or cp_html):
+        return (f'{head}<div class="empty" data-i18n="emptyMonths">'
+                f'{_e(L["emptyMonths"])}</div>')
     return (f'{head}{bio_html}{gear_html}{hours_html}{cp_html}')
 
 
@@ -536,10 +677,11 @@ def _head(title: str, desc: str, path: str, site_url: str,
 
 def _shell(body: str, on: str, title: str, desc: str, path: str,
            site_url: str, og_image: str, foot: str, lang: str,
-           L: dict) -> str:
+           L: dict, page_key: str = "") -> str:
     tmpl = (_TMPL / "_shell.html").read_text(encoding="utf-8")
     return _fill(tmpl, {
         "__LANG__": lang,
+        "__PAGE__": _e(page_key),
         "__PAGE_TITLE__": _e(title),
         "__HEAD_EXTRA__": _head(title, desc, path, site_url, og_image),
         "__NAV__": _nav_html(on, L, lang),
@@ -550,10 +692,16 @@ def _shell(body: str, on: str, title: str, desc: str, path: str,
 
 
 def _fill(tmpl: str, mapping: dict) -> str:
-    out = tmpl
-    for k, v in mapping.items():
-        out = out.replace(k, str(v))
-    return out
+    if not mapping:
+        return tmpl
+    pat = re.compile("|".join(re.escape(k) for k in mapping))
+    return pat.sub(lambda m: str(mapping[m.group(0)]), tmpl)
+
+
+def _render_body(name: str, mapping: dict | None = None) -> str:
+    raw = (_TMPL / name).read_text(encoding="utf-8")
+    tmpl = "".join(line.strip() for line in raw.splitlines())
+    return _fill(tmpl, mapping or {})
 
 
 def _hero_img(meta: dict, xl_ok: bool = False) -> str:
@@ -574,11 +722,12 @@ def _hero_img(meta: dict, xl_ok: bool = False) -> str:
             '#20302c 0%,#31473f 55%,#4b6357 100%)"></div>')
 
 
-def phImg(h, size, alt, cls=""):
+def phImg(h, size, alt, cls="", alt_attr: str = ""):
     """Python端图片标签(构建期渲染用; 与 app.js phImg 同款)。"""
+    alt_s = alt_attr if alt_attr else f'alt="{_e(alt)}"'
     return (f'<img {f"class=\"{cls}\" " if cls else ""}'
             f'loading="lazy" decoding="async" '
-            f'src="images/{h}.{size}.webp" alt="{_e(alt)}" '
+            f'src="images/{h}.{size}.webp" {alt_s} '
             f'onerror="imgErr(this)">')
 
 
@@ -586,8 +735,10 @@ def _hero_credit(meta: dict) -> str:
     hero = meta.get("hero")
     if not hero:
         return ""
-    bits = [_e(x) for x in (hero.get("cn"), hero.get("date")) if x]
-    return " · ".join(bits)
+    bits_zh = [_e(x) for x in (hero.get("cn"), hero.get("date")) if x]
+    bits_en = [_e(x) for x in (hero.get("en") or hero.get("cn"),
+                               hero.get("date")) if x]
+    return _bi(" · ".join(bits_zh), " · ".join(bits_en))
 
 
 def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
@@ -785,19 +936,34 @@ def build_site(lib, dest: Path) -> dict:
     m = data["meta"]
     n_species = len(data["species"])
 
-    Lf = _labels_flat(data)          # 构建期文案(当前语言)
-    L = _labels_both(data)           # window.L 双语(app.js 用)
+    default_rid = (lib.get_setting("default_region") or "GLOBAL").strip()
+    extra_rids = ([default_rid]
+                  if default_rid and default_rid != "GLOBAL" else [])
+    Lf = _labels_flat(data, extra_rids)  # 构建期文案(当前语言)
+    L = _labels_both(data, extra_rids)   # window.L 双语(app.js 用)
     lang = "zh" if _zh() else "en"
-    site_title = m.get("site_title") or m.get("creator") or "BirdTrace"
-    tagline = m.get("tagline") or Lf["taglineDefault"]
-    foot_bits = [_e(m["creator"]), _e(site_title),
-                 _e(Lf["generatedBy"])]
-    foot = " · ".join(x for x in foot_bits if x)
+    creator = (m.get("creator") or "").strip()
+    site_title = m.get("site_title") or creator or "BirdTrace"
+    custom_tag = (m.get("tagline") or "").strip()
+    tagline = custom_tag or Lf["taglineDefault"]
+    tag_attr = '' if custom_tag else ' data-i18n="tagline"'
+    foot_bits = []
+    if creator:
+        foot_bits.append(f"© {_e(creator)}")
+        if site_title and site_title != creator:
+            foot_bits.append(_e(site_title))
+    elif site_title:
+        foot_bits.append(f"© {_e(site_title)}")
+    foot_bits.append(
+        f'<span data-i18n="generatedBy">{_e(Lf["generatedBy"])}</span>')
+    foot = " · ".join(foot_bits)
     cp_notice = (data.get("about", {}).get("copyright", {})
                  .get("copyright_notice") or "").strip()
     if cp_notice:
-        foot += f"<br><span class='cp-note'>{_e(cp_notice)}</span>"
-    og_default = f"images/{hero_h}.1280.webp" if hero_h else ""
+        foot += f'<br><span class="cp-note">{_e(cp_notice)}</span>'
+    hero_after_h = (m.get("hero") or {}).get("h") or ""
+    og_default = (f"images/{hero_after_h}.1280.webp"
+                  if hero_after_h and hero_after_h in have1280 else "")
 
     # gallery.js: 数据 + 双语标签(经典 script, file:// 也能用)
     (dest / "gallery.js").write_text(
@@ -816,9 +982,11 @@ def build_site(lib, dest: Path) -> dict:
 
     def page(name: str, on: str, body: str, title: str, desc: str,
              og: str | None = None):
+        pk = name[:-5] if name.endswith(".html") else name
         html = _shell(body=body, on=on, title=title, desc=desc, path=name,
                       site_url=site_url,
-                      og_image=og or og_default, foot=foot, lang=lang, L=Lf)
+                      og_image=og or og_default, foot=foot, lang=lang, L=Lf,
+                      page_key=pk)
         (dest / name).write_text(html, encoding="utf-8")
         pages[name] = len(html)
         return html
@@ -826,123 +994,115 @@ def build_site(lib, dest: Path) -> dict:
     # ---- 首页(构建期渲染精选/统计/年度速览/最近, 爬虫可见) ----
     # 策展排序(拍板#4): curated 优先, 次键=现有顺序(aesthetic×confidence)——
     # site_data 已按最美排序, Python 稳定排序保序
+    Lz, Le = L["zh"], L["en"]
     feat = sorted(data["species"], key=lambda s: -s.get("curated", 0))
-    feat_html = "".join(_card_html(s, Lf["unit"]) for s in feat[:12])
-    idx_body = (
-        '<main>'
-        f'<div class="hero" style="--hx:{_hero_pos(m)[0]}%;'
-        f'--hy:{_hero_pos(m)[1]}%">{_hero_img(m, n_xl > 0)}'
-        '<div class="scrim"></div>'
-        f'<div class="txt"><h1>{_e(site_title)}</h1>'
-        f'<div class="tag" data-i18n="tagline">{_e(tagline)}</div>'
-        f'<div class="stats">{_stats_html(m, Lf)}</div></div>'
-        '<div class="scroll">⌄</div>'
-        f'<div class="credit">{_hero_credit(m)}</div></div>'
-        '<section class="block"><div class="wrap">'
-        f'<div class="head"><div><h2 data-i18n="featured">{_e(Lf["featured"])}</h2>'
-        f'<div class="en" data-i18n="eyFeatured">{_e(Lf["eyFeatured"])}</div></div>'
-        f'<a class="more" href="gallery.html" data-i18n="all">{_e(Lf["all"])} →</a></div>'
-        f'<div class="grid" id="featured">{feat_html}</div></div></section>'
-        + _year_brief_html((data.get("years") or [None])[0], Lf)
-        + '<section class="block"><div class="wrap">'
-        f'<div class="head"><div><h2 data-i18n="recent">{_e(Lf["recent"])}</h2>'
-        f'<div class="en" data-i18n="eyRecent">{_e(Lf["eyRecent"])}</div></div>'
-        f'<a class="more" href="timeline.html" data-i18n="timeline">{_e(Lf["timeline"])} →</a></div>'
-        f'<div id="recent" class="recent">{_recent_html(data["months"], Lf)}</div>'
-        '</div></section></main>')
+    feat_html = "".join(_card_html(s, L, lang) for s in feat[:12])
+    hx, hy = _hero_pos(m)
+    idx_body = _render_body("index.html", {
+        "__HX__": hx,
+        "__HY__": hy,
+        "__HERO_IMG__": _hero_img(m, n_xl > 0),
+        "__SITE_TITLE__": _e(site_title),
+        "__TAG_ATTR__": tag_attr,
+        "__TAGLINE__": _e(tagline),
+        "__STATS__": _stats_html(m, Lf),
+        "__HERO_CREDIT__": _hero_credit(m),
+        "__L_FEATURED__": _e(Lf["featured"]),
+        "__EY_FEATURED__": _e(Lf["eyFeatured"]),
+        "__L_ALL__": _e(Lf["all"]),
+        "__FEATURED__": feat_html,
+        "__YEAR_BRIEF__": _year_brief_html(
+            (data.get("years") or [None])[0], L, lang),
+        "__L_RECENT__": _e(Lf["recent"]),
+        "__EY_RECENT__": _e(Lf["eyRecent"]),
+        "__L_TIMELINE__": _e(Lf["timeline"]),
+        "__RECENT__": _recent_html(data["months"], L, pbh, lang),
+    })
     page("index.html", "index", idx_body,
          t(f"{site_title} · BirdTrace", f"{site_title} · BirdTrace"),
          Lf["description"])
 
     # ---- 图鉴(JS 渲染筛选; 胶囊行构建期出壳) ----
-    gal_body = (
-        '<main class="wrap"><section class="block">'
-        f'<div class="head"><div><h2 data-i18n="gallery">{_e(Lf["gallery"])}</h2>'
-        f'<div class="en" data-i18n="eyGallery">{_e(Lf["eyGallery"])}</div></div>'
-        f'<div class="count" id="count">{n_species} {_e(Lf["species"])}</div></div>'
-        '<div class="chips" id="chips"></div>'
-        '<div class="chips" id="ychips"></div>'
-        '<div class="chips" id="cchips"></div>'
-        '<div class="chips" id="gchips"></div>'
-        f'<div class="chips"><input class="search" id="q" type="search" '
-        f'placeholder="{_e(Lf["search"])}" aria-label="{_e(Lf["search"])}">'
-        f'<select id="sort" class="chip" aria-label="{_e(Lf["sort"])}">'
-        f'<option value="best">{_e(Lf["sortBest"])}</option>'
-        f'<option value="most">{_e(Lf["sortMost"])}</option>'
-        f'<option value="new">{_e(Lf["sortNew"])}</option>'
-        f'</select></div><div class="grid" id="grid"></div>'
-        '</section></main>')
+    gal_body = _render_body("gallery.html", {
+        "__L_GALLERY__": _e(Lf["gallery"]),
+        "__EY_GALLERY__": _e(Lf["eyGallery"]),
+        "__COUNT__": _bi(f'{n_species} {_e(Lz["species"])}',
+                         f'{n_species} {_e(Le["species"])}'),
+        "__L_SEARCH__": _e(Lf["search"]),
+        "__L_SORT__": _e(Lf["sort"]),
+        "__L_SORTBEST__": _e(Lf["sortBest"]),
+        "__L_SORTMOST__": _e(Lf["sortMost"]),
+        "__L_SORTNEW__": _e(Lf["sortNew"]),
+    })
     page("gallery.html", "gallery", gal_body,
          f"{Lf['gallery']} · BirdTrace", Lf["description"])
 
     page("species.html", "gallery",
-         '<main class="wrap" id="detail"></main>',
+         _render_body("species.html"),
          f"{Lf['gallery']} · BirdTrace", Lf["description"])
 
     # ---- 时间轴(构建期: 年→月→日) ----
-    tml_body = (
-        '<main class="wrap"><section class="block">'
-        f'<div class="head"><div><h2 data-i18n="timeline">{_e(Lf["timeline"])}</h2>'
-        f'<div class="en" data-i18n="eyTimeline">{_e(Lf["eyTimeline"])}</div></div>'
-        f'<div class="count">{m["photos"]} {_e(Lf["unit"])} · '
-        f'{len(data["months"])} {_e(Lf["months"])}</div></div>'
-        f'{_timeline_html(data, Lf)}</section></main>')
+    tml_body = _render_body("timeline.html", {
+        "__L_TIMELINE__": _e(Lf["timeline"]),
+        "__EY_TIMELINE__": _e(Lf["eyTimeline"]),
+        "__COUNT__": _bi(
+            f'{m["photos"]} {_e(Lz["unit"])} · {len(data["months"])} {_e(Lz["monthUnit"])}',
+            f'{m["photos"]} {_e(Le["unit"])} · {len(data["months"])} {_e(Le["monthUnit"])}'),
+        "__TIMELINE__": _timeline_html(data, L, lang),
+    })
     page("timeline.html", "timeline", tml_body,
          f"{Lf['timeline']} · BirdTrace", Lf["description"])
 
     # ---- 地区(构建期) ----
-    rgn_body = (
-        '<main class="wrap"><section class="block">'
-        f'<div class="head"><div><h2 data-i18n="regions">{_e(Lf["regions"])}</h2>'
-        f'<div class="en" data-i18n="eyRegions">{_e(Lf["eyRegions"])}</div></div>'
-        f'<div class="count" data-i18n="privacy">{_e(Lf["privacy"])}</div></div>'
-        f'<div class="region"><div class="mapbox">{_map_svg(data["regions"])}</div>'
-        f'<div class="rlist">{_region_rows(data, Lf)}</div></div>'
-        f'<div class="note" data-i18n="privacyNote">{_e(Lf["privacyNote"])}</div>'
-        '</section></main>')
+    rgn_body = _render_body("regions.html", {
+        "__L_REGIONS__": _e(Lf["regions"]),
+        "__EY_REGIONS__": _e(Lf["eyRegions"]),
+        "__PRIVACY__": _e(Lf["privacy"]),
+        "__MAP_SVG__": _map_svg(data["regions"], L, lang),
+        "__REGION_ROWS__": _region_rows(data, L, lang),
+        "__L_PRIVACY_NOTE__": _e(Lf["privacyNote"]),
+    })
     page("regions.html", "regions", rgn_body,
          f"{Lf['regions']} · BirdTrace", Lf["privacyNote"])
 
     # ---- 年度回顾(JS 按 ?y= 切换) ----
     ychips = "".join(f'<a class="chip" href="year.html?y={_e(y["y"])}">'
                      f'{_e(y["y"])}</a>' for y in data.get("years") or [])
-    yb_body = (
-        '<main class="wrap"><section class="block">'
-        f'<div class="head"><div><h2 data-i18n="year">{_e(Lf["year"])}</h2>'
-        f'<div class="en" data-i18n="eyYear">{_e(Lf["eyYear"])}</div></div>'
-        f'<div class="chips" id="ychips">{ychips}</div></div>'
-        f'<div id="ybody"></div></section></main>')
-    page("year.html", "regions", yb_body,
+    yb_body = _render_body("year.html", {
+        "__L_YEAR__": _e(Lf["year"]),
+        "__EY_YEAR__": _e(Lf["eyYear"]),
+        "__YCHIPS__": ychips,
+        "__L_EMPTYYEAR__": _e(Lf["emptyYear"]),
+    })
+    page("year.html", "year", yb_body,
          f"{Lf['year']} · BirdTrace", Lf["description"])
 
     # ---- 作品集(JS 按 ?c= 切换) ----
-    col_body = (
-        '<main class="wrap"><section class="block">'
-        f'<div class="head"><div><h2 data-i18n="collection">{_e(Lf["collection"])}</h2>'
-        f'<div class="en" data-i18n="eyCollection">{_e(Lf["eyCollection"])}</div></div>'
-        f'</div><div id="cbody"></div></section></main>')
-    page("collection.html", "gallery", col_body,
+    col_body = _render_body("collection.html", {
+        "__L_COLLECTION__": _e(Lf["collection"]),
+        "__EY_COLLECTION__": _e(Lf["eyCollection"]),
+        "__L_EMPTYCOLLECTION__": _e(Lf["emptyCollection"]),
+    })
+    page("collection.html", "", col_body,
          f"{Lf['collection']} · BirdTrace", Lf["description"])
 
     # ---- 关于(构建期) ----
     ab_html = _about_html(data.get("about") or {},
                           m.get("creator") or "", site_title, Lf)
-    ab_body = (
-        '<main class="wrap"><section class="block">'
-        f'<div class="head"><div><h2 data-i18n="about">{_e(Lf["about"])}</h2>'
-        f'<div class="en" data-i18n="eyAbout">{_e(Lf["eyAbout"])}</div></div>'
-        f'</div><div class="about">{ab_html}</div></section></main>')
+    ab_body = _render_body("about.html", {
+        "__L_ABOUT__": _e(Lf["about"]),
+        "__EY_ABOUT__": _e(Lf["eyAbout"]),
+        "__ABOUT__": ab_html,
+    })
     page("about.html", "about", ab_body,
          f"{Lf['about']} · BirdTrace", Lf["description"])
 
     # ---- 404 ----
-    nf_body = (
-        '<main class="wrap"><div class="empty">'
-        f'<div class="nf-code">404</div>'
-        f'<p data-i18n="notFound">{_e(Lf["notFound"])}</p>'
-        f'<p><a class="more" href="index.html" data-i18n="backHome">'
-        f'{_e(Lf["backHome"])}</a></p></div></main>')
-    page("404.html", "index", nf_body, f"404 · BirdTrace",
+    nf_body = _render_body("404.html", {
+        "__L_NOTFOUND__": _e(Lf["notFound"]),
+        "__L_BACKHOME__": _e(Lf["backHome"]),
+    })
+    page("404.html", "", nf_body, f"404 · BirdTrace",
          Lf["notFound"], og=og_default)
 
     # ---- SEO: favicon / robots / sitemap ----

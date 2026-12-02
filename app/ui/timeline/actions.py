@@ -17,6 +17,28 @@ from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
                               make_menu)
 
 
+def site_sync_done_text(res: dict, out: dict) -> str:
+    """同步完成弹窗正文(纯函数, 便于单测)。"""
+    exc = res.get("excluded_species") or 0
+    exc_note = ""
+    if exc:
+        exc_note = t(
+            f"\n\n另有 {exc} 个低置信鸟种未上站，可在待复核"
+            "页确认后重新同步。",
+            f"\n\n{exc} low-confidence species are not "
+            "published; confirm them in Review and sync "
+            "again.")
+    return t(
+        f"已部署 {res['species']} 个鸟种 / {res['thumb']} 张图。\n\n"
+        f"正式网址：{out['project_url']}\n"
+        f"本次部署：{out['url'] or out['project_url']}"
+        + exc_note,
+        f"Deployed {res['species']} species / "
+        f"{res['thumb']} images.\n\nSite: "
+        f"{out['project_url']}\nThis deployment: "
+        f"{out['url'] or out['project_url']}" + exc_note)
+
+
 class ActionsMixin:
     """ActionsMixin(c8自timeline_page纯搬家, 方法体零改动)。"""
 
@@ -145,24 +167,7 @@ class ActionsMixin:
                         self.cfg["account"], self.cfg["token"],
                         self.cfg["project"], tmp, progress=cb,
                         cancel_check=self._cancel.is_set)
-                    exc = res.get("excluded_species") or 0
-                    exc_note = ""
-                    if exc:
-                        exc_note = t(
-                            f"\n\n另有 {exc} 个低置信鸟种未上站，可在待复核"
-                            "页确认后重新同步。",
-                            f"\n\n{exc} low-confidence species are not "
-                            "published; confirm them in Review and sync "
-                            "again.")
-                    body = t(
-                        f"已部署 {res['species']} 个鸟种 / {res['thumb']} 张图。\n\n"
-                        f"正式网址：{out['project_url']}\n"
-                        f"本次部署：{out['url'] or out['project_url']}"
-                        + exc_note,
-                        f"Deployed {res['species']} species / "
-                        f"{res['thumb']} images.\n\nSite: "
-                        f"{out['project_url']}\nThis deployment: "
-                        f"{out['url'] or out['project_url']}" + exc_note)
+                    body = site_sync_done_text(res, out)
                     self.finished.emit(True, t("同步完成", "Sync complete"),
                                        body, out["project_url"])
                 except site_sync.SyncCancelled:

@@ -17,7 +17,8 @@
   } catch (e) {}
   if (!L[lang]) lang = "zh";
   var T = L[lang] || {};
-  var T2 = L[lang === "zh" ? "en" : "zh"] || {};
+  var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   function esc(s) {
     return (s == null ? "" : String(s)).replace(/[&<>"']/g, function (c) {
@@ -38,7 +39,22 @@
       '"' + (extra || "") + ' alt="' + esc(alt) +
       '" onerror="imgErr(this)">';
   }
-  function unit(n) { return n + " " + (T.unit || ""); }
+  function spName(cn, en) {
+    var main = lang === "zh" ? (cn || en || "") : (en || cn || "");
+    var sub = lang === "zh" ? (en || "") : (cn || "");
+    if (sub === main) sub = "";
+    return { main: main, sub: sub };
+  }
+  function tierName(tier) {
+    var map = {
+      "常见": T.tierCommon,
+      "较常见": T.tierFairly,
+      "不常见": T.tierUncommon,
+      "稀有": T.tierRare,
+      "罕见": T.tierVagrant
+    };
+    return map[tier] || tier || "";
+  }
   function regionName(disp) {
     var d = L["regions_" + lang] || {};
     return d[disp] || disp || "";
@@ -54,6 +70,7 @@
 
   /* ---------- 卡片 ---------- */
   function card(s) {
+    var nm = spName(s.cn, s.en);
     var regs = s.regions || [];
     var sub = [s.count + " " + (T.unit || "")];
     if (regs.length) {
@@ -63,9 +80,9 @@
     return '<a class="card" href="' + speciesUrl(s.code) + '">' +
       '<div class="ph"><img loading="lazy" decoding="async" src="' +
       img(s.best, 256) + '" ' + cardSrcset(s.best) +
-      ' alt="' + esc(s.cn) + '" onerror="imgErr(this)"></div>' +
-      '<div class="cap"><div class="cn">' + esc(s.cn) + "</div>" +
-      (s.en ? '<div class="en">' + esc(s.en) + "</div>" : "") +
+      ' alt="' + esc(nm.main) + '" onerror="imgErr(this)"></div>' +
+      '<div class="cap"><div class="cn">' + esc(nm.main) + "</div>" +
+      (nm.sub ? '<div class="en">' + esc(nm.sub) + "</div>" : "") +
       '<div class="n">' + esc(sub.join(" · ")) + "</div></div></a>";
   }
 
@@ -107,8 +124,9 @@
       (lb.idx + 1) + " / " + lb.list.length;
     try {
       var u = new URLSearchParams(location.search);
+      if (it.code) u.set("code", it.code);
       u.set("p", it.h);
-      history.replaceState(null, "", "?" + u.toString());
+      history.replaceState(null, "", "?" + u.toString() + (location.hash || ""));
     } catch (e) {}
   }
   function lbOpen(list, idx) {
@@ -126,13 +144,22 @@
       var u = new URLSearchParams(location.search);
       u.delete("p");
       var qs = u.toString();
-      history.replaceState(null, "", qs ? "?" + qs : location.pathname);
+      history.replaceState(null, "",
+        (qs ? "?" + qs : location.pathname) + (location.hash || ""));
     } catch (e) {}
   }
   function lbMove(d) {
     if (!lb.list.length) return;
     lb.idx = (lb.idx + d + lb.list.length) % lb.list.length;
     lbRender();
+  }
+  function nodesToLbList(nodes) {
+    return nodes.map(function (n) {
+      var h = n.getAttribute("data-h");
+      var m = (G.photos_by_h || {})[h] || {};
+      return { h: h, cn: m.cn || n.getAttribute("alt") || "",
+               en: m.en || "", code: m.code || "" };
+    });
   }
   function lbInit() {
     var host = document.createElement("div");
@@ -148,13 +175,14 @@
       '<div class="lb-meta"></div></div><div class="lb-count"></div>';
     document.body.appendChild(host);
     lb.el = host;
+    var stage = host.querySelector(".lb-stage");
     host.querySelector(".lb-close").addEventListener("click", lbClose);
     host.querySelector(".lb-prev").addEventListener("click",
       function () { lbMove(-1); });
     host.querySelector(".lb-next").addEventListener("click",
       function () { lbMove(1); });
-    host.querySelector(".lb-stage").addEventListener("click", function (e) {
-      if (e.target === e.currentTarget) lbClose();
+    host.addEventListener("click", function (e) {
+      if (e.target === host || e.target === stage) lbClose();
     });
     document.addEventListener("keydown", function (e) {
       if (lb.el.hidden) return;
@@ -196,20 +224,30 @@
     document.addEventListener("click", function (e) {
       var t = e.target.closest("[data-h]");
       if (!t || t.tagName === "A") return;
-      var box = t.closest("[data-list]");
-      var nodes = Array.prototype.slice.call(
-        (box || document).querySelectorAll("[data-h]"));
-      var list = nodes.map(function (n) {
-        var h = n.getAttribute("data-h");
-        var m = (G.photos_by_h || {})[h] || {};
-        return { h: h, cn: m.cn || n.getAttribute("alt") || "",
-                 en: m.en || "", code: m.code || "" };
-      });
+      var nodes;
       var idx = 0;
-      for (var i = 0; i < nodes.length; i++) {
-        if (nodes[i] === t) { idx = i; break; }
+      if (t.classList.contains("big")) {
+        var rel = document.getElementById("relgrid");
+        nodes = rel ? Array.prototype.slice.call(rel.querySelectorAll("[data-h]"))
+          : [t];
+        var bh = t.getAttribute("data-h");
+        idx = -1;
+        for (var j = 0; j < nodes.length; j++) {
+          if (nodes[j].getAttribute("data-h") === bh) { idx = j; break; }
+        }
+        if (idx < 0) {
+          nodes.unshift(t);
+          idx = 0;
+        }
+      } else {
+        var box = t.closest("[data-list]");
+        nodes = Array.prototype.slice.call(
+          (box || document).querySelectorAll("[data-h]"));
+        for (var i = 0; i < nodes.length; i++) {
+          if (nodes[i] === t) { idx = i; break; }
+        }
       }
-      lbOpen(list, idx);
+      lbOpen(nodesToLbList(nodes), idx);
     });
   }
   function lbDeepLink(list) {
@@ -222,9 +260,35 @@
       if (list[i].h === p) { lbOpen(list, i); return; }
     }
   }
+  function lbDeepLinkDom() {
+    if (!lb.el || !lb.el.hidden) return;
+    var p = "";
+    try { p = new URLSearchParams(location.search).get("p") || ""; }
+    catch (e) {}
+    if (!p) return;
+    var all = document.querySelectorAll("[data-h]");
+    var target = null;
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].tagName !== "A" && all[i].getAttribute("data-h") === p) {
+        target = all[i];
+        break;
+      }
+    }
+    if (!target) return;
+    var box = target.closest("[data-list]");
+    var nodes = Array.prototype.slice.call(
+      (box || document).querySelectorAll("[data-h]")).filter(function (n) {
+      return n.tagName !== "A";
+    });
+    var idx = 0;
+    for (var j = 0; j < nodes.length; j++) {
+      if (nodes[j] === target) { idx = j; break; }
+    }
+    lbOpen(nodesToLbList(nodes), idx);
+  }
 
   /* ---------- 图鉴: 筛选(年/类/地区/拼音/排序, URL 状态) ---------- */
-  var F = { r: "", y: "", c: "", q: "", sort: "best" };
+  var F = { r: "", y: "", c: "", q: "", sort: "best", tag: "" };
   function initF() {
     try {
       var u = new URLSearchParams(location.search);
@@ -232,15 +296,27 @@
       F.y = u.get("y") || "";
       F.c = u.get("c") || "";
       F.q = u.get("q") || "";
+      F.tag = u.get("tag") || "";
       var s = u.get("sort");
       if (s === "most" || s === "new") F.sort = s;
     } catch (e) {}
   }
   function matchQ(s) {
     if (!F.q) return true;
-    var hay = (s.cn + " " + (s.en || "") + " " + (s.code || "") + " " +
-      (s.py || "") + " " + (s.ini || "")).toLowerCase().replace(/\s+/g, "");
-    return hay.indexOf(F.q.toLowerCase().replace(/\s+/g, "")) >= 0;
+    var hay = [s.cn, s.en, s.code, s.py, s.ini].map(function (x) {
+      return (x || "").toLowerCase().replace(/\s+/g, "");
+    }).join("|");
+    var raw = F.q.toLowerCase().trim();
+    if (!raw) return true;
+    if (hay.indexOf(raw.replace(/\s+/g, "")) >= 0) return true;
+    var parts = raw.split(/\s+/);
+    if (parts.length > 1) {
+      for (var i = 0; i < parts.length; i++) {
+        if (hay.indexOf(parts[i]) < 0) return false;
+      }
+      return true;
+    }
+    return false;
   }
   function renderGallery() {
     var host = document.getElementById("grid");
@@ -248,6 +324,16 @@
     initF();
     var q0 = document.getElementById("q");
     if (q0 && F.q) q0.value = F.q;
+    function clearTag() {
+      if (!F.tag) return;
+      F.tag = "";
+      var g0 = document.getElementById("gchips");
+      if (g0) {
+        Array.prototype.forEach.call(g0.querySelectorAll(".chip"), function (c) {
+          c.classList.remove("on");
+        });
+      }
+    }
     var chips = document.getElementById("chips");
     if (chips && !chips.dataset.ready) {
       chips.dataset.ready = "1";
@@ -267,6 +353,7 @@
       chips.addEventListener("click", function (e) {
         var b = e.target.closest(".chip");
         if (!b) return;
+        clearTag();
         F.r = b.getAttribute("data-r") || "";
         Array.prototype.forEach.call(chips.children, function (c) {
           c.classList.toggle("on", c === b);
@@ -289,6 +376,7 @@
         ych.addEventListener("click", function (e) {
           var b = e.target.closest(".chip");
           if (!b) return;
+          clearTag();
           F.y = b.getAttribute("data-y") || "";
           Array.prototype.forEach.call(ych.children, function (c) {
             c.classList.toggle("on", c === b);
@@ -309,6 +397,7 @@
       cch.addEventListener("click", function (e) {
         var b = e.target.closest(".chip");
         if (!b) return;
+        clearTag();
         F.c = b.getAttribute("data-c") || "";
         Array.prototype.forEach.call(cch.children, function (c) {
           c.classList.toggle("on", c === b);
@@ -322,19 +411,21 @@
       var groups = [];
       (G.tags || []).forEach(function (t) {
         groups.push({ href: "gallery.html?tag=" +
-          encodeURIComponent(t.name), label: t.name, n: t.n ||
-          t.photos.length });
+          encodeURIComponent(t.name), label: t.name,
+          n: t.photos ? t.photos.length : (t.n || 0),
+          on: F.tag === t.name });
       });
       (G.collections || []).forEach(function (c) {
         groups.push({ href: "collection.html?c=" + c.id,
-          label: c.name, n: c.n || c.photos.length });
+          label: c.name, n: c.photos ? c.photos.length : (c.n || 0),
+          on: false });
       });
       if (groups.length) {
         gch.innerHTML = '<span class="n" style="font-size:' +
           'var(--f-xs);color:var(--ink3)">' + esc(T.groups || "") +
           "</span>" + groups.map(function (g) {
-            return '<a class="chip" href="' + esc(g.href) + '">' +
-              esc(g.label) + " · " + g.n + "</a>";
+            return '<a class="chip' + (g.on ? " on" : "") + '" href="' +
+              esc(g.href) + '">' + esc(g.label) + " · " + g.n + "</a>";
           }).join("");
       } else { gch.style.display = "none"; }
     }
@@ -342,6 +433,7 @@
     if (q && !q.dataset.ready) {
       q.dataset.ready = "1";
       q.addEventListener("input", function () {
+        clearTag();
         F.q = (q.value || "").trim();
         paint();
       });
@@ -351,6 +443,7 @@
       sort.dataset.ready = "1";
       sort.value = F.sort;
       sort.addEventListener("change", function () {
+        clearTag();
         F.sort = sort.value;
         paint();
       });
@@ -358,6 +451,48 @@
     paint();
 
     function paint() {
+      var tagBar = document.getElementById("tagbar");
+      var n = document.getElementById("count");
+      if (F.tag) {
+        if (!tagBar) {
+          tagBar = document.createElement("div");
+          tagBar.id = "tagbar";
+          tagBar.className = "chips";
+          host.parentNode.insertBefore(tagBar, host);
+        }
+        var prefix = T.tagPrefix || "";
+        var clearTxt = T.backGallery || "";
+        tagBar.innerHTML =
+          '<span style="font-size:var(--f-s);font-weight:600">' +
+          esc(prefix + F.tag) + '</span>' +
+          '<a class="chip" href="gallery.html">‹ ' + esc(clearTxt) + "</a>";
+        var tagObj = null;
+        (G.tags || []).forEach(function (t) {
+          if (t.name === F.tag) tagObj = t;
+        });
+        var ps = (tagObj && tagObj.photos) || [];
+        host.innerHTML = ps.length ? ps.map(function (p) {
+          var pm = (G.photos_by_h || {})[p.h] || {};
+          var nm = spName(p.cn || pm.cn, pm.en);
+          var inner = '<div class="ph">' + phImg(p.h, 256, nm.main) +
+            '</div><div class="cap"><div class="cn">' + esc(nm.main) +
+            "</div>" + (nm.sub ? '<div class="en">' + esc(nm.sub) +
+            "</div>" : "") + "</div>";
+          return p.code
+            ? '<a class="card" href="' + speciesUrl(p.code) + '">' + inner +
+              "</a>"
+            : '<div class="card">' + inner + "</div>";
+        }).join("") : '<div class="empty">' + esc(T.emptySearch || "") +
+          "</div>";
+        if (n) n.textContent = ps.length + " " + (T.unit || "");
+        try {
+          var tu = new URLSearchParams();
+          tu.set("tag", F.tag);
+          history.replaceState(null, "", "?" + tu.toString());
+        } catch (e) {}
+        return;
+      }
+      if (tagBar) tagBar.remove();
       var list = G.species.filter(function (s) {
         if (F.r && (s.regions || []).indexOf(F.r) < 0) return false;
         if (F.y && (s.first || "").slice(0, 4) !== F.y) return false;
@@ -371,9 +506,10 @@
           return (b.first || "").localeCompare(a.first || "");
         });
       }
+      var emptyMsg = G.species.length ? (T.emptySearch || "")
+        : (T.emptySpecies || "");
       host.innerHTML = list.length ? list.map(card).join("")
-        : '<div class="empty">' + esc(T.emptySearch || "") + "</div>";
-      var n = document.getElementById("count");
+        : '<div class="empty">' + esc(emptyMsg) + "</div>";
       if (n) {
         n.textContent = list.length + " / " + G.species.length + " " +
           (T.species || "");
@@ -394,9 +530,6 @@
   /* ---------- 详情(学名/科目/IUCN/稀有度/更多/上下鸟种) ---------- */
   function iucnHtml(code) {
     if (!code || code === "LC") return "";
-    var names = { NT: "近危 NT", VU: "易危 VU", EN: "濒危 EN",
-      CR: "极危 CR", EW: "野外灭绝", EX: "灭绝", DD: "数据缺乏",
-      NE: "未评估" };
     var zh = { NT: "近危", VU: "易危", EN: "濒危", CR: "极危" };
     var lab = (lang === "zh" ? (zh[code] || "") + " " + code : code)
       || code;
@@ -419,18 +552,25 @@
       return;
     }
     var s = G.species[idx];
+    var nm = spName(s.cn, s.en);
     var st = G.meta.site_title || "BirdTrace";
-    document.title = s.cn + " · " + st;
+    document.title = nm.main + " · " + st;
     var prev = idx > 0 ? G.species[idx - 1] : null;
     var next = idx < G.species.length - 1 ? G.species[idx + 1] : null;
     var pn = '<span class="pn">' +
       (prev ? '<a href="' + speciesUrl(prev.code) + '">‹ ' +
-        esc(prev.cn) + "</a>" : "") +
-      (next ? '<a href="' + speciesUrl(next.code) + '">' + esc(next.cn) +
-        " ›</a>" : "") + "</span>";
-    var bestMeta = (G.photos_by_h || {})[s.best] || {};
-    var ratio = bestMeta.w && bestMeta.ht
-      ? "aspect-ratio:" + bestMeta.w + "/" + bestMeta.ht
+        esc(spName(prev.cn, prev.en).main) + "</a>" : "") +
+      (next ? '<a href="' + speciesUrl(next.code) + '">' +
+        esc(spName(next.cn, next.en).main) + " ›</a>" : "") + "</span>";
+    var photos = s.photos || [];
+    var bestP = null;
+    for (var bi = 0; bi < photos.length; bi++) {
+      if (photos[bi].h === s.best) { bestP = photos[bi]; break; }
+    }
+    var bw = bestP ? Number(bestP.w) : 0;
+    var bh = bestP ? Number(bestP.ht) : 0;
+    var ratio = bw > 0 && bh > 0
+      ? "aspect-ratio:" + bw + "/" + bh
       : "aspect-ratio:4/4.6";
     var months = s.months || [];
     var mx = Math.max.apply(null, months.concat([1]));
@@ -443,9 +583,10 @@
       return "<span>" + (i + 1) + "</span>";
     }).join("");
     var rows = [
-      [T.count, s.count + " " + (T.unit || "")],
-      [T.firstLast, (s.first || "—") + " · " + (s.last || "—")],
-      [T.region, (s.regions || []).map(regionName).join("、") || "—"],
+      [T.count, esc(s.count + " " + (T.unit || ""))],
+      [T.firstLast, esc((s.first || "—") + " · " + (s.last || "—"))],
+      [T.region, esc((s.regions || []).map(regionName)
+        .join(lang === "zh" ? "、" : ", ") || "—")],
     ];
     if (s.sci) rows.push([T.sciName, "<i>" + esc(s.sci) + "</i>"]);
     if (s.family || s.order) {
@@ -453,38 +594,42 @@
         (s.family && s.order ? " · " : "") + esc(s.order || "")]);
     }
     if (s.rarity_tier) {
-      rows.push([T.rarity, esc(s.rarity_tier) +
-        (s.rarity_score != null ? " " + s.rarity_score : "") +
-        "（" + esc(regionName(s.rarity_region)) + "）"]);
+      var rReg = regionName(s.rarity_region);
+      var rTxt = esc(tierName(s.rarity_tier));
+      if (rReg) {
+        rTxt += lang === "zh"
+          ? "（" + esc(rReg) + "）"
+          : " (" + esc(rReg) + ")";
+      }
+      rows.push([T.rarity, rTxt]);
     }
     var metaRows = rows.map(function (r) {
       return '<div class="mrow"><span>' + esc(r[0]) + "</span><b>" +
         r[1] + "</b></div>";
     }).join("");
     var PH = 24;
-    var photos = s.photos || [];
     var rel = photos.slice(0, PH).map(function (p) {
       return '<div class="ph" data-h="' + esc(p.h) + '">' +
-        phImg(p.h, 256, s.cn) + "</div>";
+        phImg(p.h, 256, nm.main) + "</div>";
     }).join("");
     var more = photos.length > PH
       ? '<button id="more" data-i18n="more">' + esc(T.more || "") +
         "</button>" : "";
     host.innerHTML =
       '<div class="crumb"><a href="gallery.html">‹ ' + esc(T.gallery || "") +
-      "</a>　/　" + esc(s.cn) + pn + "</div>" +
+      "</a>　/　" + esc(nm.main) + pn + "</div>" +
       '<div class="detail"><div class="big" data-h="' + esc(s.best) +
-      '" style="' + ratio + '">' + phImg(s.best, 1280, s.cn) +
-      "</div><div><h3>" + esc(s.cn) + "</h3>" +
-      (s.en ? '<div class="en2">' + esc(s.en) + "</div>" : "") +
+      '" style="' + ratio + '">' + phImg(s.best, 1280, nm.main) +
+      "</div><div><h3>" + esc(nm.main) + "</h3>" +
+      (nm.sub ? '<div class="en2">' + esc(nm.sub) + "</div>" : "") +
       iucnHtml(s.iucn) +
       '<div class="meta">' + metaRows + "</div>" +
       '<div class="mchart"><div class="ct">' + esc(T.months || "") +
       '</div><div class="mbars">' + bars + '</div><div class="mruler">' +
       ruler + "</div></div></div></div>" +
       '<div class="rel"><div class="ct">' + esc(T.works || "") + " (" +
-      photos.length + ')</div><div class="grid" id="relgrid">' + rel +
-      "</div>" + more + "</div>";
+      photos.length + ')</div><div class="grid" id="relgrid" data-list>' +
+      rel + "</div>" + more + "</div>";
     var moreBtn = document.getElementById("more");
     if (moreBtn) {
       moreBtn.addEventListener("click", function () {
@@ -492,15 +637,15 @@
         var have = grid.querySelectorAll(".ph").length;
         var add = photos.slice(have, have + PH).map(function (p) {
           return '<div class="ph" data-h="' + esc(p.h) + '">' +
-            phImg(p.h, 256, s.cn) + "</div>";
+            phImg(p.h, 256, nm.main) + "</div>";
         }).join("");
         grid.insertAdjacentHTML("beforeend", add);
         if (have + PH >= photos.length) moreBtn.remove();
       });
     }
-    lbDeepLink((s.photos || []).map(function (p) {
+    lbDeepLink(photos.map(function (p) {
       return { h: p.h, cn: s.cn, en: s.en, code: s.code };
-    }).concat([{ h: s.best, cn: s.cn, en: s.en, code: s.code }]));
+    }));
   }
 
   /* ---------- 年度回顾页 ---------- */
@@ -514,21 +659,26 @@
         "</div>";
       return;
     }
-    if (chips && !chips.dataset.ready) {
-      chips.dataset.ready = "1";
-      chips.innerHTML = ys.map(function (y) {
-        var u = new URLSearchParams(location.search);
-        var cur = u.get("y") || ys[0].y;
-        return '<a class="chip' + (y.y === cur ? " on" : "") +
-          '" href="year.html?y=' + y.y + '">' + y.y + "</a>";
-      }).join("");
-    }
     var cur = "";
     try { cur = new URLSearchParams(location.search).get("y") || ""; }
     catch (e) {}
-    var y = ys[0];
+    var activeY = cur || ys[0].y;
+    if (chips && !chips.dataset.ready) {
+      chips.dataset.ready = "1";
+      chips.innerHTML = ys.map(function (item) {
+        return '<a class="chip' + (item.y === activeY ? " on" : "") +
+          '" href="year.html?y=' + encodeURIComponent(item.y) + '">' +
+          esc(item.y) + "</a>";
+      }).join("");
+    }
+    var y = null;
     for (var i = 0; i < ys.length; i++) {
-      if (ys[i].y === cur) { y = ys[i]; break; }
+      if (ys[i].y === activeY) { y = ys[i]; break; }
+    }
+    if (!y) {
+      host.innerHTML = '<div class="empty">' + esc(T.emptyYear || "") +
+        "</div>";
+      return;
     }
     var mx1 = Math.max.apply(null, (y.monthly || [1]).concat([1]));
     var mx2 = Math.max.apply(null,
@@ -536,7 +686,8 @@
     var dual = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(function (i) {
       var h1 = Math.round((y.monthly[i] || 0) / mx1 * 120);
       var h2 = Math.round((y.monthly_species[i] || 0) / mx2 * 120);
-      return '<div class="grp" title="' + (i + 1) + '月 ' +
+      var mLab = lang === "zh" ? (i + 1) + "月" : MON[i];
+      return '<div class="grp" title="' + esc(mLab) + ' ' +
         (y.monthly[i] || 0) + ' / ' + (y.monthly_species[i] || 0) + '">' +
         '<i class="a" style="height:' + Math.max(h1, 2) + 'px"></i>' +
         '<i class="d" style="height:' + Math.max(h2, 2) + 'px"></i></div>';
@@ -546,19 +697,21 @@
     }).join("");
     var b18 = (y.best18 || []).filter(function (b) { return b.h; })
       .map(function (b) {
-        return '<div><button class="ph" data-h="' + esc(b.h) +
+        var bName = spName(b.cn, b.en).main;
+        return '<div><button class="ph" type="button" data-h="' + esc(b.h) +
           '" style="width:100%;aspect-ratio:1/1;border-radius:var(--r-m);' +
           'overflow:hidden;cursor:zoom-in;background:var(--chip);' +
-          'padding:0">' + phImg(b.h, 640, b.cn) + "</button>" +
+          'padding:0">' + phImg(b.h, 640, bName) + "</button>" +
           '<div class="en" style="font-size:var(--f-xs);color:var(--ink2);' +
-          'margin-top:var(--s1)">' + esc(b.cn) + "</div></div>";
+          'margin-top:var(--s1)">' + esc(bName) + "</div></div>";
       }).join("");
     var lifers = (y.lifers || []).map(function (x) {
+      var xnm = spName(x.cn, x.en);
       return '<div class="lf">' +
         (x.first_record ? '<span class="new">' + esc(T.newLifer || "") +
           "</span>" : "") +
-        '<a href="' + speciesUrl(x.code) + '">' + esc(x.cn) +
-        (x.en ? ' <small style="color:var(--ink3)">' + esc(x.en) +
+        '<a href="' + speciesUrl(x.code) + '">' + esc(xnm.main) +
+        (xnm.sub ? ' <small style="color:var(--ink3)">' + esc(xnm.sub) +
           "</small>" : "") + "</a>" +
         '<span>' + esc(x.d) + "</span></div>";
     }).join("");
@@ -580,8 +733,7 @@
       ruler + "</div></div>" +
       '<div class="rel" style="margin-top:var(--s6)"><div class="ct" ' +
       'data-i18n="best18">' + esc(T.best18 || "") +
-      '</div><div class="grid" style="grid-template-columns:repeat(6,1fr)" ' +
-      'data-list>' + b18 + "</div></div>" +
+      '</div><div class="grid ybest" data-list>' + b18 + "</div></div>" +
       '<div class="ylifers"><div class="ct" data-i18n="newList">' +
       esc(T.newList || "") + "</div>" + lifers + "</div>" +
       '<div class="ymapbox" id="ymap"></div>';
@@ -608,34 +760,92 @@
     var cover = c.cover
       ? '<div class="ccover">' + phImg(c.cover, 640, c.name) + "</div>"
       : "";
-    var photos = (c.photos || []).map(function (p) {
+    var plist = c.photos || [];
+    var spSet = {};
+    var spCount = 0;
+    plist.forEach(function (p) {
+      if (p.code && !spSet[p.code]) {
+        spSet[p.code] = 1;
+        spCount++;
+      }
+    });
+    var photos = plist.map(function (p) {
+      var m = (G.photos_by_h || {})[p.h] || {};
+      var nm = spName(p.cn || m.cn, p.en || m.en);
       return '<div class="ph" data-h="' + esc(p.h) + '">' +
-        phImg(p.h, 256, p.cn) + "</div>";
+        phImg(p.h, 256, nm.main) + "</div>";
     }).join("");
     var range = c.first || c.last
       ? " · " + (c.first || "") + " ~ " + (c.last || "") : "";
     host.innerHTML =
       cover +
       '<div class="cinfo"><b style="font-size:var(--f-l)">' + esc(c.name) +
-      "</b> · " + c.n + " " + esc(T.unit || "") + " · " + c.species + " " +
-      esc(T.species || "") + esc(range) + "</div>" +
+      "</b> · " + plist.length + " " + esc(T.unit || "") + " · " + spCount +
+      " " + esc(T.species || "") + esc(range) + "</div>" +
       '<div class="grid" data-list style="margin-top:var(--s4)">' + photos +
       "</div>";
-    lbDeepLink(c.photos || []);
+    lbDeepLink(plist.map(function (p) {
+      var m = (G.photos_by_h || {})[p.h] || {};
+      return { h: p.h, cn: p.cn || m.cn || "", en: p.en || m.en || "",
+               code: p.code || m.code || "" };
+    }));
   }
 
   /* ---------- 启动 ---------- */
   function applyI18nText() {
     document.querySelectorAll("[data-i18n]").forEach(function (el) {
       var k = el.getAttribute("data-i18n");
-      if (T[k] != null && k.indexOf("month_") !== 0) {
+      if (T[k] != null) {
         el.textContent = T[k];
       }
     });
-    if (lang === "en") {
-      document.querySelectorAll(".en[data-i18n]").forEach(function (el) {
-        el.style.display = "none";   // 英文模式 h2/眉标同文, 隐藏眉标
+    document.querySelectorAll("[data-alt-" + lang + "]").forEach(function (el) {
+      el.setAttribute("alt", el.getAttribute("data-alt-" + lang));
+    });
+    document.querySelectorAll("[data-title-" + lang + "]").forEach(function (el) {
+      var val = el.getAttribute("data-title-" + lang);
+      if (el.tagName && el.tagName.toLowerCase() === "title") {
+        el.textContent = val;
+      } else {
+        el.setAttribute("title", val);
+      }
+    });
+    document.querySelectorAll("[data-aria-label-" + lang + "]").forEach(function (el) {
+      el.setAttribute("aria-label", el.getAttribute("data-aria-label-" + lang));
+    });
+    var langBtnEl = document.getElementById("lang");
+    if (langBtnEl && T.lang) {
+      langBtnEl.setAttribute("title", T.lang);
+      langBtnEl.setAttribute("aria-label", T.lang);
+    }
+    var themeBtnEl = document.getElementById("theme");
+    if (themeBtnEl && T.theme) {
+      themeBtnEl.setAttribute("title", T.theme);
+      themeBtnEl.setAttribute("aria-label", T.theme);
+    }
+    var qEl = document.getElementById("q");
+    if (qEl && T.search) {
+      qEl.placeholder = T.search;
+      qEl.setAttribute("aria-label", T.search);
+    }
+    var sortEl = document.getElementById("sort");
+    if (sortEl) {
+      if (T.sort) sortEl.setAttribute("aria-label", T.sort);
+      var optMap = { best: T.sortBest, most: T.sortMost, new: T.sortNew };
+      Array.prototype.forEach.call(sortEl.options, function (op) {
+        if (optMap[op.value]) op.textContent = optMap[op.value];
       });
+    }
+    var pg = document.body && document.body.getAttribute("data-page");
+    if (pg && pg !== "species") {
+      if (pg === "index") {
+        var meta = (G && G.meta) || {};
+        document.title = (meta.site_title || meta.creator || "BirdTrace") + " · BirdTrace";
+      } else if (pg === "404") {
+        document.title = "404 · BirdTrace";
+      } else if (T[pg]) {
+        document.title = T[pg] + " · BirdTrace";
+      }
     }
   }
   function boot() {
@@ -652,6 +862,7 @@
     renderDetail();
     renderYear();
     renderCollection();
+    lbDeepLinkDom();
     applyI18nText();
     var themeBtn = document.getElementById("theme");
     if (themeBtn) {
@@ -676,6 +887,7 @@
         }
         var next = cur === "dark" ? "light" : "dark";
         root.setAttribute("data-theme", next);
+        try { localStorage.setItem("bt-theme", next); } catch (e) {}
         setIcon();
       });
     }
@@ -689,10 +901,18 @@
         location.reload();
       });
     }
-    // 时间轴 #m-ym 滚动 + 展开
-    var hm = (location.hash || "").match(/^#m-(\d{4}-\d{2})$/);
-    if (hm) {
-      var g = document.getElementById("m-" + hm[1]);
+    // 时间轴 ?m=YYYY-MM 或 #m-YYYY-MM 滚动 + 展开
+    var ymTarget = "";
+    try {
+      var qm = new URLSearchParams(location.search).get("m") || "";
+      if (/^\d{4}-\d{2}$/.test(qm)) ymTarget = qm;
+    } catch (e) {}
+    if (!ymTarget) {
+      var hm = (location.hash || "").match(/^#m-(\d{4}-\d{2})$/);
+      if (hm) ymTarget = hm[1];
+    }
+    if (ymTarget) {
+      var g = document.getElementById("m-" + ymTarget);
       if (g) {
         var dt = g.querySelector("details");
         if (dt) dt.open = true;

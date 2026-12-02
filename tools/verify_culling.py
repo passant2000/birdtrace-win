@@ -731,7 +731,18 @@ check((site / "index.html").is_file(), "index.html生成")
 gj = json.loads((site / "gallery.json").read_text(encoding="utf-8"))
 check(set(gj) >= {"meta", "species", "months", "regions", "tags",
                   "collections"}, "gallery.json含tags/collections预留字段")
-check(gj["tags"] == [] and gj["collections"] == [], "预留字段空schema")
+check(
+    isinstance(gj["tags"], list) and isinstance(gj["collections"], list)
+    and all({"name", "n", "photos"} <= set(t_item)
+            and all({"h", "cn", "code"} <= set(p)
+                    for p in t_item["photos"])
+            for t_item in gj["tags"])
+    and all({"id", "name", "n", "species", "first", "last", "cover", "photos"}
+            <= set(c_item)
+            and all({"h", "cn", "code"} <= set(p)
+                    for p in c_item["photos"])
+            for c_item in gj["collections"]),
+    "tags/collections v2 schema 齐")
 blob = (site / "gallery.json").read_text(encoding="utf-8")
 check("spot_name" not in blob and "坐标" not in blob and
       "lat" not in json.dumps(gj["regions"]), "隐私: 鸟点名/坐标不进站点数据")
