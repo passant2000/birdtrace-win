@@ -266,6 +266,7 @@ class Library:
                 "added_at TEXT DEFAULT (datetime('now','localtime')),"
                 "PRIMARY KEY(collection_id, photo_id))")
         self._dedupe_records()
+        self._refresh_species_pinyin_if_stale()
 
     def _dedupe_records(self):
         """自愈: 同一照片同一rank多条记录(0.8.0-test3识别与sidecar回填
@@ -307,6 +308,25 @@ class Library:
         if removed:
             self.conn.commit()
 
+    def _refresh_species_pinyin_if_stale(self):
+        """鸟名多音字词典升级时刷新已有老库的 species 拼音搜索列。"""
+        from .core.pinyin import (PINYIN_VERSION, bird_pinyin_initials,
+                                  bird_pinyin_normal)
+        if self.get_setting("pinyin_version", "") == PINYIN_VERSION:
+            return
+        rows = self.conn.execute(
+            "SELECT code, cn FROM species WHERE cn IS NOT NULL AND cn<>''"
+        ).fetchall()
+        if not rows:
+            return
+        updates = [(bird_pinyin_normal(r["cn"]), bird_pinyin_initials(r["cn"]),
+                    r["code"]) for r in rows]
+        self.conn.executemany(
+            "UPDATE species SET cn_pinyin=?, cn_initials=? WHERE code=?",
+            updates)
+        self.set_setting("pinyin_version", PINYIN_VERSION)
+        self.conn.commit()
+
     @property
     def conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -337,7 +357,8 @@ class Library:
         cn_name_overrides.json(可选)覆盖个别中文名——默认名取自APK
         catalog_v2.bin, 与国内标准名录不一致的在此修正(2026-11-02:
         brrmin1 褐背山椒鸟→小灰山椒鸟, 与SuperPicky/IOC一致)。"""
-        from pypinyin import Style, lazy_pinyin
+        from .core.pinyin import (PINYIN_VERSION, bird_pinyin_initials,
+                                  bird_pinyin_normal)
         catalog = json.loads((ASSETS / "data" / "species_catalog.json").read_text(encoding="utf-8"))
         labels = json.loads((ASSETS / "data" / "labels.json").read_text(encoding="utf-8"))
         classifier_codes = {l["code"] for l in labels}
@@ -354,19 +375,17 @@ class Library:
         rows = []
         for s in catalog:
             cn = overrides.get(s["code"]) or s["cn"] or s["en"]
-            py = lazy_pinyin(cn, style=Style.NORMAL)
-            initials = lazy_pinyin(cn, style=Style.FIRST_LETTER)
             rows.append((
                 s["code"], cn, s["en"], s["sci"],
                 s["order"][1] or "", s["family"][1] or "", s["genus"][0] or "",
                 iucn.get(s["code"], ""), 1 if s["code"] in classifier_codes else 0,
-                "".join(py).lower(), "".join(initials).lower(),
+                bird_pinyin_normal(cn), bird_pinyin_initials(cn),
             ))
         self.conn.executemany(
             "INSERT OR REPLACE INTO species(code,cn,en,sci,order_cn,family_cn,genus,"
             "iucn,in_classifier,cn_pinyin,cn_initials) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
-        self.conn.commit()
+        self.set_setting("pinyin_version", PINYIN_VERSION)
         print(f"species filled: {len(rows)}")
 
     def species_info(self, code: str):
@@ -2129,13 +2148,9 @@ class Library:
             h = r["h"]
             if h in pm:                # 同hash理论唯一, 防御重复
                 continue
-            body = lens = None
             from .core.camera_aliases import alias_of
-            if (r["mk"] or "").strip() or (r["md"] or "").strip():
-                body = alias_of(f"{(r['mk'] or '').strip()} "
-                                f"{(r['md'] or '').strip()}".strip()) or None
-            if (r["ln"] or "").strip():
-                lens = alias_of(r["ln"]) or None
+            body = _site_body_name(r["mk"], r["md"])
+            lens = (alias_of(r["ln"]) or None) if (r["ln"] or "").strip() else None
             ex = None
             if any(x is not None for x in
                    (body, lens, r["f"], r["fl"], r["iso"], r["tv"])):
@@ -2446,9 +2461,22 @@ class Library:
 
         # ---- 关于页(器材过别名; 版权走单源) ----
         from .core.camera_aliases import alias_of as _alias
-        gear = {"body": [], "lens": []}
-        for key, rows in self.gear_stats().items():
-            gear[key] = [{"name": _alias(n) or n, "n": c} for n, c in rows]
+        body_counts: dict[str, int] = {}
+        for r in self.conn.execute(
+                "SELECT e.make, e.model, COUNT(*) AS n FROM exif e "
+                "JOIN photos p ON p.id=e.photo_id "
+                "WHERE TRIM(COALESCE(e.make,''))<>'' "
+                "   OR TRIM(COALESCE(e.model,''))<>'' "
+                "GROUP BY e.make, e.model ORDER BY n DESC").fetchall():
+            nm = _site_body_name(r["make"], r["model"])
+            if nm:
+                body_counts[nm] = body_counts.get(nm, 0) + r["n"]
+        gear = {
+            "body": [{"name": nm, "n": c} for nm, c in sorted(
+                body_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]],
+            "lens": [{"name": _alias(n) or n, "n": c}
+                     for n, c in self.gear_stats()["lens"]],
+        }
         cp_def = self.copyright_defaults_get() or {}
         about = {
             "bio": self.get_setting("site_bio", ""),
@@ -2874,3 +2902,33 @@ class Library:
             if ts.replace(".", "").isdigit() else files[-1].stem
         return t(f"{when}（{len(files)} 份，位于库目录 backups/）",
                  f"{when} ({len(files)} backups, in library backups/)")
+
+
+def _site_body_name(make: str | None, model: str | None) -> str | None:
+    """站点机身显示名(与 share_dialog.exif_parts_of 口径一致):
+    型号已以品牌开头就只用型号, 否则拼「品牌 型号」; 再过别名表,
+    兼容「带品牌串」与「裸型号」两种键; 两者都空返回 None。"""
+    from .core.camera_aliases import alias_of
+    mk = (make or "").strip()
+    md = (model or "").strip()
+    if not mk and not md:
+        return None
+    if md and mk:
+        mk_l = mk.lower()
+        md_l = md.lower()
+        mk_first = mk_l.split()[0]
+        dup = (md_l.startswith(mk_l)
+               or (len(mk_first) >= 2
+                   and (md_l.startswith(mk_first + " ")
+                        or md_l.startswith(mk_first + "-"))))
+        body = md if dup else f"{mk} {md}"
+    else:
+        body = md or mk
+    aliased = alias_of(body)
+    if aliased != body:
+        return aliased or None
+    if md:
+        md_aliased = alias_of(md)
+        if md_aliased != md:
+            return md_aliased or None
+    return body or None

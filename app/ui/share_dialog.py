@@ -23,11 +23,8 @@ from ..theme.widgets import (SegmentedControl, ToggleSwitch, make_card,
 
 def pinyin_spaced(cn: str) -> list[str]:
     """逐字音节列表(带声调), 与汉字一一对应; 多音节异常时回退整串。"""
-    from pypinyin import Style, lazy_pinyin
-    if not cn:
-        return []
-    pys = lazy_pinyin(cn, style=Style.TONE)
-    return pys if len(pys) == len(cn) else ["".join(pys)]
+    from ..core.pinyin import bird_pinyin_tone
+    return bird_pinyin_tone(cn)
 
 
 def exif_parts_of(p: dict) -> dict:
