@@ -2,6 +2,28 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-02 · **静态图库站 v2 验收通过（C 段 GLM-5.4 验收 + GLM-5.3-Flash 四轮修复与重构，本地未 commit 未 push 未打包）**
+
+按 `docs/执行规格-静态站v2-2026-12-02.md` §十三 完成全项验收，所有代码/模板/测试修复均由 GLM-5.4 出规格并委派 GLM-5.3-Flash 子代理实施、GLM-5.4 独立复核。
+
+**三项重点裁定**：①**Schema v2 冻结确认**：顶层 10 键（`meta/species/months/days/years/regions/tags/collections/about/photos_by_h`）、`photos[].ex.t`、`years[].map`、`window.L` 四键（`zh/en/regions_zh/regions_en`）、默认按 `aesthetic×confidence` 降序全部确认冻结；②**三处实施偏离全部接受**（`h2cn` 加 `CONF_OK` / 地区双语以显示名做键并补入 `default_region` / `about.copyright` 五字段归一空串）；③**`verify_count_logic` 纠偏**：并非 test4-7 既有断裂，实为 B 段夹具在 `data/test_images/` 残留 `_synth_*.jpg` 污染所致（与 `smoke_test` 同源），单跑与本轮全量回归批均 ALL PASS，无需改测试。
+
+**验收修复与重构（四轮，均未 commit）**：
+- **修复包 A（Python 侧）**：`app/db.py` 新增 `_site_body_name()` 消除 `Canon Canon EOS R7` 品牌重复；`static_site.py` 收口导航高亮（`year`/`collection`/`404`）、净化 `data-i18n` 节点与最近记录 `rentry` 按钮+链接拆分、时间轴 `.mwall`/`.dthumbs` 挂 `data-list`、页脚去重复署名+版权声明、`default_region` 补进地区双语、`og_default` 移至 `_prune_missing` 后；`settings_page.py` 先回填再连信号+三行输入框左缘对齐（`x=180`）；`actions.py` 抽出纯函数 `site_sync_done_text()`；补强 `verify_static_site`/`verify_site_settings`/`verify_culling` 并恢复全仓改动文件 CRLF 行尾。
+- **修复包 B（前端侧）**：`app.js`/`style.css` 修复物种详情大图比例按 best 照片 `w/ht`、灯箱点 `.big` 走 `#relgrid` 全图列表与点空白/舞台关闭、稀有度去分值+双语等级、图鉴标签视图（`?tag=`）、年度页 `.grid.ybest` 6/4/3 列+未知 `?y=` 空态+地图样式合并、手动切主题持久化 `bt-theme`、时间轴 `?m=`、作品集头按上站实数统计。
+- **用户拍板①（恢复模板驱动）**：`static_site.py` 改为 `_render_body()` 驱动全部 9 个 `assets/templates/site/*.html` 模板 + `_fill()` 单次正则替换防二次替换注入；黄金快照中英共 18/18 页逐字节 **0 字节差异** 过闸。
+- **用户拍板②（中英并建 + CSS 切换）**：构建期动态文案输出成对 `data-l="zh/en"` + `style.css` 显隐切换（并收口 `.mgroup .mlab > .msub` 与 `.rinfo > span` 消除后代 `span` 样式串味）+ `_shell.html` 首绘前内联脚本定 `lang` + `app.js` 同步 `alt`/`title`/`aria-label`/`document.title`，标签视图硬编码文案迁入 `LABELS`（新增 `monthUnit`/`tagPrefix`/`backGallery`）。
+- **鸟名多音字拼音统一修复**：新建单源模块 `app/core/pinyin.py`（`PINYIN_VERSION="2"`，4 条单字覆盖 `长/藏/佛/勒` + 18 条词组覆盖含 `酋长` 保回 `zhǎng`、`绿林/南无须/强嘴/蒙古/乌干达/尼泊尔/洪都拉斯/民都洛/秘魯/查查/斗蓬/塞*`），由 `app/db.py`（图鉴/生涯/选鸟种/静态站）与 `app/ui/share_dialog.py`（分享卡/批量分享卡）共用；`Library._migrate()` 自动刷新老库 `species.cn_pinyin`/`cn_initials`（全量 11,103 种精准修正 243 种、零误伤）；新增 `tools/verify_pinyin.py` 32 组用例 + 老库升级 + 静态站链路断言全绿。
+
+**最终验证结果**：
+- 专项：`verify_static_site.py`（`[1]`–`[13]` 全绿，含模板驱动与中英并建）、`verify_site_settings.py`（19 项）、`verify_culling.py`、`check_i18n_static.py` CLEAN；独立 schema 核查 `ok=91 bad=0`。
+- 浏览器全矩阵实拍：9 页 × 中/英 × 深/浅 × 桌面 1440 / 手机 390（含灯箱、时间轴按日展开、年度页地图、非空标签视图与作品集页）零横向溢出、零半译残留；设置页「站点」卡实拍确认回填与三行对齐。
+- 规模验证：473 张离线库（471 离线/2 在线，`pruned=536`，静引缺失 0，隐私零命中，`ok=89 bad=0`）；5000 条模拟分布库（`excluded_species=1`，隐私 12 项零命中，`ok=95 bad=0`）；200 唯一 hash 档位收敛实测（`256=200/640=144/1280=29/1920=1`，总 374 < 修前 `2N=400`，9.0s）。
+- **终轮全量回归批（57 项）**：**零真失败**——51 项 `exit=0 fails=0`（含 `verify_count_logic`/`verify_perf`/`verify_xmp`/`e2e_test`/`smoke_test`）、4 项既有 Qt 析构退出码噪声（`concurrent_recog`/`i18n`/`migration`/`yearbook`，均 `fails=0`）、1 项 `share_layout` 批跑器误计数（实际 `PASS=42 FAIL=0`）、1 项 `usb` 无设备跳过。
+- `data/_site_v2` 已原地重建刷新至最终版（`ok=91 bad=0`），供本地 :8643 浏览器复看。
+
+**未执行如实标注与待用户定夺**：①冻结 exe（未打包，打包前按流程须先问 test7 真机实测结果）；②真实用户库构建与线上站部署（未触碰真实用户库，待用户实测/指示）；③工作区改动尚未 commit/push；④开发产物（`data/_site_v2*`、`data/_fix*`、`data/_tmpl_*`、`data/_accept_scale`、`data/ui_shots/_review/`、`data/ui_shots/_site_v2/`）清理待用户确认。
+
 ## 2026-12-02 · **静态图库站 v2 实施完成（B 段 GLM-5.3，Step 1-7 六个 commit，本地未 push 未打包）——请切 GLM-5.4 验收**
 
 按规格书 `docs/执行规格-静态站v2-2026-12-02.md` 完成 Step 1-7（用户取消 Step 2 检查点，改"全部做完再确认 schema"；用户随后取消 5.4 出规格后的实施交接——本会话即 GLM-5.3 实施，5.3-Flash 规则未触发因时间在窗口外）。
