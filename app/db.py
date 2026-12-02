@@ -2105,11 +2105,18 @@ class Library:
         species = []
         from .core import regions as _regions
         # 每鸟种×月份张数(设计稿详情页月份柱; 一次聚合免 N+1)
+        # 静态站v2 Step1口径: SITE_OK(非视频非拒绝)+CONF_OK(过置信门)
+        # 与主聚合/照片清单同口径 → sum(months)==count 不变量成立
         sp_months: dict[str, list[int]] = {}
         for r in self.conn.execute(
                 "SELECT v.eff_code code, substr(v.taken_at,6,2) m, "
                 "  COUNT(DISTINCT v.photo_id) n FROM v_records v "
-                "WHERE v.rank=1 GROUP BY code, m"):
+                "  JOIN photos p ON p.id=v.photo_id "
+                "  WHERE v.rank=1 "
+                "  AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                "  AND IFNULL(p.is_video,0)=0 "
+                "  AND (p.pick IS NULL OR p.pick<>'reject') "
+                "  GROUP BY code, m"):
             arr = sp_months.setdefault(r["code"], [0] * 12)
             try:
                 arr[int(r["m"]) - 1] = r["n"]
@@ -2124,7 +2131,10 @@ class Library:
                 "FROM v_records v JOIN photos p ON p.id=v.photo_id "
                 "LEFT JOIN exif e ON e.photo_id=p.id "
                 "LEFT JOIN species s ON s.code=v.eff_code "
-                "WHERE v.rank=1 AND (p.pick IS NULL OR p.pick<>'reject') "
+                "WHERE v.rank=1 "
+                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                "AND IFNULL(p.is_video,0)=0 "
+                "AND (p.pick IS NULL OR p.pick<>'reject') "
                 "GROUP BY v.eff_code "
                 "ORDER BY best_score DESC").fetchall():
             # 每鸟种代表照+照片hash清单(file_hash命名, 增量上传天然去重)
@@ -2135,12 +2145,17 @@ class Library:
                 "LEFT JOIN batches b ON b.id=p.batch_id "
                 "WHERE v.eff_code=? AND v.rank=1 AND p.aesthetic IS NOT NULL "
                 "  AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                "  AND IFNULL(p.is_video,0)=0 "
+                "  AND (p.pick IS NULL OR p.pick<>'reject') "
                 "ORDER BY p.aesthetic * v.confidence DESC LIMIT 1",
                 (r["code"],)).fetchone()
             photos = [{"h": x["h"]} for x in self.conn.execute(
                 "SELECT DISTINCT p.file_hash AS h FROM v_records v "
                 "JOIN photos p ON p.id=v.photo_id WHERE v.eff_code=? "
-                "AND v.rank=1 AND (p.pick IS NULL OR p.pick<>'reject')",
+                "AND v.rank=1 "
+                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                "AND IFNULL(p.is_video,0)=0 "
+                "AND (p.pick IS NULL OR p.pick<>'reject')",
                 (r["code"],)).fetchall()]
             species.append({
                 "code": r["code"], "cn": r["cn"], "en": r["en"] or "",
@@ -2151,13 +2166,16 @@ class Library:
                 "best": best["h"] if best else (photos[0]["h"] if photos else ""),
                 "photos": photos})
         # 时间轴: 每月张数 + 每月最多3张代表图(设计稿时间轴屏)
+        # Step1口径: 只取已识别且过置信门的非视频非拒绝照片(与meta.photos同口径)
         m_photos: dict[str, list[str]] = {}
         for r in self.conn.execute(
-                "SELECT substr(COALESCE(e.dt_original, p.added_at),1,7) ym, "
-                "  p.file_hash h FROM photos p "
-                "LEFT JOIN exif e ON e.photo_id=p.id "
-                "WHERE (p.pick IS NULL OR p.pick<>'reject') "
-                "  AND p.file_hash IS NOT NULL "
+                "SELECT substr(v.taken_at,1,7) ym, p.file_hash h "
+                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                "WHERE v.rank=1 "
+                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                "AND IFNULL(p.is_video,0)=0 "
+                "AND (p.pick IS NULL OR p.pick<>'reject') "
+                "AND p.file_hash IS NOT NULL "
                 "ORDER BY ym, COALESCE(p.aesthetic,0) DESC"):
             arr = m_photos.setdefault(r["ym"], [])
             if r["ym"] and len(arr) < 8 and r["h"] not in arr:
@@ -2167,10 +2185,14 @@ class Library:
                     "name": _regions.region_display(r["region"]),
                     "n": r["n"]} for r in self.conn.execute(
             "SELECT b.region_id AS region, COUNT(*) AS n FROM photos p "
-            "JOIN batches b ON b.id=p.batch_id GROUP BY b.region_id "
+            "JOIN batches b ON b.id=p.batch_id "
+            "WHERE IFNULL(p.is_video,0)=0 "
+            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            "GROUP BY b.region_id "
             "ORDER BY n DESC").fetchall()]
         # 标签/作品集筛选视图(10a兑现预留字段): 只收站内照片(排除拒绝片),
         # 每张带主鸟种名做卡片说明; 空组不进数据
+        # Step1口径: 同 SITE_OK+CONF_OK(低置信照片不上站, 与鸟种清单一致)
         h2cn: dict[str, str] = {}
         h2code: dict[str, str] = {}
         for r in self.conn.execute(
@@ -2178,7 +2200,9 @@ class Library:
                 "  v.eff_code code "
                 "FROM photos p JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
                 "LEFT JOIN species s ON s.code=v.eff_code "
-                "WHERE (p.pick IS NULL OR p.pick<>'reject')"):
+                "WHERE IFNULL(p.is_video,0)=0 "
+                "AND (p.pick IS NULL OR p.pick<>'reject') "
+                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5)"):
             h2cn.setdefault(r["h"], r["cn"] or "")
             h2code.setdefault(r["h"], r["code"] or "")
 
@@ -2187,6 +2211,7 @@ class Library:
             for pid in member_pids:
                 r = self.conn.execute(
                     "SELECT file_hash h FROM photos WHERE id=? AND "
+                    "IFNULL(is_video,0)=0 AND "
                     "(pick IS NULL OR pick<>'reject')", (pid,)).fetchone()
                 if r and r["h"] in h2cn and r["h"] not in seen:
                     seen.add(r["h"])
@@ -2206,12 +2231,18 @@ class Library:
                     break
             return out
 
+        # Step1口径: 月计数改为已识别+过置信门(与meta.photos同口径,
+        # 保证 sum(months[].n)==meta.photos 不变量)
         months = [{"ym": r["ym"], "n": r["n"],
                    "photos": _dedup(m_photos.get(r["ym"], []))}
                   for r in self.conn.execute(
-                      "SELECT substr(COALESCE(e.dt_original, p.added_at),1,7) "
-                      "AS ym, COUNT(*) AS n FROM photos p "
-                      "LEFT JOIN exif e ON e.photo_id=p.id "
+                      "SELECT substr(v.taken_at,1,7) AS ym, "
+                      "COUNT(DISTINCT v.photo_id) AS n "
+                      "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                      "WHERE v.rank=1 "
+                      "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                      "AND IFNULL(p.is_video,0)=0 "
+                      "AND (p.pick IS NULL OR p.pick<>'reject') "
                       "GROUP BY ym ORDER BY ym").fetchall() if r["ym"]]
         tags = []
         for r in self.conn.execute(
@@ -2230,33 +2261,57 @@ class Library:
             photos = _grp_photos(self.collection_photos_of(r["id"]))
             if photos:
                 collections.append({"name": r["name"], "photos": photos})
+        # Step1口径: 作品数=已识别+过置信门+非视频+非拒绝(与species[].photos同口径)
         n_site = self.conn.execute(
-            "SELECT COUNT(*) FROM photos "
-            "WHERE (pick IS NULL OR pick<>'reject')").fetchone()[0]
+            "SELECT COUNT(DISTINCT v.photo_id) FROM v_records v "
+            "JOIN photos p ON p.id=v.photo_id "
+            "WHERE v.rank=1 "
+            "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+            "AND IFNULL(p.is_video,0)=0 "
+            "AND (p.pick IS NULL OR p.pick<>'reject')").fetchone()[0]
         # Hero 代表照(设计稿首页): 全库美学最高的一张可用照片
         hero_row = self.conn.execute(
-            "SELECT p.file_hash h, COALESCE(s.cn, s.en, '') cn, "
-            "  s.en AS en, substr(COALESCE(e.dt_original, p.added_at),1,10) d "
-            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
-            "LEFT JOIN species s ON s.code=v.eff_code "
-            "LEFT JOIN exif e ON e.photo_id=p.id "
-            "WHERE v.rank=1 AND (p.pick IS NULL OR p.pick<>'reject') "
-            "  AND p.aesthetic IS NOT NULL AND p.width IS NOT NULL "
-            "ORDER BY (p.width > p.height) DESC, "
-            "  p.aesthetic * v.confidence DESC LIMIT 1").fetchone()
+                "SELECT p.file_hash h, COALESCE(s.cn, s.en, '') cn, "
+                "  s.en AS en, substr(COALESCE(e.dt_original, p.added_at),1,10) d "
+                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                "LEFT JOIN species s ON s.code=v.eff_code "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                "WHERE v.rank=1 "
+                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                "AND IFNULL(p.is_video,0)=0 "
+                "AND (p.pick IS NULL OR p.pick<>'reject') "
+                "AND p.aesthetic IS NOT NULL AND p.width IS NOT NULL "
+                "ORDER BY (p.width > p.height) DESC, "
+                "  p.aesthetic * v.confidence DESC LIMIT 1").fetchone()
         n_spots = self.conn.execute(
             "SELECT COUNT(DISTINCT spot_id) FROM photos "
-            "WHERE spot_id IS NOT NULL AND (pick IS NULL OR pick<>'reject')"
+            "WHERE spot_id IS NOT NULL AND IFNULL(is_video,0)=0 "
+            "AND (pick IS NULL OR pick<>'reject')"
         ).fetchone()[0]
         years = [r["y"] for r in self.conn.execute(
             "SELECT DISTINCT substr(COALESCE(e.dt_original, p.added_at),1,4) y "
             "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
-            "WHERE y IS NOT NULL AND y<>'' ORDER BY y DESC").fetchall()]
-        meta = {"photos": n_site,   # 与鸟种照片同口径: 拒绝片不上站
+            "WHERE IFNULL(p.is_video,0)=0 "
+            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            "AND y IS NOT NULL AND y<>'' ORDER BY y DESC").fetchall()]
+        # 低置信鸟种数(拍板#8: 全部记录都不过置信门的鸟种整体不上站)
+        site_codes = {sp["code"] for sp in species}
+        q_marks = ",".join("?" * len(site_codes)) if site_codes else "?"
+        excluded_species = self.conn.execute(
+            "SELECT COUNT(DISTINCT v.eff_code) FROM v_records v "
+            "JOIN photos p ON p.id=v.photo_id "
+            "WHERE v.rank=1 "
+            "AND NOT (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+            "AND IFNULL(p.is_video,0)=0 "
+            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            f"AND v.eff_code NOT IN ({q_marks})",
+            tuple(site_codes) or ("",)).fetchone()[0]
+        meta = {"photos": n_site,   # 与鸟种照片同口径: 拒绝片/视频/低置信不上站
                 "species": len(species),
                 "spots": n_spots,
                 "years": len(years),
                 "year_list": years,
+                "excluded_species": excluded_species,
                 "hero": ({"h": hero_row["h"], "cn": hero_row["cn"] or "",
                           "en": hero_row["en"] or "", "date": hero_row["d"] or ""}
                          if hero_row else None),

@@ -158,6 +158,16 @@ def main():
     check(len(g2["tags"][0]["photos"]) == 1, "拒绝片从标签剔除")
     check(len(g2["collections"][0]["photos"]) == 2, "拒绝片从作品集剔除")
     check(g2["meta"]["photos"] == 2, "meta 口径同步排除")
+    # 静态站v2 Step1 临时断言(Step2 整体重写): 口径不变量
+    ok_inv = all(sum(sp["months"]) == sp["count"] == len(sp["photos"])
+                 for sp in g2["species"])
+    check(ok_inv, "sum(months)==count==len(photos)(reject后)")
+    check(sum(m["n"] for m in g2["months"]) == g2["meta"]["photos"],
+          "sum(months[].n)==meta.photos(reject后)")
+    check(all(sp["best"] in {p["h"] for p in sp["photos"]}
+              for sp in g2["species"]), "best在photos清单里(reject后)")
+    check(g2["meta"].get("excluded_species") == 0,
+          "excluded_species键存在(夹具无低置信)")
 
     # ---------- [7] 图片两档 ----------
     print("[7] 图片")

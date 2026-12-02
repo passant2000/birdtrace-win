@@ -232,9 +232,9 @@
       '<div class="mchart"><div class="ct">' + esc(L.months || "") +
       '</div><div class="mbars">' + bars + '</div><div class="mruler">' +
       ruler + "</div></div></div></div>" +
-      '<div class="wrap" style="padding-top:26px"><div class="rel"><div ' +
-      'class="ct">' + esc(L.works || "") + " (" + (s.photos || []).length +
-      ')</div><div class="grid">' + rel + "</div></div></div>";
+      '<div class="rel"><div class="ct">' + esc(L.works || "") + " (" +
+      (s.photos || []).length + ')</div><div class="grid">' + rel +
+      "</div></div>";
   }
 
   /* ---------- 启动 ---------- */
