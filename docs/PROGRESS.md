@@ -2,6 +2,18 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-02 · **静态图库站 v2 实施完成（B 段 GLM-5.3，Step 1-7 六个 commit，本地未 push 未打包）——请切 GLM-5.4 验收**
+
+按规格书 `docs/执行规格-静态站v2-2026-12-02.md` 完成 Step 1-7（用户取消 Step 2 检查点，改"全部做完再确认 schema"；用户随后取消 5.4 出规格后的实施交接——本会话即 GLM-5.3 实施，5.3-Flash 规则未触发因时间在窗口外）。
+
+**提交链**：`6b5660a` Step1（P0 四 bug：SITE_OK+CONF_OK 口径统一 13 处查询 / `_prune_missing` 修破图 / Python 端 HTML 转义 / app.js 双重 wrap）→ `0ea34d5` Step2（site_data v2 全结构：species 加学名/科目/IUCN/拼音/分类/多地区/稀有度/策展分，photos 元数据含拍摄参数 ex，days[]/years[]/about/photos_by_h 灯箱索引，LABELS 双语文案字典，verify 整体重写 60 断言）→ `17346df` Step3（12 模板：_shell 骨架+year/collection/about/404 四新页；图片四档 256 全量/640 代表/1280 精选/1920 仅 Hero；构建期渲染首页/时间轴年月日/地区可点地图+鸟种墙/关于；SEO favicon+robots+sitemap+_head；assert 模板守护 7→12）→ `1eb20e7` Step4（style.css 令牌化+字号收敛+底部标签栏+Hero 手机上图下文+灯箱样式；app.js 重写双语 T=L[lang]+灯箱全交互+图鉴年/类/拼音/排序/URL 状态+详情增强+年度/作品集渲染）→ `5790a73` Step5（设置页「站点」卡 站名/简介/网址+同步完成框低置信提示+verify_site_settings 探针）→ `6394d26` Step4 补漏（_labels 拆分 flat/both 漏随 Step 4 入库——**教训：每步 commit 前 git status 逐文件核对**）。
+
+**验证结果**：`verify_static_site.py` 重写后约 70 断言 ALL PASS（9 页/破图零残留/口径不变量/置信门/隐私键名/档位计数公式/构建期渲染/SEO 逐页/双语键一致/空库/返回值）；`verify_culling.py` ALL PASS；`verify_site_settings.py` ALL PASS；i18n CLEAN；demo_lib 真实构建 9 页（档位 7/7/5/1，规格预估 8000→4800 文件的方向正确，真实库待实测）；浏览器实拍：桌面 1440 首页/图鉴/详情/时间轴/地区/关于/年度/灯箱 + 手机 390 底部标签栏四 Tab/Hero 主体完整/无横向滚动，截图存 `data/ui_shots/_site_v2/`。灯箱信息条实测：`2024-06-03 · 中国·上海 · Canon EOS R7 · f/5.6 1/1600s ISO800 400mm`。
+
+**全量回归 57 项**：4 既有退出噪声（concurrent_recog/i18n/migration/yearbook 断言全过+0xC0000409）+ share_layout 为批跑器 FAIL=0 误计数（实际 42/42）+ usb 无设备未执行。**两项真失败均为既有问题、与本轮无关（worktree 隔离验证）**：①`verify_count_logic` 5 失败——worktree 在 fb2ad28（我改动之前）同样挂（TypeError: v_records photo_id=1 空行），系 test4-7 时代既有断裂，5.4 定夺是否修测试适配 1.0 导入行为；②`smoke_test` KeyError `_synth_1`——**本轮造成已修**（verify 夹具合成图曾落 data/test_images 污染 smoke 目录遍历，改为运行时自造+删除残留，smoke 复跑 DONE）。**未执行如实标注**：冻结 exe（未打包）、线上站（部署待用户）、真实用户库三档（只用 demo_lib 副本）。
+
+**已知遗留（5.4 验收关注）**：①Step 2 检查点被用户合并为"做完统一确认 schema"——`window.G` v2 键名/口径请按规格 §二 复核；②对规格的三处实施偏离（h2cn 加 CONF_OK/地区双语以显示名做键/about.copyright 五字段归一空串）；③`data/_site_v2_lib`、`data/_site_v2`、`data/ui_shots/_site_v2/` 为开发产物（不入 git），验收后可删；④本地 :8643 http 服务仍在跑；⑤push/打包等用户指示（打包前先问 test7 实测结果）。
+
 ## 2026-12-02 · **【交接】静态图库站 v2 全面升级——规格书已交付，待 GLM-5.3/5.3-Flash 实施 → GLM-5.4 验收（本会话零代码改动）**
 
 > **实施者（5.3 / 5.3-Flash）从这里接手**：全文照做 **`docs/执行规格-静态站v2-2026-12-02.md`**（909 行，自包含：拍板记录 / 红线 / 现状地图 / 目标数据结构 / 数据层 / 生成器 / 前端 / 文案表 / 设置页 / 7 步计划 / 验证标准 / 禁止事项 / 验收清单）。**只按规格做，不重新设计；规格没写到的情况停下来问用户。每步独立 commit + 跑该步 verify，绿了再走下一步。Step 2 做完必须停下切回 GLM-5.4 冻结 schema。**
