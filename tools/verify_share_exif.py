@@ -97,6 +97,14 @@ def ink_count(pm, x0: int, y0: int, w: int, h: int,
     return int(((diff > tol) & (arr[..., 3] > 200)).sum())
 
 
+def _classic(dlg):
+    """0.8.3版式默认自动; 老断言针对classic布局, 显式切回并重绘
+    (SegmentedControl.setCurrent不发changed, 必须手动_update)。"""
+    dlg.lay_seg.setCurrent(3)
+    dlg._update()
+    return dlg
+
+
 def main():
     for d in (LIB_DIR, SRC):
         if d.exists():
@@ -150,14 +158,6 @@ def main():
         pass
     win = _Win()
 
-def _classic(dlg):
-    """0.8.3版式默认自动; 老断言针对classic布局, 显式切回并重绘
-    (SegmentedControl.setCurrent不发changed, 必须手动_update)。"""
-    dlg.lay_seg.setCurrentIndex(3)
-    dlg._update()
-    return dlg
-
-
     # ---- [2] 参数两列布局: 三段正确/显隐/实时重绘/高度预算/像素级墨水 ----
     print("\n[2] 参数两列渲染(中文模式: 左=焦·孔·快·ISO, 右=机身/镜头叠logo上方)")
     i18n.set_lang("zh")
@@ -198,7 +198,12 @@ def _classic(dlg):
     # (常见=灰底与米色背景对比度低于墨水容差, 墨水法测不了, 视觉样张已确认)
     info_rare = dict(dlg._card_info())
     info_rare["rarity"] = "稀有"
-    pm_rare = render_card(p_exif.resolve().as_posix(), info_rare, "light")
+    # 2026-12-12 复活时更新: 显式width=1600钉k=1 —— 0.8.1起默认卡宽1600→2000,
+    # 且BIRDTRACE_CARD_WIDTH钩子已移入ShareDialog._update(sharecard.py不认),
+    # 直连render_card须手动钉宽; 否则k=1.25下此窗口整落照片区, 墨水恒
+    # 880*78=68640(胶囊画不画都过=断言空转); 钉k=1实测有胶囊7359/无0。
+    pm_rare = render_card(p_exif.resolve().as_posix(), info_rare, "light",
+                          width=1600)
     ink_rare = ink_count(pm_rare, x_col, ph1 + int(320 * kk),
                          int(880 * kk), int(78 * kk))
     check(ink_rare > 500, f"稀有红胶囊在英文名行右侧(墨水 {ink_rare})")
