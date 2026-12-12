@@ -221,11 +221,10 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             raw = {ym: [p for p in v if p["id"] in in_col]
                    for ym, v in raw.items()}
             raw = {ym: v for ym, v in raw.items() if v}
-        # 鸟点筛选(1.0冲刺⑤)
+        # 鸟点筛选(1.0冲刺⑤; 2026-12修: 名字取itemData, 不从显示文本反解)
         si = self.spot_filter.currentIndex() if hasattr(self, "spot_filter") else 0
         if si:
-            spot_name = self.spot_filter.currentText()
-            spot_name = spot_name.split(" (")[0] if " (" in spot_name else spot_name
+            spot_name = self.spot_filter.itemData(si)
             raw = {ym: [p for p in v
                         if (p.get("spot_name") or "") == spot_name]
                    for ym, v in raw.items()}

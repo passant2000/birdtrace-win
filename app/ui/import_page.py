@@ -12,8 +12,9 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QProgressBar,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QListWidget, QMessageBox,
+                               QProgressBar, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from ..core import regions
 from ..core.importer import import_files, scan_sources
@@ -442,19 +443,40 @@ class ImportPage(QWidget):
                 if hasattr(self.win, "library_changed"):
                     self.win.library_changed.emit()
         if new_entries:
+            # 与手动导入同一套设置: 地区/鸟点取当前页面选择, 弹窗一次说清
+            region = self.current_region()
+            region_txt = self._region_choice_text(region)
+            spot_txt = self._spot_choice_text()
             q = QMessageBox.question(
                 self, t("新增文件", "New files"),
-                t(f"发现 {len(new_entries)} 张新照片。按引用模式导入"
-                  "（文件不动）？",
-                  f"Found {len(new_entries)} new photo(s). Import by "
-                  "reference (files stay in place)?"))
+                t(f"发现 {len(new_entries)} 张新照片。\n拍摄地区：{region_txt}\n"
+                  f"鸟点：{spot_txt}\n导入方式：引用原位置（文件不动）\n\n"
+                  "导入后立即开始识别。现在导入？",
+                  f"Found {len(new_entries)} new photo(s).\n"
+                  f"Region: {region_txt}\n"
+                  f"Spot: {spot_txt}\n"
+                  "Mode: reference (files stay in place)\n\n"
+                  "Recognition starts right after import. Import now?"))
             if q == QMessageBox.Yes:
-                from ..core.importer import import_files
-                import_files(self.lib,
-                             [Path(e["path"]) for e in new_entries],
-                             mode="ref")
-                if hasattr(self.win, "library_changed"):
-                    self.win.library_changed.emit()
+                # 上一次导入还在跑就不叠加启动(同页只有一个ImportThread)
+                if self.import_thread is not None \
+                        and self.import_thread.isRunning():
+                    QMessageBox.information(
+                        self, t("正在导入", "Import in progress"),
+                        t("正在导入，请等当前导入完成后再扫描。",
+                          "An import is still running — wait for it to "
+                          "finish, then scan again."))
+                    return
+                # 与手动导入完全同一条链路: _launch_import→ImportThread→
+                # _import_progress(逐张拉起识别)→_import_done(挂点询问+刷新)
+                self._launch_import([Path(e["path"]) for e in new_entries],
+                                    "ref", None, region)
+                self.scan_status.setText(self.scan_status.text() +
+                                         t(" · 已开始导入",
+                                           " · import started"))
+            else:
+                self.scan_status.setText(self.scan_status.text() +
+                                         t(" · 未导入", " · not imported"))
         if changed:
             QMessageBox.information(
                 self, t("内容变化", "Changed"),
@@ -489,6 +511,8 @@ class ImportPage(QWidget):
     def _spot_changed(self, *_):
         data = self.spot_combo.currentData()
         if data != self.NEW:
+            # 记住非"新建"的选择(取消"新建"输入后回到这里, 不再跳第0项)
+            self._spot_prev_data = data
             self._update_spot_hint()
             return
         from PySide6.QtWidgets import QInputDialog
@@ -503,8 +527,13 @@ class ImportPage(QWidget):
                 n - 1, t(f"{name.strip()}（0 张）",
                          f"{name.strip()} (0 photos)"), sid)
             self.spot_combo.setCurrentIndex(n - 1)
+            # 成功支也要更新记忆(信号被block不会走上面的记录分支), 否则
+            # 再选"新建"又取消时会回到更早的选择而不是刚建的这个点
+            self._spot_prev_data = sid
         else:
-            self.spot_combo.setCurrentIndex(0)
+            prev = getattr(self, "_spot_prev_data", None)
+            idx = self.spot_combo.findData(prev) if prev is not None else -1
+            self.spot_combo.setCurrentIndex(max(0, idx))
         self.spot_combo.blockSignals(False)
         self._update_spot_hint()
 
@@ -670,6 +699,40 @@ class ImportPage(QWidget):
             self.dest_edit.setText(d)
 
     # ---------- 导入 ----------
+    def _region_choice_text(self, region: str) -> str:
+        """地区展示文案: 有地区且非GLOBAL用级联显示名, 否则「全球」。
+        开始导入确认框与扫描导入弹窗共用。"""
+        return regions.region_display(region) if region and region != "GLOBAL" \
+            else t("全球（未指定地区）", "Global (no region set)")
+
+    def _spot_choice_text(self) -> str:
+        """鸟点下拉当前选择的展示文案: 开始导入确认框与扫描导入弹窗共用。"""
+        spot_data = self.spot_combo.currentData()
+        if spot_data == self.AUTO:
+            return t("按GPS自动归点", "Auto by GPS")
+        if isinstance(spot_data, int):
+            info = self.lib.spot_info(spot_data)
+            return info["name"] if info else str(spot_data)
+        return t("不挂鸟点", "No spot")
+
+    def _launch_import(self, files, mode: str, dest, region: str):
+        """确认弹窗之后的统一启动链路(手动导入与扫描导入共用):
+        ImportThread→_import_progress(逐张拉起识别)→_import_done(挂点询问)。"""
+        spot_data = self.spot_combo.currentData()
+        self._last_spot_choice = spot_data
+        spot_id = spot_data if isinstance(spot_data, int) else None
+        auto_spot = spot_data == self.AUTO
+        self.go_btn.setEnabled(False)
+        self.progress.setVisible(True)
+        self.progress.setValue(0)
+        self.status.setText(t("导入中…", "Importing…"))
+        self.import_thread = ImportThread(self.lib, list(files), mode,
+                                          Path(dest) if dest else None, region,
+                                          spot_id=spot_id, auto_spot=auto_spot)
+        self.import_thread.progress.connect(self._import_progress)
+        self.import_thread.done.connect(self._import_done)
+        self.import_thread.start()
+
     def _start_import(self):
         mode = {0: "ref", 1: "copy", 2: "move"}[self.mode_seg.currentIndex()]
         dest = None
@@ -683,21 +746,13 @@ class ImportPage(QWidget):
         region = self.current_region()
         # 拍摄地区确认(2026-11-04用户: 地区太重要, 开始导入前确认一次;
         # 不对→返回修改地区再点开始导入)
-        from ..core import regions as _regions
-        region_txt = _regions.region_display(region) if region and region != "GLOBAL"             else t("全球（未指定地区）", "Global (no region set)")
-        spot_txt = t("不挂鸟点", "No spot")
-        spot_data = self.spot_combo.currentData()
-        if spot_data == self.AUTO:
-            spot_txt = t("按GPS自动归点", "Auto by GPS")
-        elif isinstance(spot_data, int):
-            info = self.lib.spot_info(spot_data)
-            spot_txt = info["name"] if info else str(spot_data)
+        region_txt = self._region_choice_text(region)
+        spot_txt = self._spot_choice_text()
         # mode是"ref"/"copy"/"move"字符串, 键必须同型(0.8.0-test2用户实测
         # "点击开始导入没有任何反应"=此处int键碰字符串值KeyError, 槽静默崩溃)
         mode_txt = {"ref": t("引用原位置", "Reference originals"),
                     "copy": t("复制到新位置", "Copy to new location"),
                     "move": t("移动到新位置", "Move to new location")}[mode]
-        from PySide6.QtWidgets import QMessageBox
         r = QMessageBox.question(
             self, t("确认拍摄地区", "Confirm shooting region"),
             t(f"拍摄地区：{region_txt}\n"
@@ -714,20 +769,7 @@ class ImportPage(QWidget):
         if r != QMessageBox.Yes:
             return
         self.lib.set_setting("default_region", region)
-        spot_data = self.spot_combo.currentData()
-        self._last_spot_choice = spot_data
-        spot_id = spot_data if isinstance(spot_data, int) else None
-        auto_spot = spot_data == self.AUTO
-        self.go_btn.setEnabled(False)
-        self.progress.setVisible(True)
-        self.progress.setValue(0)
-        self.status.setText(t("导入中…", "Importing…"))
-        self.import_thread = ImportThread(self.lib, list(self.files), mode,
-                                          Path(dest) if dest else None, region,
-                                          spot_id=spot_id, auto_spot=auto_spot)
-        self.import_thread.progress.connect(self._import_progress)
-        self.import_thread.done.connect(self._import_done)
-        self.import_thread.start()
+        self._launch_import(self.files, mode, dest, region)
 
     def _import_progress(self, done, total, name):
         self.progress.setMaximum(max(total, 1))
@@ -778,6 +820,20 @@ class ImportPage(QWidget):
             dlg = BatchSpotDialog(self.lib, self.win, added_ids, note, self)
             dlg.exec()
             if dlg.applied:
-                txt += t(f"，已挂到「{dlg.spot_name}」", f", assigned to “{dlg.spot_name}”")
+                txt = self._spot_done_text(txt, dlg)
                 self.status.setText(txt)
                 self.win.library_changed.emit()
+
+    def _spot_done_text(self, txt: str, dlg) -> str:
+        """挂点对话框关闭后的状态文案(分段挂载起一段可挂多个鸟点):
+        1个鸟点→报名字; 多个→分段; 整批解除→取消挂载。不再出现「None」。"""
+        spots = list(getattr(dlg, "applied_spots", None) or [])
+        name = getattr(dlg, "spot_name", None)
+        if len(spots) > 1:
+            txt += t(f"，已分段挂到 {len(spots)} 个鸟点",
+                     f", assigned to {len(spots)} spots in segments")
+        elif name:
+            txt += t(f"，已挂到「{name}」", f", assigned to “{name}”")
+        else:
+            txt += t("，已取消挂载", ", unmounted")
+        return txt

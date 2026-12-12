@@ -353,7 +353,9 @@ QListWidget {{
 }}
 QListWidget::item {{ border-radius: 12px; margin: 4px; }}
 QListWidget::item:hover {{ background: {c["NAV_HOVER"]}; }}
-QListWidget::item:selected {{ background: {c["SEL_BG"]}; }}
+/* 2026-12-12修: 只设底色不设文字色, 选中项文字回落到调色板HighlightedText(白),
+   浅色主题下"浅蓝底+白字"不可读(深色正常)。显式给文字色, 全软件QListWidget受益。 */
+QListWidget::item:selected {{ background: {c["SEL_BG"]}; color: {c["LABEL"]}; }}
 QTreeView, QTreeWidget {{
     background: transparent; border: none; color: {c["LABEL_2"]};
     font-size: 14px; outline: none;

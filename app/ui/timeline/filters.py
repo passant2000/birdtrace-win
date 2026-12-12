@@ -50,15 +50,18 @@ class FiltersMixin:
         self.refresh(force=True)
 
     def _refresh_spot_filter(self):
-        """鸟点下拉重填(保留当前选中; refresh 前调用)。"""
-        cur = self.spot_filter.currentText()
+        """鸟点下拉重填(保留当前选中; refresh 前调用)。
+        2026-12修: spots_overview的键是n_photos(原写成'n', 张数永远显示不出);
+        鸟点准确名字存itemData——筛选时用它比对, 不再从显示文本反解
+        (鸟点名含" ("时split反解会匹配失灵)。"""
+        cur = self.spot_filter.currentData()
         self.spot_filter.blockSignals(True)
         self.spot_filter.clear()
         self.spot_filter.addItem(t("鸟点: 全部", "Spot: all"), None)
         for sp in self.lib.spots_overview():
-            self.spot_filter.addItem(f"{sp['name']} ({sp.get('n', '?')})"
-                                     if sp.get("n") else sp["name"])
-        idx = self.spot_filter.findText(cur)
+            self.spot_filter.addItem(f"{sp['name']} ({sp['n_photos']})",
+                                     sp["name"])
+        idx = self.spot_filter.findData(cur)
         self.spot_filter.setCurrentIndex(idx if idx >= 0 else 0)
         self.spot_filter.blockSignals(False)
 
@@ -172,8 +175,7 @@ class FiltersMixin:
         # 鸟点筛选(1.0冲刺⑤)
         si = self.spot_filter.currentIndex() if hasattr(self, "spot_filter") else 0
         if si:
-            spot_name = self.spot_filter.currentText()
-            spot_name = spot_name.split(" (")[0] if " (" in spot_name else spot_name
+            spot_name = self.spot_filter.itemData(si)   # 准确名字在itemData
             raw = {ym: [p for p in v
                         if (p.get("spot_name") or "") == spot_name]
                    for ym, v in raw.items()}
