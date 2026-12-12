@@ -143,6 +143,20 @@ class BatchShareDialog(QDialog):
         self.count_hint.setObjectName("Hint")
         self.count_hint.setWordWrap(True)
         rc.addWidget(self.count_hint)
+        # 挑片指引(用户反馈: 自动"最美"≠想要的那张): 告诉用户可多选自选片
+        # 走"分享卡…"逐张出卡。只在日期范围模式显示——清单模式(多选→分享卡…)
+        # 本身就是用户自选片在用, 无需指引。按钮名与时间线实际文字一致。
+        self.pick_hint = QLabel()
+        self.pick_hint.setObjectName("Hint")
+        self.pick_hint.setWordWrap(True)
+        self.pick_hint.setText(t(
+            "想自己挑片？在时间线点「选择」进入多选，勾选照片后点工具条上的"
+            "「分享卡…」，会按所选照片逐张出卡。",
+            "Want to pick the photos yourself? In the timeline, click "
+            "Select, tick the photos, then click “Share cards…” in the "
+            "toolbar — one card per selected photo."))
+        self.pick_hint.setVisible(not self._photo_ids)
+        rc.addWidget(self.pick_hint)
         lay.addWidget(range_card)
 
         style_card, sc = make_card(t("卡片样式（对整批生效）",

@@ -36,6 +36,33 @@ def make_img(path: Path, seed: int = 0):
     im.save(path, "JPEG", quality=95)
 
 
+def _settle_before_exit():
+    """退出前收尾(2026-12-12): 本脚本 ALL PASS 之后进程退出码偶发为
+    127 / 139(段错误) / 3, 故障处理器显示 "Fatal Python error: Aborted" +
+    "QThreadStorage: entry 0 destroyed before end of thread"——脚本结束时
+    仍有顶层窗口对象未销毁, 解释器拆除阶段残留窗口的析构与 Qt 线程本地
+    存储清理竞态。实测有效(10/10 退出码 0): 等全局线程池排空 → gc →
+    事件循环空转约 400ms → 对顶层窗口逐个 close()+deleteLater() →
+    processEvents → 再 gc, 然后正常结束(不要用 os._exit)。"""
+    import gc
+    import time
+    from PySide6.QtCore import QThreadPool
+    from PySide6.QtWidgets import QApplication
+    QThreadPool.globalInstance().waitForDone(5000)
+    gc.collect()
+    app = QApplication.instance()
+    if app is not None:
+        t0 = time.time()
+        while time.time() - t0 < 0.4:
+            app.processEvents()
+            time.sleep(0.02)
+        for w in list(app.topLevelWidgets()):
+            w.close()
+            w.deleteLater()
+        app.processEvents()
+        gc.collect()
+
+
 def main():
     os_environ = __import__("os").environ
     os_environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -170,6 +197,7 @@ def main():
     dlg.close()
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
+    _settle_before_exit()   # 2026-12-12: 收尾顶层窗口, 防退出阶段偶发崩溃
     return 1 if FAILED["v"] else 0
 
 

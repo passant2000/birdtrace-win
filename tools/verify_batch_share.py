@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -49,6 +50,33 @@ def add_photo(lib, d: Path, name: str, code: str, conf: float,
             "SELECT id FROM records WHERE photo_id=?", (pid,)).fetchone()["id"]
         lib.set_confirmed(rid, code)
     return pid
+
+
+def _settle_before_exit():
+    """退出前收尾(2026-12-12): 本脚本 ALL PASS 之后进程退出码偶发为
+    127 / 139(段错误) / 3, 故障处理器显示 "Fatal Python error: Aborted" +
+    "QThreadStorage: entry 0 destroyed before end of thread"——脚本结束时
+    仍有顶层窗口对象未销毁, 解释器拆除阶段残留窗口的析构与 Qt 线程本地
+    存储清理竞态。实测有效(10/10 退出码 0): 等全局线程池排空 → gc →
+    事件循环空转约 400ms → 对顶层窗口逐个 close()+deleteLater() →
+    processEvents → 再 gc, 然后正常结束(不要用 os._exit)。"""
+    import gc
+    import time
+    from PySide6.QtCore import QThreadPool
+    from PySide6.QtWidgets import QApplication
+    QThreadPool.globalInstance().waitForDone(5000)
+    gc.collect()
+    app = QApplication.instance()
+    if app is not None:
+        t0 = time.time()
+        while time.time() - t0 < 0.4:
+            app.processEvents()
+            time.sleep(0.02)
+        for w in list(app.topLevelWidgets()):
+            w.close()
+            w.deleteLater()
+        app.processEvents()
+        gc.collect()
 
 
 def main():
@@ -225,11 +253,56 @@ def main():
                   if not any(s.endswith(f"_{n}") for n in (2, 3, 4, 5))) == 1,
           f"后缀_2~_5齐全且仅一张无后缀 ({stems})")
 
+    print("\n[6] 挑片指引(2026-12用户: 自动最美≠想要, 指引自选片逐张出卡)")
+    from app import i18n as _i18n
+    zh_hint = ("想自己挑片？在时间线点「选择」进入多选，勾选照片后点工具条上的"
+               "「分享卡…」，会按所选照片逐张出卡。")
+    en_hint = ("Want to pick the photos yourself? In the timeline, click "
+               "Select, tick the photos, then click “Share cards…” in the "
+               "toolbar — one card per selected photo.")
+    d_zh = BatchShareDialog(lib, None)
+    d_zh.show()
+    app.processEvents()
+    check(d_zh.pick_hint.isVisibleTo(d_zh)
+          and d_zh.pick_hint.text() == zh_hint,
+          f"[zh] 日期范围模式指引可见且文字正确 («{d_zh.pick_hint.text()}»)")
+    d_sel = BatchShareDialog(lib, None, photo_ids=pids)
+    d_sel.show()
+    app.processEvents()
+    check(not d_sel.pick_hint.isVisibleTo(d_sel),
+          "清单模式(多选→分享卡…)指引隐藏(用户已在自选片)")
+    _i18n.set_lang("en")
+    try:
+        d_en = BatchShareDialog(lib, None)
+        d_en.show()
+        app.processEvents()
+        check(d_en.pick_hint.isVisibleTo(d_en)
+              and d_en.pick_hint.text() == en_hint,
+              f"[en] 切英文后指引可见且文字正确 («{d_en.pick_hint.text()}»)")
+        check(re.search(r"[\u4e00-\u9fff]", d_en.pick_hint.text()) is None,
+              "英文指引无中文残留")
+        adv = d_en.pick_hint.fontMetrics().horizontalAdvance(en_hint)
+        check(d_en.pick_hint.wordWrap() and adv > d_en.pick_hint.width(),
+              f"英文长句单行放不下→自动换行收纳 (advance={adv}px "
+              f"> label宽{d_en.pick_hint.width()}px)")
+        # 对话框 minWidth=560(现有布局), 提示只许换行不许撑宽:
+        check(d_en.width() <= 640,
+              f"英文模式对话框宽度未因提示撑宽 (实际{d_en.width()}, ≤640)")
+    finally:
+        _i18n.set_lang("zh")
+        d_zh.close()
+        d_sel.close()
+        try:
+            d_en.close()
+        except UnboundLocalError:
+            pass
+
     print()
     if FAILED["v"]:
         print("FAILED")
         sys.exit(1)
     print("ALL PASS")
+    _settle_before_exit()   # 2026-12-12: 收尾顶层窗口, 防退出阶段偶发崩溃
 
 
 if __name__ == "__main__":
