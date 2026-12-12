@@ -2,6 +2,26 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-12 · **1.0.0-test9 打包完成（自用自测包 = test8 + test8 反馈修复 + 挂载鸟点分段等，未 push）**
+
+**本轮内容**：test8 打包提交（`34380a9`）之后共 10 个本地分组提交，均未 push：`0500de4` 足迹 / `7d7a626` 年鉴 / `f84a8e2` 年度回顾页 / `cdd475c` 静态站地区 / `37b360a` 导入与挂载鸟点 / `0097a7c` 三处漏导入崩溃 / `3fbe5cf` verify_share_exif 复活 / `05c8246` 两个静态检查工具 / `1646f13` 分享卡挑片指引+验证脚本收尾 / `239d949` XMP 写回重试。要点：
+1. **观鸟生涯足迹**：两栏上下铺满、整页不滚动，地图滚轮缩放/鸟点列表滚轮翻动（`life_page._FpHost`/`_fp_relayout`，`ChinaMapWidget(min_height=)`；`verify_footprint_layout` 32 断言）。
+2. **年鉴发糊根因**=预览取图上限 512px + 未按设备像素比缩放（PDF 导出不受影响）→ 按窗口分档 1024/1536/2048 + DPR 缩放缓存，预览 loader 不解码原图（降级显示+后台补图）；新增「今年新种」页四档版式（≤6 大卡 / 7~18 中卡 / 19~33 紧凑 / >33 纯文字分页）；HEAD(test8) 与新代码 PDF 逐页栅格比对：封面、地图页像素一致，照片页仅亚像素定位差异；`verify_yearbook_preview` 32 断言。
+3. **「年度回顾」页**入左侧导航「档案」组（`app/ui/year_review_page.py`）；`verify_year_review`。
+4. **静态站地区张数**：`site_data` 新增 `species[].rc`，卡片角标与详情页显示所选地区及该地区张数；需用户重新「同步到云端」才在线上生效。
+5. **增量扫描**：`_scan_run` 漏导入 `QMessageBox`（扫描结果弹窗一触发即静默 NameError，功能在界面里从未跑通）且绕过完整导入 → 现询问后走 `_launch_import` 完整链路；`verify_scan_import`。
+6. **挂载鸟点**：分段挂载（`core/spots.segment_by_time`：跨天或间隔 ≥ 阈值另起一段，间隔 15/30/60/120 分钟/按天，默认 60；以 30 分钟能分出 ≥2 段为提供分段区的口径；`fetch_photo_state` 每批 ≤500；每次应用立即写库不关框；只有一段时界面与行为同旧版）；防误挂（搜索列表无当前项且搜索框为空时不再回退第一项）；GPS 推荐；导入页取消新建回原选择；导入完成状态文案；时间线鸟点筛选 `n_photos` 与 itemData 匹配；主题 `QListWidget::item:selected` 补文字色（浅色主题下选中行“浅蓝底+白字”不可读，test8 及更早即有，激活窗口+真实点击实测确认）；`verify_spot_segments` 112 断言。
+7. **三处漏导入崩溃**：`controller._video_tick`（Qt；视频缩略图从不落盘）、`select_bar._select_by_date`（QFormLayout/QDialogButtonBox）、`_relink`（Path）；视频队列会话内防重复；`verify_video` 新增 [9] 控制器路径与 [10] 真实视频解码全链（imageio_ffmpeg 合成 3 秒 mp4，此前“真解码”自 test2 起一直标注未执行）；`verify_timeline_select` 新增真实槽路径断言并移除指向真实图库的可选分支。
+8. **`verify_share_exif` 复活**：自 0.8.5（c2078f3）起 29 条断言落在 helper 的 `return` 之后从未执行，另修正一处空转断言（稀有胶囊需显式钉 width=1600）；32/32，无产品 bug。
+9. **分享卡挑片指引**（`BatchShareDialog.pick_hint`，仅日期范围模式）；`verify_batch_share` [6]。
+10. **XMP 写回间歇失败**：实测 400 次连续写回挂 9 次，全部为 `os.replace` 的 `PermissionError(winerror 5)`（杀毒/索引类程序短暂占用刚写出的文件）→ 临时文件唯一名 + 瞬时错误有上限退避重试（8 次约 1.6s）+ 失败清理；修后 600 次 0 失败；`verify_xmp` 新增 [5] 故障注入 6 组。
+11. **静态检查工具**：`tools/check_undef_names.py`、`tools/check_dead_code.py`（纯标准库）；基线 app/ 0 条、app/+tools/ 0 处。
+12. **验证**：全量回归 63 项（真实平台）断言层面全过；非零退出码均为已知噪声（concurrent_recog / i18n / migration：断言全过 + 退出阶段 0xC0000409；usb 未插；relink 判决在 `data/relink_result.txt`；share_layout 为批跑器把 `FAIL=0` 误计数）；测试脚本“ALL PASS 之后退出阶段偶发崩溃”的根因=脚本收尾时顶层窗口未销毁，`verify_batch_share` / `verify_rarity_score` 加收尾后 10 连跑全 0，软件自身退出路径实测稳定未改。XMP 修复在全量回归之后完成，已单独复跑验证。
+
+**打包链结果**：版本三连跳（`app/version.py` 升 `1.0.0-test9`；`tools/assert_pkg_100.py` 版本锚点升 test9 并追加 10 条守护锚点（年度回顾页/逐省鸟种数、年鉴今年新种、预览取图分档、足迹 `_FpHost`、鸟点分段挂载与分批取数、视频队列防重复、XMP 瞬时占用重试、分享卡挑片指引）；新建 `packaging/使用说明-1.0.0-test9-母本.txt` 并同步覆盖 `packaging/使用说明.txt`（cmp 逐字节一致，100% CRLF，标题等号线长度不变））。打包链全绿：`packaging/make_release.py` → `prune freed 138MB` + `RELEASE READY`；`tools/assert_pkg_100.py` → **PASS=180 FAIL=0**（test8 的 170 + 10 条新锚点逐条 PASS）；`tools/frozen_check_100.py` → **PASS=14 FAIL=0**（exit=0；识别+美学完成 @20s：照片6 有记录5 无鸟1 美学5，识别后 90s+ 存活，冻结库静态站生成 5 种）。发布目录 `releases/鸟迹BirdTrace-1.0.0-test9`：robocopy /E rc=1（70 目录 254 文件 1.133GB）+ `使用说明.txt` 进包，核对 `鸟迹BirdTrace.exe` 中文名完好、`assets/templates/site/` 12 模板与源目录逐名一致，共 **255 文件、1.133 GB（1160.5 MB）**；发布副本 Popen 冒烟（必带 `--library data/_smoke_test9_lib` 临时库，未触碰真实图库）26.0s 检查点 `poll()=None` 存活，`terminate()` 正常退出，临时冒烟库已删除——**SMOKE PASS**。
+
+**未执行如实标注**：冻结 exe 内视频真实解码、挂载鸟点分段挂载、年度回顾页等新界面均未经用户真机验证；网站地区修复需用户重新同步到云端；push 待用户指示。
+
 ## 2026-12-03 · **1.0.0-test8 打包完成（自用自测包 = test7 + 静态图库站 v2 + 鸟名多音字拼音修复，未 push）**
 
 **本地分组提交与版本三连跳**：先将上一轮静态站 v2 验收与拼音修复按三组本地提交落盘（`5c15d43` 静态站 v2 验收修复与模板驱动/中英并建、`31a098f` 鸟名多音字拼音单源修复与机身品牌去重、`e038db7` 验收记档），再完成 `1.0.0-test8` 版本三连跳：`app/version.py` 升 `1.0.0-test8`；`tools/assert_pkg_100.py` 版本锚点升 `1.0.0-test8` 并补充 2 条守护锚点（`app.core.pinyin.bird_pinyin_normal`、`app.core.static_site._render_body`）；新建 `packaging/使用说明-1.0.0-test8-母本.txt` 并同步覆盖 `packaging/使用说明.txt`（全部 100% CRLF）。
