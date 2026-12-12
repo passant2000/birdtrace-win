@@ -2,7 +2,9 @@
 """⑪ XMP 鸟种写回验证(可选功能, 默认关):
 段解析/写入(替换已有+新建)/像素不动(JPEG重解码逐字节像素相等)/
 关键词与日期与版权落段/非JPEG跳过/设置关不写/set_confirmed自动写/
-原子临时文件清理。纯stdlib, 不跑模型, 约5~10秒。"""
+原子临时文件清理/[5]故障注入: Windows 瞬时占用(PermissionError 5/32)
+有上限重试、不可重试 OSError 快速失败、最终失败原件逐字节不动。
+纯stdlib, 不跑模型, 约5~20秒。"""
 from __future__ import annotations
 
 import io
@@ -10,6 +12,8 @@ import json
 import os
 import shutil
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
@@ -131,6 +135,185 @@ def main():
     sp2 = lib.species_info(ocode)
     check(sp2["cn"] in back5, "批量改判写回新种")
     lib.conn.close()
+
+    # ---------- [5] 故障注入: Windows 瞬时占用重试纪律(2026-12-12) ----------
+    # 真机上杀毒/索引类程序会短暂占用刚写出的文件, 令 os.replace 抛
+    # PermissionError(winerror 5)——这里用 monkeypatch 造同样的故障验证
+    # write_xmp 的重试/清理纪律; 原函数在 finally 里无条件恢复。
+    print("[5] fault injection (monkeypatch)")
+    # 注: write_xmp 内部是调用时查 os.replace / tempfile.mkstemp,
+    # 所以这里直接改 os / tempfile 模块属性即可命中。
+    orig_replace = os.replace
+    orig_mkstemp = tempfile.mkstemp
+    orig_fdopen = os.fdopen
+    jp3 = D / "d.jpg"
+    shutil.copy(src, jp3)
+
+    def denied() -> PermissionError:
+        return PermissionError(13, "拒绝访问", None, 5)   # winerror=5
+
+    try:
+        # [5a] os.replace 前 7 次拒绝、第 8 次(最后一次尝试)成功 → True
+        n = {"replace": 0}
+
+        def flaky_replace(a, b):
+            n["replace"] += 1
+            if n["replace"] <= 7:
+                raise denied()
+            return orig_replace(a, b)
+
+        os.replace = flaky_replace
+        t0 = time.perf_counter()
+        ok = write_xmp(jp3, xmp)
+        dt = time.perf_counter() - t0
+        check(ok and n["replace"] == 8,
+              f"replace 前7次拒绝第8次成功→True (尝试{n['replace']}次, "
+              f"耗时{dt:.2f}s)")
+        check("斑头大翠鸟" in (read_xmp(jp3) or ""), "重试成功后文件已更新")
+        check(not list(D.glob("*.birdtrace-xmp-tmp*")),
+              f"无临时文件残留 ({list(D.glob('*.birdtrace-xmp-tmp*'))})")
+    finally:
+        os.replace = orig_replace
+
+    try:
+        # [5b] 建临时文件(mkstemp) 前 2 次拒绝、之后成功 → True
+        n2 = {"mkstemp": 0}
+
+        def flaky_mkstemp(*a, **kw):
+            n2["mkstemp"] += 1
+            if n2["mkstemp"] <= 2:
+                raise denied()
+            return orig_mkstemp(*a, **kw)
+
+        tempfile.mkstemp = flaky_mkstemp
+        t0 = time.perf_counter()
+        ok = write_xmp(jp3, xmp2)
+        dt = time.perf_counter() - t0
+        check(ok and n2["mkstemp"] == 3,
+              f"建临时文件前2次拒绝第3次成功→True (尝试{n2['mkstemp']}次, "
+              f"耗时{dt:.2f}s)")
+        check(not list(D.glob("*.birdtrace-xmp-tmp*")),
+              f"无临时文件残留 ({list(D.glob('*.birdtrace-xmp-tmp*'))})")
+    finally:
+        tempfile.mkstemp = orig_mkstemp
+
+    before = jp3.read_bytes()
+    try:
+        # [5c] os.replace 始终拒绝 → False, 原件逐字节不变, 总耗时<3s
+        def always_replace(a, b):
+            raise denied()
+
+        os.replace = always_replace
+        t0 = time.perf_counter()
+        ok = write_xmp(jp3, xmp)
+        dt = time.perf_counter() - t0
+        check(ok is False, f"replace 始终拒绝→False (耗时{dt:.2f}s)")
+        check(jp3.read_bytes() == before, "原件逐字节不变")
+        check(not list(D.glob("*.birdtrace-xmp-tmp*")),
+              f"最终失败也已清理临时文件 ({list(D.glob('*.birdtrace-xmp-tmp*'))})")
+        check(dt < 3.0, f"退避有上限: 耗时<3s (实际{dt:.2f}s)")
+    finally:
+        os.replace = orig_replace
+
+    try:
+        # [5d] 不可重试 OSError(FileNotFoundError) → 立即 False, 耗时<1s
+        def gone_replace(a, b):
+            raise FileNotFoundError(2, "系统找不到指定的文件。")
+
+        os.replace = gone_replace
+        t0 = time.perf_counter()
+        ok = write_xmp(jp3, xmp)
+        dt = time.perf_counter() - t0
+        check(ok is False, "不可重试 OSError(FileNotFoundError)→False")
+        check(dt < 1.0, f"没走退避重试: 快速失败 (实际{dt:.3f}s < 1s)")
+        check(jp3.read_bytes() == before, "原件仍逐字节不变")
+        check(not list(D.glob("*.birdtrace-xmp-tmp*")),
+              f"无临时文件残留 ({list(D.glob('*.birdtrace-xmp-tmp*'))})")
+    finally:
+        os.replace = orig_replace
+
+    try:
+        # [5e] 建出临时文件之后写入抛不可重试错误(磁盘满 ENOSPC)
+        #      → False, 原件逐字节不变, 且刚建的临时文件已被清掉
+        class _BoomFile:
+            def __init__(self, fd):
+                self._fd = fd
+
+            def write(self, b):
+                raise OSError(28, "No space left on device")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                os.close(self._fd)      # mkstemp 给的 fd 关掉, 不泄漏句柄
+                return False
+
+        def boom_fdopen(fd, mode="wb", **kw):
+            return _BoomFile(fd)
+
+        os.fdopen = boom_fdopen
+        before_enospc = jp3.read_bytes()
+        t0 = time.perf_counter()
+        ok = write_xmp(jp3, xmp)
+        dt = time.perf_counter() - t0
+        check(ok is False,
+              f"写临时文件遇不可重试 OSError(ENOSPC)→False (耗时{dt:.3f}s)")
+        check(jp3.read_bytes() == before_enospc, "原件逐字节不变")
+        check(not list(D.glob("*.birdtrace-xmp-tmp*")),
+              f"建出后失败也清掉刚建的临时文件 ({list(D.glob('*.birdtrace-xmp-tmp*'))})")
+    finally:
+        os.fdopen = orig_fdopen
+
+    try:
+        # [5f] 第一次写入抛瞬时 PermissionError、第二次成功
+        #      → True, 文件已更新, 第一次建的临时文件已被清掉(目录无残留),
+        #      且 os.replace 只在成功路径被调用 1 次
+        wr = {"n": 0}
+        rp = {"n": 0}
+
+        class _DenyOnce:
+            def __init__(self, fd):
+                self._fd = fd
+
+            def write(self, b):
+                raise PermissionError(13, "拒绝访问", None, 5)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                try:
+                    os.close(self._fd)
+                except OSError:
+                    pass
+                return False
+
+        def deny_once_fdopen(fd, mode="wb", **kw):
+            wr["n"] += 1
+            if wr["n"] == 1:
+                return _DenyOnce(fd)
+            return orig_fdopen(fd, mode, **kw)
+
+        def count_replace(a, b):
+            rp["n"] += 1
+            return orig_replace(a, b)
+
+        os.fdopen = deny_once_fdopen
+        os.replace = count_replace
+        t0 = time.perf_counter()
+        ok = write_xmp(jp3, xmp)
+        dt = time.perf_counter() - t0
+        check(ok and wr["n"] == 2,
+              f"首次写入拒绝→重试第2次成功→True (写入尝试{wr['n']}次, "
+              f"耗时{dt:.2f}s)")
+        check(rp["n"] == 1, f"os.replace 只被调用1次 (实际{rp['n']}次)")
+        check("斑头大翠鸟" in (read_xmp(jp3) or ""), "文件已更新")
+        check(not list(D.glob("*.birdtrace-xmp-tmp*")),
+              f"第一次失败建的临时文件已被清掉 ({list(D.glob('*.birdtrace-xmp-tmp*'))})")
+    finally:
+        os.fdopen = orig_fdopen
+        os.replace = orig_replace
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

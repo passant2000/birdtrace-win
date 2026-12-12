@@ -10,10 +10,15 @@
 · 原子写: 全量读→内存改段→<临时文件>→os.replace; 任一步失败原件不动
 · 已有 XMP 段=整段替换; 没有=插在 APP0/EXIF 之后
 · XMP 段上限 64KB, 超长截断(关键词列表极少超)
+· 2026-12-12: Windows 实测杀毒/索引类程序短暂占用刚写出的文件, 令
+  os.replace 报 PermissionError(拒绝访问)而间歇失败(400 次挂 9 次)——
+  临时文件改用每次唯一的名字, 并对瞬时性占用做有上限退避重试, 详见 write_xmp
 """
 from __future__ import annotations
 
 import os
+import tempfile
+import time
 from pathlib import Path
 
 XMP_NS_HDR = b"http://ns.adobe.com/xap/1.0/\x00"
@@ -84,8 +89,59 @@ def read_xmp(path: str | Path) -> str | None:
     return None
 
 
+# 瞬时性占用=杀毒/搜索索引/文档防护类程序短暂打开刚写出的文件做扫描:
+# Windows 报 PermissionError, 对应 winerror 5(拒绝访问)/32(共享冲突)。
+_TRANSIENT_WINERRORS = (5, 32)
+# 8 次尝试, 7 次退避共约 1.62 秒——扫描器占用通常毫秒级, 1.6 秒足够宽裕。
+_RETRY_DELAYS = (0.02, 0.04, 0.08, 0.16, 0.32, 0.5, 0.5)
+
+
+def _is_transient(exc: OSError) -> bool:
+    """只把 Windows 瞬时性 PermissionError(winerror 5/32)当可重试;
+    其余 OSError(磁盘满/文件不存在等)一律立即失败, 不让人白等。"""
+    return (isinstance(exc, PermissionError)
+            and getattr(exc, "winerror", None) in _TRANSIENT_WINERRORS)
+
+
+def _retry_transient(op):
+    """执行 op, 遇瞬时性 PermissionError 按退避表重试, 上限 8 次。"""
+    last: OSError | None = None
+    for attempt in range(len(_RETRY_DELAYS) + 1):
+        try:
+            return op()
+        except OSError as exc:
+            if not _is_transient(exc):
+                raise
+            last = exc
+            if attempt < len(_RETRY_DELAYS):
+                time.sleep(_RETRY_DELAYS[attempt])
+    raise last
+
+
+def _remove_quietly(tmp: Path | None) -> None:
+    """最终失败后尽力删除临时文件(删除本身也可能被占用, 容忍重试两次)。"""
+    if tmp is None:
+        return
+    for i in range(3):
+        try:
+            tmp.unlink(missing_ok=True)
+            return
+        except OSError:
+            if i < 2:
+                time.sleep(0.02)
+
+
 def write_xmp(path: str | Path, xmp_bytes: bytes) -> bool:
-    """把 XMP 写进 JPEG APP1 段(替换已有/新建)。失败返回 False, 原件不动。"""
+    """把 XMP 写进 JPEG APP1 段(替换已有/新建)。失败返回 False, 原件不动。
+
+    2026-12-12 Windows 间歇失败修复: 杀毒/索引类程序会短暂打开刚写出的
+    临时文件做扫描, 期间 os.replace 抛 PermissionError(5 拒绝访问), 实测
+    400 次连续写回挂 9 次。对策: ①临时文件用 tempfile.mkstemp 取每次唯一
+    的名字(同目录保证同卷原子替换), 避免上次失败残留的同名临时文件仍被
+    扫描器占用导致再次写不进去; ②建/写临时文件与 os.replace 两步都对
+    瞬时性 PermissionError(5/32)做有上限退避重试(共 8 次约 1.6 秒),
+    其它 OSError 立即失败; ③最终失败时尽力删除临时文件, 原件保持逐字节
+    不变。"""
     fp = Path(path)
     try:
         data = fp.read_bytes()
@@ -121,15 +177,31 @@ def write_xmp(path: str | Path, xmp_bytes: bytes) -> bool:
     if not inserted:
         # 全是无头段(罕见): 插在 SOI 之后
         return False
-    tmp = fp.with_name(fp.name + ".birdtrace-xmp-tmp")
+    tmp: Path | None = None
     try:
-        tmp.write_bytes(bytes(out))
-        os.replace(tmp, fp)         # 同卷原子替换
+        def _make_tmp() -> Path:
+            fd, name = tempfile.mkstemp(dir=str(fp.parent),
+                                        prefix=fp.name + ".",
+                                        suffix=".birdtrace-xmp-tmp")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(bytes(out))
+            except BaseException:
+                try:                    # fdopen 本身失败时兜底, 防句柄泄漏
+                    os.close(fd)
+                except OSError:
+                    pass
+                # 2026-12-12 补漏: 文件已建出之后的任何失败(含重试前的
+                # 失败)都要先删掉刚建的空/半截临时文件再抛——否则不可重试
+                # 错误(磁盘满)或瞬时占用走重试时, 它会永远留在用户的照片
+                # 文件夹里(旧固定名实现本会清理)。
+                _remove_quietly(Path(name))
+                raise
+            return Path(name)
+        tmp = _retry_transient(_make_tmp)
+        _retry_transient(lambda: os.replace(tmp, fp))   # 同卷原子替换
     except OSError:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        _remove_quietly(tmp)
         return False
     return True
 
