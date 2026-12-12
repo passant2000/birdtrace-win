@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""时间线：树删除后刷新 / 按日期选择 / Shift范围选择 验证。"""
+"""时间线：树删除后刷新 / 按日期选择(含_by_date对话框) / Shift范围选择 /
+重新链接(_relink) 验证。一律用 data/ 下合成夹具库(硬约束: 任何脚本不得
+指向用户真实图库)。"""
 import sys
-import os
 import shutil
-import sqlite3
 from pathlib import Path
 
 sys.path.insert(0, ".")
@@ -17,7 +17,6 @@ i18n.set_lang("zh")
 from app.db import Library
 from app.ui.timeline import TimelinePage
 
-SRC = Path("C:/Users/zhaohp2116/Documents/BirdTraceWin/catalog.db")
 D = Path("data/_timeline_feature_check")
 if D.exists():
     shutil.rmtree(D)
@@ -50,24 +49,10 @@ def _seed_synthetic(lib_d: Path, n: int = 30):
     lib2.close()
 
 
-# 默认合成库: 不再依赖用户真库(会被清空/变化, 且474张×多次全量重建
-# 在offscreen下会偶发Qt access violation——2026-11-05)。需要真库时:
-# BIRDTRACE_VERIFY_REAL_LIB=1
-USE_REAL = os.environ.get("BIRDTRACE_VERIFY_REAL_LIB") == "1"
-if USE_REAL and SRC.exists() and sqlite3.connect(SRC).execute(
-        "SELECT COUNT(*) FROM photos").fetchone()[0] > 10:
-    shutil.copy2(SRC, D / "catalog.db")
-    lib = Library(D)
-    # 测试库原本只有同一天: 人为分散到5天, 便于验证日期选择与树刷新
-    _ids = [r["id"] for r in lib.conn.execute(
-        "SELECT id FROM photos ORDER BY id")]
-    for _i, _pid in enumerate(_ids):
-        lib.conn.execute("UPDATE exif SET dt_original=? WHERE photo_id=?",
-                         (f"2026-10-{20 + _i % 5:02d} 10:00:00", _pid))
-    lib.conn.commit()
-else:
-    _seed_synthetic(D)
-    lib = Library(D)
+# 一律合成夹具库: 用户真库会被清空/变化, 且大库多次全量重建在offscreen下
+# 会偶发Qt access violation(2026-11-05); 硬约束亦要求不指向真实图库
+_seed_synthetic(D)
+lib = Library(D)
 
 page = TimelinePage(lib, None)
 page.resize(1400, 900)
@@ -78,6 +63,15 @@ def settle(ms=300):
     loop = QEventLoop()
     QTimer.singleShot(ms, loop.quit)
     loop.exec()
+
+
+CHECKS = []
+
+
+def check(cond, msg):
+    """新增分区用 check 记录(不中断); 末尾汇总 ALL PASS/FAILED+退出码。"""
+    print(f"  {'✓' if cond else '✗'} {msg}", flush=True)
+    CHECKS.append((msg, bool(cond)))
 
 
 page.refresh(force=True)
@@ -178,7 +172,141 @@ assert getattr(page, "_group_level", "") == "month", "点月后应回month分组
 assert len(page._order_ids) >= _n_day, "月分组照片数应不少于单日"
 print(f"点月 {_ym}: 恢复 {len(page._order_ids)} 项 (按月分组)")
 
-# ---- 4) 全选删除后树必须清空(原bug) ----
+# ---- 4) 按日期选择对话框(_select_by_date, 修复后真实路径) ----
+# 修复点: 此前 _select_by_date 用 QFormLayout/QDialogButtonBox 但模块头
+# QtWidgets 导入里没有这两个名字 → 点「按日期…」槽内 NameError 被 Qt 吞
+# 掉, 按钮没反应。这里在多选模式下真正调用它; dlg.exec() 是模态嵌套
+# 事件循环, 用 QTimer.singleShot 回调里取 QApplication.activeModalWidget()
+# 驱动(设日期/按需勾「追加」/确认或取消)。
+page._toggle_select()          # 进入多选模式(date_btn 所在模式)
+settle(400)
+from PySide6.QtWidgets import QDialog, QCheckBox, QFileDialog, QMessageBox
+from PySide6.QtCore import QDate
+from app.theme.widgets import ThemedDateEdit
+
+dates_now = {pid: d for pid, d in page._iso_dates.items() if d}
+all_days = sorted(set(dates_now.values()))
+day_lo, day_mid, day_hi = all_days[0], all_days[len(all_days) // 2], all_days[-1]
+dlg_seen = []
+
+def _drive(fn):
+    """对话框弹出后在其模态事件循环里执行 fn(activeModalWidget)。"""
+    def _run():
+        w = QApplication.activeModalWidget()
+        dlg_seen.append(w)
+        fn(w)
+    QTimer.singleShot(300, _run)
+
+# 4a) 打开+上下限来自库内照片+确认范围→选中(不追加=替换)
+def _case_range(w):
+    eds = w.findChildren(ThemedDateEdit)
+    check(len(eds) == 2 and isinstance(w, QDialog),
+          f"对话框能打开且含两个日期框 (dates={len(eds)})")
+    check(eds[0].minimumDate().toString("yyyy-MM-dd") == day_lo
+          and eds[0].maximumDate().toString("yyyy-MM-dd") == day_hi,
+          f"日期上下限取自库内照片拍摄日期 ({day_lo}..{day_hi})")
+    eds[0].setDate(QDate.fromString(day_mid, "yyyy-MM-dd"))
+    eds[1].setDate(QDate.fromString(day_hi, "yyyy-MM-dd"))
+    w.accept()
+
+_drive(_case_range)
+page._select_by_date()
+expect = sum(1 for d in dates_now.values() if day_mid <= d <= day_hi)
+check(len(page._selected) == expect and expect > 0,
+      f"确认后 [{day_mid},{day_hi}] 范围照片被选中 "
+      f"(选中 {len(page._selected)}, 预期 {expect})")
+
+# 4b) 勾「追加到当前选择」= 在原选择上增加
+page._select_date_range(day_lo, day_lo, append=False)
+base = set(page._selected)
+
+def _case_append(w):
+    for ed in w.findChildren(ThemedDateEdit):
+        ed.setDate(QDate.fromString(all_days[1], "yyyy-MM-dd"))
+    w.findChildren(QCheckBox)[0].setChecked(True)
+    w.accept()
+
+_drive(_case_append)
+page._select_by_date()
+exp = base | {pid for pid, d in dates_now.items() if d == all_days[1]}
+check(page._selected == exp,
+      f"勾「追加」在原选择上增加 ({len(base)} 张 + {all_days[1]} 日 "
+      f"→ {len(page._selected)} 张)")
+
+# 4c) 取消(reject)→选择不变
+before = set(page._selected)
+_drive(lambda w: w.reject())
+page._select_by_date()
+check(page._selected == before, "取消对话框时选择不变")
+
+# ---- 5) 重新链接(_relink, 修复后真实路径) ----
+# 修复点: 此前 _relink 用 Path(d) 但模块没导入 pathlib.Path → 选完文件夹
+# 后槽内 NameError 被吞, 没反应。monkeypatch QFileDialog(返回夹具新文件夹)
+# 与 QMessageBox(记录调用, 避免模态卡死), 真正调用 _relink。
+D_RES = D.resolve()
+moved_dir = D_RES / "moved"
+moved_dir.mkdir(exist_ok=True)
+pid0 = lib.conn.execute(
+    "SELECT id FROM photos WHERE path LIKE '%t0.jpg'").fetchone()["id"]
+path0 = lib.conn.execute(
+    "SELECT path FROM photos WHERE id=?", (pid0,)).fetchone()["path"]
+shutil.move(str(Path(path0)), str(moved_dir / "t0.jpg"))
+check(not Path(path0).exists(), "搬走照片后原记录路径失效(缺失)")
+saved_fd, saved_mb = QFileDialog.getExistingDirectory, QMessageBox.information
+boxes = []
+QMessageBox.information = staticmethod(
+    lambda *a, **k: boxes.append((a[1], a[2])))
+
+# 5a) 选到照片搬去的新文件夹 → 恢复可访问 + 「已重新关联 N 张」
+QFileDialog.getExistingDirectory = staticmethod(
+    lambda *a, **k: str(moved_dir))
+page._relink()
+settle(400)
+row0 = lib.conn.execute(
+    "SELECT path FROM photos WHERE id=?", (pid0,)).fetchone()
+check(Path(row0["path"]).is_file() and
+      Path(row0["path"]).resolve() == (moved_dir / "t0.jpg").resolve(),
+      f"照片恢复可访问 (新路径 {row0['path']})")
+check(any("重新链接完成" in b[0] and "已重新关联 1 张" in b[1] for b in boxes),
+      f"给出「已重新关联 1 张」提示 "
+      f"({[b[1].splitlines()[0] for b in boxes]})")
+
+# 5b) 新文件夹里没有匹配 → 对应提示, 路径不变
+empty_dir = D_RES / "unmatched"
+empty_dir.mkdir(exist_ok=True)
+from PIL import Image
+Image.new("RGB", (24, 18), (200, 210, 220)).save(
+    empty_dir / "other.jpg", "JPEG")
+pid1 = lib.conn.execute(
+    "SELECT id FROM photos WHERE path LIKE '%t1.jpg'").fetchone()["id"]
+path1 = lib.conn.execute(
+    "SELECT path FROM photos WHERE id=?", (pid1,)).fetchone()["path"]
+# 挪到搜索目录之外(内容也不同名不同hash), 造"无匹配"
+shutil.move(str(Path(path1)), str(D_RES / "parked_t1.jpg"))
+boxes.clear()
+QFileDialog.getExistingDirectory = staticmethod(
+    lambda *a, **k: str(empty_dir))
+page._relink()
+settle(400)
+check(any("没有找到匹配" in b[0] for b in boxes),
+      "「新文件夹里没有匹配」分支给出对应提示")
+check(lib.conn.execute("SELECT path FROM photos WHERE id=?",
+                       (pid1,)).fetchone()["path"] == path1,
+      "无匹配时照片路径保持不变")
+
+# 5c) 用户取消选目录(返回空串) → 什么都不做
+boxes.clear()
+QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: "")
+page._relink()
+settle(200)
+check(not boxes and lib.conn.execute(
+        "SELECT path FROM photos WHERE id=?",
+        (pid1,)).fetchone()["path"] == path1,
+      "用户取消选目录(返回空串)时不做任何事")
+QFileDialog.getExistingDirectory = saved_fd
+QMessageBox.information = saved_mb
+
+# ---- 6) 全选删除后树必须清空(原bug) ----
 for pid in [r["id"] for r in lib.conn.execute("SELECT id FROM photos")]:
     lib.remove_photo(pid)
 settle(300)   # offscreen陷阱: 让上一轮refresh的deleteLater回收, 否则
@@ -189,4 +317,7 @@ print("全删后: 照片", len(page._order_ids), "树顶层", page.tree_nav.topL
       "标题", page.title.title_label.text())
 assert page.tree_nav.topLevelItemCount() == 0, "全删后树仍残留(原bug)"
 assert "0 张" in page.title.title_label.text()
-print("ALL PASS")
+# 汇总: 1~3b/6 走 assert(到这里即已通过); 新增分区(4/5)看 CHECKS
+fails = [m for m, ok in CHECKS if not ok]
+print("ALL PASS" if not fails else "FAILED: " + " | ".join(fails))
+sys.exit(1 if fails else 0)

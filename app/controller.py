@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from .i18n import t
 
@@ -34,6 +34,10 @@ class AppController(QObject):
         self._sc_timer.start()
         # ⑬视频后处理队列: 新入库视频补时长+首帧缩略图(GUI线程, Qt多媒体
         # 只能在主线程; 每拍处理1个不卡UI, 处理完自停)
+        # 会话内防重复: 探测不到时长的视频 duration 保持 NULL, 取行条件
+        # (duration IS NULL)会永远命中它→每1.2s无限重探测+重抽帧;
+        # 记住本会话已处理过的 photo id, 取行时跳过(不改库结构)
+        self._vid_done: set[int] = set()
         self._vid_timer = QTimer(self)
         self._vid_timer.setInterval(1200)
         self._vid_timer.timeout.connect(self._video_tick)
@@ -42,13 +46,20 @@ class AppController(QObject):
     # ---------- ⑬视频后处理 ----------
     def _video_tick(self):
         """队列式补视频元数据: duration + 首帧缩略图(webp进缩略图缓存)。"""
-        row = self.win.lib.conn.execute(
-            "SELECT p.id, p.path, p.file_hash h FROM photos p "
-            "WHERE p.is_video=1 AND (p.duration IS NULL) ORDER BY p.id "
-            "LIMIT 1").fetchone()
+        sql = ("SELECT p.id, p.path, p.file_hash h FROM photos p "
+               "WHERE p.is_video=1 AND (p.duration IS NULL) ")
+        args: list = []
+        if self._vid_done:
+            # 本会话已处理过的不再取(探测不到时长的否则被无限重处理);
+            # 注意 NOT IN 必须拼在 WHERE 里、ORDER BY 之前
+            sql += f"AND p.id NOT IN ({','.join('?' * len(self._vid_done))}) "
+            args = sorted(self._vid_done)
+        row = self.win.lib.conn.execute(sql + "ORDER BY p.id LIMIT 1",
+                                        args).fetchone()
         if not row:
             self._vid_timer.stop()   # 队列空: 自停, 新导入时 refresh 唤醒
             return
+        self._vid_done.add(row["id"])   # 无论成败, 本会话不重处理这一条
         from .core.video import probe_duration, extract_frame
         from .media import thumb_path
         dur = probe_duration(row["path"], timeout_ms=8000)
