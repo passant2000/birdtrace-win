@@ -763,6 +763,15 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
             continue
         sp["photos"] = photos
         sp["count"] = len(photos)
+        # rc(各地区张数)与 count 同口径重算: 剔除后地区分布会变
+        pbh = data.get("photos_by_h")
+        rc = {}
+        for p in photos:
+            rg = (pbh.get(p["h"]) or {}).get("region") \
+                if isinstance(pbh, dict) else None
+            if rg:
+                rc[rg] = rc.get(rg, 0) + 1
+        sp["rc"] = rc
         if sp.get("best") not in have:
             sp["best"] = photos[0]["h"]
             # best 顺延后同步灯箱索引: 新 best 也有 1280 档

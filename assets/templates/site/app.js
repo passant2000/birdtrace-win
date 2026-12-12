@@ -72,12 +72,20 @@
   function card(s) {
     var nm = spName(s.cn, s.en);
     var regs = s.regions || [];
-    var sub = [s.count + " " + (T.unit || "")];
-    if (regs.length) {
-      sub.push(regionName(regs[0]) +
+    var sub;
+    if (F.r && s.rc && s.rc[F.r] != null) {
+      sub = [s.rc[F.r] + " " + (T.unit || "")];
+      sub.push(regionName(F.r) +
         (regs.length > 1 ? "+" + (regs.length - 1) : ""));
+    } else {
+      sub = [s.count + " " + (T.unit || "")];
+      if (regs.length) {
+        sub.push(regionName(regs[0]) +
+          (regs.length > 1 ? "+" + (regs.length - 1) : ""));
+      }
     }
-    return '<a class="card" href="' + speciesUrl(s.code) + '">' +
+    return '<a class="card" href="' + speciesUrl(s.code) +
+      (F.r ? "&r=" + encodeURIComponent(F.r) : "") + '">' +
       '<div class="ph"><img loading="lazy" decoding="async" src="' +
       img(s.best, 256) + '" ' + cardSrcset(s.best) +
       ' alt="' + esc(nm.main) + '" onerror="imgErr(this)"></div>' +
@@ -582,11 +590,23 @@
     var ruler = months.map(function (_v, i) {
       return "<span>" + (i + 1) + "</span>";
     }).join("");
+    var ur = u.get("r") || "";
+    var regs = (s.regions || []).slice();
+    var rc = s.rc || {};
+    if (ur && regs.indexOf(ur) >= 0) {
+      regs = [ur].concat(regs.filter(function (x) { return x !== ur; }));
+    }
+    var regTxt = regs.map(function (x) {
+      var t = esc(regionName(x));
+      if (rc[x] != null) {
+        t += " " + rc[x] + " " + esc(T.unit || "");
+      }
+      return t;
+    }).join(lang === "zh" ? "、" : ", ") || "—";
     var rows = [
       [T.count, esc(s.count + " " + (T.unit || ""))],
       [T.firstLast, esc((s.first || "—") + " · " + (s.last || "—"))],
-      [T.region, esc((s.regions || []).map(regionName)
-        .join(lang === "zh" ? "、" : ", ") || "—")],
+      [T.region, regTxt],
     ];
     if (s.sci) rows.push([T.sciName, "<i>" + esc(s.sci) + "</i>"]);
     if (s.family || s.order) {

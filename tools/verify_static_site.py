@@ -637,6 +637,27 @@ def main():
     check('<html lang="en">' in idx_en_txt, "英文构建 <html lang='en'>")
     _check_bi_pages(dest_en, "英文构建")
 
+    # ---------- [14] 地区张数 ----------
+    print("[14] 地区张数")
+    ok_rc = all(
+        isinstance(s.get("rc"), dict)
+        and set(s["rc"]) == set(s["regions"])
+        and sum(s["rc"].values()) == s["count"]
+        for s in g["species"])
+    check(ok_rc, "每鸟种 rc: dict 且键集合==regions 且 sum(rc)==count")
+    sp_dead = next((s for s in g["species"] if s["code"] == codes[0]), None)
+    check(sp_dead is not None and sp_dead["count"] == 1
+          and list(sp_dead["rc"].values()) == [1],
+          f"离线剔除后 rc 同步重算 (count={sp_dead['count'] if sp_dead else '-'} "
+          f"rc={sp_dead['rc'] if sp_dead else '-'})")
+    g_en = json.loads((dest_en / "gallery.json").read_text(encoding="utf-8"))
+    en_rk = set(L_en["regions_en"])
+    ok_rk = all(set(s.get("rc") or {}) <= en_rk | set(s["regions"])
+                for s in g_en["species"])
+    check(ok_rk, "英文构建 rc 键均可在 regions_en/species.regions 查到")
+    check("s.rc[F.r]" in appjs and '"&r="' in appjs,
+          "app.js 卡片按筛选地区取 rc 并在链接带 &r=")
+
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0
 

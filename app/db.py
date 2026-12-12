@@ -2237,6 +2237,8 @@ class Library:
                 "last": max((pm[h]["d"] for h in hs if pm[h]["d"]),
                             default=""),
                 "regions": region_names,
+                "rc": {_regions.region_display(rid): n
+                       for rid, n in regs.items()},
                 "rarity_tier": rt, "rarity_score": rs,
                 "rarity_region": rarity_region if rt else "",
                 "months": months,
