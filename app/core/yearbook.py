@@ -5,8 +5,8 @@
 ——PDF(150dpi→5.906 px/mm)与软件内预览(任意缩放)走同一套 draw()。
 规范 §3.4「不要为软件预览和 PDF 分别维护两套布局」由此保证。
 
-页面序: 封面 → 年度回顾 → 鸟种档案(2列×3行, 自动分页) → 年度足迹(地图)
-→ 年度时间线 → 年度精选十八图(3×6, 统一 5:3 裁切)。
+页面序: 封面 → 年度回顾 → 今年新种(仅当有首录种) → 鸟种档案(2列×3行,
+自动分页) → 年度足迹(地图) → 年度时间线 → 年度精选十八图(3×6, 统一 5:3 裁切)。
 
 色板只用规范值(浅色/深色两套); 照片不做任何滤镜/调色(规范 §3.5)。
 """
@@ -60,8 +60,13 @@ DARK = Palette(bg="#111820", card="#1B2630", ink="#F3F5F7", ink2="#A6B0BA",
 class Pg:
     """按毫米作画的迷你包装: 所有坐标/字号都乘 k(px per mm)。"""
 
-    def __init__(self, p: QPainter, k: float, pal: Palette):
+    def __init__(self, p: QPainter, k: float, pal: Palette, scaled=None):
         self.p, self.k, self.pal = p, k, pal
+        self.scaled = scaled            # 照片缩放结果缓存(YearbookDoc._scaled)
+        dev = self.p.device()           # QPdfWriter=1.0, 屏幕预览=真实DPR
+        self.dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+        if not self.dpr:
+            self.dpr = 1.0
 
     def r(self, x, y, w, h) -> QRectF:
         return QRectF(x * self.k, y * self.k, w * self.k, h * self.k)
@@ -105,35 +110,29 @@ class Pg:
               pos=(0.5, 0.5), fit=False) -> bool:
         """照片填充。默认 cover 裁切(pos 控取景重心); fit=True=**整图可见**
         (KeepAspectRatio 居中, 中性浅底垫底——竖版鸟照不被裁掉头尾,
-        实测反馈: 档案页竖图被裁切显示不全)。缺图=浅底占位。"""
+        实测反馈: 档案页竖图被裁切显示不全)。缺图=浅底占位。
+        缩放到**设备像素**(逻辑尺寸×DPR)再按 DPR 回画——高分屏预览不发糊;
+        结果按 (cacheKey, 设备宽, 设备高, fit) 缓存, 重绘不再重采样。"""
         if pm is None or pm.isNull():
             self.fill(rect, self.pal.card if self.pal.bg != self.pal.card
                       else "#F0F1F4", radius)
             return False
-        if fit:
-            self.p.save()
-            if radius:
-                clip = QPainterPath()
-                clip.addRoundedRect(rect, self.mm(radius), self.mm(radius))
-                self.p.setClipPath(clip)
-            else:
-                self.p.setClipRect(rect)
-            pad = "#F1F3F5" if self.pal.bg == "#FFFFFF" else "#1E262F"
-            self.p.setPen(Qt.NoPen)
-            self.p.setBrush(QColor(pad))
-            self.p.drawRect(rect)
-            fg = pm.scaled(int(rect.width()), int(rect.height()),
-                           Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            self.p.drawPixmap(int(rect.x() + (rect.width() - fg.width()) / 2),
-                              int(rect.y() + (rect.height() - fg.height()) / 2),
-                              fg)
-            self.p.restore()
-            return True
-        scaled = pm.scaled(int(rect.width()), int(rect.height()),
-                           Qt.KeepAspectRatioByExpanding,
-                           Qt.SmoothTransformation)
-        sx = (scaled.width() - rect.width()) * pos[0]
-        sy = (scaled.height() - rect.height()) * pos[1]
+        dpr = self.dpr
+        tw = max(1, int(rect.width() * dpr))
+        th = max(1, int(rect.height() * dpr))
+        key = (pm.cacheKey(), tw, th, bool(fit))
+        scaled = self.scaled.get(key) if self.scaled is not None else None
+        if scaled is None:
+            scaled = pm.scaled(tw, th, Qt.KeepAspectRatio if fit
+                               else Qt.KeepAspectRatioByExpanding,
+                               Qt.SmoothTransformation)
+            scaled.setDevicePixelRatio(dpr)
+            if self.scaled is not None:
+                if len(self.scaled) > 300:
+                    self.scaled.clear()
+                self.scaled[key] = scaled
+        w = scaled.width() / dpr            # 之后的居中/裁切全按逻辑尺寸
+        h = scaled.height() / dpr
         self.p.save()
         if radius:
             clip = QPainterPath()
@@ -141,7 +140,22 @@ class Pg:
             self.p.setClipPath(clip)
         else:
             self.p.setClipRect(rect)
-        self.p.drawPixmap(int(rect.x() - sx), int(rect.y() - sy), scaled)
+        if fit:
+            pad = "#F1F3F5" if self.pal.bg == "#FFFFFF" else "#1E262F"
+            self.p.setPen(Qt.NoPen)
+            self.p.setBrush(QColor(pad))
+            self.p.drawRect(rect)
+            self.p.drawPixmap(QRectF(rect.x() + (rect.width() - w) / 2,
+                                     rect.y() + (rect.height() - h) / 2,
+                                     w, h),
+                              scaled, QRectF(0, 0, scaled.width(),
+                                             scaled.height()))
+        else:
+            sx = (w - rect.width()) * pos[0]
+            sy = (h - rect.height()) * pos[1]
+            self.p.drawPixmap(QRectF(rect.x() - sx, rect.y() - sy, w, h),
+                              scaled, QRectF(0, 0, scaled.width(),
+                                             scaled.height()))
         self.p.restore()
         return True
 
@@ -288,26 +302,36 @@ class YearbookDoc:
         self.timeline, self.year = timeline, year
         self.pal, self.cover, self.creator = pal, cover, creator
         self.photo = photo or (lambda h, path, px: None)
+        self._scaled: dict = {}            # photo() 缩放结果缓存(随文档生灭)
+        # 今年新种=该年首录(lifer)的鸟种, species 已按首见日期升序
+        self.new_species = [s for s in species if s.get("first_record")]
+        n_new = len(self.new_species)
+        self.new_pages = 0 if n_new == 0 else (
+            1 if n_new <= 33 else math.ceil(n_new / 120))
         self.sp_pages = max(1, math.ceil(len(species) / SP_PER_PAGE))
 
-    # 页序: 1 封面 / 2 回顾 / 3.. 档案 / +1 地图 / +1 时间线 / +1 十八图
+    # 页序: 1 封面 / 2 回顾 / 今年新种(有首录种才有) / 档案(自动分页)
+    # / +1 地图 / +1 时间线 / +1 十八图
     @property
     def page_count(self) -> int:
-        return 2 + self.sp_pages + 1 + 1 + 1
+        return 2 + self.new_pages + self.sp_pages + 1 + 1 + 1
 
     def draw(self, p: QPainter, index: int, k: float):
-        pg = Pg(p, k, self.pal)
+        pg = Pg(p, k, self.pal, scaled=self._scaled)
         i = index + 1
+        off = self.new_pages
         if i == 1:
             self._cover(pg)
         elif i == 2:
             self._overview(pg)
-        elif i <= 2 + self.sp_pages:
-            page = i - 3
+        elif i <= 2 + off:
+            self._new_species(pg, i - 3)
+        elif i <= 2 + off + self.sp_pages:
+            page = i - 3 - off
             self._species(pg, page)
-        elif i == 3 + self.sp_pages:
+        elif i == 3 + off + self.sp_pages:
             self._map(pg)
-        elif i == 4 + self.sp_pages:
+        elif i == 4 + off + self.sp_pages:
             self._timeline(pg)
         else:
             self._grid(pg)
@@ -503,6 +527,109 @@ class YearbookDoc:
             i = max(range(12), key=lambda x: monthly[x])
             return f"{i + 1:02d}", monthly[i]
         return None
+
+    # ---------- 今年新种 ----------
+    def _new_species(self, pg: Pg, page: int):
+        pal = pg.pal
+        pg.fill(pg.r(0, 0, PAGE_W, PAGE_H), pal.bg)
+        n = len(self.new_species)
+        if page == 0:
+            self._head(pg, "NEW THIS YEAR", t("今年新种", "New this year"),
+                       t(f"{n} 种 · 按首见日期",
+                         f"{n} species · by first date"))
+            top = MARGIN + 30
+        else:
+            pg.text(pg.r(MARGIN, MARGIN, CONTENT_W, 5),
+                    t("今年新种 · 续", "New this Year · cont."), 2.6,
+                    pal.accent, bold=True, tracking=0.22)
+            pg.line(MARGIN, MARGIN + 8, PAGE_W - MARGIN, MARGIN + 8,
+                    pal.line, 0.2)
+            top = MARGIN + 14
+        # 分档版式(按数量选, 数量少也显得"有意排的"):
+        # ≤6 大卡(2列) / 7..18 中卡(3列) / 19..33 紧凑小图 / >33 纯文字分页
+        avail = PAGE_H - MARGIN - top - 4
+        if n <= 6:
+            cols, pad = 2, 6.0
+            col_w = CONTENT_W / cols
+            rows = max(1, math.ceil(n / cols))
+            ph_h = min(62.0, avail / rows - 20)
+            for idx, s in enumerate(self.new_species):
+                cx = MARGIN + (idx % cols) * col_w
+                cy = top + (idx // cols) * (ph_h + 20)   # 文字~14 + 行距6
+                box = pg.r(cx, cy, col_w - pad, ph_h)
+                pm = self.photo(s.get("hash"), s.get("path"),
+                                int((col_w - pad) * 8))
+                pg.photo(pm, box, 0.6, fit=True)
+                tx, tw = cx, col_w - pad
+                ty = cy + ph_h + 2
+                pg.text(pg.r(tx, ty, tw, 6.6), s["cn"], 5.0, pal.ink,
+                        bold=True)
+                if s.get("en"):
+                    pg.text(pg.r(tx, ty + 7.0, tw, 3.4), s["en"], 2.6,
+                            pal.ink2)
+                pg.text(pg.r(tx, ty + (10.8 if s.get("en") else 7.0),
+                             tw, 3.6), (s.get("first") or "")[:10], 2.8,
+                        pal.accent)
+            return
+        if n <= 18:
+            cols, pad = 3, 4.0
+            col_w = CONTENT_W / cols
+            rows = max(1, math.ceil(n / cols))
+            ph_h = min(38.0, avail / rows - 16)
+            for idx, s in enumerate(self.new_species):
+                cx = MARGIN + (idx % cols) * col_w
+                cy = top + (idx // cols) * (ph_h + 16)   # 文字~12 + 行距4
+                box = pg.r(cx, cy, col_w - pad, ph_h)
+                pm = self.photo(s.get("hash"), s.get("path"),
+                                int((col_w - pad) * 8))
+                pg.photo(pm, box, 0.6, fit=True)
+                tx, tw = cx, col_w - pad
+                ty = cy + ph_h + 2
+                pg.text(pg.r(tx, ty, tw, 5), s["cn"], 3.6, pal.ink,
+                        bold=True)
+                if s.get("en"):
+                    pg.text(pg.r(tx, ty + 5.4, tw, 3.0), s["en"], 2.0,
+                            pal.ink2)
+                pg.text(pg.r(tx, ty + (8.4 if s.get("en") else 5.4),
+                             tw, 3.4), (s.get("first") or "")[:10], 2.3,
+                        pal.accent)
+            return
+        if n <= 33:
+            # 紧凑小图版式: 3 列 × 最多 11 行, 18mm 图在左、文字在右
+            rows = max(1, math.ceil(n / 3))
+            col_w = CONTENT_W / 3
+            row_h = min(21.0, avail / rows)
+            for idx, s in enumerate(self.new_species):
+                cx = MARGIN + (idx % 3) * col_w
+                cy = top + (idx // 3) * row_h
+                box = pg.r(cx, cy, 18.0, row_h - 2)
+                pm = self.photo(s.get("hash"), s.get("path"), int(18 * 8))
+                pg.photo(pm, box, 0.4, fit=True)
+                tx, tw = cx + 20.5, col_w - 20.5
+                ty = cy + (row_h - 2 - 11.6) / 2   # 文字块与图框垂直居中
+                pg.text(pg.r(tx, ty, tw, 5), s["cn"], 3.6, pal.ink,
+                        bold=True)
+                if s.get("en"):
+                    pg.text(pg.r(tx, ty + 5.4, tw, 3.2), s["en"], 2.0,
+                            pal.ink2)
+                pg.text(pg.r(tx, ty + (9.2 if s.get("en") else 5.4),
+                             tw, 3.6), (s.get("first") or "")[:10], 2.3,
+                        pal.accent)
+            return
+        # >33 种: 紧凑纯文字清单, 4 列 × 30 行/页(120 条/页, 分页)
+        per_col, cols = 30, 4
+        col_w = CONTENT_W / cols
+        row_h = avail / per_col
+        items = self.new_species[page * (per_col * cols):
+                                 (page + 1) * (per_col * cols)]
+        for c in range(cols):
+            chunk = items[c * per_col:(c + 1) * per_col]
+            x = MARGIN + c * col_w
+            for r_i, s in enumerate(chunk):
+                y = top + r_i * row_h
+                pg.text(pg.r(x, y, col_w - 3, 4.2),
+                        f"{s['cn']} · {(s.get('first') or '')[:10]}",
+                        2.6, pal.ink)
 
     # ---------- 3.. 鸟种档案 ----------
     def sp_sizes(self) -> list[int]:
@@ -817,36 +944,83 @@ class YearbookDoc:
 
 
 # ---------------- 组装 ----------------
-def make_loader(lib, max_px: int | None = None):
-    """照片加载器(带内存缓存)。预览传 max_px=512 只用缓存盘里的中图,
-    避免为屏幕预览解码原图; PDF 不传=按需生成大图。"""
+def _fallback_thumb(root, fhash: str, px_eff: int):
+    """预览降级图: 该 hash 已缓存的最大一张且尺寸 ≤ px_eff 的缩略图;
+    一张都没有再用任意已缓存的一张(有图总比灰底占位强)。绝不解码原图。"""
+    best = fallback = None
+    best_sz = fb_sz = -1
+    try:
+        for p in (Path(root) / "thumbnails" / fhash[:2]).glob(
+                f"{fhash}_*.webp"):
+            try:
+                sz = int(p.stem.rsplit("_", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            if sz <= px_eff and sz > best_sz:
+                best, best_sz = p, sz
+            if sz > fb_sz:
+                fallback, fb_sz = p, sz
+    except OSError:
+        return None
+    return best or fallback
+
+
+def make_loader(lib, max_px: int | None = None, on_missing=None):
+    """照片加载器(带内存缓存)。PDF 不传 on_missing=缓存缺了就地生成大图;
+    软件内预览传 on_missing=绝不解码原图(卡顿根源): 缓存缺了先回调给
+    调用方后台补, 同时用已缓存的较小图降级显示, 补好后调用 forget(h, px)
+    弹掉降级缓存重取。cap 可随预览缩放调(set_cap), 变了即清缓存。"""
     from ..media import cached_thumbnail, ensure_thumbnail
     cache: dict[tuple[str, int], QPixmap | None] = {}
+    state = {"cap": max_px}
+
+    def px_eff_of(px: int) -> int:
+        cap = state["cap"]
+        return min(px, cap) if cap else px
 
     def f(h, path, px):
         if not h:
             return None
-        if max_px:
-            px = min(px, max_px)
-        key = (h, px)
+        px_eff = px_eff_of(px)
+        key = (h, px_eff)
         if key in cache:
             return cache[key]
         try:
-            tp = cached_thumbnail(lib.root, h, px) or (
-                ensure_thumbnail(lib.root, path, h, px) if path else None)
+            tp = cached_thumbnail(lib.root, h, px_eff)
+            if tp is None:
+                if on_missing is not None:
+                    # 预览模式: 不生成不解码, 交给调用方后台补, 先降级显示
+                    if path:
+                        on_missing(h, path, px_eff)
+                    tp = _fallback_thumb(lib.root, h, px_eff)
+                elif path:
+                    tp = ensure_thumbnail(lib.root, path, h, px_eff)
         except OSError:
             tp = None
         pm = QPixmap(str(tp)) if tp else None
         if pm is not None and pm.isNull():
-            pm = None
-        cache[key] = pm
+            return None            # 半写入文件: 不缓存, 下次重读
+        cache[key] = pm            # 降级结果也入缓存(避免每帧重复回调)
         return pm
 
+    f.cap = max_px
+
+    def set_cap(v):
+        if v != state["cap"]:
+            state["cap"] = v
+            f.cap = v
+            cache.clear()
+
+    def forget(h, px):
+        cache.pop((h, px_eff_of(px)), None)
+
+    f.set_cap = set_cap
+    f.forget = forget
     return f
 
 
 def build_doc(lib, year: str, pal: Palette = LIGHT, cover: str = "full",
-              max_px: int | None = None) -> YearbookDoc:
+              max_px: int | None = None, on_missing=None) -> YearbookDoc:
     """按年份组装文档(软件内预览与 PDF 导出共用同一份数据与排版)。"""
     rep = lib.yearly_report(year)
     species = lib.year_species(year)
@@ -854,4 +1028,4 @@ def build_doc(lib, year: str, pal: Palette = LIGHT, cover: str = "full",
     tl = lib.year_timeline(year)
     creator = lib.copyright_defaults_get().get("creator") or ""
     return YearbookDoc(rep, species, geo, tl, year, pal, cover, creator,
-                       photo=make_loader(lib, max_px))
+                       photo=make_loader(lib, max_px, on_missing))

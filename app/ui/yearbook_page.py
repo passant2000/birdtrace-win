@@ -4,18 +4,37 @@
 支持适应宽度/缩放预览; 页头选年份与导出(导出可选深浅主题+封面样式)。
 
 数据全部真实: yearly_report / year_species / year_geo / year_timeline,
-不虚构位置、不重复照片填格。
+不虚构位置、不重复照片填格。预览按窗口实际尺寸×DPR 取高清图, 缺的
+大图后台线程补(绝不卡界面解码原图), 高分屏不再发糊。
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QPainter
+import math
+
+from PySide6.QtCore import (QObject, QRunnable, QSize, Qt, Signal,
+                            QThreadPool)
+from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from .. import theme
+from .. import media, theme
 from ..core import yearbook as YB
 from ..i18n import t
+
+
+def preview_cap_px(need: float) -> int:
+    """预览取图上限分档: 页面宽×缩放×DPR 决定实际需要多少像素
+    (高分屏大窗取大图不发糊, 小窗取小图省内存)。"""
+    if need <= 1024:
+        return 1024
+    if need <= 1536:
+        return 1536
+    return 2048
+
+
+class _ThumbReady(QObject):
+    """补图完成信号(工作线程 emit, 界面线程收): 只带 hash+尺寸。"""
+    ready = Signal(str, int)
 
 
 class _Preview(QWidget):
@@ -28,6 +47,7 @@ class _Preview(QWidget):
         self.doc: YB.YearbookDoc | None = None
         self.fit = True
         self.factor = 1.0
+        self.cap_provider = None        # 页面注入: 按缩放算取图上限
         self.setMinimumHeight(400)
 
     def set_doc(self, doc: YB.YearbookDoc | None):
@@ -46,7 +66,16 @@ class _Preview(QWidget):
     def _ph(self) -> float:
         return YB.PAGE_H * self._k()
 
+    def _apply_cap(self):
+        """按当前缩放调整取图上限(值相同则 loader 内部不动)。"""
+        if self.cap_provider is None or self.doc is None:
+            return
+        loader = self.doc.photo
+        if hasattr(loader, "set_cap"):
+            loader.set_cap(self.cap_provider())
+
     def _relayout(self):
+        self._apply_cap()
         n = self.doc.page_count if self.doc else 1
         h = int(n * (self._ph() + self.GAP) + self.GAP)
         self.setMinimumHeight(h)
@@ -64,6 +93,7 @@ class _Preview(QWidget):
                      int(n * (self._ph() + self.GAP) + self.GAP))
 
     def paintEvent(self, e):
+        self._apply_cap()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
@@ -91,6 +121,9 @@ class YearbookPage(QWidget):
         self.win = win
         self._year = None
         self._doc = None
+        self._tried: set = set()        # (hash, px) 本次文档已补过的图
+        self._thumb_sig = _ThumbReady()
+        self._thumb_sig.ready.connect(self._thumb_ready)
         self._build_ui()
 
     # ---------- UI ----------
@@ -142,6 +175,7 @@ class YearbookPage(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.preview = _Preview()
+        self.preview.cap_provider = self._preview_cap
         self.scroll.setWidget(self.preview)
         lay.addWidget(self.scroll, 1)
 
@@ -181,14 +215,54 @@ class YearbookPage(QWidget):
             return
         self.title.set_title(t(f"年度年鉴 · {self._year}",
                                f"Yearbook · {self._year}"))
+        self._tried = set()             # 新文档=新一轮补图
+        # 预览不传 max_px: 上限由 _preview_cap 按实际窗宽×DPR 给,
+        # 缺的大图走 on_missing 后台补(绝不卡界面解码原图)
         self._doc = YB.build_doc(self.lib, self._year, YB.LIGHT, "full",
-                                 max_px=512)
+                                 on_missing=self._request_thumb)
         self.preview.set_doc(self._doc)
         self.hint.setText(t(
             f"共 {self._doc.page_count} 页 · A4 210×297mm · 与导出的 PDF 排版"
             f"一致；右上角可切换缩放",
             f"{self._doc.page_count} pages · A4 210×297mm · same layout as "
             f"the exported PDF; switch zoom in the top-right corner"))
+
+    # ---------- 预览高清取图 ----------
+    def _preview_cap(self) -> int:
+        """当前需要的取图上限: 页宽×缩放×DPR(高分屏放大几倍就要多大图)。"""
+        dpr = self.preview.devicePixelRatioF()
+        if not dpr:
+            scr = QGuiApplication.primaryScreen()
+            dpr = scr.devicePixelRatio() if scr else 0
+        need = math.ceil(YB.PAGE_W * self.preview._k() * (dpr or 1.0))
+        return preview_cap_px(need)
+
+    def _request_thumb(self, h: str, path: str, px: int):
+        """预览缺图回调(界面线程): 同一文档每个尺寸只补一次, 投后台线程
+        解码原图生成缩略图; 线程里绝不碰控件, 完成走信号回界面。"""
+        if (h, px) in self._tried:
+            return
+        self._tried.add((h, px))
+        lib, sig = self.lib, self._thumb_sig
+
+        class _Job(QRunnable):
+            def run(self):
+                try:
+                    media.ensure_thumbnail(lib.root, path, h, px)
+                except Exception:
+                    pass                # 原图离线等: 本轮放弃, 不无限重试
+                try:
+                    sig.ready.emit(h, px)
+                except RuntimeError:
+                    pass                # 页面已销毁: 信号对象失效, 静默退出
+
+        QThreadPool.globalInstance().start(_Job())
+
+    def _thumb_ready(self, h: str, px: int):
+        doc = self._doc
+        if doc is not None and hasattr(doc.photo, "forget"):
+            doc.photo.forget(h, px)     # 只对当前文档操作, 换年后旧回调安全
+            self.preview.update()
 
     def set_year(self, year: str):
         """从别处(生涯页年度卡)跳过来时选中某一年。"""

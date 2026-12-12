@@ -110,8 +110,9 @@ def main():
     check(doc.sp_pages == max(1, (n_sp + YB.SP_PER_PAGE - 1) //
                               YB.SP_PER_PAGE),
           f"档案分页数学 ({doc.sp_pages} 页 / 每页 {YB.SP_PER_PAGE})")
-    check(doc.page_count == 2 + doc.sp_pages + 3,
-          f"总页数=封面+回顾+档案+地图+时间线+十八图 ({doc.page_count})")
+    check(doc.page_count == 2 + doc.new_pages + doc.sp_pages + 3,
+          f"总页数=封面+回顾+今年新种+档案+地图+时间线+十八图 "
+          f"({doc.page_count}, 新种页 {doc.new_pages})")
     # 纯数学: 12 种 → 2 页档案
     fake = YB.YearbookDoc({"best18": [], "monthly": [0] * 12},
                           [{"cn": f"x{i}", "n": 1} for i in range(12)],
@@ -149,8 +150,8 @@ def main():
     px_split = _pixel(img_split, 20, h - 20)
     check(sum(px_full) < 700, f"满版封面左下=照片压暗 ({px_full})")
     check(px_split == (255, 255, 255), f"分栏封面左下=白底 ({px_split})")
-    # 地图页: 应有强调色点位像素
-    map_i = 2 + doc.sp_pages
+    # 地图页: 应有强调色点位像素(倒数第 3 页, 与新种页有无无关)
+    map_i = doc.page_count - 3
     img_map = _render(doc, map_i)
     w, hh = img_map.width(), img_map.height()
     hits = 0
