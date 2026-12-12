@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import html as _html
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import (QEvent, QObject, QPointF, QRectF, QSize, Qt,
+                            Signal, QTimer)
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath,
                            QPen, QPixmap)
 from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout,
@@ -371,6 +372,36 @@ class HeatMap(QWidget):
             d0 = d0 + datetime.timedelta(days=7)
             col += 1
         p.end()
+
+
+class _FpHost(QWidget):
+    """足迹Tab两栏容器: 尺寸一变就发信号, 驱动 _fp_relayout 把地图卡按
+    自然比例重排(整页铺满、地图不留白)。只为拿 resizeEvent, 无多余逻辑。"""
+
+    resized = Signal()
+
+    def resizeEvent(self, e):
+        self.resized.emit()
+        super().resizeEvent(e)
+
+
+class _FpViewportWatcher(QObject):
+    """足迹页滚动区 viewport 的常驻事件过滤器: viewport 一 resize(窗口缩放、
+    滚动条出现/消失)就驱动 _fp_relayout。窗口变小时内容控件受最小高托底、
+    host 的高度不一定跟着变, 靠这里兜底触发。viewport 在 _build_ui 只建一次
+    (refresh 不重建), 过滤器装一次即可。"""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self._page = page
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize:
+            try:
+                self._page._fp_relayout()
+            except RuntimeError:        # 页面/容器已销毁
+                pass
+        return False                    # 不拦事件, 只顺带重排
 
 
 class LifePage(QWidget):
@@ -1070,15 +1101,16 @@ class LifePage(QWidget):
             "p.added_at),1,4)) c FROM photos p LEFT JOIN exif e "
             "ON e.photo_id=p.id").fetchone()["c"]
         n_prov = len([r for r in provs if r[0] and r[0].startswith("CN-")])
-        summary = QLabel(t(
-            f"足迹：{n_prov} 个省级地区 · {len(spots)} 个鸟点 · {years} 个年份",
-            f"Footprints: {n_prov} provinces · {len(spots)} spots · "
-            f"{years} years"))
-        summary.setStyleSheet(f"font-size:15px;font-weight:600;"
-                              f"color:{theme.LABEL};background:transparent;")
-        cv.addWidget(summary)
-
         if not spots and not provs:
+            # 空态(既无鸟点也无省份)保持原样: 顶部统计行 + 引导提示
+            summary = QLabel(t(
+                f"足迹：{n_prov} 个省级地区 · {len(spots)} 个鸟点 · "
+                f"{years} 个年份",
+                f"Footprints: {n_prov} provinces · {len(spots)} spots · "
+                f"{years} years"))
+            summary.setStyleSheet(f"font-size:15px;font-weight:600;"
+                                  f"color:{theme.LABEL};background:transparent;")
+            cv.addWidget(summary)
             empty = QLabel(t("还没有鸟点——在时间线给照片挂点，或地图页新建",
                              "No spots yet — mount photos on the timeline "
                              "or create one on the map page"))
@@ -1087,55 +1119,78 @@ class LifePage(QWidget):
             return
 
         # 两栏(2026-11-20 实测反馈): 左=地图(滚轮缩放/拖动平移只作用于地图),
-        # 右=鸟点列表(独立滚动); 点省份 → 右侧只列该省鸟点, 再点取消
+        # 右=鸟点列表(独立滚动); 点省份 → 右侧只列该省鸟点, 再点取消。
+        # 2026-12-11 改版: 统计行挪进右栏(不再占两栏上方整行, 地图多拿一行
+        # 高度), 图例/点击提示也放右栏, 地图卡由 _fp_relayout 按地图自然
+        # 宽高比定尺寸, 两栏随可见高度上下铺满——整页不再滚动, 只有鸟点
+        # 列表自己滚
         self._fp_spots = spots
         self._fp_regions = self.lib.spot_regions()
         from ..core.yearbook import region_province_name
         self._fp_name_to_rid = {v: k for k, v in
                                 region_province_name().items()}
 
-        host = QWidget()
-        host.setMinimumHeight(560)      # 两栏撑起来(地图 430 + 图例/提示)
+        # 滚动区 viewport 常驻(_build_ui 建一次, refresh 不重建), 过滤器
+        # 只装一次: 窗口缩放时兜底触发重排, 见 _FpViewportWatcher
+        if getattr(self, "_fp_vp_watcher", None) is None:
+            self._fp_vp_watcher = _FpViewportWatcher(self)
+            self.tabs[2].viewport().installEventFilter(self._fp_vp_watcher)
+
+        host = _FpHost()
+        host.setMinimumHeight(320)      # 下限兜底; 正常窗口由 stretch 撑满
+        self._fp_cols = host
+        host.resized.connect(self._fp_relayout)
         row = QHBoxLayout(host)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(14)
 
-        # 左栏: 地图(装进卡片, 与右侧鸟点卡对称) + 图例 + 点击提示
+        # 左栏: 只放地图卡(内边距8), 卡高由 _fp_relayout 按地图比例收放
         lcol = QVBoxLayout()
+        lcol.setContentsMargins(0, 0, 0, 0)   # 默认边距会让地图凭空小一圈
         lcol.setSpacing(8)
         self._fp_map = None
+        self._fp_map_card = None
         if provs:
             from .china_map_widget import ChinaMapWidget, map_legend
             map_card = QFrame()
             map_card.setObjectName("Card")
             mcv = QVBoxLayout(map_card)
             mcv.setContentsMargins(8, 8, 8, 8)
-            self._fp_map = ChinaMapWidget(dict(provs))
-            self._fp_map.setMinimumHeight(430)
+            self._fp_map = ChinaMapWidget(dict(provs), min_height=260)
             self._fp_map.province_clicked.connect(self._fp_on_province)
             mcv.addWidget(self._fp_map, 1)
+            self._fp_map_card = map_card
+            # 卡片高由 _fp_relayout 用 setMaximumHeight 收放(stretch 把卡片
+            # 顶满左栏可用高): 不能用 setFixedHeight——固定高会撑大卡片
+            # sizeHint, 滚动区跟着把内容撑高, 页面又出滚动条(实测踩坑)。
+            # 尾部 stretch 用 0: 因子 1 会和卡片平分多余高度, 卡片顶不满
             lcol.addWidget(map_card, 1)
-            lcol.addWidget(map_legend())
-            # 操作说明(滚轮缩放/拖动平移)已在图例里, 这里只留点击筛选的提示
-            hint = QLabel(t("点击省份 → 右侧只看该省鸟点；再点一次取消",
-                            "Click a province to filter the list on the "
-                            "right; click again to clear"))
-            hint.setObjectName("Hint")
-            hint.setWordWrap(True)
-            lcol.addWidget(hint)
+            lcol.addStretch(0)
         else:
             tip = QLabel(t("还没有带地区的照片，地图暂不可用",
                            "No geo-tagged photos yet"))
             tip.setObjectName("Hint")
             lcol.addWidget(tip)
-        lcol.addStretch(1)
+            lcol.addStretch(0)
         lhost = QWidget()
         lhost.setLayout(lcol)
+        self._fp_lhost = lhost
         row.addWidget(lhost, 3)
 
-        # 右栏: 筛选头 + 独立滚动列表
+        # 右栏: 统计行 + 筛选头 + 图例 + 点击提示 + 独立滚动列表
         rcol = QVBoxLayout()
+        rcol.setContentsMargins(0, 0, 0, 0)   # 与左栏对齐(默认边距两边不一致)
         rcol.setSpacing(8)
+        # 统计行(2026-12-11 验收: 从两栏上方挪进右栏最顶上, 地图多拿一整行
+        # 高度; 小一号、次要色、可换行, 不顶宽右栏)
+        self._fp_summary = QLabel(t(
+            f"足迹：{n_prov} 个省级地区 · {len(spots)} 个鸟点 · {years} 个年份",
+            f"Footprints: {n_prov} provinces · {len(spots)} spots · "
+            f"{years} years"))
+        self._fp_summary.setStyleSheet(
+            f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
+        self._fp_summary.setWordWrap(True)
+        rcol.addWidget(self._fp_summary)
         bar = QHBoxLayout()
         self._fp_title = QLabel("")
         self._fp_title.setStyleSheet(
@@ -1147,22 +1202,76 @@ class LifePage(QWidget):
         self._fp_clear.clicked.connect(self._fp_clear_filter)
         bar.addWidget(self._fp_clear)
         rcol.addLayout(bar)
+        if provs:
+            lg = map_legend()
+            lg.setWordWrap(True)        # 右栏宽度有限, 图例可换行不撑宽
+            rcol.addWidget(lg)
+            # 操作说明(滚轮缩放/拖动平移)已在图例里, 这里只留点击筛选的提示
+            hint = QLabel(t("点击省份 → 右侧只看该省鸟点；再点一次取消",
+                            "Click a province to filter the list on the "
+                            "right; click again to clear"))
+            hint.setObjectName("Hint")
+            hint.setWordWrap(True)
+            rcol.addWidget(hint)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setMinimumWidth(300)
+        scroll.setMinimumWidth(280)
+        # 竖向 Ignored: 鸟点卡叠多高都不顶大右栏的 sizeHint——列表本来就自己
+        # 滚, 两栏高度交给窗口可见区域(否则内容越多页面越滚不完, 又回老样子)
+        scroll.setSizePolicy(QSizePolicy.Policy.Expanding,
+                             QSizePolicy.Policy.Ignored)
         self._fp_host = QWidget()
         self._fp_lay = QVBoxLayout(self._fp_host)
         self._fp_lay.setContentsMargins(0, 0, 4, 0)
         self._fp_lay.setSpacing(8)
         scroll.setWidget(self._fp_host)
         rcol.addWidget(scroll, 1)
+        self._fp_scroll = scroll
         rhost = QWidget()
         rhost.setLayout(rcol)
+        self._fp_rhost = rhost
         row.addWidget(rhost, 2)
 
-        cv.addWidget(host, 1)
+        # 因子给大: refresh() 在每个 Tab 末尾补的 addStretch(1) 只分到
+        # ~1/101 的多余高度(≈2px, 可忽略), 两栏才能随窗口上下铺满; 而窗口
+        # 变小时 host 最小高固定 320, 内容收缩不受钉死的高影响, 不卡死
+        cv.addWidget(host, 100)
         self._fp_fill(spots)
+        QTimer.singleShot(0, self._fp_relayout)   # 等首次布局拿到真实尺寸
+
+    def _fp_relayout(self):
+        """地图卡片=地图的自然尺寸(不留白、两栏上下铺满)。
+
+        地图控件保持中国真实宽高比(画布 _CW/_CH, 等比缩放不许拉伸), 卡片
+        就按同一比例定: 高度可用多少卡就多高; 窗口不够宽时按宽度受限、卡片
+        高随之收小, 多余高度留在左栏卡外, 右栏列表始终占满整列。仅数值变化
+        才写回, 防 resize/过滤回调循环触发。host 高度只读不写——最小高固定
+        320, 窗口缩放时内容收缩不受影响(不卡死), 触发靠 host 的 resized
+        信号和 viewport 过滤器双保险。"""
+        from .china_map_widget import _CW, _CH
+        host = getattr(self, "_fp_cols", None)
+        card = getattr(self, "_fp_map_card", None)
+        lhost = getattr(self, "_fp_lhost", None)
+        if host is None or card is None or lhost is None:
+            return
+        try:
+            hw, hh = host.width(), host.height()
+        except RuntimeError:            # refresh 重建后旧容器已删, 跳过
+            return
+        PAD, GAP, LIST_MIN = 16, 14, 280   # 卡内边距8*2 / 两栏间距 / 列表最小宽
+        map_h_avail = max(200, hh - PAD)               # 按可用高度
+        max_map_w = max(280, hw - GAP - LIST_MIN - PAD)  # 按可用宽度(留右栏)
+        map_w = min(round(map_h_avail * _CW / _CH), max_map_w)
+        map_h = min(map_h_avail, round(map_w * _CH / _CW))
+        if map_w + PAD == lhost.maximumWidth() \
+                and map_h + PAD == card.maximumHeight():
+            return                     # 数值没变不写回(防布局抖动/递归)
+        # 左栏钉宽(不能用 maxW: 行布局的 stretch 因子会先按比例分宽, 左栏
+        # 实际拿到的比 maxW 窄, 地图就变形留白); setFixedWidth 同时是 hint,
+        # 整页宽 hint 仍小于视口宽, 不会挤出横向滚动条
+        lhost.setFixedWidth(map_w + PAD)
+        card.setMaximumHeight(map_h + PAD)   # 卡内边距8, 卡片自然高度=地图+16
 
     def _fp_clear_filter(self):
         if self._fp_map is not None:

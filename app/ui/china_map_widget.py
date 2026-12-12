@@ -106,7 +106,8 @@ class ChinaMapWidget(QWidget):
 
     province_clicked = Signal(str)
 
-    def __init__(self, counts: dict[str, int], parent=None):
+    def __init__(self, counts: dict[str, int], parent=None,
+                 min_height: int = 430):
         super().__init__(parent)
         self._counts = counts
         self._hover: str | None = None   # 悬浮省名
@@ -120,7 +121,8 @@ class ChinaMapWidget(QWidget):
         self._press = None               # 按下位置(判断单击/拖动)
         self._moved = False
         self._sel: str | None = None     # 选中省名(点击筛选)
-        self.setMinimumHeight(430)
+        # 最小高可调(足迹Tab改版: 由外部按布局给小值, 其余调用方默认 430 不变)
+        self.setMinimumHeight(min_height)
         self.setMouseTracking(True)
         self.setCursor(Qt.OpenHandCursor)
         self._name_for_region = {}
