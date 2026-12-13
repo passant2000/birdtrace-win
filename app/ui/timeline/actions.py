@@ -217,6 +217,97 @@ class ActionsMixin:
         pd.canceled.connect(w.cancel)
         threading.Thread(target=w.run, daemon=True).start()
 
+    def _read_file_ratings(self):
+        """从照片文件读取星级(2026-12-13): 把其他软件(Lightroom/资源管理器等)
+        写进照片文件的星级带入鸟迹——给已导入但还没评星的照片补星。
+        只填还没有评星的照片, 已评过星的不改动; 只读文件, 绝不写回。
+        照 _sync_site_cloud 范式: 后台线程只逐张 read_rating(不碰数据库),
+        扫完回界面线程确认+一次性写库。"""
+        from ...core.importer import (apply_file_ratings,
+                                      collect_file_ratings,
+                                      file_rating_candidates)
+        if getattr(self, "_file_rating_busy", False):
+            QMessageBox.information(
+                self, t("正在读取", "Scan in progress"),
+                t("上一次读取还在后台进行，请等它结束。",
+                  "The previous scan is still running; please wait."))
+            return
+        from PySide6.QtCore import QObject
+        from PySide6.QtCore import Signal as QSignal
+        from PySide6.QtWidgets import QProgressDialog
+
+        candidates = file_rating_candidates(self.lib)   # 界面线程查库
+
+        class _Worker(QObject):
+            progress = QSignal(int, int)
+            finished = QSignal(list, bool)   # found, cancelled
+
+            def __init__(self, cands):
+                super().__init__()
+                self.cands = cands
+                self._cancel = False
+
+            def cancel(self):
+                self._cancel = True
+
+            def run(self):
+                found = collect_file_ratings(
+                    self.cands, progress_cb=self.progress.emit,
+                    cancelled_cb=lambda: self._cancel)
+                self.finished.emit(found, self._cancel)
+
+        self._file_rating_busy = True
+        w = self._file_rating_worker = _Worker(candidates)
+        pd = QProgressDialog(t("正在读取照片文件里的星级…",
+                               "Reading star ratings from files…"),
+                             t("取消", "Cancel"), 0, max(len(candidates), 1),
+                             self)
+        pd.setWindowModality(Qt.WindowModal)
+        pd.setMinimumDuration(300)
+
+        def on_prog(done, total):
+            if not pd.wasCanceled():
+                pd.setValue(min(int(done), int(total)))
+
+        def on_fin(found, cancelled):
+            self._file_rating_busy = False
+            pd.cancel()
+            if cancelled:
+                return
+            m = len(found)
+            if not m:
+                QMessageBox.information(
+                    self, t("从照片文件读取星级", "Read star ratings from files"),
+                    t("没有发现文件里带星级且尚未评星的照片",
+                      "No unrated photos with star ratings in their files "
+                      "were found"))
+                return
+            if QMessageBox.question(
+                    self, t("从照片文件读取星级", "Read star ratings from files"),
+                    t(f"库里有 {len(candidates)} 张尚未评星的照片，其中 {m} 张的"
+                      f"文件里带有星级。带入这 {m} 张？（在鸟迹里已评过星的"
+                      "照片不会改动）",
+                      f"{len(candidates)} photos in the library have no star "
+                      f"rating yet, and {m} of them carry a rating inside "
+                      f"their file. Apply these {m}? (Photos already rated "
+                      "in BirdTrace are not touched)"),
+                    ) != QMessageBox.Yes:
+                return
+            n = apply_file_ratings(self.lib, found)   # 界面线程一次性写库
+            self.lib._sidecar_touch(photo_ids=[pid for pid, _s in found])
+            self.refresh(force=True)
+            if hasattr(self.win, "library_changed"):
+                self.win.library_changed.emit()
+            QMessageBox.information(
+                self, t("从照片文件读取星级", "Read star ratings from files"),
+                t(f"已带入 {n} 张星级",
+                  f"Applied star ratings to {n} photos"))
+
+        w.progress.connect(on_prog)
+        w.finished.connect(on_fin)
+        pd.canceled.connect(w.cancel)
+        threading.Thread(target=w.run, daemon=True).start()
+
     # ---------- 标签/作品集(1.0冲刺⑭⑮) ----------
 
     def _build_tools_button(self):
@@ -263,10 +354,21 @@ class ActionsMixin:
             "Publish the static site to Cloudflare Pages in one click "
             "(incremental); set the Account ID and API token in Settings "
             "first"))
+        a_rate = m.addAction(t("从照片文件读取星级…",
+                               "Read star ratings from files…"))
+        a_rate.setToolTip(t(
+            "把照片文件里由其他软件写入的星级（资源管理器「详细信息-"
+            "分级」/Lightroom 等）带入鸟迹；只填还没有评星的照片，"
+            "已评过星的不改动，也不写回照片文件",
+            "Bring in star ratings written into photo files by other "
+            "apps (Explorer \"Details - Rating\", Lightroom, etc.); "
+            "only unrated photos are filled, rated photos are untouched, "
+            "and files are never modified"))
         a_exp.triggered.connect(self._export_wizard)
         a_dup.triggered.connect(self._open_dups)
         a_rep.triggered.connect(self._open_birdreport)
         a_site.triggered.connect(self._open_site)
         a_sync.triggered.connect(self._sync_site_cloud)
+        a_rate.triggered.connect(self._read_file_ratings)
         btn.setMenu(m)
         return btn

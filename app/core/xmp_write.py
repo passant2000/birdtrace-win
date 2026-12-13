@@ -89,6 +89,52 @@ def read_xmp(path: str | Path) -> str | None:
     return None
 
 
+def read_xmp_head(path: str | Path, limit: int = 1 << 20) -> str | None:
+    """只读文件头部(默认 1MB)找 APP1 XMP 段(2026-12-13, 供星级等只读
+    元数据的场景): 元数据段全在 SOS 之前且通常紧跟 SOI——为读几百字节
+    XMP 把几十 MB 的整张照片读进内存, 在机械盘/网络盘上又慢又白占内存。
+    规则:
+    · 头部里有完整的标准头 APP1 XMP 段 → 返回其文本;
+    · 头部已走到 SOS(说明全部元数据段都在头部内)且没有 XMP → None,
+      绝不再读剩余部分;
+    · 头部装不下前面的段(段跨过 limit 边界, 如超大的 ICC 档案/17 个
+      最大长度 APP2) → 退回 read_xmp(path) 整文件读, 结果一致。
+    解析逻辑与 read_xmp/_segments 同源; read_xmp 本身未改(XMP 写回链路
+    在用)。"""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(limit)
+    except OSError:
+        return None
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 4 <= len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if marker == 0xDA:   # SOS: 元数据段已全部在头部, 没有就是没有
+            return None
+        seg_len = (data[i + 2] << 8) | data[i + 3]
+        end = i + 2 + seg_len
+        if end > len(data):
+            if len(data) < limit:   # 整文件已在内存: 长度字段越界=损坏,
+                return None         # read_xmp 扫同一段也找不到 XMP
+            return read_xmp(path)   # 文件更长: 段跨过头部边界, 退回整读
+        if marker == 0xE1 and data[i + 4:i + 4 + len(XMP_NS_HDR)] == XMP_NS_HDR:
+            # 与 read_xmp 同口径: 去掉 29 字节命名空间头, 只返回文本
+            return data[i + 4 + len(XMP_NS_HDR):end].decode("utf-8", "replace")
+        i = end
+    # 头部耗尽仍未见 SOS/XMP: 整文件≤limit 时已看全, 与 read_xmp 同答;
+    # len==limit 且文件更长时头部之后可能还有段 → 退回整文件读
+    if len(data) == limit:
+        return read_xmp(path)
+    return None
+
+
 # 瞬时性占用=杀毒/搜索索引/文档防护类程序短暂打开刚写出的文件做扫描:
 # Windows 报 PermissionError, 对应 winerror 5(拒绝访问)/32(共享冲突)。
 _TRANSIENT_WINERRORS = (5, 32)

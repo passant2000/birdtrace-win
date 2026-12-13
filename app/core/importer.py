@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from ..db import Library
-from ..exif import SUPPORTED_EXTS, read_exif
+from ..exif import SUPPORTED_EXTS, read_exif, read_rating
 from .exporter import RAW_EXTS
 
 # 主导入链可收的扩展名=成品图 + RAW/DNG(1.0冲刺⑧成对编目:
@@ -91,6 +91,7 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     total = len(files)
     hash_cache: dict[str, str] = {}
     imported: list[tuple[int, str, str]] = []   # (pid, hash, 源文件夹)
+    fr_by_pid: dict[int, int] = {}   # pid→文件自带星级(read_exif已顺带读出)
 
     # 先按路径排除已导入的(统一绝对路径: 相对路径会让识别子进程在
     # 别的cwd下找不到文件; UI的QFileDialog天然绝对, 此处防御脚本/API调用)
@@ -154,6 +155,7 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 if not is_video(target):   # 视频缩略图走controller抽帧队列
                     ensure_thumbnail(lib.root, str(target), fh, 512)
                 imported.append((pid, fh, str(f.parent)))
+                fr_by_pid[pid] = ex.get("rating") or 0
                 known.add(fh)
                 stats["added"] += 1
             except Exception:
@@ -177,6 +179,18 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
         stats["sidecar"] = apply_for_imports(lib, imported)
     except Exception:
         stats["sidecar"] = {"restored": 0, "spots": 0, "folders": 0}
+    # 文件自带星级带入(2026-12-13): 其他软件(Lightroom/Windows资源管理器等)
+    # 写进照片文件的星级(xmp:Rating/EXIF Rating), 导入时一并带入。
+    # 放在 sidecar 回填之后、逐张 _sidecar_touch 之前——这样:
+    # ① .birdtrace.json 里已有的星级(鸟迹自己打的) > 文件里的星级:
+    #   apply 只填 rating 仍为 0 的行, 与 sidecar「已有编辑优先」同一
+    #   原则, 本机/另一台机器的人工评星永远不被文件里的星级覆盖;
+    # ② 星级落库后紧接的 sidecar 脏标记会把星级带出 .birdtrace.json。
+    try:
+        stats["file_rated"] = apply_file_ratings(
+            lib, [(pid, stars) for pid, stars in fr_by_pid.items() if stars])
+    except Exception:
+        stats["file_rated"] = 0
     for _pid, _fh, _src in imported:
         lib._sidecar_touch(photo_ids=[_pid])
     try:
@@ -184,6 +198,53 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     except Exception:
         stats["pairs"] = 0
     return stats
+
+
+# ---------- 文件自带星级(2026-12-13): 导入链与「从照片文件读取星级…」共用 ----------
+
+def file_rating_candidates(lib) -> list[tuple[int, str]]:
+    """待补星级候选: 库内 rating 为 0/NULL 且非视频的 (id, path)。
+    已评过星的照片一律不进候选——人工评星优先于文件星级。"""
+    rows = lib.conn.execute(
+        "SELECT id, path FROM photos WHERE IFNULL(rating,0)=0 "
+        "AND IFNULL(is_video,0)=0 ORDER BY id").fetchall()
+    return [(r["id"], r["path"]) for r in rows]
+
+
+def collect_file_ratings(candidates: list[tuple[int, str]],
+                         progress_cb=None, cancelled_cb=None
+                         ) -> list[tuple[int, int]]:
+    """逐张 read_rating 收集文件自带星级。只读文件、绝不碰数据库
+    (可整段放进后台线程); 文件不存在/无星级跳过。progress_cb(已完成,
+    总数)/cancelled_cb()→bool 供界面进度框用。返回 [(photo_id, 星级)]。"""
+    out: list[tuple[int, int]] = []
+    total = len(candidates)
+    for i, (pid, path) in enumerate(candidates, 1):
+        if cancelled_cb and cancelled_cb():
+            break
+        stars = read_rating(path)
+        if stars:
+            out.append((pid, stars))
+        if progress_cb:
+            progress_cb(i, total)
+    return out
+
+
+def apply_file_ratings(lib, found: list[tuple[int, int]]) -> int:
+    """把 [(photo_id, 星级)] 一次性写库(同一事务, 末尾一次 commit),
+    返回实际写入张数。WHERE 限定 rating 仍为 0 且非视频——只补空,
+    在鸟迹里已评过星的照片绝不改动; 绝不调用 set_rating(那是人工评星
+    入口, 自带逐张 _sidecar_touch), 脏标记由调用方统一 _sidecar_touch。"""
+    n = 0
+    for pid, stars in found:
+        cur = lib.conn.execute(
+            "UPDATE photos SET rating=? WHERE id=? AND IFNULL(rating,0)=0 "
+            "AND IFNULL(is_video,0)=0",
+            (max(0, min(5, int(stars))), pid))
+        if cur.rowcount and cur.rowcount > 0:
+            n += cur.rowcount
+    lib.conn.commit()
+    return n
 
 
 def _merge_pairs(lib) -> int:
