@@ -21,6 +21,11 @@ assets/*
 # 否则 fresh clone 生成站点时无模板(旧版靠内嵌 fallback 掩盖了这一点)
 !assets/templates/
 !assets/templates/**
+# 例外: 地区物种名录是识别功能的数据(由 tools/export_sp_regions.py 生成, 源头是
+# eBird 地区清单), 必须进仓库——否则 fresh clone / 换机器后地区名录是旧的
+!assets/data/
+assets/data/*
+!assets/data/sp_regions.json
 
 # 大二进制一律防误提交
 *.onnx
