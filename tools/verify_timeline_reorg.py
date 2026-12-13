@@ -433,7 +433,7 @@ def run(app, holder):
          "excluded_pending": 2, "excluded_reject": 0,
          "excluded_low_star": 3},
         {"project_url": "u", "url": ""})
-    check("另有 2 个低置信鸟种未上站" in txt, "原有低置信句保留")
+    check("另有 2 个识别把握低的鸟种未上站" in txt, "原有识别把握低句保留")
     check("因标记为待定未上站 2 张" in txt, "待定排除数显示")
     check("因星级只有 1~2 星未上站 3 张" in txt, "低星排除数显示")
     check("拒绝未上站" not in txt, "为0的项(拒绝)不显示")

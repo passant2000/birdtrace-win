@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QGridLayout,
                                QMessageBox, QProgressBar, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from ..core import regions
+from ..core import prefs, regions
 from ..core.importer import IMPORT_EXTS, import_files, scan_sources
 from ..core.scan import scan_roots_get, scan_roots_set
 from ..db import Library
@@ -27,6 +27,10 @@ from ..theme.widgets import PhotoGridItem, SegmentedControl, ToggleSwitch, make_
 
 PREVIEW_THUMB = 120
 GRID_COLS = 7
+# 导入方式段位→方式键(与下面 SegmentedControl 的段序一一对应, 顺序固定)。
+# 记忆里存键不存裸下标: 将来段序重排也不受影响; 恢复与 _start_import 共用
+# 这一张表, 不会两边漂移。
+MODE_SEG_KEYS = ("ref", "copy", "move")
 
 
 class PreviewThread(QThread):
@@ -254,12 +258,22 @@ class ImportPage(QWidget):
 
         # ---- 目标 ----
         card2, form2 = make_card(t("导入方式", "Import mode"))
+        # 记忆统一(WP-P 推给 WP-T 补做): 恢复上次手选的导入方式。存的是
+        # 方式键("ref"/"copy"/"move", 见 MODE_SEG_KEYS)不是裸下标; 没记过/
+        # 存坏→默认第0段(引用原位置), 与改造前一致
+        m = prefs.recall(self.lib, "import_page").get("mode")
+        m_idx = MODE_SEG_KEYS.index(m) if m in MODE_SEG_KEYS else 0
         self.mode_seg = SegmentedControl(
             [t("引用原位置（文件不动）", "Reference (files stay in place)"),
              t("复制到新位置", "Copy to new location"),
-             t("移动到新位置", "Move to new location")])
+             t("移动到新位置", "Move to new location")], current=m_idx)
         form2.addWidget(self.mode_seg)
+        # changed 只在用户点击段位时发(程序 setCurrent 不发): 在这里记用户
+        # 手选; 构造恢复/程序赋值都不经过它, 不会把默认值写进记忆
         self.mode_seg.changed.connect(self._mode_changed)
+        self.mode_seg.changed.connect(
+            lambda i: prefs.remember(self.lib, "import_page",
+                                     {"mode": MODE_SEG_KEYS[i]}))
 
         dest_row = QHBoxLayout()
         self.dest_edit = QLineEdit()
@@ -294,6 +308,9 @@ class ImportPage(QWidget):
         self.spot_combo = QComboBox()
         self.spot_combo.setMinimumWidth(280)
         self.spot_combo.currentIndexChanged.connect(self._spot_changed)
+        # activated 只在用户手选下拉项时发(程序赋值/恢复都不触发): 在这里
+        # 记忆(WP-P); 拖拽/刷新设源等程序流程不会把默认项写进记忆
+        self.spot_combo.activated.connect(self._spot_picked)
         spot_row.addWidget(self.spot_combo)
         spot_row.addStretch(1)
         form4.addLayout(spot_row)
@@ -309,7 +326,8 @@ class ImportPage(QWidget):
         form4.addWidget(self.spot_hint)
         lay.addWidget(card4)
 
-        # ---- 常用目录增量扫描(1.0冲刺⑯): 手动触发, 不做后台监控 ----
+        # ---- 常用目录增量扫描(1.0冲刺⑯): 这里只手动扫描; 启动后的后台
+        # 自动扫描在 controller(WP-T T3), 发现新照片走顶部内嵌提示 ----
         card_s, form_s = make_card(t("常用目录增量扫描", "Scan library folders"))
         srow = QHBoxLayout()
         from PySide6.QtWidgets import QStackedWidget
@@ -395,7 +413,9 @@ class ImportPage(QWidget):
 
         self._load_regions()
         self._load_spots()
-        self._mode_changed(0)
+        # setCurrent 不发 changed(SegmentedControl既有坑): 初值手动对齐——
+        # 恢复的不是第0段时, 目标目录行的显隐也要跟上
+        self._mode_changed(self.mode_seg.currentIndex())
 
     # ---------- 鸟点 ----------
     AUTO = "__auto__"
@@ -553,6 +573,11 @@ class ImportPage(QWidget):
     def _load_spots(self):
         """刷新鸟点下拉, 尽量保持当前选择。"""  # i18n:ok docstring
         cur = self.spot_combo.currentData()
+        if cur is None:
+            # 首次填充(只有构造时下拉是空的): 从记忆恢复上次手选的鸟点
+            # (WP-P); 没记过/鸟点已删→None 或 findData 找不到, 都走下面的
+            # 回落停在默认第0项「自动按GPS」, 不抛异常也不选错点
+            cur = self._recall_spot()
         self.spot_combo.blockSignals(True)
         self.spot_combo.clear()
         self.spot_combo.addItem(t("自动按GPS归组（推荐）", "Auto-group by GPS (recommended)"), self.AUTO)
@@ -595,6 +620,25 @@ class ImportPage(QWidget):
             self.spot_combo.setCurrentIndex(max(0, idx))
         self.spot_combo.blockSignals(False)
         self._update_spot_hint()
+
+    def _recall_spot(self):
+        """记忆里的鸟点选择→下拉项 data: 存的是鸟点id或选项键(AUTO/NONE),
+        不存下标。没记过/存坏了/是「新建」动作项→None; 鸟点id已被删除时
+        原样返回, 由 _load_spots 的 findData 找不到而回落默认项。"""
+        v = prefs.recall(self.lib, "import_page").get("spot")
+        if v in (self.AUTO, self.NONE) or isinstance(v, int):
+            return v
+        return None
+
+    def _spot_picked(self, _idx: int):
+        """用户手选鸟点后记忆(WP-P): activated 只由用户操作触发, _load_spots
+        的恢复与程序赋值都不经过它——不会把默认值写进记忆。选「新建」时本
+        信号在挂点对话框收尾后才发, 此刻 currentData 已是最终结果(新点id
+        或回退项), 按它记即可; 「新建」本身是动作项, 永不落库。"""
+        data = self.spot_combo.currentData()
+        if data is None or data == self.NEW:
+            return
+        prefs.remember(self.lib, "import_page", {"spot": data})
 
     def _update_spot_hint(self):
         data = self.spot_combo.currentData()
@@ -831,7 +875,8 @@ class ImportPage(QWidget):
             self.cancel_btn.setEnabled(False)
 
     def _start_import(self):
-        mode = {0: "ref", 1: "copy", 2: "move"}[self.mode_seg.currentIndex()]
+        # 段位→方式键走 MODE_SEG_KEYS(与记忆恢复共用同一张表, 不另写一份)
+        mode = MODE_SEG_KEYS[self.mode_seg.currentIndex()]
         dest = None
         if mode in ("copy", "move"):
             dest = self.dest_edit.text().strip()

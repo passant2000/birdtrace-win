@@ -611,9 +611,12 @@ class PhotoViewer(QDialog):
         rows.append(_row(t("位置", "Location"), _html.escape(
             photo.get("spot_name") or t("未挂鸟点", "no birding spot"))))
         if photo.get("aesthetic") is not None:
+            # 美学分弱化(dim=数值降一档色): 原计划「标成 AI 美学并弱化」,
+            # 火花图标自带橙色 span 不受 td 颜色影响(16.5补丁②, 2026-12-13)
             rows.append(_row(t("AI 美学", "AI aesthetic"),
                              icons.markup("sparkles", "✨", theme.ORANGE, 15)
-                             + f" {float(photo['aesthetic']):.1f} / 10"))
+                             + f" {float(photo['aesthetic']):.1f} / 10",
+                             dim=True))
         if photo.get("gps_lat") is not None and photo.get("gps_lon") is not None:
             rows.append(_row(t("坐标", "GPS"),
                              f"{photo['gps_lat']:.4f}, {photo['gps_lon']:.4f}",

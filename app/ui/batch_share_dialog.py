@@ -561,9 +561,10 @@ class BatchShareDialog(QDialog):
         n = len(cands)
         self.count_hint.setText(t(
             f"共 {n} 张（每鸟种 {self.per_combo.currentData() or 1} 张「最美」："
-            "美学×置信，仅已确认或置信≥0.5）",
+            "AI 美学×识别把握，仅已确认或识别把握≥0.5）",
             f"{n} cards ({self.per_combo.currentData() or 1} “best” per "
-            "species: aesthetic × confidence; confirmed or ≥ 0.5 only)"))
+            "species: AI aesthetic × confidence; confirmed or "
+            "confidence ≥ 0.5 only)"))
 
     # ---------- 导出 ----------
     def _card_info(self, row: dict, style: dict | None = None) -> dict:

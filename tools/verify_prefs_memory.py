@@ -979,6 +979,71 @@ def run(app):
     finally:
         ss_mod.build_site = orig_build
 
+    # ---------- [11b] 导入页: 导入方式/鸟点选择记忆(WP-P推给WP-T补做) ----------
+    print("[11b] 导入页: 导入方式/鸟点选择记忆")
+    import time
+    from app.ui.import_page import ImportPage
+
+    # 没记过: 默认段位+默认鸟点项(与改造前一致); 且构造页面本身不写记忆
+    # (防"一打开页面就把默认值写进记忆")
+    pg = ImportPage(lib, PROJ / "assets", None)
+    check(pg.mode_seg.currentIndex() == 0,
+          "没记过: 导入方式=默认「引用原位置」")
+    check(pg.spot_combo.currentData() == pg.AUTO,
+          "没记过: 鸟点=默认「自动按GPS」")
+    check(prefs.recall(lib, "import_page") == {},
+          "构造导入页不写记忆(默认值不落库)")
+    # 用户动作模拟: 点「复制到新位置」段(buttons.click=真实点击链路, 触发
+    # changed 落库; setCurrent 不发 changed 不能用), 下拉手选鸟点后补发
+    # activated(只在用户手选时发, 照 spot_dialog 间隔同款桩)
+    sid_imp = lib.create_spot("导入记忆点")
+    pg.refresh()
+    si = pg.spot_combo.findData(sid_imp)
+    check(si >= 0, "新鸟点出现在下拉里")
+    pg.mode_seg.buttons[1].click()
+    pg.spot_combo.setCurrentIndex(si)
+    pg.spot_combo.activated.emit(si)
+    got = prefs.recall(lib, "import_page")
+    check(got.get("mode") == "copy" and got.get("spot") == sid_imp,
+          f"手选即记: 方式键=copy + 鸟点id ({got})")
+    pg.deleteLater()
+    app.processEvents()
+    # 重新构造: 段位与鸟点都恢复
+    pg2 = ImportPage(lib, PROJ / "assets", None)
+    check(pg2.mode_seg.currentIndex() == 1
+          and pg2.spot_combo.currentData() == sid_imp,
+          "再构造: 方式=「复制」、鸟点=上次手选的鸟点")
+    # 程序赋值(setCurrentIndex 不发 activated)不落库
+    pg2.spot_combo.setCurrentIndex(pg2.spot_combo.findData(pg2.NONE))
+    pg2.deleteLater()
+    app.processEvents()
+    pg3 = ImportPage(lib, PROJ / "assets", None)
+    check(pg3.spot_combo.currentData() == sid_imp,
+          "程序赋值不落库(仍是上次手选的鸟点)")
+    pg3.deleteLater()
+    app.processEvents()
+    # 记忆里的鸟点从库里删掉 → 回落默认项「自动按GPS」, 不抛异常;
+    # 方式记忆不受影响; 拖拽/设源这类程序流程不把记忆改坏
+    lib.delete_spot(sid_imp)
+    pg4 = ImportPage(lib, PROJ / "assets", None)
+    check(pg4.spot_combo.currentData() == pg4.AUTO,
+          "记忆的鸟点已删→回落「自动按GPS」且不抛异常")
+    check(pg4.mode_seg.currentIndex() == 1, "方式记忆不受鸟点删除影响")
+    drop_img = LIB_DIR / "drop_imp.jpg"
+    make_img(drop_img, 900)
+    pg4.accept_dropped_paths([str(drop_img)])
+    t0 = time.time()
+    while pg4.preview_thread is not None \
+            and pg4.preview_thread.isRunning() and time.time() - t0 < 30:
+        app.processEvents()
+        time.sleep(0.02)
+    got = prefs.recall(lib, "import_page")
+    check(got.get("mode") == "copy" and got.get("spot") == sid_imp,
+          f"拖拽设源不碰记忆 (mode={got.get('mode')}, "
+          f"spot={got.get('spot')})")
+    pg4.deleteLater()
+    app.processEvents()
+
     # ---------- [12] 静态检查 ----------
     print("[12] 静态检查")
     import subprocess

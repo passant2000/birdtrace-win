@@ -52,7 +52,7 @@ TOUR_ITEMS = [
       "Timeline → Tools → Bird report exports CSV rows plus one best photo "
       "per species"), "timeline"),
     ("filter", "🧰", ("组合筛选", "Combined filters"),
-     ("时间线第二行：星级×选片×标签×作品集×鸟点×置信度 多维叠加过滤视图",
+     ("时间线第二行：星级×选片×标签×作品集×鸟点×识别把握 多维叠加过滤视图",
       "Timeline's second row stacks rating×pick×tag×collection×spot×"
       "confidence view filters"), "timeline"),
     ("tag", "🏷️", ("标签 & 作品集", "Tags & collections"),

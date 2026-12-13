@@ -135,7 +135,11 @@ class YearbookPage(QWidget):
 
         from ..theme.widgets import PageHeader
         head = QHBoxLayout()
-        self.title = PageHeader(t("年度年鉴", "Yearbook"))
+        self.title = PageHeader(
+            t("年度年鉴", "Yearbook"),
+            subtitle=t("回顾看数据与图表，这里出可导出 PDF 的成品。",
+                       "The review page shows data and charts; this one "
+                       "makes the exportable PDF."))
         head.addWidget(self.title, 1)
         self.year_combo = QComboBox()
         self.year_combo.setCursor(Qt.PointingHandCursor)

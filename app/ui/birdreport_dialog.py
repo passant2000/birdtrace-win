@@ -93,11 +93,12 @@ class BirdReportDialog(QDialog):
         img_btn = QPushButton(t("归集最美照…", "Collect best photos…"))
         img_btn.setCursor(Qt.PointingHandCursor)
         img_btn.setToolTip(t(
-            "把日期范围内每鸟种一张最美照（美学×置信，已确认或置信≥0.5）"
+            "把日期范围内每鸟种一张最美照（AI 美学×识别把握，"
+            "已确认或识别把握≥0.5）"
             "按「鸟种名_日期」复制到你选的文件夹，配合记录上传手动挑图",
-            "Copy one best photo per species (aesthetic×confidence, "
-            "confirmed or ≥0.5) into a folder as 种名_日期, to hand-pick "
-            "when uploading records"))
+            "Copy one best photo per species (AI aesthetic×confidence, "
+            "confirmed or confidence≥0.5) into a folder as 种名_日期, "
+            "to hand-pick when uploading records"))
         img_btn.clicked.connect(self._collect_photos)
         btns.addWidget(img_btn)
         btns.addStretch(1)

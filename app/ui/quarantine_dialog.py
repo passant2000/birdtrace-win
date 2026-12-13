@@ -36,7 +36,7 @@ class QuarantineDialog(QDialog):
         qdir = t("隔离区", "Quarantine")
         hint = QLabel(t(
             f"隔离=把照片文件移入库目录下的「{qdir}」文件夹并随时可恢复；"
-            "识别、评分、标注全部保留。隔离的照片会同时标为「拒绝」，恢复时"
+            "识别、星级、标注全部保留。隔离的照片会同时标为「拒绝」，恢复时"
             "还原原来的标记。不提供永久删除——是否真删由你自己在"
             "文件管理器里决定。",
             f"Quarantine moves photo files into the library's \"{qdir}\" "
@@ -158,7 +158,7 @@ class QuarantineDialog(QDialog):
         if QMessageBox.question(
                 self, t("移入隔离区", "Move to quarantine"),
                 t(f"将把 {len(rows)} 张照片文件移入库目录下的「隔离区」"
-                  "（识别/评分/标注保留，随时可恢复）。继续？",
+                  "（识别/星级/标注保留，随时可恢复）。继续？",
                   f"Move {len(rows)} photo file(s) into the library "
                   "quarantine folder (recognition/ratings/labels kept, "
                   "restorable anytime). Continue?")) != QMessageBox.Yes:

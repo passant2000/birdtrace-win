@@ -653,7 +653,7 @@ class SelectBarMixin:
         r = QMessageBox.question(
             self, t("批量重新识别", "Batch re-identify"),
             t(f"对选中的 {len(ids)} 张照片重新识别？\n\n"
-              "下一步可选识别范围：增量模式只跑未识别/待复核/低置信，"
+              "下一步可选识别范围：增量模式只跑未识别/待复核/识别把握低的，"
               "人工确认过的完全不动；全量模式会覆盖包括人工确认在内的"
               "全部识别结果，按照片导入时的地区重新识别。",
               f"Re-identify the {len(ids)} selected photos?\n\n"
@@ -901,8 +901,8 @@ class SelectBarMixin:
         # ⑬抽帧识别: 所选视频抽首/中/尾帧喂现有引擎, 不碰识别worker(冻结)
         a_vrec = mm.addAction(t("识别视频帧…", "Identify video frames…"))
         a_vrec.setToolTip(t(
-            "对所选视频抽首/中/尾三帧送识别，取最高置信结果入库"
-            "（低置信自动进待复核；视频不参与自动识别池）",
+            "对所选视频抽首/中/尾三帧送识别，取识别把握最高的结果入库"
+            "（识别把握低的自动进待复核；视频不参与自动识别池）",
             "Extract first/middle/last frames of the selected videos for "
             "identification; the best result is recorded (low confidence "
             "goes to pending review)"))

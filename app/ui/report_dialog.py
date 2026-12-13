@@ -237,7 +237,7 @@ class YearlyReportDialog(QFrame):
         # 年度十八图(AI美学评选): 标题用单色图标(emoji 已换, 无图标字体回落)
         best = d.get("best18") or []
         from ..theme import icons
-        t3 = (t("年度十八图 · AI美学评选"
+        t3 = (t("年度十八图 · AI 美学评选"
                 + (f"（已选 {len(best)} 张）" if 0 < len(best) < 18 else ""),
                 "Best 18 of the year · AI aesthetic picks"
                 + (f" ({len(best)} selected)" if 0 < len(best) < 18 else "")))
@@ -268,7 +268,7 @@ class YearlyReportDialog(QFrame):
             cv3.addWidget(cap)
         else:
             tip3 = QLabel(t("照片完成 AI 美学评分后，这里会展示年度最佳"
-                            "（识别完成会自动在后台评分）",
+                            "（识别完成后会自动在后台评分）",
                             "Once photos have aesthetic scores, the year's "
                             "best will appear here (scoring runs automatically "
                             "in the background after recognition)"))
@@ -385,8 +385,8 @@ class YearlyReportDialog(QFrame):
             p.setPen(QColor(R_META))
             p.setFont(_f(26, 400))
             p.drawText(QRectF(90, gy0 + 58, W - 180, 40), Qt.AlignLeft,
-                       t("AI 按美学评分挑选 · 每种鸟最多两张",
-                         "AI-picked by aesthetic score · max two per species"))
+                       t("按 AI 美学分挑选 · 每种鸟最多两张",
+                         "Picked by AI aesthetic score · max two per species"))
             for i, item in enumerate(best):
                 bx = 90 + (i % b_cols) * (cw2 + b_gap)
                 by = gy0 + 116 + (i // b_cols) * (ch2 + 18)

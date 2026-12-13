@@ -625,8 +625,8 @@ class SpeciesPage(QWidget):
                          "background:transparent;")
         hv.addWidget(t1)
         t2 = QLabel(t(f"{len(photos)} 张 · 没有识别出鸟种的照片（没检测到鸟、"
-                      "或置信度过低不写名，不计入鸟种统计）。低置信但给出了"
-                      "鸟名的在「待复核」页把关；这里可点开照片手工标注，"
+                      "或识别把握过低不写名，不计入鸟种统计）。识别把握低但"
+                      "给出了鸟名的在「待复核」页把关；这里可点开照片手工标注，"
                       "或点「选择」整批标注。",
                       f"{len(photos)} photos · no bird could be named "
                       "(none detected, or confidence below the naming "
@@ -1056,9 +1056,9 @@ class SpeciesPage(QWidget):
             return
         scored = [p for p in photos if p.get("aesthetic") is not None]
         if scored:
-            hint = QLabel(t("✨ 按AI美学评分排序 · 最美的在前（用于封面与年度十八图）",
-                           "✨ Sorted by AI aesthetic score · best first "
-                           "(used for the cover and the year's top 18)"))
+            hint = QLabel(t("✨ 星级优先，同星级按 AI 美学排序 · 最美的在前（用于封面与年度十八图）",
+                           "✨ Star rating first, then AI aesthetic · best "
+                           "first (used for the cover and the year's top 18)"))
             hint.setObjectName("Hint")
             self.content_lay.addWidget(hint)
         from ..theme.widgets import PhotoGridItem, grid_tile_of
@@ -1198,7 +1198,7 @@ class SpeciesPage(QWidget):
         cap.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;font-weight:700;"
                           "background:transparent;")
         bv.addWidget(cap)
-        best = photos[0]   # photos_of_species已按美学评分降序
+        best = photos[0]   # photos_of_species已按星级优先(同星级内AI美学降序)
         ids = [p["photo_id"] for p in photos]
         row = self.lib.conn.execute(
             "SELECT path, file_hash FROM photos WHERE id=?",

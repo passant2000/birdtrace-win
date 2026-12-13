@@ -299,7 +299,11 @@ class YearReviewPage(QWidget):
         lay.setSpacing(12)
 
         head = QHBoxLayout()
-        self.title = PageHeader(t("年度回顾", "Year in review"))
+        self.title = PageHeader(
+            t("年度回顾", "Year in review"),
+            subtitle=t("回顾看数据与图表，成品在「年度年鉴」导出 PDF。",
+                       "Data and charts live here; the finished PDF "
+                       "exports from Yearbook."))
         head.addWidget(self.title, 1)
         self.year_combo = QComboBox()
         self.year_combo.setCursor(Qt.PointingHandCursor)
