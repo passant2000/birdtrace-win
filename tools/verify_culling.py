@@ -726,7 +726,10 @@ print("[17] 静态站")
 from app.core.static_site import build_site
 site = D / "site"
 res_s = build_site(lib, site)
-check(res_s["species"] >= 2, f"站点聚合鸟种(得{res_s['species']})")
+# WP-M M4(2026-12-13): 站点再排除待定与1★/2★低星——本库的kingfisher四张
+# 分别是 已重置识别无记录 / 2★保留 / 拒绝 / 待定, 全部不上站, 只剩未评星
+# 未标记的 sparrow(正好验证"没评星没标记照常上站"), 断言由 >=2 放宽为 >=1
+check(res_s["species"] >= 1, f"站点聚合鸟种(得{res_s['species']})")
 check((site / "index.html").is_file(), "index.html生成")
 gj = json.loads((site / "gallery.json").read_text(encoding="utf-8"))
 check(set(gj) >= {"meta", "species", "months", "regions", "tags",

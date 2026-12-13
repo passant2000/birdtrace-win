@@ -246,14 +246,15 @@ def main():
     check(g["meta"].get("excluded_species", 0) >= 1,
           f"excluded_species>=1 ({g['meta'].get('excluded_species')})")
 
-    # ---------- [6] 档位(规格§四: 256全量/640代表/1280精选/1920仅Hero) ----------
+    # ---------- [6] 档位(规格§四 + WP-M M4: 256全量/640代表/1280鸟种详情
+    # 大图(s.best)+hero/1920=每张上站照片) ----------
     print("[6] 档位")
     n256 = len(list((dest / "images").glob("*.256.webp")))
     n640 = len(list((dest / "images").glob("*.640.webp")))
     n1280 = len(list((dest / "images").glob("*.1280.webp")))
     n1920 = len(list((dest / "images").glob("*.1920.webp")))
     # 预期: 256=上站照片数; 640=best∪月墙∪best18∪封面∩have; 1280=photos_by_h
-    # big==1(含 prune 顺延同步); 1920 = hero 有则 1
+    # big==1(含 prune 顺延同步, M4 后=鸟种best+hero); 1920=每张上站照片
     mids = {s["best"] for s in g["species"]}
     for mm in g["months"]:
         mids |= {p["h"] for p in mm["photos"]}
@@ -266,12 +267,17 @@ def main():
     exp640 = len(mids & have)
     bigs = {h for h, v in g["photos_by_h"].items() if v["big"] == 1}
     exp1280 = len(bigs & have)
-    exp1920 = 1 if g["meta"].get("hero") else 0
+    exp1920 = len(have)
     check(n256 == len(referenced),
           f"256 数==上站照片数 ({n256}=={len(referenced)})")
     check(n640 == exp640, f"640 数==代表/月墙/best18/封面 ({n640}=={exp640})")
     check(n1280 == exp1280, f"1280 数==big 清单 ({n1280}=={exp1280})")
-    check(n1920 == exp1920, f"1920 仅 Hero ({n1920}=={exp1920})")
+    check(n1920 == exp1920,
+          f"1920 数==每张上站照片(WP-M M4) ({n1920}=={exp1920})")
+    bigs_1920 = {h for h in referenced
+                 if (dest / "images" / f"{h}.1920.webp").is_file()}
+    check(bigs_1920 == referenced,
+          f"每张上站照片都有 1920 大图文件 (缺 {sorted(referenced - bigs_1920)[:3]})")
     check(ret["thumb"] == n256 and ret["mid"] == n640
           and ret["web"] == n1280 and ret["xl"] == n1920,
           f"返回统计 thumb/mid/web/xl ({ret['thumb']}/{ret['mid']}/"
@@ -657,6 +663,116 @@ def main():
     check(ok_rk, "英文构建 rc 键均可在 regions_en/species.regions 查到")
     check("s.rc[F.r]" in appjs and '"&r="' in appjs,
           "app.js 卡片按筛选地区取 rc 并在链接带 &r=")
+
+    # ---------- [15] 精选作品区块(WP-M M3「保留就是作品」) ----------
+    print("[15] 精选作品区块")
+    check(g.get("featured") == [],
+          "无保留/4★ 时 site_data featured 为空 (得 "
+          f"{len(g.get('featured') or [])})")
+    check('data-i18n="featuredWorks"' not in idx,
+          "无保留/4★ 时首页不渲染精选作品区块")
+    lib.set_pick([pids[1]], "keep")
+    lib.set_rating([pids[2]], 4)
+    dest_fw = D / "site_fw"
+    build_site(lib, dest_fw)
+    g_fw = json.loads((dest_fw / "gallery.json").read_text(encoding="utf-8"))
+    fw = g_fw.get("featured") or []
+    h_keep, h_star = hashes[pids[1]], hashes[pids[2]]
+    check({p["h"] for p in fw} == {h_keep, h_star},
+          f"keep 与 4★ 照片进 featured (得 {len(fw)})")
+    check([p["h"] for p in fw] == [h_star, h_keep],
+          "档位排序: 4★ 在「未评星且保留」前")
+    check(all(set(p) == {"h", "d", "r", "k", "w", "ht", "ex"} for p in fw),
+          "featured 元素键与 species.photos 同构")
+    check(next(p for p in fw if p["h"] == h_star)["r"] == 4
+          and next(p for p in fw if p["h"] == h_keep)["k"] == 1,
+          "r/k 字段带上星级与保留")
+    idx_fw = (dest_fw / "index.html").read_text(encoding="utf-8")
+    check('data-i18n="featuredWorks"' in idx_fw and "精选作品" in idx_fw,
+          "首页渲染「精选作品」区块(统计区之后)")
+    check(0 < idx_fw.find('data-i18n="featuredWorks"')
+          < idx_fw.find('<h2 data-i18n="featured">'),
+          "区块位置: hero(含统计)之后、精选鸟种区块之前")
+    m_fwsec = re.search(
+        r'<section class="block"><div class="wrap"><div class="head">'
+        r'<div><h2 data-i18n="featuredWorks">.*?data-list>(.*?)</div>',
+        idx_fw, re.S)
+    check(m_fwsec is not None
+          and sorted(re.findall(r'data-h="([^"]+)"', m_fwsec.group(1)))
+          == sorted([h_star, h_keep]),
+          "区块缩略图带 data-h 指纹(点击进现有灯箱)")
+    check((dest_fw / "images" / f"{h_star}.1280.webp").is_file(),
+          "鸟种best(恰为4★)有 1280 档(详情页大图显示用)")
+    check((dest_fw / "images" / f"{h_keep}.1920.webp").is_file()
+          and (dest_fw / "images" / f"{h_star}.1920.webp").is_file(),
+          "featured 照片都有 1920 大图(灯箱取图, WP-M M4)")
+    # 清场: 撤销标记, 不影响后面可能重跑的构建
+    lib.set_pick([pids[1]], "")
+    lib.set_rating([pids[2]], 0)
+
+    # ---------- [16] 站点只同步精华 + 预检(WP-M M4) ----------
+    print("[16] 站点只同步精华(WP-M M4)")
+    check(ret.get("excluded_reject", 0) == 1,
+          f"excluded_reject 统计 ({ret.get('excluded_reject')})")
+    check(ret.get("excluded_pending") == 0
+          and ret.get("excluded_low_star") == 0,
+          "无待定/低星时剔除计数 0")
+    n_files_real = sum(1 for x in dest.rglob("*") if x.is_file())
+    check(isinstance(ret.get("files"), int) and ret["files"] == n_files_real,
+          f"文件总数=实际遍历 ({ret.get('files')}=={n_files_real})")
+    check(abs(ret.get("files_per_photo", 0)
+              - round(n_files_real / g["meta"]["photos"], 2)) < 0.01,
+          f"每张照片平均文件数 ({ret.get('files_per_photo')})")
+    check("return img(h, 1920)" in appjs,
+          "app.js 灯箱一律取 1920 大图(bigSrc)")
+    h_p0 = hashes[pids[0]]
+    lib.set_pick([pids[0]], "pending")
+    dest_m4 = D / "site_m4"
+    ret_m4 = build_site(lib, dest_m4)
+    g_m4 = json.loads((dest_m4 / "gallery.json").read_text(encoding="utf-8"))
+    check(h_p0 not in set(g_m4["photos_by_h"]), "待定片不出现在站点数据")
+    check(not list((dest_m4 / "images").glob(f"{h_p0}.*")),
+          "待定片没有任何图片文件")
+    check(g_m4["meta"]["photos"] == 2,
+          f"待定剔除后统计 ({g_m4['meta']['photos']})")
+    check(ret_m4["excluded_pending"] == 1,
+          f"excluded_pending==1 ({ret_m4['excluded_pending']})")
+    lib.set_pick([pids[0]], "")
+    lib.set_rating([pids[0]], 2)
+    ret_m4b = build_site(lib, dest_m4)
+    g_m4b = json.loads((dest_m4 / "gallery.json").read_text(encoding="utf-8"))
+    check(ret_m4b["excluded_pending"] == 0
+          and ret_m4b["excluded_low_star"] == 1,
+          f"1★/2★ 计入 excluded_low_star ({ret_m4b['excluded_low_star']})")
+    check(h_p0 not in set(g_m4b["photos_by_h"])
+          and not list((dest_m4 / "images").glob(f"{h_p0}.*")),
+          "2★片不上站且无图片文件")
+    lib.set_rating([pids[0]], 3)
+    ret_m4c = build_site(lib, dest_m4)
+    g_m4c = json.loads((dest_m4 / "gallery.json").read_text(encoding="utf-8"))
+    check(h_p0 in set(g_m4c["photos_by_h"])
+          and g_m4c["meta"]["photos"] == 3, "3★ 照常上站(只有低星1/2剔除)")
+    check(all((dest_m4 / "images" / f"{h}.1920.webp").is_file()
+              for h in g_m4c["photos_by_h"]),
+          "上站照片全有 1920 大图文件")
+    lib.set_rating([pids[0]], 0)          # 清场
+    # 部署上限预检: 把 MAX_FILES 收到当前文件数, 将超上限95% → 先拦下
+    from app.core import site_sync as ss
+    n_fw = sum(1 for x in dest_fw.rglob("*") if x.is_file())
+    old_max = ss.MAX_FILES
+    ss.MAX_FILES = n_fw
+    try:
+        try:
+            ss.build_manifest(dest_fw)
+            check(False, "将超上限95%时预检应拦下")
+        except ss.SyncError as e:
+            check("95%" in str(e) and "尚未上传" in str(e),
+                  f"预检提示含占比与『尚未上传』 (得 {str(e)[:48]}…)")
+    finally:
+        ss.MAX_FILES = old_max
+    mf, mf_files = ss.build_manifest(dest_fw)
+    check(len(mf) == n_fw and len(mf_files) == n_fw,
+          f"正常上限内预检通过且清单齐 ({len(mf)})")
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

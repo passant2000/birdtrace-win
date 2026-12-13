@@ -60,8 +60,9 @@
     return d[disp] || disp || "";
   }
   function bigSrc(h) {
-    var m = G.photos_by_h && G.photos_by_h[h];
-    return img(h, m && m.big === 1 ? 1280 : 256);
+    /* WP-M M4: 每张上站照片都出 1920 大图, 灯箱一律取 1920
+       (photos_by_h.big 现在只表示"鸟种详情大图/hero 的 1280 显示档") */
+    return img(h, 1920);
   }
   function cardSrcset(h) {
     return 'srcset="' + img(h, 256) + ' 256w, ' + img(h, 640) +

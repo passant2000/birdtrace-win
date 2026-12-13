@@ -899,14 +899,14 @@ class YearbookDoc:
                 t("年度精选 · 十八图", "Selected Works"), 9, pal.ink,
                 bold=True, serif=True)
         pg.text(pg.r(PAGE_W - MARGIN - 60, MARGIN + 11, 60, 5),
-                t("按美学 × 置信", "Aesthetic × confidence"), 2.4, pal.ink3,
+                t("按 AI 美学 × 识别把握", "AI aesthetic × confidence"), 2.4, pal.ink3,
                 align=Qt.AlignRight | Qt.AlignVCenter)
         pg.line(MARGIN, MARGIN + 24, PAGE_W - MARGIN, MARGIN + 24, pal.line,
                 0.2)
         items = (self.rep.get("best18") or [])[:GRID_COLS * GRID_ROWS]
         if not items:
             pg.text(pg.r(MARGIN, MARGIN + 40, CONTENT_W, 12),
-                    t("这一年还没有可评分的照片。",
+                    t("这一年还没有可参与 AI 美学评选的照片。",
                       "No scored photos this year."), 3.0, pal.ink2)
             return
         top = MARGIN + 29

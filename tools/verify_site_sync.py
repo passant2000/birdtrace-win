@@ -247,7 +247,7 @@ def main():
           "secret-token-abc" not in (fl.store.get("cf_pages_token") or ""))
     cfg = ss.read_config(fl)
     check("[8b] read_config还原", cfg == {"account": "acc-xyz",
-                                         "token": "secret-token-abc",
+                                         "token": "secret-token-abc",  # secrets:ok
                                          "project": "birdtrace"}, str(cfg))
     ss.save_project(fl, "")
     check("[8c] 空项目名回落默认", ss.read_config(fl)["project"] == "birdtrace")

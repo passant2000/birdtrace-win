@@ -108,6 +108,54 @@ def default_library_dir() -> Path:
     return doc / "BirdTraceWin"
 
 
+def mark_tier_sql(p: str = "p") -> str:
+    """「选最美」统一标记档位SQL(收口与长远0.3, WP-M M1): 凡是给鸟种/
+    作品集/年鉴/网站挑代表照、封面、首页大图、十八图、批量分享卡, 排序
+    第一关键字统一用它 DESC —— 5★＞4★＞3★＞未评星且保留＞未评星＞
+    2★＞1★, 拒绝片垫底(多数调用方已在WHERE排除, 这里再兜底)。理由:
+    外部软件带进来的低星不该压过没评星的好片, 3★及以上是用户的肯定。
+    p=photos表别名(如"p"/"p2"); IFNULL包住: rating NULL/0 都算未评星。
+    档位内的次键沿用各查询原有的 aesthetic(×confidence) 排序。"""
+    return (
+        f"(CASE WHEN {p}.pick='reject' THEN 0"
+        f" WHEN IFNULL({p}.rating,0)>=5 THEN 7"
+        f" WHEN IFNULL({p}.rating,0)=4 THEN 6"
+        f" WHEN IFNULL({p}.rating,0)=3 THEN 5"
+        f" WHEN {p}.pick='keep' THEN 4"          # 走到这里=未评星(0/NULL)
+        f" WHEN IFNULL({p}.rating,0)<=0 THEN 3"
+        f" WHEN IFNULL({p}.rating,0)=2 THEN 2"
+        f" ELSE 1 END)"                           # 1★
+    )
+
+
+def mark_tier(rating, pick: str = "") -> int:
+    """mark_tier_sql 的 Python 版(同一套档位数值): site_data 等把照片
+    拉成 dict 再排序的地方用; 拒绝片=0 垫底, 未评星=3, 5★=7。"""
+    r = int(rating or 0)
+    if pick == "reject":
+        return 0
+    if r >= 5:
+        return 7
+    if r == 4:
+        return 6
+    if r == 3:
+        return 5
+    if pick == "keep":
+        return 4
+    if r <= 0:
+        return 3
+    return 2 if r == 2 else 1
+
+
+# 站点口径(收口与长远 WP-M M4「网站只同步精华」): 非视频 + 非拒绝/待定
+# + 非1★/2★低星; 没评星、没标记的照片照常上站。pm 大查询里的
+# file_hash IS NOT NULL 与置信门(CONF_OK)仍是各自条件, 不并入本片段。
+# 所有站点查询统一引用, 防漏改。
+SITE_OK_SQL = ("IFNULL(p.is_video,0)=0 "
+               "AND (p.pick IS NULL OR p.pick NOT IN ('reject','pending')) "
+               "AND IFNULL(p.rating,0) NOT IN (1,2)")
+
+
 class Library:
     """一个照片库实例。
 
@@ -231,6 +279,16 @@ class Library:
                 "file_hash TEXT NOT NULL,"
                 "moved_at TEXT DEFAULT (datetime('now','localtime')),"
                 "restored_at TEXT)")
+        # 隔离即拒绝(收口与长远 WP-M M2): 移入时把原 pick/pick_note 存进
+        # prev_pick/prev_note 再标 reject, 恢复时还原(NULL=旧数据不动标记)
+        qcols = {r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(quarantine)")}
+        if "prev_pick" not in qcols:
+            self.conn.execute(
+                "ALTER TABLE quarantine ADD COLUMN prev_pick TEXT")
+        if "prev_note" not in qcols:
+            self.conn.execute(
+                "ALTER TABLE quarantine ADD COLUMN prev_note TEXT")
         # 自定义标签/作品集(1.0冲刺⑭⑮, 外部总纲吸收项): 照片↔标签/
         # 照片↔作品集双多对多; 标签扁平无层级无颜色(拍板), 作品集名
         # 避开星级"收藏"撞名(拍板)
@@ -636,14 +694,16 @@ class Library:
         self.conn.commit()
 
     def collection_cover(self, collection_id: int) -> int | None:
-        """集内封面照片id(UI重设计c4): aesthetic 最高(并列取主记录
-        置信高), 空集 None。缩略图管线由调用方走 media.ensure_thumbnail。"""
+        """集内封面照片id(UI重设计c4): 标记档位最高, 同档 aesthetic 最高
+        (并列取主记录置信高), 空集 None。缩略图管线由调用方走
+        media.ensure_thumbnail。"""
         row = self.conn.execute(
             "SELECT cp.photo_id FROM collection_photos cp "
             "LEFT JOIN photos p ON p.id=cp.photo_id "
             "LEFT JOIN v_records v ON v.photo_id=cp.photo_id AND v.rank=1 "
             "WHERE cp.collection_id=? "
-            "ORDER BY IFNULL(p.aesthetic, -1) DESC, IFNULL(v.confidence, 0) DESC, "
+            f"ORDER BY {mark_tier_sql('p')} DESC, "
+            "IFNULL(p.aesthetic, -1) DESC, IFNULL(v.confidence, 0) DESC, "
             "cp.sort_order, cp.photo_id LIMIT 1",
             (collection_id,)).fetchone()
         return row["photo_id"] if row else None
@@ -702,6 +762,118 @@ class Library:
                     "DELETE FROM collection_photos WHERE collection_id=? "
                     "AND photo_id=?", (collection_id, pid))
         self.conn.commit()
+
+    def collection_sync_from_pick(self, collection_id: int,
+                                  pick: str = "keep") -> dict:
+        """作品集与标记同步(收口与长远 WP-M M3「保留就是作品」): 把成员
+        整体替换成当前所有打了给定三态(pick, 默认 keep)的照片——删掉不在
+        其中的成员关系、补上缺的, 只动成员关系不动照片与标注。
+        返回 {"added": 新增, "removed": 移出, "total": 现有张数}。"""
+        if pick not in ("keep", "pending", "reject"):
+            raise ValueError(f"bad pick: {pick!r}")
+        want = [r["id"] for r in self.conn.execute(
+            "SELECT id FROM photos WHERE pick=? ORDER BY id", (pick,))]
+        before = set(self.collection_photos_of(collection_id))
+        self.collection_set_photos(collection_id, want)
+        after = set(self.collection_photos_of(collection_id))
+        return {"added": len(after - before), "removed": len(before - after),
+                "total": len(after)}
+
+    # ---------- 作品集清单导出/导入(收口与长远 WP-G2, 第10节) ----------
+
+    COLL_IO_FORMAT = "birdtrace-collections"
+    COLL_IO_VERSION = 1
+
+    def collections_export_json(self, collection_ids=None) -> dict:
+        """作品集→可交换清单: 成员按库内顺序用 file_hash 表示,
+        exported_at=本地时间 ISO 串。collection_ids=None 导出全部
+        (collections_list 现有顺序); 没有任何集时导出空清单(合法)。"""
+        from datetime import datetime
+        cols = []
+        if collection_ids is None:
+            cols = self.collections_list()
+        else:
+            for cid in collection_ids:
+                row = self.conn.execute(
+                    "SELECT id, name FROM collections WHERE id=?",
+                    (cid,)).fetchone()
+                if row:
+                    cols.append(dict(row))
+        out = []
+        for c in cols:
+            hashes = [r["file_hash"] for r in self.conn.execute(
+                "SELECT p.file_hash FROM collection_photos cp "
+                "JOIN photos p ON p.id=cp.photo_id WHERE cp.collection_id=? "
+                "ORDER BY cp.sort_order, cp.photo_id", (c["id"],))]
+            out.append({"name": c["name"], "members": hashes})
+        return {"format": self.COLL_IO_FORMAT,
+                "version": self.COLL_IO_VERSION,
+                "exported_at": datetime.now().isoformat(timespec="seconds"),
+                "collections": out}
+
+    def collections_import_json(self, data: dict) -> dict:
+        """清单→作品集: data 是已解析的 dict; format/version/结构不对抛
+        ValueError(文案=「不是鸟迹的作品集清单文件」)。成员按 file_hash
+        匹配(库里同指纹多条取 id 最小), 本库没有的计入 missing 不建成员。
+        中途出错整体回滚不留半截。返回 {"collections": 新建集数,
+        "linked": 成功建立的成员关系数(全部集合计), "missing": 缺照片数}。"""
+        err = t("不是鸟迹的作品集清单文件",
+                "This is not a BirdTrace collections manifest")
+        if not isinstance(data, dict) \
+                or data.get("format") != self.COLL_IO_FORMAT \
+                or data.get("version") != self.COLL_IO_VERSION \
+                or not isinstance(data.get("collections"), list):
+            raise ValueError(err)
+        colls = []
+        for c in data["collections"]:
+            if not isinstance(c, dict) \
+                    or not isinstance(c.get("name"), str) \
+                    or not isinstance(c.get("members"), list) \
+                    or not all(isinstance(h, str) for h in c["members"]) \
+                    or not c["name"].strip():
+                raise ValueError(err)
+            colls.append((c["name"].strip(), c["members"]))
+        linked = missing = 0
+        try:
+            for name, members in colls:
+                cid = self._collection_create_import(name)
+                for i, h in enumerate(members):
+                    row = self.conn.execute(
+                        "SELECT id FROM photos WHERE file_hash=? "
+                        "ORDER BY id LIMIT 1", (h,)).fetchone()
+                    if row is None:
+                        missing += 1
+                        continue
+                    cur = self.conn.execute(
+                        "INSERT OR IGNORE INTO collection_photos("
+                        "collection_id,photo_id,sort_order) VALUES(?,?,?)",
+                        (cid, row["id"], i + 1))
+                    if cur.rowcount > 0:
+                        linked += 1
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()      # 不留半截作品集
+            raise
+        return {"collections": len(colls), "linked": linked,
+                "missing": missing}
+
+    def _collection_create_import(self, name: str) -> int:
+        """导入用建集(不提交, 由 collections_import_json 统一提交):
+        同名已存在依次改叫「名 (导入)」「名 (导入 2)」「名 (导入 3)」…"""
+        sfx = t("导入", "imported")
+        k = 1
+        while True:
+            cand = name if k == 1 else \
+                (f"{name} ({sfx})" if k == 2 else f"{name} ({sfx} {k - 1})")
+            if not self.conn.execute(
+                    "SELECT 1 FROM collections WHERE name=?",
+                    (cand,)).fetchone():
+                self.conn.execute(
+                    "INSERT INTO collections(name) VALUES(?)", (cand,))
+                return self.conn.execute(
+                    "SELECT id FROM collections WHERE name=?",
+                    (cand,)).fetchone()["id"]
+            k += 1
 
     # ---------- 版权信息(1.0冲刺⑰, 三态单源) ----------
 
@@ -857,7 +1029,10 @@ class Library:
         同步更新, 照片记录/识别/评分全保留(sidecar按file_hash键不受
         影响)。仅处理文件存在且未隔离的照片; 单文件失败不中断整批
         (计入failed)。绝不覆盖: 隔离目录为新建空目录, 同批同名冲突
-        加序号(文件名无害变化, 实际位置记入quar_path)。"""
+        加序号(文件名无害变化, 实际位置记入quar_path)。
+        隔离即拒绝(收口与长远 WP-M M2): 移入的同时把照片标为
+        pick='reject'(原 pick/pick_note 记进 prev_pick/prev_note,
+        已是拒绝片的只移文件不重复记), 恢复时还原原标记。"""
         import shutil
         import time
         import uuid
@@ -871,7 +1046,8 @@ class Library:
         used = set()
         for pid in ids:
             r = self.conn.execute(
-                "SELECT path, file_hash FROM photos WHERE id=?", (pid,)).fetchone()
+                "SELECT path, file_hash, pick, pick_note FROM photos "
+                "WHERE id=?", (pid,)).fetchone()
             if not r:
                 failed.append((pid, t("无记录", "No record")))
                 continue
@@ -898,23 +1074,42 @@ class Library:
             used.add(str(dest))
             self.conn.execute(
                 "UPDATE photos SET path=? WHERE id=?", (str(dest), pid))
-            self.conn.execute(
-                "INSERT INTO quarantine(photo_id, op_no, quar_path, "
-                "orig_path, file_hash) VALUES (?,?,?,?,?)",
-                (pid, op, str(dest), r["path"], r["file_hash"]))
+            prev_pick = None if (r["pick"] or "") == "reject" \
+                else (r["pick"] or "")
+            if prev_pick is None:
+                self.conn.execute(
+                    "INSERT INTO quarantine(photo_id, op_no, quar_path, "
+                    "orig_path, file_hash) VALUES (?,?,?,?,?)",
+                    (pid, op, str(dest), r["path"], r["file_hash"]))
+            else:
+                self.conn.execute(
+                    "UPDATE photos SET pick='reject' WHERE id=?", (pid,))
+                self.conn.execute(
+                    "INSERT INTO quarantine(photo_id, op_no, quar_path, "
+                    "orig_path, file_hash, prev_pick, prev_note) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (pid, op, str(dest), r["path"], r["file_hash"],
+                     prev_pick, r["pick_note"] or ""))
             moved.append(pid)
+        if moved:
+            self._sidecar_touch(photo_ids=moved)
         self.conn.commit()
         return {"op_no": op, "dest": str(dest_dir), "moved": moved,
                 "failed": failed}
 
     def quarantine_restore(self, qids: list[int]) -> dict:
         """从隔离区恢复到原路径。原路径已存在文件时拒绝(绝不覆盖同名),
-        由用户处理后再试; 原目录已不存在则重建目录。"""
+        由用户处理后再试; 原目录已不存在则重建目录。
+        隔离即拒绝的还原侧(WP-M M2): 该行记了 prev_pick 就把照片的
+        pick/pick_note 还原成隔离前的值(prev_pick=''=原来未标); 没记
+        (旧数据/隔离前已是拒绝片)则不动标记。"""
         import shutil
         restored, failed = [], []
+        restored_pids: list[int] = []
         for qid in list(qids):
             q = self.conn.execute(
-                "SELECT q.photo_id, q.quar_path, q.orig_path FROM quarantine q "
+                "SELECT q.photo_id, q.quar_path, q.orig_path, q.prev_pick, "
+                "q.prev_note FROM quarantine q "
                 "WHERE q.id=? AND q.restored_at IS NULL", (qid,)).fetchone()
             if not q:
                 failed.append((qid, t("无此隔离记录或已恢复",
@@ -939,10 +1134,17 @@ class Library:
             self.conn.execute(
                 "UPDATE photos SET path=? WHERE id=?",
                 (q["orig_path"], q["photo_id"]))
+            if q["prev_pick"] is not None:
+                self.conn.execute(
+                    "UPDATE photos SET pick=?, pick_note=? WHERE id=?",
+                    (q["prev_pick"], q["prev_note"] or "", q["photo_id"]))
             self.conn.execute(
                 "UPDATE quarantine SET restored_at=datetime('now','localtime') "
                 "WHERE id=?", (qid,))
             restored.append(qid)
+            restored_pids.append(q["photo_id"])
+        if restored_pids:
+            self._sidecar_touch(photo_ids=restored_pids)
         self.conn.commit()
         return {"restored": restored, "failed": failed}
 
@@ -1186,7 +1388,8 @@ class Library:
             f"  (SELECT v2.photo_id FROM v_records v2 "
             f"   JOIN photos p2 ON p2.id=v2.photo_id "
             f"   WHERE v2.eff_code=s.code "
-            f"   ORDER BY p2.aesthetic DESC, v2.taken_at ASC LIMIT 1) AS cover_photo_id "
+            f"   ORDER BY {mark_tier_sql('p2')} DESC, p2.aesthetic DESC, "
+            f"   v2.taken_at ASC LIMIT 1) AS cover_photo_id "
             f"FROM v_records v JOIN species s ON s.code=v.eff_code "
             f"{where} GROUP BY s.code ORDER BY first_at ASC", args).fetchall()
         return [dict(r) for r in rows]
@@ -1202,25 +1405,31 @@ class Library:
         cover = self.conn.execute(
             "SELECT p.id AS cover_photo_id FROM photos p WHERE p.rec_fail>=3 "
             "AND NOT EXISTS(SELECT 1 FROM records r WHERE r.photo_id=p.id) "
-            "ORDER BY p.aesthetic DESC, p.added_at ASC LIMIT 1").fetchone()
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+            "p.added_at ASC LIMIT 1").fetchone()
         return {"n": row["n"] if row else 0,
                 "cover_photo_id": cover["cover_photo_id"] if cover else None}
 
     def unidentified_photos(self) -> list[dict]:
         """未识别桶照片流(最美优先), 供「未识别」伪种详情页。
         语义(2026-11-02傍晚): 只装没写出鸟种的照片——raw<写名下限/
-        名录落空/无检测/非鸟; 低置信(0.2~0.5)已改为写名进待复核。"""
+        名录落空/无检测/非鸟; 低置信(0.2~0.5)已改为写名进待复核。
+        拒绝片仍显示、按标记档位排到最后(WP-M M1; 照片墙是浏览视图,
+        选片=拒绝还要能看, 不做WHERE排除)。"""
         rows = self.conn.execute(
             "SELECT p.id AS photo_id, p.path, p.added_at AS taken_at, "
             "p.aesthetic, st.name AS spot_name, st.short_name AS spot_short "
             "FROM photos p LEFT JOIN spots st ON st.id=p.spot_id "
             "WHERE p.rec_fail>=3 AND NOT EXISTS"
             "(SELECT 1 FROM records r WHERE r.photo_id=p.id) "
-            "ORDER BY p.aesthetic DESC, p.added_at DESC").fetchall()
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+            "p.added_at DESC").fetchall()
         return [dict(r) for r in rows]
 
     def photos_of_species(self, code: str) -> list[dict]:
-        """该鸟种照片, 最美优先(美学评分降序, 无评分排后按拍摄时间)。
+        """该鸟种照片, 最美优先(标记档位最高在前, 同档美学评分降序,
+        无评分排后按拍摄时间; 拒绝片仍显示、按标记档位排到最后——照片墙
+        是浏览视图, 页面选片筛选还要能列出拒绝片, 不做WHERE排除, WP-M M1)。
         0.8.6带 spot_name/spot_short(鸟种库缩略图鸟点说明)。"""
         rows = self.conn.execute(
             "SELECT v.photo_id, v.path, v.taken_at, p.aesthetic, p.group_id, "
@@ -1231,7 +1440,8 @@ class Library:
             "FROM v_records v JOIN photos p ON p.id=v.photo_id "
             "  LEFT JOIN spots st ON st.id=p.spot_id "
             "WHERE v.eff_code=? GROUP BY v.photo_id "
-            "ORDER BY p.aesthetic DESC, v.taken_at DESC", (code,)).fetchall()
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+            "v.taken_at DESC", (code,)).fetchall()
         return [dict(r) for r in rows]
 
     def lifers(self) -> list[dict]:
@@ -1943,8 +2153,9 @@ class Library:
     # ---------- 年鉴增补(设计规范§3.2: 鸟种档案/地图/时间线三页) ----------
     def year_species(self, year: str) -> list[dict]:
         """年度鸟种档案: 每种=代表照+中英名+次数+首录标记+首末日期+地区,
-        按该年首见升序(与设计稿一致)。代表照=美学×置信最高且非拒绝片;
-        地区取代表照所在批次(无批次区域留空, 不虚构)。只读查询。"""
+        按该年首见升序(与设计稿一致)。代表照=标记档位最高, 同档美学×置信
+        最高且非拒绝片(WP-M M1); 地区取代表照所在批次(无批次区域留空,
+        不虚构)。只读查询。"""
         from .core import regions as _regions
         rows = self.conn.execute(
             "SELECT v.eff_code AS code, COALESCE(s.cn, s.en, v.eff_code) cn, "
@@ -1958,13 +2169,15 @@ class Library:
         cand: dict[str, dict] = {}
         for r in self.conn.execute(
                 "SELECT v.eff_code code, p.path, p.file_hash h, b.region_id rid, "
-                "  COALESCE(p.aesthetic,0)*COALESCE(v.confidence,0) score "
+                "  COALESCE(p.aesthetic,0)*COALESCE(v.confidence,0) score, "
+                f"  {mark_tier_sql('p')} tier "
                 "FROM v_records v JOIN photos p ON p.id=v.photo_id "
                 "LEFT JOIN batches b ON b.id=p.batch_id "
                 "WHERE substr(v.taken_at,1,4)=? "
                 "  AND (p.pick IS NULL OR p.pick<>'reject')", (year,)):
             cur = cand.get(r["code"])
-            if cur is None or r["score"] > cur["score"]:
+            if cur is None or (r["tier"], r["score"]) > (cur["tier"],
+                                                         cur["score"]):
                 cand[r["code"]] = dict(r)
         lifer_year = {li["code"]: (li["first_at"] or "")[:4]
                       for li in self.lifers()}
@@ -2031,7 +2244,8 @@ class Library:
                     "JOIN photos p ON p.id=v.photo_id "
                     "WHERE v.eff_code=? AND substr(v.taken_at,1,7)=? "
                     "  AND (p.pick IS NULL OR p.pick<>'reject') "
-                    "ORDER BY COALESCE(p.aesthetic,0)*"
+                    f"ORDER BY {mark_tier_sql('p')} DESC, "
+                    "COALESCE(p.aesthetic,0)*"
                     "COALESCE(v.confidence,0) DESC LIMIT 1",
                     (it["code"], ym)).fetchone()
                 it["path"] = ph["path"] if ph else None
@@ -2128,6 +2342,11 @@ class Library:
         按鸟种聚合+时间轴(年月日)+地区+标签/作品集+年度+关于+灯箱索引。
         口径: SITE_OK(非视频非拒绝)+CONF_OK(已确认或置信>=0.5), 全部记录
         都不过门的鸟种整体不上站(meta.excluded_species计数)。
+        收口与长远 WP-M M4: 站点只同步精华——待定(pick='pending')与
+        低星(rating 1★/2★)照片也不上站, 没评星没标记的照常上站; 上站
+        照片每张都出1920大图。
+        featured=精选作品(收口与长远 WP-M M3): 站点口径内星级4+或保留的
+        照片, 按标记档位 DESC、AI美学×识别把握 DESC 最多24张。
         隐私: 只出省市(region); 鸟点名/坐标/本地路径/原图/pick_note/
         EXIF artist 绝不进数据(查询不SELECT这些列)。"""
         from .core import regions as _regions
@@ -2148,8 +2367,7 @@ class Library:
                 "LEFT JOIN species s ON s.code=v.eff_code "
                 "LEFT JOIN batches b ON b.id=p.batch_id "
                 "LEFT JOIN exif e ON e.photo_id=p.id "
-                "WHERE IFNULL(p.is_video,0)=0 "
-                "AND (p.pick IS NULL OR p.pick<>'reject') "
+                f"WHERE {SITE_OK_SQL} "
                 "AND p.file_hash IS NOT NULL "
                 "ORDER BY p.id").fetchall():
             h = r["h"]
@@ -2167,6 +2385,7 @@ class Library:
                      "k": 1 if r["pk"] == "keep" else 0,
                      "w": r["w"], "ht": r["ht"], "ex": ex,
                      "_score": ((r["ae"] or 0) * (r["cf"] or 0)),
+                     "_tier": mark_tier(r["r"], r["pk"]),
                      "_ae": r["ae"], "_rid": r["rid"],
                      "_code": r["code"], "_cn": r["cn"] or "",
                      "_en": r["en"] or ""}
@@ -2201,7 +2420,8 @@ class Library:
         for code, hs in code_photos.items():
             info = sp_info.get(code) or {}
             best_cand = [pm[h] for h in hs if pm[h]["_ae"] is not None]
-            best_m = (max(best_cand, key=lambda m: m["_score"])
+            best_m = (max(best_cand,
+                          key=lambda m: (m["_tier"], m["_score"]))
                       if best_cand else pm[hs[0]])
             months = [0] * 12
             for h in hs:
@@ -2259,6 +2479,14 @@ class Library:
         code_best = {s["code"]: s["best"] for s in species}
         code_cn = {s["code"]: s["cn"] for s in species}
 
+        # ---- 精选作品(WP-M M3「保留就是作品」): 站点口径内(非视频/
+        # 非拒绝/有指纹, pm 已过门)且 星级4+ 或 保留 的照片, 按
+        # 标记档位 DESC、AI美学×识别把握 DESC 最多 24 张; 元素走
+        # _export(与 species.photos 同一套写法, h 指纹进灯箱)。 ----
+        feat_hs = [h for h, m in pm.items() if m["r"] >= 4 or m["k"] == 1]
+        feat_hs.sort(key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
+        featured = [_export(h) for h in feat_hs[:24]]
+
         # ---- 时间轴: 月(墙≤12按score) + 日(≤4) ----
         by_ym: dict[str, list[str]] = {}
         by_day: dict[str, list[str]] = {}
@@ -2293,8 +2521,7 @@ class Library:
         years_site = [r["y"] for r in self.conn.execute(
             "SELECT DISTINCT substr(COALESCE(e.dt_original, p.added_at),1,4) y "
             "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
-            "WHERE IFNULL(p.is_video,0)=0 "
-            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            f"WHERE {SITE_OK_SQL} "
             "AND y IS NOT NULL AND y<>'' ORDER BY y DESC").fetchall()]
         # available_years 空库 fallback 会返回"今年"——过滤掉无记录的
         # 年份, 保证空库 years==[](规格§十.1[8])
@@ -2338,8 +2565,7 @@ class Library:
         region_rows = self.conn.execute(
             "SELECT b.region_id AS region, COUNT(*) AS n FROM photos p "
             "JOIN batches b ON b.id=p.batch_id "
-            "WHERE IFNULL(p.is_video,0)=0 "
-            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            f"WHERE {SITE_OK_SQL} "
             "GROUP BY b.region_id ORDER BY n DESC").fetchall()
         rid_sp: dict[str, dict[str, int]] = {}
         for m in pm.values():
@@ -2367,9 +2593,8 @@ class Library:
             out, seen = [], set()
             for pid in member_pids:
                 r = self.conn.execute(
-                    "SELECT file_hash h FROM photos WHERE id=? AND "
-                    "IFNULL(is_video,0)=0 AND "
-                    "(pick IS NULL OR pick<>'reject')", (pid,)).fetchone()
+                    f"SELECT file_hash h FROM photos p WHERE id=? AND "
+                    f"{SITE_OK_SQL}", (pid,)).fetchone()
                 if r and r["h"] in h2cn and r["h"] not in seen:
                     seen.add(r["h"])
                     out.append({"h": r["h"], "cn": h2cn[r["h"]],
@@ -2381,8 +2606,8 @@ class Library:
                 "SELECT t.id, t.name FROM tags t ORDER BY t.name"):
             rows = self.conn.execute(
                 "SELECT p.id FROM photo_tags pt JOIN photos p "
-                "ON p.id=pt.photo_id WHERE pt.tag_id=? AND "
-                "(p.pick IS NULL OR p.pick<>'reject') ORDER BY p.id",
+                f"ON p.id=pt.photo_id WHERE pt.tag_id=? AND "
+                f"{SITE_OK_SQL} ORDER BY p.id",
                 (r["id"],)).fetchall()
             photos = _grp_photos([x["id"] for x in rows])
             if photos:
@@ -2420,10 +2645,10 @@ class Library:
                 "LEFT JOIN exif e ON e.photo_id=p.id "
                 "WHERE v.rank=1 "
                 "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                "AND IFNULL(p.is_video,0)=0 "
-                "AND (p.pick IS NULL OR p.pick<>'reject') "
+                f"AND {SITE_OK_SQL} "
                 "AND p.aesthetic IS NOT NULL AND p.width IS NOT NULL "
-                "ORDER BY (p.width > p.height) DESC, "
+                f"ORDER BY {mark_tier_sql('p')} DESC, "
+                "  (p.width > p.height) DESC, "
                 "  p.aesthetic * v.confidence DESC LIMIT 1").fetchone()
         fx = fy = None
         hero = None
@@ -2451,9 +2676,8 @@ class Library:
 
         n_site = len(pm)
         n_spots = self.conn.execute(
-            "SELECT COUNT(DISTINCT spot_id) FROM photos "
-            "WHERE spot_id IS NOT NULL AND IFNULL(is_video,0)=0 "
-            "AND (pick IS NULL OR pick<>'reject')"
+            "SELECT COUNT(DISTINCT spot_id) FROM photos p "
+            f"WHERE spot_id IS NOT NULL AND {SITE_OK_SQL}"
         ).fetchone()[0]
         # 低置信鸟种数(全部记录都不过置信门的鸟种, 整种不上站)
         site_codes = set(code_photos)
@@ -2463,8 +2687,7 @@ class Library:
             "JOIN photos p ON p.id=v.photo_id "
             "WHERE v.rank=1 "
             "AND NOT (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-            "AND IFNULL(p.is_video,0)=0 "
-            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            f"AND {SITE_OK_SQL} "
             f"AND v.eff_code NOT IN ({q_marks})",
             tuple(site_codes) or ("",)).fetchone()[0]
 
@@ -2528,7 +2751,7 @@ class Library:
         return {"meta": meta, "species": species, "months": months,
                 "days": days, "years": years_out, "regions": regions,
                 "tags": tags, "collections": collections, "about": about,
-                "photos_by_h": photos_by_h}
+                "featured": featured, "photos_by_h": photos_by_h}
 
     def gear_stats(self) -> dict:
         """装备榜(1.0冲刺⑥): 机身/镜头出片数(数据全在exif表)。
@@ -2622,24 +2845,27 @@ class Library:
         return val
 
     def best_of_year(self, year: str, want: int = 18) -> list[dict]:
-        """年度最佳(美学评分Top-N), 0.8-⑦去重版(用户定):
+        """年度最佳(Top-N), 0.8-⑦去重版(用户定):
 
-        先按美学分**每鸟种一张**取满18; 凑不够(鸟种少)再从各鸟种第2张补,
-        第2张放宽条件 = 与该种第1张感知哈希距离≥BEST18_DIFF_MIN(不同构图/
-        姿态, 原图离线算不出哈希则不补) 且美学分高于已选图的中位数。
+        先按「标记档位 DESC, 美学分 DESC」(收口与长远 WP-M M1)**每鸟种一张**
+        取满18; 凑不够(鸟种少)再从各鸟种第2张补, 第2张放宽条件 = 与该种第1张
+        感知哈希距离≥BEST18_DIFF_MIN(不同构图/姿态, 原图离线算不出哈希则不补)
+        且美学分高于已选图的中位数。
+        返回顺序同上: 档位 DESC 在前, 同档美学 DESC(年鉴十八图的展示序)。
         只取rank=1(主鸟)记录; 未评分照片不参与; 标「拒绝」的照片不参与
         (2026-12-13, 与其它排除拒绝片的查询同口径)。
         """
         rows = self.conn.execute(
             "SELECT v.photo_id, v.eff_code, v.path, p.file_hash AS hash, "
             "  p.aesthetic, COALESCE(s.cn, s.en, v.eff_code) AS name, "
-            "  v.taken_at "
+            f"  {mark_tier_sql('p')} AS tier, v.taken_at "
             "FROM v_records v JOIN photos p ON p.id=v.photo_id "
             "LEFT JOIN species s ON s.code=v.eff_code "
             "WHERE v.yr=? AND v.rank=1 AND p.aesthetic IS NOT NULL "
             "AND (p.pick IS NULL OR p.pick<>'reject') "
-            "ORDER BY p.aesthetic DESC", (year,)).fetchall()
-        # 第一遍: 每种最高分1张
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC",
+            (year,)).fetchall()
+        # 第一遍: 每种最高档/分1张
         picked: list[dict] = []
         first: dict[str, dict] = {}
         rest: list[dict] = []
@@ -2652,7 +2878,8 @@ class Library:
             picked.append(first[c])
             if len(picked) >= want:
                 return picked
-        # 第二遍: 各鸟种第2张补位(构图不同+高于已选中位数)
+        # 第二遍: 各鸟种第2张补位(构图不同+高于已选中位数); rest按
+        # 档位在前(美学次之), 中位数门只看美学, 不再假设全局美学降序
         import statistics
         from .core.phash import BEST18_DIFF_MIN, hamming
         n_per: dict[str, int] = {c: 1 for c in first}
@@ -2661,7 +2888,7 @@ class Library:
             chosen = None
             for r in rest:
                 if r["aesthetic"] <= med:
-                    break            # rest按分降序, 后面更不可能过中位数
+                    continue
                 if n_per.get(r["eff_code"], 0) >= 2:
                     continue
                 d = hamming(self.phash_of(r["photo_id"]),
@@ -2674,7 +2901,7 @@ class Library:
             n_per[chosen["eff_code"]] = n_per.get(chosen["eff_code"], 0) + 1
             picked.append(chosen)
             rest.remove(chosen)
-        picked.sort(key=lambda p: p["aesthetic"], reverse=True)
+        picked.sort(key=lambda p: (p["tier"], p["aesthetic"]), reverse=True)
         return picked
 
     # ---------- 连拍分组(0.8-③) ----------
@@ -2826,10 +3053,11 @@ class Library:
         """批量分享卡候选(0.8-⑥): 日期区间内每鸟种 per_species 张"最美"
         (2026-11-04用户: 张数可选, 不足几张出几张)。
 
-        "最美" = 美学分 × 置信度 取最高; 只取 已确认(confirmed_code非空,
-        含手工标注, 其confidence=1.0) 或 原始置信≥0.5 的rank=1记录——
-        待复核里的低置信错名不印进卡。未评分照片不参与; 标「拒绝」的
-        照片不参与(2026-12-13; share_card_rows按用户显式所选出卡不受此限)。
+        "最美" = 标记档位最高, 同档 美学分 × 置信度 取最高(收口与长远
+        WP-M M1); 只取 已确认(confirmed_code非空, 含手工标注, 其
+        confidence=1.0) 或 原始置信≥0.5 的rank=1记录——待复核里的低置信
+        错名不印进卡。未评分照片不参与; 标「拒绝」的照片不参与
+        (2026-12-13; share_card_rows按用户显式所选出卡不受此限)。
         """
         sql = self._CARD_SELECT + (
             "WHERE v.rank=1 AND p.aesthetic IS NOT NULL "
@@ -2840,7 +3068,8 @@ class Library:
         if code:
             sql += "AND v.eff_code=? "
             args.append(code)
-        sql += "ORDER BY p.aesthetic * v.confidence DESC, v.confidence DESC"
+        sql += (f"ORDER BY {mark_tier_sql('p')} DESC, "
+                "p.aesthetic * v.confidence DESC, v.confidence DESC")
         out: list[dict] = []
         per: dict[str, int] = {}
         for r in self.conn.execute(sql, args).fetchall():

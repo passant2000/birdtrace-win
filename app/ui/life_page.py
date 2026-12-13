@@ -724,11 +724,13 @@ class LifePage(QWidget):
                 items.append(("diamond", "👑", t("罕见度之王", "Rarity king"),
                               f"{sname(sp['cn'], sp['en'])} · "
                               f"{best_tier} {best_val:.1f}/10"))
-        # 美学冠军(缩略图可点开查看器)
+        # 美学冠军(缩略图可点开查看器; 标记档位优先于美学分, WP-M M1)
+        from ..db import mark_tier_sql
         arow = self.lib.conn.execute(
             "SELECT p.id, p.path, p.file_hash, p.aesthetic FROM photos p "
             "WHERE p.aesthetic IS NOT NULL "
-            "ORDER BY p.aesthetic DESC LIMIT 1").fetchone()
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC "
+            "LIMIT 1").fetchone()
         # 最常去鸟点
         srow = self.lib.conn.execute(
             "SELECT sp.name, COUNT(*) c FROM photos p "
@@ -769,7 +771,7 @@ class LifePage(QWidget):
                 pm = QPixmap(str(tp))
                 if not pm.isNull():
                     pic.set_pixmap(pm)
-            tip = t(f"美学冠军 ✨ {float(arow['aesthetic']):.1f}/10（点击查看）",
+            tip = t(f"AI 美学冠军 ✨ {float(arow['aesthetic']):.1f}/10（点击查看）",
                     f"Aesthetic champion ✨ {float(arow['aesthetic']):.1f}/10 (click)")
             pic.setToolTip(tip)
             pid = arow["id"]

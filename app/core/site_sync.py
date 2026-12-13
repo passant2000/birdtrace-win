@@ -224,6 +224,27 @@ def build_manifest(folder: Path, progress=None) -> tuple[dict, list[dict]]:
             f"文件数超过 Cloudflare Pages 上限（{MAX_FILES} 个）：本站 {len(files)} 个",
             f"Site has {len(files)} files, above the Cloudflare Pages limit "
             f"({MAX_FILES})"))
+    # 收口与长远 WP-M M4 预检: 将到上限的 95% 就先停下（此刻还没上传任何
+    # 内容），并说明哪类文件太多、建议怎么办——不要传到一半才失败。
+    if len(files) > MAX_FILES * 95 // 100:
+        kinds: dict[str, int] = {}
+        for f in files:
+            ext = Path(f["rel"]).suffix.lower().lstrip(".") or "other"
+            kinds[ext] = kinds.get(ext, 0) + 1
+        top_ext = max(kinds, key=lambda k: kinds[k])
+        kind_name = {"webp": t("图片(webp)", "images(webp)"),
+                     "html": t("页面(html)", "pages(html)")}.get(
+            top_ext, t(f"{top_ext} 文件", f"{top_ext} files"))
+        raise SyncError(t(
+            f"本站文件数 {len(files)} 个，已到 Cloudflare Pages 单次部署上限"
+            f"（{MAX_FILES} 个）的 95%，为免传到一半失败先停下了（尚未上传）。"
+            f"最多的是{kind_name}（{kinds[top_ext]} 个）；建议缩小导出范围"
+            "或减少照片后重新生成，再同步。",
+            f"Site has {len(files)} files, at 95% of the Cloudflare Pages "
+            f"per-deploy limit ({MAX_FILES}) — stopped before uploading "
+            f"anything. The largest group is {kind_name} "
+            f"({kinds[top_ext]}); narrow the export scope or reduce photos, "
+            "regenerate, then sync again."))
     big = [f for f in files if f["size"] > MAX_FILE_BYTES]
     if big:
         raise SyncError(t(

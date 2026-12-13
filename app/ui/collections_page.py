@@ -5,11 +5,14 @@
 现成接口, db 零 schema 改动。"""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMenu, QMessageBox, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QMenu, QMessageBox,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..i18n import t
@@ -45,6 +48,26 @@ class CollectionsPage(QWidget):
         self.new_btn.setCursor(Qt.PointingHandCursor)
         self.new_btn.clicked.connect(self._new_collection)
         self.title.add_action(self.new_btn)
+        # 导入作品集清单(WP-G2): 与「＋新建作品集」并排, 只在 list 模式出现
+        self.import_btn = QPushButton(t("导入作品集…", "Import collections…"))
+        self.import_btn.setToolTip(t(
+            "从「导出作品集清单」生成的 JSON 文件把作品集导入本图库",
+            "Import collections into this library from a JSON manifest "
+            "written by \"Export manifest…\""))
+        self.import_btn.setCursor(Qt.PointingHandCursor)
+        self.import_btn.clicked.connect(self._import_collections)
+        self.title.add_action(self.import_btn)
+        # 由「保留」更新作品集(收口与长远 WP-M M3「保留就是作品」)
+        self.sync_btn = QPushButton(t("由「保留」更新作品集…",
+                                      "Update from Keep…"))
+        self.sync_btn.setToolTip(t(
+            "把「保留作品」作品集同步成当前所有打了「保留」的照片"
+            "（没有这个作品集就先创建）",
+            "Sync the \"Kept photos\" collection with every photo marked "
+            "Keep (creating it if needed)"))
+        self.sync_btn.setCursor(Qt.PointingHandCursor)
+        self.sync_btn.clicked.connect(self._sync_from_keep)
+        self.title.add_action(self.sync_btn)
         self.back_btn = QPushButton(t("← 返回列表", "← Back"))
         self.back_btn.setCursor(Qt.PointingHandCursor)
         self.back_btn.clicked.connect(self._back)
@@ -67,6 +90,12 @@ class CollectionsPage(QWidget):
         m.addAction(t("导出画册 PDF…", "Album PDF…"), self._export_pdf)
         m.addAction(t("导出原图…（导出向导）", "Originals… (wizard)"),
                     self._export_this)
+        m.addSeparator()
+        # 作品集清单(WP-G2): 本集 members 用 file_hash 表示, 可在别的图库导入
+        m.addAction(t("导出作品集清单…", "Export manifest…"),
+                    self._export_manifest)
+        m.addAction(t("导出全部作品集…", "Export all collections…"),
+                    self._export_all_manifest)
         self.export_btn.setMenu(m)
         mark_menu_button(self.export_btn)     # 右侧留箭头位+主题色自绘箭头
         self.title.add_action(self.export_btn)
@@ -109,8 +138,13 @@ class CollectionsPage(QWidget):
         self._clear_content()
         self.title.set_title(t("作品集", "Collections"))
         self.new_btn.setVisible(True)
+        self.import_btn.setVisible(True)
+        self.sync_btn.setVisible(True)
         for b in ("back_btn", "view_btn", "export_btn", "sel_btn"):
             getattr(self, b).setVisible(False)
+        # 智能视图(收口与长远 WP-M M3): 保留/★4+/待定 三张实时计数卡,
+        # 点击跳时间线并套用对应筛选(接口由主窗口 show_timeline_filtered 提供)
+        self.content_lay.addWidget(self._smart_views_row())
         cols_all = self.lib.collections_list()
         if not cols_all:
             empty = QFrame()
@@ -232,6 +266,78 @@ class CollectionsPage(QWidget):
         elif act == a_del:
             self._delete_collection(cid, name["name"])
 
+    # ---------- 智能视图 / 由「保留」同步(WP-M M3) ----------
+    def _smart_views_row(self) -> QWidget:
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(2, 2, 2, 2)
+        h.setSpacing(10)
+        cap = QLabel(t("智能视图", "Smart views"))
+        cap.setStyleSheet(f"font-size:14px;font-weight:700;"
+                          f"color:{theme.LABEL};background:transparent;")
+        h.addWidget(cap)
+        h.addSpacing(4)
+        n_keep = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM photos WHERE pick='keep'").fetchone()["c"]
+        n_star = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM photos WHERE IFNULL(rating,0)>=4"
+        ).fetchone()["c"]
+        n_pend = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM photos WHERE pick='pending'"
+        ).fetchone()["c"]
+        # 名称/跳转参数与时间线筛选条一一对应; ★4+ 无中文不入翻译
+        for name, n, kw in (
+                (t("保留", "Keep"), n_keep, {"pick": "keep"}),
+                ("★4+", n_star, {"rating_min": 4}),                # i18n:ok
+                (t("待定", "Pending"), n_pend, {"pick": "pending"})):
+            h.addWidget(self._smart_card(name, n, kw))
+        h.addStretch(1)
+        return row
+
+    def _smart_card(self, name: str, n: int, kw: dict) -> QFrame:
+        card = QFrame()
+        card.setObjectName("Card")
+        card.setCursor(Qt.PointingHandCursor)
+        card.setToolTip(t("在时间线查看", "View in timeline"))
+        v = QVBoxLayout(card)
+        v.setContentsMargins(16, 8, 16, 8)
+        v.setSpacing(2)
+        num = QLabel(str(n))
+        num.setStyleSheet(f"font-size:20px;font-weight:700;"
+                          f"color:{theme.BLUE};background:transparent;")
+        num.setAlignment(Qt.AlignHCenter)
+        v.addWidget(num)
+        cap = QLabel(name)
+        cap.setObjectName("Hint")
+        cap.setAlignment(Qt.AlignHCenter)
+        v.addWidget(cap)
+        card.mousePressEvent = lambda e: self._open_smart_view(kw)
+        return card
+
+    def _open_smart_view(self, kw: dict):
+        fn = getattr(self.win, "show_timeline_filtered", None)
+        if callable(fn):
+            fn(**kw)
+        else:                      # 主窗口没有该接口时退化为只切到时间线
+            self.win.switch_to("timeline")
+
+    def _sync_from_keep(self):
+        """由「保留」更新作品集: 名为「保留作品」/"Kept photos" 的集
+        就整体同步成当前所有保留照片, 没有就先创建。"""
+        row = self.lib.conn.execute(
+            "SELECT id FROM collections WHERE name IN (?, ?)",
+            ("保留作品", "Kept photos")).fetchone()
+        cid = row["id"] if row else \
+            self.lib.collection_create(t("保留作品", "Kept photos"))
+        res = self.lib.collection_sync_from_pick(cid, "keep")
+        QMessageBox.information(
+            self, t("保留作品", "Kept photos"),
+            t(f"新增 {res['added']} 张、移出 {res['removed']} 张、"
+              f"共 {res['total']} 张",
+              f"Added {res['added']}, removed {res['removed']}, "
+              f"{res['total']} in total"))
+        self.refresh()
+
     # ---------- detail 模式 ----------
     def _open_detail(self, cid: int):
         self._mode = "detail"
@@ -253,6 +359,8 @@ class CollectionsPage(QWidget):
 
         # 头部动作(持久按钮, _build_ui 建一次): 本模式显隐切换
         self.new_btn.setVisible(False)
+        self.import_btn.setVisible(False)
+        self.sync_btn.setVisible(False)
         for b in ("back_btn", "view_btn", "export_btn", "sel_btn"):
             getattr(self, b).setVisible(True)
 
@@ -391,6 +499,85 @@ class CollectionsPage(QWidget):
             return
         from .collection_pdf import export_collection_pdf
         export_collection_pdf(self.lib, self.win, self._cur_cid)
+
+    # ---------- 作品集清单导出/导入(收口与长远 WP-G2) ----------
+    def _export_manifest(self):
+        """导出作品集清单(JSON): 只导当前这一集。"""
+        if self._cur_cid is None:
+            return
+        self._manifest_save_dialog([self._cur_cid])
+
+    def _export_all_manifest(self):
+        """导出作品集清单(JSON): 全部作品集合成一份。"""
+        self._manifest_save_dialog(None)
+
+    def _manifest_save_dialog(self, collection_ids):
+        """选路径→写清单文件: UTF-8、ensure_ascii=False、缩进2(用户可看
+        可手改); 默认文件名里的集名做文件名安全处理; 起始目录走 prefs
+        (用途名 collections_io), 选完记住。"""
+        from ..core import prefs
+        default = t("鸟迹作品集-全部", "BirdTrace collections-All")
+        if collection_ids:
+            row = self.lib.conn.execute(
+                "SELECT name FROM collections WHERE id=?",
+                (collection_ids[0],)).fetchone()
+            if row:
+                default = (t("鸟迹作品集-", "BirdTrace collections-")
+                           + self._safe_filename(row["name"]))
+        start = prefs.last_dir(self.lib, "collections_io", Path.home())
+        path, _ = QFileDialog.getSaveFileName(
+            self, t("导出作品集清单", "Export collections manifest"),
+            str(start / f"{default}.json"), "JSON (*.json)")
+        if not path:
+            return
+        prefs.set_last_dir(self.lib, "collections_io", path)
+        data = self.lib.collections_export_json(collection_ids)
+        Path(path).write_text(
+            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    @staticmethod
+    def _safe_filename(name: str) -> str:
+        """集名→文件名安全段: 去掉 Windows 文件名禁用字符。"""
+        for ch in '\\/:*?"<>|':
+            name = name.replace(ch, "")
+        return name.strip() or t("作品集", "collection")
+
+    def _import_collections(self):
+        """导入作品集清单: 读文件与 json.loads 在页面做, 坏 JSON 与
+        格式/版本不对统一报「不是鸟迹的作品集清单文件」; 结束报
+        新建集数 / 关联张数 / 不在本库的张数。"""
+        from ..core import prefs
+        start = prefs.last_dir(self.lib, "collections_io", Path.home())
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("导入作品集", "Import collections"), str(start),
+            "JSON (*.json)")
+        if not path:
+            return
+        prefs.set_last_dir(self.lib, "collections_io", path)
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        except Exception:
+            data = None
+        if not isinstance(data, dict):
+            QMessageBox.warning(
+                self, t("导入作品集", "Import collections"),
+                t("不是鸟迹的作品集清单文件",
+                  "This is not a BirdTrace collections manifest"))
+            return
+        try:
+            res = self.lib.collections_import_json(data)
+        except ValueError as e:
+            QMessageBox.warning(
+                self, t("导入作品集", "Import collections"), str(e))
+            return
+        QMessageBox.information(
+            self, t("导入作品集", "Import collections"),
+            t(f"导入 {res['collections']} 个作品集，关联 {res['linked']} 张，"
+              f"{res['missing']} 张照片不在本库",
+              f"Imported {res['collections']} collections, linked "
+              f"{res['linked']} photos, {res['missing']} photos are not "
+              f"in this library"))
+        self.refresh()
 
     def _new_collection(self):
         name, ok = self._ask_name(t("新建作品集", "New collection"), "")

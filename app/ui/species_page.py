@@ -774,7 +774,7 @@ class SpeciesPage(QWidget):
         from PySide6.QtWidgets import QComboBox
         self.sp_rating_filter = QComboBox()
         self.sp_rating_filter.addItems([
-            t("评分: 全部", "Rating: all"), t("★1+", "★1+"), t("★2+", "★2+"),
+            t("星级: 全部", "Rating: all"), t("★1+", "★1+"), t("★2+", "★2+"),
             t("★3+", "★3+"), t("★4+", "★4+"), t("★5", "★5"),
             t("未评星", "Unrated")])
         self.sp_pick_filter = QComboBox()

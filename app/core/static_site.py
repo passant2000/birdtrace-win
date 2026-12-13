@@ -123,6 +123,8 @@ LABELS: dict[str, tuple[str, str]] = {
     "monthUnit": ("个月", "months"),                                  # i18n:ok
     "tagPrefix": ("标签：", "Tag: "),                                 # i18n:ok
     "backGallery": ("返回图鉴", "Back to gallery"),                   # i18n:ok
+    "featuredWorks": ("精选作品", "Featured"),                        # i18n:ok
+    "eyFeaturedWorks": ("FEATURED WORKS", "FEATURED"),                # i18n:ok
 }
 
 # IUCN 文案(自 app/ui/species_page.py:25-31 原样复制; 不 import 该模块
@@ -551,6 +553,38 @@ def _recent_html(months: list, L: dict, pbh: dict | None = None,
     return "".join(out)
 
 
+def _featured_works_html(featured: list, L: dict, pbh: dict | None = None,
+                         lang: str = "zh") -> str:
+    """首页「精选作品」区块(收口与长远 WP-M M3「保留就是作品」):
+    星级4+/保留照片的缩略图墙(mwall 网格), 点击进现有灯箱(data-h 委托);
+    featured 为空时不渲染整个区块。元素与 species.photos 同一套写法
+    (h 指纹), 中文名从 photos_by_h 取(双语 alt)。"""
+    if not featured:
+        return ""
+    Lf = L[lang]
+    btns = []
+    for p in featured[:24]:
+        h = p.get("h") or ""
+        if not h:
+            continue
+        info = (pbh or {}).get(h) or {}
+        zh_alt = info.get("cn") or h
+        en_alt = info.get("en") or zh_alt
+        btns.append(
+            f'<button class="ph" type="button" data-h="{_e(h)}">'
+            f'{phImg(h, 256, zh_alt, alt_attr=_bi_attr("alt", zh_alt, en_alt, lang))}'
+            f'</button>')
+    imgs = "".join(btns)
+    return (f'<section class="block"><div class="wrap">'
+            f'<div class="head"><div><h2 data-i18n="featuredWorks">'
+            f'{_e(Lf["featuredWorks"])}</h2>'
+            f'<div class="en" data-i18n="eyFeaturedWorks">'
+            f'{_e(Lf["eyFeaturedWorks"])}</div></div>'
+            f'<a class="more" href="gallery.html"><span data-i18n="all">'
+            f'{_e(Lf["all"])}</span> →</a></div>'
+            f'<div class="mwall" data-list>{imgs}</div></div></section>')
+
+
 def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
     bio = (about.get("bio") or "").strip()
     bio_html = "".join(f"<p>{_e(x)}</p>"
@@ -833,6 +867,7 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
         for item in data.get(key) or []:
             if isinstance(item.get("photos"), list):
                 item["photos"] = _keep(item["photos"])
+    data["featured"] = _keep(data.get("featured") or [])   # WP-M 精选作品
     data["tags"] = [x for x in (data.get("tags") or []) if x.get("photos")]
     data["collections"] = [x for x in (data.get("collections") or [])
                            if x.get("photos")]
@@ -879,7 +914,10 @@ def build_site(lib, dest: Path) -> dict:
     for y in data.get("years") or []:
         need |= {b["h"] for b in y.get("best18") or [] if b.get("h")}
 
-    # ---- 档位(规格§四): 640=best∪月墙∪best18∪封面; 1280=精选; 1920=Hero ----
+    # ---- 档位(规格§四 + 收口与长远 WP-M M4): 256全量; 640=best∪月墙∪
+    # best18∪封面(显示用); 1280=鸟种详情大图(s.best)+hero(首屏/og);
+    # 1920=全部上站照片(灯箱一律取 1920)。1280 档不再给 4★/保留/十八图
+    # 出——灯箱走 1920 后它只剩 s.best 一处显示用途, 能省则省。 ----
     bests = {sp["best"] for sp in data["species"]}
     mid: set[str] = set(bests)
     for m in data["months"]:
@@ -889,11 +927,7 @@ def build_site(lib, dest: Path) -> dict:
     for c in data.get("collections") or []:
         if c.get("cover"):
             mid.add(c["cover"])
-    big: set[str] = {p["h"] for sp in data["species"] for p in sp["photos"]
-                     if p.get("r", 0) >= 4 or p.get("k") == 1}
-    big |= set(bests)
-    for y in data.get("years") or []:
-        big |= {b["h"] for b in y.get("best18") or [] if b.get("h")}
+    big: set[str] = set(bests)
     if hero:
         big.add(hero_h)
 
@@ -904,6 +938,7 @@ def build_site(lib, dest: Path) -> dict:
     have: set[str] = set()       # 256 档实际落盘(全站引用档)
     have640: set[str] = set()
     have1280: set[str] = set()
+    have1920: set[str] = set()   # M4: 每张上站照片都有 1920(灯箱档)
     for h in sorted(need):
         src = paths.get(h)
         if not src or not Path(src).is_file():
@@ -928,16 +963,16 @@ def build_site(lib, dest: Path) -> dict:
                     Path(tw).read_bytes())
                 n_web += 1
                 have1280.add(h)
-    if hero_h and hero_h in have:
-        tx = ensure_thumbnail(lib.root, paths[hero_h], hero_h, 1920)
+        # M4: 全量出 1920 大图(hero 已在 need 里, 不再单独出)
+        tx = ensure_thumbnail(lib.root, src, h, 1920)
         if tx:
-            (img_dir / f"{hero_h}.1920.webp").write_bytes(
-                Path(tx).read_bytes())
+            (img_dir / f"{h}.1920.webp").write_bytes(Path(tx).read_bytes())
             n_xl += 1
+            have1920.add(h)
 
     # 修破图: 未落盘的照片从数据整体剔除, 引用与 images/ 落盘一致
     data, n_pruned = _prune_missing(data, have)
-    # big 标志按实际落盘收敛(灯箱取图依据)
+    # big 标志按实际落盘收敛(1280 档=鸟种详情大图/hero 的显示依据)
     pbh = data.get("photos_by_h")
     if isinstance(pbh, dict):
         for h, v in pbh.items():
@@ -1020,6 +1055,8 @@ def build_site(lib, dest: Path) -> dict:
         "__EY_FEATURED__": _e(Lf["eyFeatured"]),
         "__L_ALL__": _e(Lf["all"]),
         "__FEATURED__": feat_html,
+        "__FEATURED_WORKS__": _featured_works_html(
+            data.get("featured") or [], L, pbh, lang),
         "__YEAR_BRIEF__": _year_brief_html(
             (data.get("years") or [None])[0], L, lang),
         "__L_RECENT__": _e(Lf["recent"]),
@@ -1142,11 +1179,32 @@ def build_site(lib, dest: Path) -> dict:
         f"{urls}</urlset>", encoding="utf-8")
     (dest / "_redirects").write_text("# no SPA fallback\n", encoding="utf-8")
 
+    # ---- 文件数与剔除统计(收口与长远 WP-M M4) ----
+    # files=站点目录文件总数, files_per_photo=每张照片平均文件数
+    # (site_sync 预检 Cloudflare Pages 2万上限用); excluded_* =按原因
+    # 被留在库里的张数(互斥计: 拒绝>待定>低星, 只算非视频且有指纹的)。
+    n_files = sum(1 for x in dest.rglob("*") if x.is_file())
+    excl = lib.conn.execute(
+        "SELECT "
+        "  SUM(CASE WHEN IFNULL(p.is_video,0)=0 AND p.file_hash IS NOT NULL "
+        "            AND p.pick='reject' THEN 1 ELSE 0 END) AS rej, "
+        "  SUM(CASE WHEN IFNULL(p.is_video,0)=0 AND p.file_hash IS NOT NULL "
+        "            AND IFNULL(p.pick,'')='pending' THEN 1 ELSE 0 END) AS pend, "
+        "  SUM(CASE WHEN IFNULL(p.is_video,0)=0 AND p.file_hash IS NOT NULL "
+        "            AND IFNULL(p.pick,'') NOT IN ('reject','pending') "
+        "            AND IFNULL(p.rating,0) IN (1,2) THEN 1 ELSE 0 END) AS low "
+        "FROM photos p").fetchone()
     return {"species": n_species, "photos": m["photos"],
             "thumb": n_thumb, "mid": n_mid, "web": n_web, "xl": n_xl,
             "dest": str(dest), "pages": len(pages),
             "months": len(data["months"]), "pruned": n_pruned,
-            "excluded_species": m.get("excluded_species", 0)}
+            "excluded_species": m.get("excluded_species", 0),
+            "files": n_files,
+            "files_per_photo": (round(n_files / m["photos"], 2)
+                                if m["photos"] else 0.0),
+            "excluded_pending": int(excl["pend"] or 0),
+            "excluded_low_star": int(excl["low"] or 0),
+            "excluded_reject": int(excl["rej"] or 0)}
 
 
 def _hero_pos(m: dict) -> tuple[int, int]:

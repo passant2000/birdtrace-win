@@ -36,11 +36,14 @@ class QuarantineDialog(QDialog):
         qdir = t("隔离区", "Quarantine")
         hint = QLabel(t(
             f"隔离=把照片文件移入库目录下的「{qdir}」文件夹并随时可恢复；"
-            "识别、评分、标注全部保留。不提供永久删除——是否真删由你自己在"
+            "识别、评分、标注全部保留。隔离的照片会同时标为「拒绝」，恢复时"
+            "还原原来的标记。不提供永久删除——是否真删由你自己在"
             "文件管理器里决定。",
             f"Quarantine moves photo files into the library's \"{qdir}\" "
             "folder; restore anytime. Recognition, ratings and labels are "
-            "kept. No permanent delete — decide that yourself in Explorer."))
+            "kept. Quarantined photos are also marked Reject; restoring "
+            "puts the original mark back. No permanent delete — decide "
+            "that yourself in Explorer."))
         hint.setWordWrap(True)
         hint.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                            "background:transparent;")

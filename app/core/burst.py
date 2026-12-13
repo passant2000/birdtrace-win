@@ -20,6 +20,27 @@ BURST_GAP_S = 2.0
 BURST_VERSION = "2026-11-03a"
 
 
+def _mark_tier(m: dict) -> int:
+    """选最美标记档位(收口与长远0.3, 与 db.mark_tier_sql 同一套数值):
+    5★>4★>3★>未评星且保留>未评星>2★>1★, 拒绝片垫底; 行缺 rating/pick
+    (旧调用方只给 aesthetic)按未评星未标计, 排序行为不变。"""
+    r = int(m.get("rating") or 0)
+    k = m.get("pick") or ""
+    if k == "reject":
+        return 0
+    if r >= 5:
+        return 7
+    if r == 4:
+        return 6
+    if r == 3:
+        return 5
+    if k == "keep":
+        return 4
+    if r <= 0:
+        return 3
+    return 2 if r == 2 else 1
+
+
 def parse_ts(s: str | None) -> float | None:
     """'YYYY-MM-DD HH:MM:SS' / 'YYYY:MM:DD HH:MM:SS' / ISO 'T' → 秒; 解析失败None。"""
     if not s or len(s) < 19:
@@ -82,8 +103,9 @@ def group_bursts(rows: Iterable[dict],
 
 
 def collapse_bursts(rows: list[dict], id_key: str = "id") -> list[dict]:
-    """把同组照片折成封面一张(组内美学最高, 平手取最早), 保持原顺序位置
-    (封面放在该组首次出现的位置)。封面行新增 group_n / group_ids(按时间升序)。
+    """把同组照片折成封面一张(组内标记档位最高, 同档美学最高, 平手取最早
+    ——WP-M M1), 保持原顺序位置(封面放在该组首次出现的位置)。
+    封面行新增 group_n / group_ids(按时间升序)。
     行需含 group_id; aesthetic/taken_at 可缺。"""
     groups: dict[str, list[dict]] = {}
     for r in rows:
@@ -102,6 +124,7 @@ def collapse_bursts(rows: list[dict], id_key: str = "id") -> list[dict]:
         emitted.add(gid)
         members = groups[gid]
         cover = max(members, key=lambda m: (
+            _mark_tier(m),
             m.get("aesthetic") if m.get("aesthetic") is not None else -1.0,
             -(parse_ts(m.get("taken_at")) or 0.0)))
         c = dict(cover)
