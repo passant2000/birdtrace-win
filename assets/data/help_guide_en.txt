@@ -1,0 +1,41 @@
+## Install & start
+Unzip the portable build into a writable folder (e.g. D:\BirdTrace) and run BirdTrace.exe. The library lives in Documents\BirdTraceWin by default; change it in Settings → Library. The first launch builds thumbnails and AI aesthetic scores in the background. Add the program folder to Windows Defender exclusions to speed up later launches. Left sidebar → “Open sample library” opens a small bundled sample library in a separate window (greyed out when the package has none).
+
+## Import
+Go to “Import”. Three modes: reference in place (originals untouched), copy to a new location, or move. Pick a folder or individual files, or drag photos/folders anywhere onto the window. Choose the shooting region first — an orange outline means “check it”, because the region decides which species list recognition uses. Large imports can be cancelled; photos already imported are kept. Recognition starts automatically afterwards, then you are asked whether to attach the batch to a birding spot. A hidden `.birdtrace.json` is written into each managed folder so confirmations, spots, ratings and no-bird marks travel with the photos.
+
+## Recognition & review
+Recognition runs fully offline on this machine. If a bird is detected, a name is written; photos below 50% confidence go to “Pending review”, photos where no bird was detected go to “Unidentified”. In Pending review use the dropdown (candidates include close relatives when confidence is low), press Enter to confirm, or “Not a bird”. Keys: down/up move, 1–9 pick a candidate, Enter confirms, Esc clears the highlight. For batches use Timeline → “Select” → “Re-identify…” (the default incremental mode only touches unidentified/pending photos and never overwrites manual confirmations), “Change species…”, or “Box identify…”. Bursts within 2 seconds are folded into one cover; the highest-confidence frame represents the group.
+
+## Rating & culling marks
+Timeline → “Select” enters multi-select. Keys: 1–5 rate, 0 clear, K keep, P pending, X reject, U clear mark. The viewer’s “Culling” panel does the same and is the only place to write a note. The header button “Cull” walks through the current filtered order, auto-advancing after each mark, with a summary at the end. After a change a small toast appears; click “Undo” or press Ctrl+Z. Ratings drive every “best photo” pick (5 stars > 4 > 3 > unrated-kept > unrated > 2 > 1). Rejected photos are never chosen for covers, representatives or share cards but stay visible in the timeline and are not removed from statistics. “Quarantine…” moves rejected files into a folder inside the library and can restore them later (restoring puts the original mark back).
+
+## Organise: spots, duplicates, tags & collections
+In the viewer “Set as spot” creates a birding spot at the photo position; Timeline multi-select → “Set spot…” assigns in bulk; the map page supports rename/delete. Tools → “Find duplicates…” finds identical content by fingerprint. Viewer → “Tags/collections…” tags a photo or adds it to a collection; the Collections page has smart views (Kept N / 4-star+ N / Pending N) that jump to the timeline with the filter applied.
+
+## Find photos: filters & smart views
+The timeline filter bar has Rating, Culling, Spot, plus Tags/Collections/Confidence under “More filters”. Each active filter shows as a chip — click × to clear one, or “Clear all”. The year/month/day tree on the left switches grouping. The Species page shows a wall per species, ordered with your ratings and marks first.
+
+## Sharing: share cards, presets, day card
+Single card: viewer → “Make share card”. Batch: Timeline multi-select → “Share cards…”. Both dialogs remember the last settings and offer presets (built-in Xiaohongshu portrait / WeChat group card, plus your own “Save as preset…”). Tools → “Today’s harvest card…” renders one card for a day: one cell per species with a representative photo, plus species/photo counts; copy it or save as PNG. Turn off “Show spot” before posting a rarity.
+
+## Export & reporting: export wizard, bird report, eBird
+Tools → “Export…” (also from the multi-select toolbar). Either copy to a new location (folder hierarchy, filename template, rating/culling filters) or rename in place (with an old/new comparison dialog). Originals are never modified, name clashes are numbered, and export can be cancelled with finished files kept. Tools → “Bird report…” exports a CSV plus an optional folder of “best photo per species” for record-centre / eBird entry. Species codes follow the eBird taxonomy and update with data packs.
+
+## Website: static site & cloud sync
+Tools → “Static site…” builds a browsable static site locally. Tools → “Sync to cloud…” uploads it to your own Cloudflare Pages project. Only highlights are published: rejected, pending and 1–2 star photos are excluded; every published photo gets a 1920-pixel large image. Recognition is fully offline; only cloud sync uploads generated images to your own Cloudflare account. A pre-flight check stops before uploading when the deployment would exceed Cloudflare’s 20,000-file limit.
+
+## Year in review & yearbook
+“Year in review” shows charts and numbers (months, species, spots, rarities). “Yearbook” is a printable product: cover, monthly highlights, 18 selected photos; “Export PDF” can be cancelled and never leaves a partial file.
+
+## Birding life
+The “Birding life” page summarises life list, year ticks, achievements, the AI-aesthetic champion and your most-visited spots. Blocks link to the corresponding photo lists.
+
+## Data & backup
+Settings → Library shows the library folder and offers “Back up now” plus automatic backups (checked at startup, one per 24 h, last 7 kept). `.birdtrace.json` travels with the photos — it contains spot coordinates, so delete it before handing a photo folder to someone else. Collections do NOT travel in `.birdtrace.json`: use “Export collection list…” on the Collections page and “Import collections…” on the new machine. Settings → “Data & updates” checks for species-list / region / guide updates, installs them after a restart, and can restore the built-in data. Rating write-back and XMP species write-back (Settings → Recognition) modify the photo files and are off by default.
+
+## Settings overview
+Appearance (language, light/dark theme), Copyright defaults, Recognition (region, detection threshold, XMP species write-back, rating write-back), Library (location, auto backup), Map (engine, AMap key), Data & updates, Migration data, Site / Cloud sync, About.
+
+## FAQ
+Wrong species: fix it in Pending review or the viewer; later recognitions will not overwrite it. A bird was dropped by the region list: check the shooting region and re-run “Re-identify…” with the right one. Photos show as offline: plug the drive back in. Slow first start: Defender scanning. New machine: copy the photos together with `.birdtrace.json`; move collections separately. Website missing new photos: run “Sync to cloud…” again after changing marks or ratings.

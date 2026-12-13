@@ -10,6 +10,8 @@ import sys
 import zlib
 from pathlib import Path
 
+from _pkg_secrets import mt_key, plain_keys  # noqa: E402  打包断言用的 Key 不入库
+
 DIST = Path(r"D:/tmp2/birdtrace-win/packaging/dist/birdtrace")
 ok = fail = 0
 
@@ -34,11 +36,11 @@ for f in ("assets/data/sp_regions.json",
 check("rawpy三件套", (DIST / "_internal" / "rawpy").exists())
 
 # ---- 2. Key不明文(全包扫描) ----
-PLAIN = (b"ea5d190d989d6b834fef65d5e49c5b84",
-         b"e6f46d0b3316b828da7e2666f478c0ab",
-         b"9f202492fd86926cec6736e225bbc071")
+PLAIN = plain_keys()      # 值不入库, 见 tools/_pkg_secrets.py
+if not PLAIN:
+    print("[SKIP] 未配置高德/eBird Key(BT_PKG_KEYS 或 data/_pkg_keys.py)，跳过明文泄露检查")
 leak = []
-for p in list(DIST.rglob("*"))[:4000]:
+for p in (list(DIST.rglob("*"))[:4000] if PLAIN else []):
     if p.is_file() and p.suffix.lower() in (".pyd", ".dll", ".exe", ".bin",
                                             ".dat", ".json", ".txt") or p.name == "鸟迹BirdTrace.exe":
         try:
@@ -49,7 +51,8 @@ for p in list(DIST.rglob("*"))[:4000]:
             if k in data:
                 leak.append((p.name, k[:8].decode()))
                 break
-check("三个高德Key明文泄露", not leak, f"leak={leak[:3]}")
+if PLAIN:
+    check("三个高德Key明文泄露", not leak, f"leak={leak[:3]}")
 
 # ---- 3. PYZ符号 ----
 EXE = DIST / "鸟迹BirdTrace.exe"
@@ -139,8 +142,7 @@ check("engine工厂keypoint接线", {"build_recognizer", "cub200_keypoint.onnx"}
 # amap混淆(有_dec无明文)
 a = code_of("app.ui.amap_view")
 s = symbols(a) if a else set()
-check("amap_view混淆解码", "_dec" in s and not ({"ea5d190d989d6b834fef65d5e49c5b84",
-      "e6f46d0b3316b828da7e2666f478c0ab"} & s))
+check("amap_view混淆解码", "_dec" in s and (not PLAIN or not ({k.decode() for k in PLAIN} & s)))
 
 # 地图弹卡重建+改名
 m = code_of("app.ui.map_page")

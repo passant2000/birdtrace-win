@@ -1,0 +1,53 @@
+{
+ "format": "birdtrace-data",
+ "data_version": "2026-12-13",
+ "built_at": "2026-12-13T16:15:36",
+ "notes": "0.8.0 随包数据",
+ "files": [
+  {
+   "path": "sp_regions.json",
+   "sha256": "607cf72b33f4080b485ad6a55b9449d28d49db88c44ef011bea2335dd92db967",
+   "size": 2512361
+  },
+  {
+   "path": "regions.json",
+   "sha256": "35552586953954e68c72d46a0448c032c43a061050365cf67ff0a8895930ec38",
+   "size": 139122
+  },
+  {
+   "path": "country_zh.json",
+   "sha256": "7c00ec6509417522c74710d48b3bb4ce5ae3b6a7e47270d02d220ca6d8723e92",
+   "size": 6641
+  },
+  {
+   "path": "cn_name_overrides.json",
+   "sha256": "f16c5d770d60fd69017f423d3891201198b17b81623c857ba24653921ac28369",
+   "size": 34290
+  },
+  {
+   "path": "iucn_status.json",
+   "sha256": "f0eaab9705d44431a067f57294bcab724749195c49e0ae9667aee39047a55589",
+   "size": 182731
+  },
+  {
+   "path": "bird_culture.sqlite",
+   "sha256": "bab2b221039acb579684b199bdf852f67c74357c44689cd96d6deb8be4f1c344",
+   "size": 14036992
+  },
+  {
+   "path": "details_v2.btd",
+   "sha256": "d4ae2e349ff43b2f9ba2acacb7a988150e3a14868caede2b6d54cd2d7f6d22f6",
+   "size": 15207009
+  },
+  {
+   "path": "details_index_v2.bin",
+   "sha256": "bb0e6233fa220167d98366da7a1b7c9925b2d93a7f64361fac90ef9553405561",
+   "size": 750579
+  },
+  {
+   "path": "geo_prior.sqlite",
+   "sha256": "9d74a026e7767d0ba3ea465a9c8551b82648ef36b71f8cc1afbd2cad48c1a5af",
+   "size": 77303808
+  }
+ ]
+}

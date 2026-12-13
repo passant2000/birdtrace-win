@@ -26,6 +26,9 @@ assets/*
 !assets/data/
 assets/data/*
 !assets/data/sp_regions.json
+!assets/data/data_manifest.json
+!assets/data/help_guide.txt
+!assets/data/help_guide_en.txt
 
 # 大二进制一律防误提交
 *.onnx

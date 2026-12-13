@@ -8,10 +8,58 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 from pathlib import Path
 
 from .i18n import t
 from .paths import assets_dir
+
+
+def _notify_data_message(win, text: str):
+    """WP-G3: 数据包提示优先用通知弹窗(WP-TL 的 NotifyPopup); 该模块
+    不存在(或调用失败)时退回侧栏状态栏一句话。"""
+    try:
+        from .ui.notify_popup import NotifyPopup
+    except ImportError:
+        win.status_chip.setText(text)
+        return
+    try:
+        NotifyPopup.show(win, text)
+    except Exception:
+        win.status_chip.setText(text)
+
+
+def _schedule_auto_update_check(win, lib, assets):
+    """自动检查更新(G3-3, 设置 data_auto_check 默认关): 启动 15 秒后后台
+    查一次远端清单, 有更新只提醒(通知弹窗+侧栏状态栏一句话), 不自动下载;
+    查不到(服务没架好/断网)静默, 不打扰用户。"""
+    from PySide6.QtCore import QObject, QTimer, Signal
+
+    class _Done(QObject):
+        fired = Signal(str)
+
+    sig = _Done()
+    sig.fired.connect(lambda text: _notify_data_message(win, text))
+
+    def work():
+        from .core import data_pack
+        url = lib.get_setting("data_update_url", "").strip() \
+            or data_pack.DEFAULT_DATA_URL
+        try:
+            remote = data_pack.fetch_remote_manifest(url)
+            if data_pack.has_update(
+                    remote, data_pack.builtin_manifest(assets / "data"),
+                    lib.get_setting("data_version_applied", "")):
+                ver = remote.get("data_version") or ""
+                sig.fired.emit(t(
+                    f"数据包有新版本 {ver}，可在「设置 → 数据与更新」里更新",
+                    f"New data pack {ver} is available — see Settings → "
+                    "Data & updates"))
+        except Exception:
+            pass            # 自动检查失败不提示(下次启动再试)
+
+    QTimer.singleShot(15000, lambda: threading.Thread(
+        target=work, daemon=True, name="data-auto-check").start())
 
 
 def default_library_dir_hidden():
@@ -110,6 +158,15 @@ def main():
     theme.apply_theme(app, lib.get_setting("theme", "system"))
     from . import i18n
     i18n.set_lang(lib.get_setting("lang", "zh"))
+    # WP-G3: 启动早期应用待安装的数据包(在填充鸟种表之前)。成功后置空
+    # species_data_version, 让 fill_species 用新中文名/濒危等级覆盖重刷。
+    from .core import data_pack
+    try:
+        _dp = data_pack.apply_pending(assets / "data", lib, log=print)
+        if _dp.get("applied"):
+            lib.set_setting("species_data_version", "")
+    except Exception as _e:   # 数据包坏了也不拦启动
+        print(f"data pack: {_e}")  # i18n:ok
     # 鸟种表随资产版本重刷: 只在空库填充会让旧库永远用不到资产更新
     # (用户实测: 新包里改的中文名在改鸟种列表里搜不到, 2026-11-03)。
     # 版本号变更才重刷, 平时零开销。
@@ -126,6 +183,19 @@ def main():
     _startup_mark("MainWindow构建")  # i18n:ok
     win.show()
     _startup_mark("show")  # i18n:ok
+    # WP-G3: 数据包应用结果的两条提示(主窗口建好后), 提示完清掉标志
+    if lib.get_setting("data_update_notice", "") == "1":
+        _notify_data_message(win, t(
+            f"数据已更新到 {lib.get_setting('data_version_applied', '')}",
+            f"Data updated to {lib.get_setting('data_version_applied', '')}"))
+        lib.set_setting("data_update_notice", "")
+    _dp_err = lib.get_setting("data_update_error", "")
+    if _dp_err:
+        _notify_data_message(win, _dp_err)
+        lib.set_setting("data_update_error", "")
+    # 自动检查更新(G3-3, data_auto_check 默认关): 开着时启动15秒后查一次
+    if lib.get_setting("data_auto_check", "") == "1":
+        _schedule_auto_update_check(win, lib, assets)
     # 任务栏图标③: 延迟重设窗口图标, 强制任务栏按钮立刻重读(见QApplication
     # 创建处的三件套说明)——先Show再重设, 覆盖"按钮已按空白类图标创建"的场景
     if not _icon.isNull():

@@ -27,6 +27,9 @@ COPY_FILES = [
     "assets/data/details_v2.btd",
     "assets/data/details_index_v2.bin",
     "assets/data/bird_culture.sqlite",
+    "assets/data/help_guide.txt",
+    "assets/data/help_guide_en.txt",
+    "assets/data/data_manifest.json",
     "assets/brand/logo.png",
     "assets/map/maplibre-gl.js",
     "assets/map/maplibre-gl.css",
@@ -83,6 +86,12 @@ def prune_dist(d: Path) -> int:
 
 
 def main():
+    # WP-G3: 打包前生成内置数据清单(先跑 sp_regions 结构检查, 不通过即失败),
+    # 随包分发成版本对照基线(检查更新/恢复内置都用它)
+    subprocess.check_call([
+        sys.executable, "-X", "utf8",
+        str(PROJ / "tools" / "build_datapack.py"), "--write-builtin",
+    ], cwd=PROJ)
     subprocess.check_call([
         sys.executable, "-m", "PyInstaller", "--noconfirm",
         "--distpath", str(PROJ / "packaging" / "dist"),
@@ -112,12 +121,26 @@ def main():
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(PROJ / rel, dst)
         print("copy", rel)
+    # 说明文档(WP-Doc, 2026-12-13): 使用说明.txt(=使用指南) 与 更新记录.txt
+    # 放在包根与 exe 同级; 此前是打包后手工拷, 现在随构建自动带上
+    for doc in ("使用说明.txt", "更新记录.txt"):
+        src = PROJ / "packaging" / doc
+        if src.exists():
+            shutil.copy2(src, DIST / doc)
+            print("copy", f"packaging/{doc}", "->", doc)
     # 静态站模板目录(多页: index/gallery/species/timeline/regions + css/js)
     tpl_src = PROJ / "assets" / "templates" / "site"
     tpl_dst = DIST / "assets" / "templates" / "site"
     if tpl_src.is_dir():
         shutil.copytree(tpl_src, tpl_dst, dirs_exist_ok=True)
         print("copy", tpl_src.relative_to(PROJ))
+    # 随包示例库(WP-SAMPLE): packaging/dist/sample_library/ 由
+    # tools/make_sample_library.py 预先建好; 存在就整个拷进包成「示例库/」
+    # (与exe同目录), 主窗口「打开示例库」菜单项据此启用
+    sample_src = PROJ / "packaging" / "dist" / "sample_library"
+    if sample_src.is_dir():
+        shutil.copytree(sample_src, DIST / "示例库", dirs_exist_ok=True)
+        print("copy", sample_src.relative_to(PROJ), "->", "示例库/")
     freed = prune_dist(DIST)
     print(f"prune freed {freed // 1048576}MB")
     print("RELEASE READY:", DIST)

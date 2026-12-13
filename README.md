@@ -1,64 +1,110 @@
 # 鸟迹 BirdTrace for Windows
 
-本地鸟类照片管理软件：Lightroom 式非破坏导入 → AI 鸟种识别（地区×月份先验增强）→ 时间线 / 鸟种库 / 个人成就 / 分享卡。
+**BirdTrace for Windows** is a local-first desktop app for bird photographers:
+offline AI bird species identification, culling with star ratings and
+keep/pending/reject marks, a life list with a year-in-review, share cards,
+a static website exporter and a printable yearbook PDF. Recognition runs
+100% on your machine — photos never leave it unless you explicitly publish
+them. 中文说明见下。
 
-模型与数据来自 birdtrace.apk（FastViT-MA36 识别模型 10480 类 + YOLO11n 鸟体检测 + eBird 分类体系 + 503 区域地理先验 + IUCN 保护等级）。
+---
 
-## 功能
+## 这是什么 · 给谁用
 
-- **导入**（不动原文件）：选择单个/多个图片文件，或文件夹（可开关"包含子文件夹"）；两种模式——**引用原位置** / **复制到新位置**（按拍摄年月归档）；导入时选择拍摄地区（全球/国家/中国省级）提高识别准确率
-- **识别**：后台队列自动跑 检测→裁剪→分类→地理先验重排；一张照片多只鸟会生成多条鸟种记录；低置信度自动进"待复核"
-- **时间线**：按拍摄年月分组浏览，个人首见(lifer)角标
-- **鸟种库**：11171 种图鉴（中文名/学名/科属/IUCN），按首见排序，支持 中文名/拼音/学名/英文 搜索
-- **统计**：照片总数、鸟种数、年度新增/累计柱状图
-- **分享卡**：照片 + 「个人第 N 种鸟」+ 中文名(拼音)/英文名 + 拍摄者署名，浅色/深色主题，一键复制到剪贴板或保存 PNG
-- **待复核**：对没把握的记录从 Top5 候选（+最近确认过的物种）中确认或纠正，纠正结果计入成就
+**鸟迹**是给鸟类摄影爱好者（拍鸟人）用的 Windows 桌面软件：把一批鸟照
+导进来，后台自动完成**本地 AI 鸟种识别**，再用星级和
+**保留 / 待定 / 拒绝** 三态标记选出代表作，沉淀成**观鸟生涯**（个人首见、
+年度回顾、年鉴），一键做出**分享卡、个人展示网站和可打印的年度年鉴**。
 
-## 运行
+- 照片和标注全部留在本机，识别不联网、无账号、无遥测；
+- 中文界面为主（可切英文），11171 种图鉴配中文名/拼音搜索；
+- 绿色便携版，解压即用，原始照片永不移动、修改或删除。
 
-### 方式一：开发运行
+## 核心能力
 
-```bat
+- **本地识别**：检测 → 裁剪 → 分类 → 地区×月份先验重排（503 个可选拍摄
+  地区）；一张照片多只鸟生成多条鸟种记录；把握度低自动进**待复核**，
+  从 Top5 候选里确认或纠正；另有 **AI 美学评分**与连拍自动分组。
+- **选片**：过片模式逐张打标记（星级 1–5、保留/待定/拒绝），批量标记、
+  待复核快捷键；星级可**写回照片文件**（XMP/EXIF），也可从照片读入。
+- **观鸟生涯**：时间线按年月浏览（首见角标）、鸟种库图鉴（11171 种，
+  中文名/拼音/学名/英文搜索，IUCN 保护等级）、统计图表、年度回顾
+  （逐月柱图 / 今年新种 / 年度十八图 / 足迹地图）、鸟点地图。
+- **分享**：单张/批量分享卡（「个人第 N 种鸟」、署名、浅深主题，
+  复制或存 PNG）；eBird 兼容的观鸟记录 CSV 导出；视频播放与抽帧。
+- **静态网站**：一键生成双语展示站（本地输出，或用你自己的 Cloudflare
+  凭据「同步到云端」发布）。
+- **年度年鉴**：A4 PDF 导出（浅/深主题、两种封面样式），带进度可取消。
+
+## 截图
+
+> 截图待补充。计划放置（尚未入库）：
+> `docs/images/home.png`（首页）· `timeline.png`（时间线）·
+> `viewer.png`（大图查看器）· `yearbook.png`（年度年鉴）。
+
+## 下载与快速开始
+
+1. 到 [Releases](https://github.com/passant2000/birdtrace-win/releases)
+   下载 **portable zip**，解压即用——没有安装器，不写注册表。
+2. 第一次启动时 Windows Defender / SmartScreen 会对新 exe 完整扫描一遍，
+   **首次打开会慢几十秒**，属正常，之后就是秒开。
+3. 双击 `鸟迹BirdTrace.exe`。照片库默认建在 `文档\BirdTraceWin`
+   （数据库 + 缩略图 + 自动备份），导入时选"引用原位置"则原始照片
+   一律不动。
+4. 地图与地名搜索需在设置页自填高德 Key；网站"同步到云端"需自填
+   Cloudflare 凭据；迁徙地图直接可用。不填也不影响识别等本地功能。
+
+## 从源码构建
+
+```bash
+git clone https://github.com/passant2000/birdtrace-win.git
+cd birdtrace-win
 python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-python tools\extract_assets.py          :: 首次: 从 birdtrace.apk 提取模型与数据
-.venv\Scripts\python -m app.main
+.venv/Scripts/python.exe -X utf8 -m pip install -r requirements.txt
+.venv/Scripts/python.exe -X utf8 -m app.main        # 运行（可选 --library 目录 / --no-gpu）
 ```
 
-可选参数：`--library <目录>` 指定照片库位置；`--no-gpu` 用CPU推理。
+- 需要 **Python 3.14**。
+- **模型与数据不在仓库**：`assets/models/**`（识别/检测/美学/关键点等
+  onnx）与大部分 `assets/data/**` 被 gitignore，需要用
+  `python tools/extract_assets.py <birdtrace.apk路径>` 从 **BirdTrace
+  Android 版的 apk** 里提取到 `assets/`；地区名录
+  `assets/data/sp_regions.json` 与静态站模板在仓库内。没有模型时界面与
+  大部分功能可跑，识别不可用。
+- 打便携包：`.venv/Scripts/python.exe -X utf8 packaging/make_release.py`，
+  产物在 `packaging/dist/birdtrace/`（PyInstaller onedir，模型资产外置于
+  旁侧 `assets/`）。
+- **公开构建不得内嵌凭据**：个人凭据只放在构建机本地的
+  `app/core/credentials_local.py`（已 gitignore，不入仓库）；fresh clone
+  没有它，默认值为空、构建照常成功。
+- 改代码请先读 [CONTRIBUTING.md](CONTRIBUTING.md)：验证脚本惯例、
+  双语规则、静态检查与识别管线冻结红线都在里面。
 
-### 方式二：打包 exe
+## 隐私与数据
 
-```bat
-.venv\Scripts\pip install pyinstaller
-.venv\Scripts\python packaging\make_release.py
-:: 产物在 packaging\dist\birdtrace\, 双击 鸟迹BirdTrace.exe
-```
+识别与美学评分 100% 本地推理，照片不自动上传，无遥测。哪些功能会在
+什么时机访问什么服务、标注数据（含鸟点经纬度）存在哪、把照片文件夹
+打包分享时会带上什么，一页纸说清：见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 
-模型与地理先验库(约530MB)外置于exe旁的 `assets\` 目录。打包版日志在 照片库目录的 `birdtrace.log`。
+## 参与贡献
 
-照片库默认在 `文档\BirdTraceWin\`（catalog.db + thumbnails/），可在设置页查看。原始照片文件永远不会被移动、修改或删除。
+欢迎提 Issue 与 PR：流程、环境、验证脚本写法与提交约定见
+[CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## 目录结构
+## 许可证与致谢
 
-```
-birdtrace-win/
-├── tools/            # extract_assets.py(资产提取) smoke_test.py e2e_test.py seed_demo.py ui_shots.py
-├── assets/           # models/(2个onnx) data/(labels/catalog/geo_prior/regions/iucn)  ← 由提取工具生成
-├── packaging/        # PyInstaller spec
-├── app/
-│   ├── ai/           # detector(YOLO解码+NMS) classifier(FastViT) geo_prior(先验重排) pipeline
-│   ├── core/         # importer(引用/复制导入) worker(后台识别) regions sharecard
-│   ├── ui/           # 主窗口 + 六个页面 + 查看器 + 分享对话框 (iOS风格QSS)
-│   ├── db.py         # SQLite编目库(photos/exif/species/records/batches/v_records视图)
-│   ├── exif.py       # EXIF提取(含HEIC)
-│   └── media.py      # 内容指纹 + 缩略图缓存
-└── data/             # 测试图/演示库/截图 (可删)
-```
+- 本项目源码拟以 **AGPL-3.0** 许可（识别管线移植自 AGPL-3.0 的
+  SuperPicky，许可证待所有者最终确认），全文见 [LICENSE](LICENSE)。
+- 第三方组件与数据来源（SuperPicky、BirdTrace 模型、eBird 分类体系与
+  Status & Trends、《中国观鸟年报》中文名、IUCN、高德、MapLibre、
+  PySide6/Qt、onnxruntime 等）的许可与署名要求逐项列在
+  [NOTICE.md](NOTICE.md)。
 
-## 技术要点
+## 反馈渠道
 
-- 识别模型输入 `1,3,384,384` RGB[0,1]（归一化内嵌），预处理用直接缩放（squash），冒烟测试中与中心裁剪并列最优
-- 先验重排：`final = log_softmax(visual_logits) + 0.6 × prior[区域][拍摄月份]`，未选区域=全球（中性）
-- 检测输出 `[1,5,8400]` 无内嵌NMS，应用层解码 + NMS(conf 0.25 / IoU 0.45)
-- 待复核阈值：置信度 <0.5 或整图兜底
+- 问题与建议请走
+  [GitHub Issues](https://github.com/passant2000/birdtrace-win/issues)，
+  有现成模板。
+- **发反馈前请注意：不要粘贴任何 API Key、令牌等凭据，也不要贴你的
+  真实照片路径**；贴日志先打码。
+- 安全漏洞请勿公开提交，按 [SECURITY.md](SECURITY.md) 私密报告。
