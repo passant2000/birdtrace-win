@@ -160,7 +160,7 @@ def symbols(code):
 # 版本
 v = code_of("app.version")
 syms = symbols(v) if v else set()
-check("版本=1.0.0-test9", "1.0.0-test9" in syms)
+check("版本=1.0.0-test10", "1.0.0-test10" in syms)
 
 # SP引擎
 e = code_of("app.ai.sp_engine")
@@ -789,6 +789,56 @@ for name, suffix, sym in [
 # 同步功能依赖 blake3(Rust扩展), 必须真进包(此前新依赖漏打包无守护)
 _b3 = list(DIST.glob("_internal/blake3*")) + list(DIST.glob("_internal/blake3/**"))
 check("blake3 已打入包", bool(_b3), f"({_b3[:2]})")
+
+# ---- 2026-12-13 晚 test10 守护锚点: 大图库虚拟网格/后台任务、原图可用性
+# 后台扫描数据层、地图凭据轻量模块、静态站生涯清单/PWA/下载地址、
+# 设置页申请链接与帮助定位、导入页记忆 ----
+_mv10 = code_of("app.ui.timeline.month_view")
+_mv10s = symbols(_mv10) if _mv10 else set()
+_tl10 = tl_symbols()
+check("时间线虚拟网格+缩略图/扫描后台任务(test10)",
+      _mv10 is not None
+      and {"_VirtualGrid", "_ThumbJob", "_FileScanJob", "set_range",
+           "_update_visible_blocks"} <= _mv10s
+      and {"_thumb_pool", "_scan_pool", "_file_status_done"} <= _tl10)
+_db10 = code_of("app.db")
+_s10 = symbols(_db10) if _db10 else set()
+check("原图可用性后台扫描数据层(test10)",
+      {"file_status_known", "apply_file_status", "file_status_rows",
+       "_fs_gen"} <= _s10)
+_mc10 = code_of("app.core.map_creds")
+_ms10 = symbols(_mc10) if _mc10 else set()
+check("地图凭据走轻量模块map_creds(test10)",
+      _mc10 is not None
+      and {"AMAP_WEB_KEY", "AMAP_JS_KEY", "AMAP_JS_SECRET",
+           "credentials_map_local"} <= _ms10)
+_ss10 = code_of("app.core.static_site")
+_ss10s = symbols(_ss10) if _ss10 else set()
+_sy10 = code_of("app.core.site_sync")
+_sy10s = symbols(_sy10) if _sy10 else set()
+check("静态站生涯清单/PWA/下载地址(test10)",
+      _ss10 is not None
+      and {"life.html", "sw.js", "manifest.webmanifest", "PROJECT_URL",
+           "DOWNLOAD_URL", "_life_html"} <= _ss10s
+      and _sy10 is not None
+      and "application/manifest+json" in _sy10s
+      and any("webmanifest" in x for x in _sy10s if isinstance(x, str)),
+      "(site_sync里常量按现状是带点的.webmanifest, webmanifest按子串扫全部字符串常量)")
+_st10 = code_of("app.ui.settings_page")
+_st10s = symbols(_st10) if _st10 else set()
+_hd10 = code_of("app.ui.help_dialog")
+check("设置页申请链接+帮助定位(test10)",
+      _st10 is not None
+      and {"_builtin", "_apply_link", "show_help"} <= _st10s
+      and any("申请方法详见使用说明" in x for x in _st10s
+              if isinstance(x, str))
+      and _hd10 is not None
+      and "show_chapter_containing" in (symbols(_hd10) if _hd10 else set()))
+_ip10 = code_of("app.ui.import_page")
+_is10 = symbols(_ip10) if _ip10 else set()
+check("导入页记忆方式与鸟点(test10)",
+      _ip10 is not None
+      and {"MODE_SEG_KEYS", "_spot_picked", "_recall_spot"} <= _is10)
 
 # 凭据模式(2026-12-02; 2026-12-13 WP-PUB 改为显式两模式):
 # 个人包(默认)=credentials_local.py / credentials_map_local.py(本机文件,

@@ -1,8 +1,8 @@
 {
  "format": "birdtrace-data",
  "data_version": "2026-12-13",
- "built_at": "2026-12-13T16:15:36",
- "notes": "0.8.0 随包数据",
+ "built_at": "2026-12-13T22:56:24",
+ "notes": "",
  "files": [
   {
    "path": "sp_regions.json",
