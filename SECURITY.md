@@ -20,8 +20,11 @@
    会在提交前与 CI 中扫描（只输出文件与行号，不回显值），命中即视为违规。
 2. **个人构建**：凭据只放在构建机本地的 `app/core/credentials_local.py`
    （已被 `.gitignore` 排除，绝不入库），由 PyInstaller 打进仅自用的 exe。
-3. **公开构建**：一律不带内置凭据——fresh clone 没有该文件，默认值为空，
-   构建照常成功；高德 / Cloudflare 凭据由使用者在设置页自填、存在本地图库。
+3. **公开构建**：一律不带内置凭据——公开包必须用 `--public` 构建
+   （`packaging/make_release.py --public`，排除两个本机凭据模块），并通过
+   `tools/assert_pkg_100.py --public`（凭据模块不得在包内、Key 值零出现）；
+   fresh clone 没有凭据文件，默认值为空、构建照常成功；高德 / Cloudflare
+   凭据由使用者在设置页自填、存在本地图库。
 4. **密钥绝不打印进日志**，也绝不粘贴到 Issue、PR、截图、聊天里；
    贴日志前先检查打码。
 5. **一旦怀疑泄露**：立刻在高德开放平台 / Cloudflare / eBird 控制台作废

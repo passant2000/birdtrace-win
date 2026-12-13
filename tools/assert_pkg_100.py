@@ -3,6 +3,8 @@
 (culling/查重/记录中心/组合筛选/装备时段/RAW成对/静态站/标签作品集/增量扫描/版权)。
 方法沿用0.6.0: CArchive TOC解析→PYZ marshal code对象→co_names/co_consts
 (常量元组是整体tuple, 符号要兼收tuple元素)。
+模式(WP-PUB, 2026-12-13): 默认=个人包(本机凭据必须真进PYZ);
+--public=公开包(凭据模块不得进PYZ + Key值零出现), 其余断言两模式一致。
 """
 import json
 import marshal
@@ -14,6 +16,12 @@ from pathlib import Path
 from _pkg_secrets import mt_key, plain_keys  # noqa: E402  打包断言用的 Key 不入库
 
 DIST = Path(r"D:/tmp2/birdtrace-win/packaging/dist/birdtrace")
+# 模式(WP-PUB, 2026-12-13): --public=公开包(两个凭据模块必须都不在PYZ,
+# 且全PYZ字符串常量零出现本机Key值); 默认=个人包(源码树里有凭据文件就必须
+# 真进PYZ; 排除凭据模块自身后Key值零出现)。
+PUBLIC = "--public" in sys.argv[1:]
+PROJ = Path(__file__).resolve().parent.parent
+print("[模式]", "公开包(--public)" if PUBLIC else "个人包(默认)")
 ok = fail = 0
 
 
@@ -166,10 +174,15 @@ g = code_of("app.ai.engine")
 s = symbols(g) if g else set()
 check("engine工厂keypoint接线", {"build_recognizer", "cub200_keypoint.onnx"} <= s)
 
-# amap混淆(有_dec无明文)
+# amap凭据(2026-12-13移出源码): 三个Key已迁到本机密钥文件、经
+# app.core.map_creds 导入——amap_view 不得再有混淆解码函数 _dec, 不得有
+# 明文Key; DEFAULT_* 三个名字必须还在(map_page 与运行期覆盖靠它)
 a = code_of("app.ui.amap_view")
 s = symbols(a) if a else set()
-check("amap_view混淆解码", "_dec" in s and (not PLAIN or not ({k.decode() for k in PLAIN} & s)))
+check("amap_view无混淆解码+无明文Key+DEFAULT_*仍在(2026-12-13)",
+      "_dec" not in s
+      and (not PLAIN or not ({k.decode() for k in PLAIN} & s))
+      and {"DEFAULT_WEB_KEY", "DEFAULT_JS_KEY", "DEFAULT_JS_SECRET"} <= s)
 
 # 地图弹卡重建+改名
 m = code_of("app.ui.map_page")
@@ -616,8 +629,10 @@ while _sk5:
     for _k5 in _c5.co_consts:
         if hasattr(_k5, "co_consts"):
             _sk5.append(_k5)
-check("批量出卡防覆盖递增后缀(0.8.5)",
-      {"seq", "used"} <= _bs5vars)
+# 2026-12-13: 防覆盖逻辑随 WP-P 挪进工作线程, 局部变量 used 变成
+# 实例属性 self._used(同计划内文件名去重), 按现状锚定
+check("批量出卡防覆盖递增后缀(0.8.5; 2026-12-13改锚)",
+      "seq" in _bs5vars and "_used" in (symbols(_bs5c) if _bs5c else set()))
 _wg5 = symbols(code_of("app.theme.widgets")) if code_of("app.theme.widgets") else set()
 check("网格档位引擎(0.8.5)", {"GRID_TIERS", "grid_tile_of",
       "make_grid_tier_control"} <= _wg5
@@ -775,19 +790,128 @@ for name, suffix, sym in [
 _b3 = list(DIST.glob("_internal/blake3*")) + list(DIST.glob("_internal/blake3/**"))
 check("blake3 已打入包", bool(_b3), f"({_b3[:2]})")
 
-# 凭据模式(2026-12-02): 个人包=credentials_local.py(本地文件,gitignored)打进
-# PYZ——内置行为不变; 开源树=site_sync 无任何凭据常量。守护两点:
-_cl = code_of("app.core.credentials_local")
-check("个人包已内置凭据(credentials_local进PYZ)", _cl is not None
-      and {"CF_ACCOUNT", "CF_TOKEN"} <= (symbols(_cl) or set()))
-# 地图凭据(2026-12-13): 个人包同样把 credentials_map_local.py(本机文件,
-# gitignored)打进PYZ——高德JS引擎/地名搜索内置行为不变; "个人包"判定条件
-# 与上一条相同(_cl 在PYZ), 开源树无此文件时本条自动跳过不检查。
-_cm = code_of("app.core.credentials_map_local")
-check("个人包已内置地图凭据(credentials_map_local进PYZ)", _cl is None
-      or (_cm is not None
-          and {"AMAP_WEB_KEY", "AMAP_JS_KEY", "AMAP_JS_SECRET"}
-          <= (symbols(_cm) or set())))
+# 凭据模式(2026-12-02; 2026-12-13 WP-PUB 改为显式两模式):
+# 个人包(默认)=credentials_local.py / credentials_map_local.py(本机文件,
+# gitignored)必须真打进PYZ——源码树里有却没进包要 FAIL(旧版"不在PYZ也算过"
+# 是漏洞); 源码树没有该文件(全新克隆)则对应条目跳过不检查。
+# 公开包(--public)=两个凭据模块必须都不在PYZ, 两条独立check。
+_CRED_MODS = ("app.core.credentials_local", "app.core.credentials_map_local")
+if PUBLIC:
+    check("公开包不含凭据(credentials_local不在PYZ)",
+          code_of(_CRED_MODS[0]) is None)
+    check("公开包不含地图凭据(credentials_map_local不在PYZ)",
+          code_of(_CRED_MODS[1]) is None)
+    print("[说明] 公开模式:「个人包已内置凭据/地图凭据」两条不检查(个人包专用)")
+else:
+    if (PROJ / "app" / "core" / "credentials_local.py").is_file():
+        _cl = code_of(_CRED_MODS[0])
+        check("个人包已内置凭据(credentials_local进PYZ且含CF_ACCOUNT/CF_TOKEN)",
+              _cl is not None
+              and {"CF_ACCOUNT", "CF_TOKEN"} <= (symbols(_cl) or set()))
+    else:
+        print("[SKIP] 源码树无 app/core/credentials_local.py(全新克隆), 跳过内置凭据检查")
+    if (PROJ / "app" / "core" / "credentials_map_local.py").is_file():
+        _cm = code_of(_CRED_MODS[1])
+        check("个人包已内置地图凭据(credentials_map_local进PYZ且含三个AMAP_*名)",
+              _cm is not None
+              and {"AMAP_WEB_KEY", "AMAP_JS_KEY", "AMAP_JS_SECRET"}
+              <= (symbols(_cm) or set()))
+    else:
+        print("[SKIP] 源码树无 app/core/credentials_map_local.py, 跳过内置地图凭据检查")
+
+# Key值零出现(WP-PUB, 2026-12-13): 遍历PYZ全部代码对象(递归进嵌套code)收集
+# 字符串常量; 进程内import两个本机密钥模块, 取顶层字符串赋值(长度>=8)逐个
+# 比对"等于或包含"(并比对其base64文本形式)。值只留在进程内用于比对, 绝不
+# 打印/写日志/写任何文件; 输出只有个数与命中所在模块名。
+import base64
+import importlib
+
+
+def _scan_strings(code, out):
+    """递归收集code对象(含嵌套)全部字符串常量, 返回扫描的code对象数。"""
+    n = 1
+    for _k in code.co_consts:
+        if isinstance(_k, str):
+            out.append(_k)
+        elif hasattr(_k, "co_consts"):
+            n += _scan_strings(_k, out)
+    return n
+
+
+def _local_key_values():
+    """进程内import两个本机密钥模块, 取顶层字符串赋值(长度>=8)的去重元组;
+    两个文件都不存在时返回 ()。值仅供比对, 不打印、不落盘。"""
+    if str(PROJ) not in sys.path:
+        sys.path.insert(0, str(PROJ))
+    vals = []
+    for _m in _CRED_MODS:
+        if not (PROJ / "app" / "core" / (_m.rsplit(".", 1)[1] + ".py")).is_file():
+            continue
+        _mod = importlib.import_module(_m)
+        vals += [v for k, v in vars(_mod).items()
+                 if not k.startswith("__") and isinstance(v, str) and len(v) >= 8]
+    return tuple(dict.fromkeys(vals))
+
+
+def _all_pyz_strings():
+    """遍历PYZ全部模块的code对象(递归进嵌套code), 返回(模块名→字符串常量
+    列表, 扫描的code对象数, 字符串常量总数)。"""
+    by_mod = {}
+    ncodes = nstrs = 0
+    for n, ent in pzmap:
+        if not isinstance(n, str):
+            continue
+        _typ, off, length = ent
+        b = pyz[off:off + length]
+        if b[:2] == bytes((0x78, 0x9C)):   # 同code_of: 按zlib魔数判
+            try:
+                b = zlib.decompress(b)
+            except zlib.error:
+                continue
+        try:
+            c = marshal.loads(b)
+        except Exception:
+            continue
+        out = []
+        ncodes += _scan_strings(c, out)
+        nstrs += len(out)
+        by_mod[n] = out
+    return by_mod, ncodes, nstrs
+
+
+def _key_hits(vals):
+    """PYZ全部代码对象的字符串常量逐个比对 vals(含其base64文本形式),
+    返回(命中所在模块名列表, code对象数, 常量总数, 比对值个数)。
+    只记命中所在模块名, 绝不记录、输出任何值。"""
+    by_mod, ncodes, nstrs = _all_pyz_strings()
+    pairs = [(v, base64.b64encode(v.encode("utf-8")).decode("ascii"))
+             for v in vals]
+    hits = []
+    for mod, strs in by_mod.items():
+        for s in strs:
+            for v, vb in pairs:
+                if s == v or v in s or s == vb or vb in s:
+                    hits.append(mod)
+                    break
+    return hits, ncodes, nstrs, len(pairs)
+
+
+_vals = _local_key_values()
+if _vals:
+    _hits, _ncodes, _nstrs, _nvals = _key_hits(_vals)
+    _stat = (f"扫描code对象{_ncodes}个/字符串常量{_nstrs}条/"
+             f"比对值{_nvals}个(含base64)")
+    if PUBLIC:
+        check("公开包Key值零出现(全PYZ字符串常量不出现本机Key值)",
+              not _hits, f"({_stat}/命中{len(_hits)}处 模块={sorted(set(_hits))[:5]})")
+    else:
+        print(f"[INFO] 个人包Key值扫描: {_stat}/命中{len(_hits)}处(含凭据模块自身)")
+        _hits_out = [m for m in _hits if m not in _CRED_MODS]
+        check("个人包Key值零出现(排除两个凭据模块自身后, 其余模块不得出现Key值)",
+              not _hits_out,
+              f"(排除后命中{len(_hits_out)}处 模块={sorted(set(_hits_out))[:5]})")
+else:
+    print("[SKIP] 本机密钥文件(credentials_local/credentials_map_local)不存在, Key值零出现检查已跳过")
 # 开源树守护: site_sync 不得再写回混淆常量或明文cfut_串
 _ss2 = symbols(code_of("app.core.site_sync")) or set()
 import base64 as _b64

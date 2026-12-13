@@ -157,7 +157,8 @@
 
 仓库任何文件里不得出现明文密钥（高德 Key、Cloudflare 令牌、eBird Key、
 GitHub 令牌等）；个人凭据放构建机本地的 `app/core/credentials_local.py`
-（已 gitignore）。详见 [SECURITY.md](SECURITY.md)；提交前跑
+（已 gitignore）。公开包必须用 `--public` 构建，并通过
+`tools/assert_pkg_100.py --public`。详见 [SECURITY.md](SECURITY.md)；提交前跑
 `tools/check_secrets.py`。
 
 ## 提交约定

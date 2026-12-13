@@ -93,9 +93,16 @@ python -m venv .venv
   Android 版的 apk** 里提取到 `assets/`；地区名录
   `assets/data/sp_regions.json` 与静态站模板在仓库内。没有模型时界面与
   大部分功能可跑，识别不可用。
-- 打便携包：`.venv/Scripts/python.exe -X utf8 packaging/make_release.py`，
-  产物在 `packaging/dist/birdtrace/`（PyInstaller onedir，模型资产外置于
+- 打便携包（**个人包**，仅限自己的构建机）：
+  `.venv/Scripts/python.exe -X utf8 packaging/make_release.py`——会内置
+  本机凭据（见下），只能自用，**不得公开**；产物在
+  `packaging/dist/birdtrace/`（PyInstaller onedir，模型资产外置于
   旁侧 `assets/`）。
+- 打**公开包**（发布用）：`.venv/Scripts/python.exe -X utf8
+  packaging/make_release.py --public`（排除两个本机凭据模块，包内不含
+  任何 Key），发布前必须再跑 `.venv/Scripts/python.exe -X utf8
+  tools/assert_pkg_100.py --public`；两种包输出目录相同，换打另一种前
+  先删掉 `packaging/dist`。
 - **公开构建不得内嵌凭据**：个人凭据只放在构建机本地的
   `app/core/credentials_local.py`（已 gitignore，不入仓库）；fresh clone
   没有它，默认值为空、构建照常成功。

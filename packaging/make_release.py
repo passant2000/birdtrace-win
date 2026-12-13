@@ -1,11 +1,22 @@
 # -*- coding: utf-8 -*-
 """发布脚本: PyInstaller构建 + 复制外置模型资产到 dist。
 
-用法: .venv/Scripts/python.exe packaging/make_release.py
-产物: packaging/dist/birdtrace/ (含 鸟迹BirdTrace.exe 与 assets/)
+用法:
+  个人包: .venv/Scripts/python.exe packaging/make_release.py
+      默认模式, 行为与过去一致——构建机本机凭据(credentials_local.py /
+      credentials_map_local.py, 均已gitignore)会照常打进PYZ, 只能自用,
+      不得公开。本路径显式从PyInstaller子进程env里去掉 BT_PUBLIC_BUILD,
+      外部环境恰好带该变量也不会误打成公开包。
+  公开包: .venv/Scripts/python.exe packaging/make_release.py --public
+      给PyInstaller子进程env设 BT_PUBLIC_BUILD=1, birdtrace.spec 据此把
+      两个凭据模块加入 excludes——公开包不含任何凭据; 发布前必须跑
+      tools/assert_pkg_100.py --public。
+产物: packaging/dist/birdtrace/ (含 鸟迹BirdTrace.exe 与 assets/)。
+两种包输出目录相同, 不能同时存在: 换打另一种前先删掉 packaging/dist。
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -86,6 +97,15 @@ def prune_dist(d: Path) -> int:
 
 
 def main():
+    # 公开版开关(WP-PUB, 2026-12-13): --public → PyInstaller子进程env设
+    # BT_PUBLIC_BUILD=1, spec 据此排除两个本机凭据模块; 不带参数=个人包,
+    # 显式去掉该变量, 外部环境恰好有也不影响个人包构建。
+    public = "--public" in sys.argv[1:]
+    py_env = os.environ.copy()
+    if public:
+        py_env["BT_PUBLIC_BUILD"] = "1"
+    else:
+        py_env.pop("BT_PUBLIC_BUILD", None)
     # WP-G3: 打包前生成内置数据清单(先跑 sp_regions 结构检查, 不通过即失败),
     # 随包分发成版本对照基线(检查更新/恢复内置都用它)
     subprocess.check_call([
@@ -97,7 +117,7 @@ def main():
         "--distpath", str(PROJ / "packaging" / "dist"),
         "--workpath", str(PROJ / "packaging" / "build"),
         str(PROJ / "packaging" / "birdtrace.spec"),
-    ], cwd=PROJ)
+    ], cwd=PROJ, env=py_env)
 
     (DIST / "assets" / "models").mkdir(parents=True, exist_ok=True)
     (DIST / "assets" / "data").mkdir(parents=True, exist_ok=True)
@@ -144,6 +164,12 @@ def main():
     freed = prune_dist(DIST)
     print(f"prune freed {freed // 1048576}MB")
     print("RELEASE READY:", DIST)
+    print("=" * 62)
+    if public:
+        print("公开包：不含任何凭据；发布前必须跑 tools/assert_pkg_100.py --public")
+    else:
+        print("个人包：已内置本机凭据，只能自用，不得公开")
+    print("=" * 62)
 
 
 if __name__ == "__main__":
