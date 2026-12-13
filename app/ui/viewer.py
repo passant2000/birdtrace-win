@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QGraphicsPixmapItem,
                                QLabel, QPushButton, QSplitter, QVBoxLayout,
                                QWidget)
 
-from ..core import regions
+from ..core import rating_sync, regions
 from ..i18n import t, sname
 from .. import theme
 from ..theme.widgets import badge
@@ -611,7 +611,7 @@ class PhotoViewer(QDialog):
         rows.append(_row(t("位置", "Location"), _html.escape(
             photo.get("spot_name") or t("未挂鸟点", "no birding spot"))))
         if photo.get("aesthetic") is not None:
-            rows.append(_row(t("美学", "Aesthetic"),
+            rows.append(_row(t("AI 美学", "AI aesthetic"),
                              icons.markup("sparkles", "✨", theme.ORANGE, 15)
                              + f" {float(photo['aesthetic']):.1f} / 10"))
         if photo.get("gps_lat") is not None and photo.get("gps_lon") is not None:
@@ -636,7 +636,9 @@ class PhotoViewer(QDialog):
         if not self.photo:
             return
         pid = self.ids[self.index]
-        self.lib.set_rating([pid], n)
+        # WP-R: 经 rating_sync 统一入口——开关打开时顺带把星级写进
+        # JPEG 的 XMP(rating_writeback, 默认关, 关闭时行为与从前一致)
+        rating_sync.set_rating(self.lib, [pid], n)
         self.photo["rating"] = n
         self._sync_pick_ui()
 

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel,
                                QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from .. import theme
+from ..core import rating_sync
 from ..i18n import t
 from .burst_actions import group_photo_ids
 from .viewer import ZoomableView
@@ -195,7 +196,9 @@ class CompareDialog(QDialog):
         f = self._cur()
         if not f:
             return
-        self.lib.set_rating([f["id"]], n)
+        # WP-R: 经 rating_sync 统一入口——开关打开时顺带把星级写进
+        # JPEG 的 XMP(rating_writeback, 默认关, 关闭时行为与从前一致)
+        rating_sync.set_rating(self.lib, [f["id"]], n)
         f["rating"] = n
         self._render()
 
@@ -223,16 +226,16 @@ class CompareDialog(QDialog):
         if not f["nrec"]:
             marks.append(t("未识别", "unidentified"))
         elif f["conf"] is not None and f["conf"] < 0.5:
-            marks.append(t(f"低置信 {f['conf']:.0%}", f"low conf {f['conf']:.0%}"))
+            marks.append(t(f"把握低 {f['conf']:.0%}", f"low confidence {f['conf']:.0%}"))
         risk = (" · ⚠" + "、".join(marks)) if marks else ""
         recommend = ""
         if is_b and self.rec_state == "loose" and f in self.ranked:
             recommend = t(" · 荐（须复核）", " · suggested (review)")
         return (f"<b>{tag}</b> {Path(f['path']).name}"
                 f"{'  ' + stars if stars else ''}{'  ' + pick_html if pick_html else ''}"
-                f"<br>{t('美学', 'aesthetic')} "
+                f"<br>{t('AI 美学', 'AI aesthetic')} "
                 f"{(f['aesthetic'] or 0):.1f} × "
-                f"{t('置信', 'conf')} {(f['conf'] or 0):.0%}"
+                f"{t('识别把握', 'confidence')} {(f['conf'] or 0):.0%}"
                 f" = {f['score']:.1f}{risk}{recommend}")
 
     def _render(self):
@@ -245,7 +248,7 @@ class CompareDialog(QDialog):
                              "Subject scale varies too much — no auto suggestion"),
                  "loose": t("宽松模式：最多荐 3 张，采纳前请逐张复核",
                             "Loose mode: top-3 suggestions, review before keeping"),
-                 "ok": t("按 美学×置信 排序；A格 ←→ 换帧，1~5 打星，K/P/X 标记",
+                 "ok": t("按 AI 美学×识别把握 排序；A格 ←→ 换帧，1~5 打星，K/P/X 标记",
                          "Sorted by aesthetic×confidence; ←→ to switch A, "
                          "1-5 to rate, K/P/X to mark")}
         self.hint_lab.setText(hints.get(self.rec_state, ""))

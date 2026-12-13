@@ -2,14 +2,69 @@
 """设置页: 语言 / 拍摄者名 / 默认地区 / 照片库位置 / 识别参数。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import json
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
-                               QLineEdit, QPlainTextEdit, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+                               QLineEdit, QProgressDialog, QPlainTextEdit,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from ..core import regions
 from .. import theme
 from ..i18n import t
+
+
+class _DataPackWorker(QThread):
+    """数据包后台任务(WP-G3): 检查/下载+暂存都在子线程, 网络不冻结界面,
+    结果经信号回 GUI 线程。kind ∈ check/download/error, payload 为清单/
+    暂存结果dict/中文错误串。"""
+    progress = Signal(int, int)
+    finished_work = Signal(str, object)
+
+    def __init__(self, lib, assets_data, parent=None):
+        super().__init__(parent)
+        self.lib = lib
+        self.assets_data = assets_data
+        self.mode = "check"       # check=只拉清单 / download=下载+暂存
+        self.remote = None        # download 模式: 检查时拉到的远端清单
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def _base_url(self):
+        from ..core import data_pack
+        return (self.lib.get_setting("data_update_url", "").strip()
+                or data_pack.DEFAULT_DATA_URL)
+
+    def run(self):
+        from ..core import data_pack
+        try:
+            if self.mode == "check":
+                self.finished_work.emit(
+                    "check", data_pack.fetch_remote_manifest(self._base_url()))
+                return
+            remote = self.remote or {}
+            url = remote.get("url") or ""
+            if not url:
+                raise data_pack.DataPackError(
+                    "format", "更新清单里没有下载地址，请稍后再试")  # i18n:ok
+            ver = remote.get("data_version") or "unknown"
+            dest = self.lib.root / "data_update" / f"birdtrace-data-{ver}.zip"
+            data_pack.download_pack(
+                url, dest,
+                progress_cb=lambda c, tt: self.progress.emit(c, tt),
+                cancel_cb=lambda: self._cancel,
+                sha256=remote.get("sha256") or "",
+                size=int(remote.get("size") or -1))
+            res = data_pack.stage_pack(dest, self.lib.root / "data_update",
+                                       remote)
+            self.finished_work.emit("download", res)
+        except data_pack.DataPackError as e:
+            self.finished_work.emit("error", str(e))
+        except Exception as e:   # 兜底: 不弹堆栈, 一句人话
+            self.finished_work.emit("error", f"{t('更新失败', 'Update failed')}：{e}")
 
 
 class SettingsPage(QWidget):
@@ -136,6 +191,27 @@ class SettingsPage(QWidget):
         xrow.addWidget(self.xmp_toggle)
         form_cp.addLayout(xrow)
         self.xmp_toggle.toggled.connect(self._toggle_xmp)
+        # WP-R星级写回(可选, 默认关, 2026-12-13): 鸟迹里打的星级写进
+        # JPEG XMP 的 xmp:Rating(Lightroom/资源管理器可见), 与「从文件
+        # 读星级」互为逆操作; 首次启用弹确认框(会改照片文件)
+        rrow = QHBoxLayout()
+        rl = QLabel(t("星级写回（把鸟迹里的星级写进照片）", "Rating write-back"))
+        rl.setObjectName("RowLabel")
+        rl.setToolTip(t(
+            "开启后，在鸟迹里给照片打星/清星会把星级写进该照片 JPEG 的 "
+            "XMP（xmp:Rating，供 Lightroom / 资源管理器读取）；清掉星级会"
+            "把文件里的星级一并移除。只写 JPEG；原子写，失败不动原文件。",
+            "When on, ratings you set in BirdTrace are written into the "
+            "JPEG's XMP (xmp:Rating) for Lightroom / Windows Explorer; "
+            "clearing stars removes the rating from the file. JPEG only; "
+            "atomic write that never touches the original on failure."))
+        self.rating_wb_toggle = _TS(
+            self.lib.get_setting("rating_writeback", "0") == "1")
+        rrow.addWidget(rl)
+        rrow.addStretch(1)
+        rrow.addWidget(self.rating_wb_toggle)
+        form_cp.addLayout(rrow)
+        self.rating_wb_toggle.toggled.connect(self._toggle_rating_wb)
         lay.addWidget(card_cp)
 
         card2, form2 = make_card(t("识别", "Recognition"))
@@ -344,6 +420,82 @@ class SettingsPage(QWidget):
         form5.addWidget(key_hint)
         lay.addWidget(card5)
 
+        # ---- 数据与更新(WP-G3): 名录/地区/图鉴数据不发整包也能更新 ----
+        from ..core import data_pack
+        from ..paths import assets_dir
+        # win=None(测试桩)时回落到程序目录的 assets
+        self.assets_data = Path(
+            getattr(self.win, "assets", None) or assets_dir()) / "data"
+        self._dp_worker = None
+        self._dp_progress = None
+        card_d, form_d = make_card(t("数据与更新", "Data & updates"))
+        drow = QHBoxLayout()
+        dlab = QLabel(t("当前数据版本", "Current data version"))
+        dlab.setObjectName("RowLabel")
+        self.data_ver_label = QLabel()
+        self.data_ver_label.setObjectName("RowValue")
+        drow.addWidget(dlab)
+        drow.addWidget(self.data_ver_label, 1)
+        self.data_check_btn = QPushButton(t("检查更新", "Check for updates"))
+        self.data_check_btn.setCursor(Qt.PointingHandCursor)
+        self.data_check_btn.clicked.connect(self._check_data_update)
+        drow.addWidget(self.data_check_btn)
+        form_d.addLayout(drow)
+        # 自动检查更新(默认关): 开着时启动15秒后后台查一次, 有更新只提醒
+        drow2 = QHBoxLayout()
+        dlab2 = QLabel(t("自动检查更新", "Automatic update check"))
+        dlab2.setObjectName("RowLabel")
+        self.data_auto_toggle = _TS(
+            self.lib.get_setting("data_auto_check", "0") == "1")
+        drow2.addWidget(dlab2)
+        drow2.addStretch(1)
+        drow2.addWidget(self.data_auto_toggle)
+        form_d.addLayout(drow2)
+        self.data_auto_toggle.toggled.connect(self._toggle_data_auto)
+        # 更新地址(留空用内置 DEFAULT_DATA_URL; 服务没架好前查更新会提示连不上)
+        drow3 = QHBoxLayout()
+        dlab3 = QLabel(t("更新地址", "Update URL"))
+        dlab3.setObjectName("RowLabel")
+        self.data_url_edit = QLineEdit(
+            self.lib.get_setting("data_update_url", ""))
+        self.data_url_edit.setFixedWidth(520)
+        self.data_url_edit.setPlaceholderText(
+            t(f"留空用内置地址（{data_pack.DEFAULT_DATA_URL}）",
+              f"Leave blank for the built-in URL ({data_pack.DEFAULT_DATA_URL})"))
+        self.data_url_edit.editingFinished.connect(self._save_data_url)
+        drow3.addWidget(dlab3)
+        drow3.addWidget(self.data_url_edit)
+        drow3.addStretch(1)
+        form_d.addLayout(drow3)
+        # 恢复内置数据: 有备份才可用(更新数据前会自动备份), 点了先确认
+        drow4 = QHBoxLayout()
+        dlab4 = QLabel(t("更新出问题时", "If an update goes wrong"))
+        dlab4.setObjectName("RowLabel")
+        self.data_restore_btn = QPushButton(
+            t("恢复内置数据", "Restore built-in data"))
+        self.data_restore_btn.setCursor(Qt.PointingHandCursor)
+        self.data_restore_btn.setEnabled(data_pack.has_backup(self.lib.root))
+        self.data_restore_btn.clicked.connect(self._restore_builtin)
+        drow4.addWidget(dlab4)
+        drow4.addStretch(1)
+        drow4.addWidget(self.data_restore_btn)
+        form_d.addLayout(drow4)
+        d_hint = QLabel(t(
+            "数据包含名录、地区清单与图鉴数据；安装会把程序目录 assets/data/ "
+            "下的同名文件替换掉（更新前自动备份），重启鸟迹生效。模型与"
+            "鸟种目录不随数据包更新。",
+            "A data pack holds the species lists, region lists and field "
+            "guide data; installing replaces the matching files under "
+            "assets/data/ (a backup is made first) and takes effect after "
+            "restarting BirdTrace. Models and the species catalog are "
+            "never touched."))
+        d_hint.setObjectName("Hint")
+        d_hint.setWordWrap(True)
+        form_d.addWidget(d_hint)
+        self.data_hint = d_hint
+        lay.addWidget(card_d)
+        self._refresh_data_version()
+
         # 迁徙数据缓存(与安卓 Clear Downloaded Migration Data 同款)
         card_m, form_m = make_card(t("迁徙数据", "Migration data"))
         mrow = QHBoxLayout()
@@ -543,6 +695,32 @@ class SettingsPage(QWidget):
                 return
         self.lib.set_setting("xmp_writeback", "1" if on else "0")
 
+    def _toggle_rating_wb(self, on: bool):
+        # WP-R星级写回首次启用确认(照 _toggle_xmp 的做法): 说清会改
+        # 照片文件、只写 JPEG、清星会移除文件里的星级、建议先拿副本试
+        from PySide6.QtWidgets import QMessageBox
+        if on and self.lib.get_setting("rating_writeback", "0") != "1":
+            r = QMessageBox.warning(
+                self, t("开启星级写回", "Enable rating write-back"),
+                t("开启后，在鸟迹里给照片打星/清星会直接修改照片文件，"
+                  "把星级写进 JPEG 的 XMP（原图像素不动，但确实在写文"
+                  "件）；清掉星级会把文件里已有的星级一并移除。"
+                  "只写 JPEG，其他格式不动。\n\n"
+                  "建议先拿一两张照片的副本试一轮，确认 Lightroom / "
+                  "资源管理器能正常读取后再全量使用。现在开启吗？",
+                  "Ratings you set in BirdTrace will now be written into "
+                  "the photo files themselves, as XMP rating in JPEGs "
+                  "(pixels untouched, but files are modified); clearing "
+                  "stars removes the rating from the file. JPEG only.\n\n"
+                  "Try it on copies of one or two photos first and make "
+                  "sure Lightroom / Explorer reads them, then enable for "
+                  "real. Enable now?"),
+                QMessageBox.Yes | QMessageBox.No)
+            if r != QMessageBox.Yes:
+                self.rating_wb_toggle.setChecked(False)
+                return
+        self.lib.set_setting("rating_writeback", "1" if on else "0")
+
     def _save_copyright(self):
         self.lib.copyright_defaults_set(
             **{k: e.text() for k, e in self.cp_edits.items()})
@@ -685,6 +863,177 @@ class SettingsPage(QWidget):
             return
         ok, msg = site_sync.connection_status(self.lib)
         self.cf_status.setText(("✓ " if ok else "✗ ") + msg)
+
+    # ---- 数据与更新(WP-G3) ----
+    def _refresh_data_version(self):
+        """当前数据版本与生成日期: 已应用的远端数据包清单(data_update/
+        applied.json)优先, 没有则显示内置清单。"""
+        from ..core import data_pack
+        m = None
+        if self.lib.get_setting("data_version_applied", ""):
+            ap = self.lib.root / "data_update" / "applied.json"
+            try:
+                m = json.loads(ap.read_text(encoding="utf-8"))
+            except Exception:
+                m = None
+        if m is None:
+            m = data_pack.builtin_manifest(self.assets_data)
+        ver = str(m.get("data_version") or "未知")  # i18n:ok(数据兜底值)
+        built = (str(m.get("built_at") or "")[:10]).strip()
+        self.data_ver_label.setText(f"{ver}（{built}）" if built else ver)
+
+    def _set_dp_busy(self, busy: bool):
+        self.data_check_btn.setEnabled(not busy)
+
+    def _make_dp_worker(self, mode, remote=None):
+        w = _DataPackWorker(self.lib, self.assets_data)
+        w.mode = mode
+        w.remote = remote
+        self._dp_worker = w
+        return w
+
+    def _toggle_data_auto(self, on: bool):
+        self.lib.set_setting("data_auto_check", "1" if on else "0")
+
+    def _save_data_url(self):
+        txt = self.data_url_edit.text().strip().rstrip("/")
+        if txt == self.lib.get_setting("data_update_url", "").rstrip("/"):
+            return
+        self.lib.set_setting("data_update_url", txt)
+
+    def _check_data_update(self):
+        """检查更新(后台线程拉远端清单): 无更新/有更新/连不上/清单损坏
+        四种结果各有各的人话提示, 不弹堆栈。"""
+        if self._dp_worker is not None and self._dp_worker.isRunning():
+            return
+        self._set_dp_busy(True)
+        w = self._make_dp_worker("check")
+        w.finished_work.connect(self._data_check_done)
+        w.finished.connect(w.deleteLater)
+        w.start()
+
+    def _data_check_done(self, kind, payload):
+        from PySide6.QtWidgets import QMessageBox
+        from ..core import data_pack
+        self._set_dp_busy(False)
+        if kind == "error":
+            QMessageBox.warning(self, t("检查更新", "Check for updates"),
+                                str(payload))
+            return
+        builtin = data_pack.builtin_manifest(self.assets_data)
+        if not data_pack.has_update(
+                payload, builtin,
+                self.lib.get_setting("data_version_applied", "")):
+            cur = (self.lib.get_setting("data_version_applied", "")
+                   or str(builtin.get("data_version") or "未知"))  # i18n:ok(数据兜底值)
+            QMessageBox.information(
+                self, t("检查更新", "Check for updates"),
+                t(f"已是最新（当前 {cur}）。", f"Up to date (current {cur})."))
+            return
+        # 有更新 → 弹对话框列出版本/日期/说明/包含文件, 「更新」进下载
+        remote = payload
+        ver = str(remote.get("data_version") or "")
+        built = (str(remote.get("built_at") or "")[:10]).strip()
+        notes = str(remote.get("notes") or "")
+        files = remote.get("files") or []
+        names = [str(f.get("path") or "") for f in files]
+        flist = "\n".join(f"· {n}" for n in names[:12])
+        if len(names) > 12:
+            flist += t(f"\n… 共 {len(names)} 个文件",
+                       f"\n… {len(names)} files in total")
+        r = QMessageBox.question(
+            self, t("有新版本数据包", "New data pack available"),
+            t(f"数据包 {ver}（{built}）\n说明：{notes}\n\n包含文件：\n{flist}"
+              f"\n\n下载并暂存后重启鸟迹生效。现在更新吗？",
+              f"Data pack {ver} ({built})\nNotes: {notes}\n\nFiles:\n{flist}"
+              f"\n\nIt installs after a restart. Update now?"),
+            QMessageBox.Yes | QMessageBox.No)
+        if r == QMessageBox.Yes:
+            self._start_data_download(remote)
+
+    def _start_data_download(self, remote):
+        """下载(进度框可取消)→ 暂存到 <图库>/data_update/pending/。"""
+        self._dp_progress = QProgressDialog(
+            t("正在下载数据包…", "Downloading data pack…"),
+            t("取消", "Cancel"), 0, 100, self)
+        self._dp_progress.setWindowTitle(t("更新数据", "Update data"))
+        self._dp_progress.setMinimumDuration(0)
+        self._dp_progress.setWindowModality(Qt.WindowModal)
+        self._dp_progress.setMinimumWidth(360)
+        self._dp_progress.show()
+        self._set_dp_busy(True)
+        w = self._make_dp_worker("download", remote)
+        w.progress.connect(self._data_download_progress)
+        w.finished_work.connect(self._data_download_done)
+        w.finished.connect(w.deleteLater)
+        w.start()
+
+    def _data_download_progress(self, cur, total):
+        dlg = self._dp_progress
+        if dlg is None:
+            return
+        if total > 0:
+            dlg.setRange(0, 100)
+            dlg.setValue(min(100, int(cur * 100 / total)))
+        else:
+            dlg.setRange(0, 0)   # 总量未知: 忙碌指示
+        dlg.setLabelText(t(f"正在下载数据包… {cur / 1048576:.1f} MB",
+                           f"Downloading data pack… {cur / 1048576:.1f} MB"))
+        if dlg.wasCanceled() and self._dp_worker is not None:
+            self._dp_worker.cancel()
+
+    def _data_download_done(self, kind, payload):
+        from PySide6.QtWidgets import QMessageBox
+        if self._dp_progress is not None:
+            self._dp_progress.close()
+            self._dp_progress = None
+        cancelled = (self._dp_worker is not None and self._dp_worker._cancel)
+        self._dp_worker = None
+        self._set_dp_busy(False)
+        if kind == "error":
+            if not cancelled:   # 用户主动取消: 静默关框即可
+                QMessageBox.warning(self, t("更新数据", "Update data"),
+                                    str(payload))
+            return
+        if not payload.get("accepted"):
+            QMessageBox.warning(
+                self, t("更新数据", "Update data"),
+                t("这个数据包里没有可安装的数据文件。",
+                  "This data pack contains no installable data files."))
+            return
+        QMessageBox.information(
+            self, t("数据已准备好", "Data is ready"),
+            t("数据已准备好，重启鸟迹后生效。",
+              "The data pack is staged and installs the next time you "
+              "start BirdTrace."))
+
+    def _restore_builtin(self):
+        """恢复内置数据(最近一次备份→程序目录), 点了先确认。"""
+        from PySide6.QtWidgets import QMessageBox
+        from ..core import data_pack
+        r = QMessageBox.question(
+            self, t("恢复内置数据", "Restore built-in data"),
+            t("把程序目录的数据文件恢复到最近一次备份（更新数据前自动"
+              "备份的那份）？重启鸟迹后生效。",
+              "Restore the program folder's data files from the most "
+              "recent backup (made automatically before updating)? "
+              "Takes effect after restarting BirdTrace."),
+            QMessageBox.Yes | QMessageBox.No)
+        if r != QMessageBox.Yes:
+            return
+        try:
+            data_pack.restore_builtin(self.assets_data, self.lib)
+        except data_pack.DataPackError as e:
+            QMessageBox.warning(
+                self, t("恢复内置数据", "Restore built-in data"), str(e))
+            return
+        # 鸟种表回刷内置中文名/濒危等级(下次启动 fill_species 重刷)
+        self.lib.set_setting("species_data_version", "")
+        QMessageBox.information(
+            self, t("已恢复内置数据", "Built-in data restored"),
+            t("已从备份恢复内置数据，重启鸟迹后生效。",
+              "Restored from backup; takes effect after restarting "
+              "BirdTrace."))
 
     # ---- 迁徙缓存 ----
     def _refresh_mig_size(self):
