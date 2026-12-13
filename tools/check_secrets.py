@@ -15,6 +15,12 @@
 · GitHub 令牌(ghp_ / gho_ / github_pat_ 前缀)
 · key/secret/token/password 等变量被赋 16 位以上无空格字面量
 · Authorization: Bearer <长令牌>
+· amap_view 凭据回写痕迹(2026-12-13): def _dec 解码函数、
+  DEFAULT_(WEB|JS)_(KEY|SECRET) = _dec(...) 混淆常量赋值
+
+结构守卫(2026-12-13, 地图凭据迁移): app/core/credentials_local.py 与
+app/core/credentials_map_local.py 是本机密钥文件, 一旦出现在 git 追踪
+清单即报(只报文件名)——它们只许存在于构建机/打包机。
 
 豁免: 占位符值(含 your/example/__XX__ 等)、超过 2MB 的文件、二进制文件
 (含 NUL 或 utf-8/gbk 都解不开); 行尾带 `# secrets:ok` 的行整行豁免——
@@ -59,6 +65,10 @@ PATTERNS: list[tuple[str, re.Pattern, int]] = [
                 r"token|key)[\"']?\s*[:=]\s*[\"']([A-Za-z0-9_\-+/=.]{16,})[\"']"), 2),
     ("Bearer 长令牌",
      re.compile(r"(?i)\bbearer\s+([A-Za-z0-9_\-+/=.]{16,})"), 1),
+    ("amap_view _dec 解码函数回写",
+     re.compile(r"\bdef\s+_dec\s*\("), 0),
+    ("amap_view 混淆Key常量赋值回写",
+     re.compile(r"\bDEFAULT_(?:WEB|JS)_(?:KEY|SECRET)\s*=\s*_dec\s*\("), 0),
 ]
 
 # 占位符形态: 文档/模板里的示例值不算命中。只作用于"值"的判断,
@@ -160,6 +170,12 @@ def main(argv: list[str]) -> int:
                 print(f"{rel(p)}:{no}: {name}")
             total += len(hits)
         scanned += 1
+    # 结构守卫: 本机凭据文件被 git 追踪 = 红线命中(与内容扫描合并计数,
+    # 只报文件名, 不涉及内容)。
+    for p in git_files(["--", "app/core/credentials_local.py",
+                        "app/core/credentials_map_local.py"]):
+        print(f"{rel(p)}: 1: 本机凭据文件被git追踪")
+        total += 1
     print(f"SECRET_HITS={total} FILES={scanned}")
     return 1 if total else 0
 

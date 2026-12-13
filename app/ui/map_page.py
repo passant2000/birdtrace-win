@@ -38,7 +38,7 @@ UA = f"BirdTraceWin/{VERSION} (personal photo map)"
 class PoiSearcher(QObject):
     """地名搜索(带350ms防抖), 数据源=高德「Web服务」POI(GCJ02, 中国POI全)。
 
-    内置Key(设置页可覆盖自填)。统一 poi dict:
+    Web服务Key: 设置页自填优先, 缺省=本机凭据文件里的值(开源版为空)。统一 poi dict:
     {name, location:"lon,lat", wgs:bool, addr:str}。
 
     results(list)   — poi dicts
@@ -69,7 +69,8 @@ class PoiSearcher(QObject):
     def _do_search(self):
         # 高德Key必须是「Web服务」类型——JS API/Android类型Key服务端不认
         # (平台校验)。MapTiler回退已删(2026-11-03): OSM中文POI覆盖极差
-        # ("世纪公园"搜不到=5080机元凶), 且内置Key后该分支本就不可达。
+        # ("世纪公园"搜不到=5080机元凶); 个人版(本机凭据文件里有Key)时该
+        # 分支不可达, 开源版Key为空则会走到下方提示。
         from .amap_view import DEFAULT_WEB_KEY
         amap_key = self._lib.get_setting("amap_key", "") or DEFAULT_WEB_KEY
         if not amap_key:

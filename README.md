@@ -1,5 +1,23 @@
 # 鸟迹 BirdTrace for Windows
 
+**本地优先的拍鸟人工作台——识别准、不动原图、数据跟着照片走、一键成片**。
+A local-first workbench for bird photographers: accurate on-device ID,
+originals untouched, data that travels with your photos, one-click
+polished output.
+
+- **识别准**：识别全程在本机完成、不联网——检测 → 裁剪 → 分类 →
+  地区×月份先验重排；11171 种图鉴配中文名，把握度低自动进**待复核**，
+  从 Top5 候选里确认或纠正。
+- **不动原图**：默认导入方式是「引用原位置（文件不动）」，原始照片
+  不移动、不修改；只有设置页里两个**默认关闭**的写回开关（星级写回、
+  XMP 鸟种写回），首次开启都会弹确认，之后才会改照片文件。
+- **数据跟着照片走**：确认的鸟种、无鸟标记、星级、鸟点（名+经纬度）
+  存在照片文件夹旁的 `.birdtrace.json` 里，照片文件夹拷到哪标注跟到哪
+  （作品集是库内策展，不随这个文件走）。
+- **一键成片**：单张/批量分享卡、今日收获卡、A4 年度年鉴 PDF、双语
+  静态展示站（本地输出，或用你自己的 Cloudflare 凭据同步到云端）、
+  照片导出与 eBird 兼容 CSV，都是界面里的现成入口。
+
 **BirdTrace for Windows** is a local-first desktop app for bird photographers:
 offline AI bird species identification, culling with star ratings and
 keep/pending/reject marks, a life list with a year-in-review, share cards,
@@ -51,8 +69,12 @@ them. 中文说明见下。
 3. 双击 `鸟迹BirdTrace.exe`。照片库默认建在 `文档\BirdTraceWin`
    （数据库 + 缩略图 + 自动备份），导入时选"引用原位置"则原始照片
    一律不动。
-4. 地图与地名搜索需在设置页自填高德 Key；网站"同步到云端"需自填
-   Cloudflare 凭据；迁徙地图直接可用。不填也不影响识别等本地功能。
+4. 默认地图是免 Key 的高德栅格瓦片，切到高德 JS 引擎或用地名搜索才需要
+   在设置页自填高德 Key（源码与公开构建不内置任何 Key）；网站"同步到云端"
+   需自填 Cloudflare 凭据；迁徙地图不用填任何凭据：数据来自作者自架的
+   `migration.birdtrace.org`（服务端不在本仓库），打开某个鸟种的迁徙图时
+   按鸟种代码下载（无账号、无鉴权），该服务不可用时只影响迁徙图层。
+   不填也不影响识别等本地功能。
 
 ## 从源码构建
 

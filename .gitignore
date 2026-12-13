@@ -44,3 +44,4 @@ Desktop.ini
 
 # 本地凭据(个人版内置用, 绝不入库)——fresh clone 无此文件=开源版空默认值
 app/core/credentials_local.py
+app/core/credentials_map_local.py

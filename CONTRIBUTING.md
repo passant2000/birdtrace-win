@@ -71,6 +71,88 @@
 直接掉准确率。新功能一律**只调现成接口**，不进冻结文件改实现。
 确实要动，先开 Issue 说明动机与实验方案。
 
+## 新增分享卡版式 / 导出器
+
+对外可贡献的扩展集中在三块：分享卡与今日收获卡（`app/core/sharecard.py`）、
+年鉴（`app/core/yearbook.py`，与分享卡是两套独立机制）、导出向导
+（`app/core/exporter.py`）。改动按下面步骤走，验证一律真实窗口跑
+（见「验证脚本」节）。
+
+### 分享卡版式
+
+- 版式与主题的定义集中在 `app/core/sharecard.py`：
+  - 固定版式表 `XHS_LAYOUTS`：键是版式名（现 `"3:5"` / `"3:4"` 两档），
+    值为 `(设计总高, 照片区高)`；布局与字体按设计宽 `DESIGN_W`（1600）
+    绘制。`"classic"` 不在这张表里——它是照片比例自适应的历史版式。
+  - 主题表 `THEMES`：现 `"light"` / `"dark"` 两套色板。
+  - 输出尺寸不由版式决定：界面分辨率档（标准 2000 / 高清 3000 / 原图）
+    经 `render_card(…, width=…, layout=…)` 的 `width` 传入，整卡按
+    `width / DESIGN_W` 等比放大（原图档卡宽=照片像素宽，下限 1200）。
+- 界面上的版式下拉**不是自动生成的**，加版式要同步改两处对话框：
+  - `app/ui/share_dialog.py`：`lay_seg` 段控件选项（自动/竖 3:5/横 3:4/
+    经典）与渲染处 `("auto", "3:5", "3:4", "classic")` 下标→版式串映射；
+  - `app/ui/batch_share_dialog.py`：同款段控件与同一下标映射。
+  记忆值存的是段控件下标——优先把新档**追加在末尾**，往中间插会让
+  旧记忆值错位。
+- 新增一个固定版式的步骤：
+  1. `sharecard.py` 的 `XHS_LAYOUTS` 加一行 `(总高, 照片区高)`；
+  2. 检查 `render_card` 里的 `compact`（现只对 `"3:5"` 压 meta 行，
+     走 `META_TALL` 手工偏移表）与 `resolve_layout`（`"auto"` 现只在
+     3:5/3:4 两档间按裁切量择优）是否需要照顾新档；
+  3. 两个对话框各加选项与下标映射；
+  4. 验证：`tools/verify_share_layout.py`（几何断言，width=1600 时可
+     精确预测，新档补对应断言），另跑 `tools/verify_share_dialog.py`、
+     `tools/verify_batch_share.py`、`tools/verify_sharecard_dpi.py`。
+- 今日收获卡 `build_day_card`（同文件）复用 `XHS_LAYOUTS`/`THEMES`，
+  但只认表内两档（版式串不在表里兜底回 `"3:5"`）；动版式表后跑
+  `tools/verify_day_card.py`。
+- 年鉴别往 sharecard 里塞：A4 毫米制页面模型与色板在
+  `app/core/yearbook.py`（`Palette` 派生的 `LIGHT`/`DARK` 两常量，
+  封面 `"full"`/`"split"` 两样式在 `_cover` 里画）；主题/封面下拉在
+  `app/ui/yearbook_pdf.py`。验证跑 `tools/verify_yearbook.py` 与
+  `tools/verify_yearbook_preview.py`。
+
+### 导出器
+
+- 导出向导是「范围 → 计划 → 执行」三段，全在 `app/core/exporter.py`：
+  `select_range`（日期/鸟种/鸟点/评分/作品集过滤）→ `plan_ops`
+  （复制层级、`日期_鸟种_序号` 命名、RAW+JPG 成对、重名安全编号）→
+  `execute_plan`（copy / rename）；原地重命名的库内 path 同步在
+  `apply_rename_to_db`（按 file_hash 定位，sidecar 按同名键不受改名
+  影响）。
+- 界面在 `app/ui/export_dialog.py`：模式段控件（复制到新位置 /
+  原地重命名）、目录层级与文件名模板选项、计划预览。
+- 新增一种导出方式：逻辑进 `plan_ops`，遵守两条既有原则——
+  「导出本质=复制+重命名」「重名安全编号绝不覆盖」；先用
+  `tools/verify_export.py` 补断言再动界面。eBird 兼容 CSV 是独立入口
+  （`app/ui/birdreport_dialog.py` 的 `_export_csv`），不要混进
+  exporter。
+
+### 地区名录与文化故事（走数据包）
+
+两者都是数据文件，不随代码发版，更新走数据包链路。收发范围由
+`app/core/data_pack.py` 的 `WHITELIST` 白名单决定（`sp_regions.json`、
+`bird_culture.sqlite` 等）；白名单之外一律不进包，
+`species_catalog.json`/`labels.json` 与识别模型一一对应，任何时候不得
+进包。
+
+- **贡献地区清单**：`assets/data/sp_regions.json` 由
+  `tools/export_sp_regions.py` 重建（eBird 清单→模型标签映射，构建
+  规则/依赖/退出码见该文件头 docstring；eBird Key 只进请求头，不得
+  写进任何入库文件）。校验：`python tools/export_sp_regions.py
+  --check`——内存构建与磁盘资产一致则退出码 0。
+- **贡献文化故事**：故事存在 `assets/data/bird_culture.sqlite`，只读
+  查询层在 `app/core/culture.py`（表结构见其文件头注释：`stories` /
+  `localized_text`（zh-Hans 与 en 两语）/ `story_categories` /
+  `story_taxa` / 来源表）。新故事必须给 `source_note` 可查出处；
+  补完在 PR 里列新增的 story_id 清单。
+- **出包与校验**：`tools/build_datapack.py --write-builtin`（生成内置
+  清单，打包时由 `packaging/make_release.py` 自动执行）或
+  `tools/build_datapack.py --pack <版本标签> --notes … --url …`
+  （远端更新包）。两种模式出包前都会先跑 `tools/verify_sp_regions.py`
+  的结构检查（part1~part4，纯离线），不过则退出码 2 拒绝出包；整链路
+  回归跑 `tools/verify_data_pack.py`。
+
 ## 密钥红线
 
 仓库任何文件里不得出现明文密钥（高德 Key、Cloudflare 令牌、eBird Key、

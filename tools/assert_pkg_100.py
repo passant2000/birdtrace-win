@@ -690,11 +690,13 @@ check("rebox追加落库append_record(0.8.6修旧bug)",
       and "append_record" in (symbols(code_of("app.ui.rebox_dialog")) or set()))
 # 静态站模板目录(多页)必须在 exe 旁的 assets 里(旧实现 __file__ 推导在
 # frozen 下落到 _internal → 静默用内嵌 fallback, 这里做打包级守护)
-# 静态站v2: +_shell骨架 +year/collection/about/404 四新页(12文件)
+# 静态站v2: +_shell骨架 +year/collection/about/404 四新页;
+# WP-WEB 16.2: +life.html +sw.js +manifest.webmanifest(15文件)
 _tpl = DIST / "assets" / "templates" / "site"
 for _n in ("index.html", "gallery.html", "species.html", "timeline.html",
            "regions.html", "style.css", "app.js", "_shell.html",
-           "year.html", "collection.html", "about.html", "404.html"):
+           "year.html", "collection.html", "about.html", "404.html",
+           "life.html", "sw.js", "manifest.webmanifest"):
     check(f"站点模板 {_n}", (_tpl / _n).is_file(), f"({_tpl})")
 
 
@@ -778,6 +780,14 @@ check("blake3 已打入包", bool(_b3), f"({_b3[:2]})")
 _cl = code_of("app.core.credentials_local")
 check("个人包已内置凭据(credentials_local进PYZ)", _cl is not None
       and {"CF_ACCOUNT", "CF_TOKEN"} <= (symbols(_cl) or set()))
+# 地图凭据(2026-12-13): 个人包同样把 credentials_map_local.py(本机文件,
+# gitignored)打进PYZ——高德JS引擎/地名搜索内置行为不变; "个人包"判定条件
+# 与上一条相同(_cl 在PYZ), 开源树无此文件时本条自动跳过不检查。
+_cm = code_of("app.core.credentials_map_local")
+check("个人包已内置地图凭据(credentials_map_local进PYZ)", _cl is None
+      or (_cm is not None
+          and {"AMAP_WEB_KEY", "AMAP_JS_KEY", "AMAP_JS_SECRET"}
+          <= (symbols(_cm) or set())))
 # 开源树守护: site_sync 不得再写回混淆常量或明文cfut_串
 _ss2 = symbols(code_of("app.core.site_sync")) or set()
 import base64 as _b64

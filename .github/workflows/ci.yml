@@ -30,8 +30,5 @@ jobs:
       - name: check_i18n_static (裸中文)
         run: python tools/check_i18n_static.py
 
-      # TODO: tools/assert_pkg_070~100 各版脚本里的明文高德 Key 全部移出后,
-      # 删除下一行的 continue-on-error (当前 8 个 assert_pkg_*.py 均有已知命中)
       - name: check_secrets (明文密钥)
-        continue-on-error: true
         run: python tools/check_secrets.py --tracked-only

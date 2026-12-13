@@ -3,7 +3,8 @@
 
 - 地图渲染交给高德官方JS(内置浏览器控件, GCJ-02坐标系), 不再自绘瓦片;
 - 鸟点/GPS坐标为WGS84真值: 传给地图前正向纠偏, 地图取点/取中心逆变换;
-- JS API Key与安全密钥: 设置页 map_js_key / map_js_secret, 留空用内置值;
+- JS API Key与安全密钥: 设置页 map_js_key / map_js_secret, 留空用本机
+  凭据文件 credentials_map_local.py 里的值, 开源版(fresh clone)为空需自填;
 - 页面HTML写到 <库>/amap.html, Key变更后由 ensure_keys() 重新生成加载。
 """
 from __future__ import annotations
@@ -21,22 +22,11 @@ from PySide6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from ..core.gcj02 import gcj02_to_wgs84, wgs84_to_gcj02
 
-# 2026-10-31用户指示: 内置其三个高德Key(Web服务/JS API/安全密钥)但全部
-# 混淆存放(异或+base64, 防对exe明文grep; 非对抗逆向的安全加密), 设置页
-# 不回显。0.5.4包曾误带明文三Key已于2026-10-29移除, 本轮以混淆形式内置。
-
-
-def _dec(s: str) -> str:
-    import base64
-    obf = base64.b64decode(s)
-    mask = b"BirdTraceWin-POI-2026"
-    return bytes(a ^ mask[i % len(mask)]
-                 for i, a in enumerate(obf)).decode("ascii")
-
-
-DEFAULT_WEB_KEY = _dec("JwhHAGVLUQdcb1AKGzJ3ehlUVVQAdw1HAWBLAlYHb10=")
-DEFAULT_JS_KEY = _dec("J18UUGIWUQFWZFhYT2h9cUlTB1cEdF9EAmBFWQBVNgs=")
-DEFAULT_JS_SECRET = _dec("ew9AVGZGWFEDM1FYFGJ5KkhRBgUFdAxAVmEQAwBVYFg=")
+# 地图凭据(高德 Web 服务 Key / JS API Key / 安全密钥)定义在 core/map_creds.py
+# (轻量、不依赖Qt——本文件顶部 import QtWebEngine 很重, 设置页判断「是否内置」
+# 走 map_creds, 不经这里)。DEFAULT_* 三个名字在此保留: map_page 懒导入、
+# tools/verify_spot_poi 运行期覆盖 DEFAULT_WEB_KEY 都靠它们。
+from ..core.map_creds import AMAP_WEB_KEY as DEFAULT_WEB_KEY, AMAP_JS_KEY as DEFAULT_JS_KEY, AMAP_JS_SECRET as DEFAULT_JS_SECRET
 
 # MapLibre版页面(本地maplibre-gl.js + 高德免Key栅格瓦片style, 桥接口与高德版同构)
 _HTML_MAPLIBRE = """<!--# i18n:ok: 页面内嵌中文占位文案, 浏览器渲染按数据豁免-->
@@ -369,13 +359,13 @@ class AmapView(QWidget):
     # 用户Key)。旧值 maplibre/maptiler(已移除的MapTiler引擎, 政治合规)
     # 兼容映射为 maplibre_free
     def _effective_conf(self) -> tuple[str, str, str]:
-        """(engine, key, secret) —— 引擎与Key的生效配置(含内置缺省)。"""
+        """(engine, key, secret) —— 引擎与Key的生效配置(缺省=本机凭据文件里的值, 开源版为空)。"""
         engine = self.lib.get_setting("map_engine", "maplibre_free")
         if engine not in ("maplibre_free", "amap"):
             engine = "maplibre_free"
         if engine == "maplibre_free":
             return engine, "", ""      # 高德瓦片不需要Key
-        # 自填优先, 缺省=内置Key(2026-10-31用户提供JS Key+安全密钥内置)
+        # 自填优先, 缺省=本机凭据文件 credentials_map_local.py 里的值(开源版无此文件→为空)
         key = self.lib.get_setting("map_js_key", "") or DEFAULT_JS_KEY
         secret = self.lib.get_setting("map_js_secret", "") or DEFAULT_JS_SECRET
         return engine, key, secret
