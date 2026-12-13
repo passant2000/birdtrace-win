@@ -249,6 +249,82 @@ try:
           "whimbr5" in _regs.get("CN-31", []) and len(_regs.get("CN-31", [])) >= 535)
 except Exception as _e:
     check("名录拆分映射(中杓鹬/上海539种)", False, str(_e))
+# 名录更新(2026-12-13): 地区物种名录整体更新为 eBird 现行清单(tools/export_sp_regions.py 重导出), 追加守护锚点
+try:
+    import hashlib as _hl
+    _repo_json = DIST.parents[2] / "assets/data/sp_regions.json"
+    check("包内名录与仓库名录字节一致(sha256)",
+          _hl.sha256((DIST / "assets/data/sp_regions.json").read_bytes()).hexdigest()
+          == _hl.sha256(_repo_json.read_bytes()).hexdigest())
+    check("casgul4(蒙古银鸥)在CN-11", "casgul4" in _regs.get("CN-11", []))
+    check("casgul4(蒙古银鸥)在CN-15", "casgul4" in _regs.get("CN-15", []))
+    check("casgul4(蒙古银鸥)在CN-31", "casgul4" in _regs.get("CN-31", []))
+    check("casgul4(蒙古银鸥)在CN", "casgul4" in _regs.get("CN", []))
+    check("旧泄漏种不在CN-11(amepip/strher2/eurnut3/comhom1/himblu1/eurgol)",
+          not ({"amepip", "strher2", "eurnut3", "comhom1", "himblu1", "eurgol"}
+               & set(_regs.get("CN-11", []))))
+    check("旧泄漏种不在CN-15(amepip/strher2)",
+          not ({"amepip", "strher2"} & set(_regs.get("CN-15", []))))
+    check("CN-11(北京)名录数=533", len(_regs.get("CN-11", [])) == 533)
+    check("CN-15(内蒙古)名录数=436", len(_regs.get("CN-15", [])) == 436)
+    check("CN-31(上海)名录数=551", len(_regs.get("CN-31", [])) == 551)
+    check("CN(全国)名录数=1430", len(_regs.get("CN", [])) == 1430)
+except Exception as _e2:
+    check("名录守护锚点(2026-12-13名录更新)", False, str(_e2))
+# 2026-12-13 第二轮：可选拍摄地区全部接入 id_map（此前 167 个不按地区过滤）
+try:
+    _sp2 = json.loads((DIST / "assets/data/sp_regions.json").read_text(
+        encoding="utf-8"))
+    _im = _sp2["id_map"]
+    check("id_map恰有503条", len(_im) == 503)
+    check("id_map映射CN-NM=CN-15", _im.get("CN-NM") == "CN-15")
+    check("id_map映射CN-HK=HK", _im.get("CN-HK") == "HK")
+    check("id_map映射CN-MO=MO", _im.get("CN-MO") == "MO")
+    check("id_map映射CN-TW=TW", _im.get("CN-TW") == "TW")
+    check("id_map映射US-PR=PR", _im.get("US-PR") == "PR")
+    check("id_map映射AX=FI", _im.get("AX") == "FI")
+    check("id_map映射IN-OD=IN-OR", _im.get("IN-OD") == "IN-OR")
+    check("id_map映射MX-CMX=MX-DIF", _im.get("MX-CMX") == "MX-DIF")
+    check("CN-15(内蒙古)名录数=436(第二轮)", len(_regs["CN-15"]) == 436)
+    _rgs = json.loads((DIST / "assets/data/regions.json").read_text(
+        encoding="utf-8"))["regions"]
+    _sel = [r for r in _rgs
+            if r.get("isSelectable") and r.get("id") != "GLOBAL"]
+    _miss = [r["id"] for r in _sel if r["id"] not in _im]
+    _empty = [r["id"] for r in _sel
+              if r["id"] in _im and not _sp2["regions"].get(_im[r["id"]])]
+    check(f"可选拍摄地区({len(_sel)}个)全部在id_map且映射名单非空",
+          not _miss and not _empty, f"缺映射={_miss} 空名单={_empty}")
+except Exception as _e3:
+    check("名录守护锚点(2026-12-13第二轮id_map接线)", False, str(_e3))
+
+# 2026-12-13 第三轮：读取照片文件里的星级 + 选片标记 4 处修复
+try:
+    _m_exif = code_of("app.exif")
+    _m_xmp = code_of("app.core.xmp_write")
+    _m_imp = code_of("app.core.importer")
+    _m_act = code_of("app.ui.timeline.actions")
+    _m_tl = code_of("app.ui.timeline")
+    _m_sb = code_of("app.ui.timeline.select_bar")
+    _m_db = code_of("app.db")
+    _s = lambda m: (symbols(m) if m else set())  # noqa: E731
+    check("文件星级读取 read_rating 在包内", "read_rating" in _s(_m_exif))
+    check("XMP 只读文件头 read_xmp_head 在包内", "read_xmp_head" in _s(_m_xmp))
+    check("导入带入星级 apply_file_ratings 在包内",
+          "apply_file_ratings" in _s(_m_imp))
+    check("工具菜单「从照片文件读取星级…」在包内",
+          any(isinstance(x, str) and "从照片文件读取星级" in x for x in _s(_m_act)))
+    check("补带星级入口 _read_file_ratings 在包内",
+          "_read_file_ratings" in _s(_m_act))
+    check("全选口径(_visible_ids/_view_narrowed) 在包内",
+          {"_visible_ids", "_view_narrowed"} <= _s(_m_tl))
+    check("全选判定 _all_selected 在包内", "_all_selected" in _s(_m_sb))
+    check("十八图/分享卡排除拒绝片(锚点) 在包内",
+          any(isinstance(x, str) and "标「拒绝」的照片不参与" in x for x in _s(_m_db)))
+    check("批量打三态保留备注(锚点) 在包内",
+          any(isinstance(x, str) and "批量打三态不清备注" in x for x in _s(_m_db)))
+except Exception as _e4:
+    check("2026-12-13 第三轮守护锚点", False, str(_e4))
 
 # ===== 2026-11-04 0.8.0 八项新功能 =====
 sd = code_of("app.core.sidecar")

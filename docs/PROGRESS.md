@@ -2,6 +2,40 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-13 · **1.0.0-test9 第二次重打包（读取照片文件星级 + 选片标记 4 处修复 + 用法说明；版本号不变，未 push）**
+
+**本轮内容**（用户 2026-12-13 拍板）：
+1. **新功能：读取照片文件里的星级**。`app/exif.py` 新增 `read_rating(path)`：XMP `xmp:Rating`（元素 / 属性两种形式）> EXIF 0x4746 > `xmp:RatingPercent`（按 Windows 阈值换算），只认 1~5，任何异常返回 0，只读不写回。`app/core/xmp_write.py` 新增 `read_xmp_head`：只读文件头 1MB，走到 SOS 即停，头部装不下才回退整读（整读一张 60MB 照片 20~40ms，读头部约 0.5ms）。导入链 `import_files` 在 sidecar 回填之后、逐张 `_sidecar_touch` 之前带入，规则：`.birdtrace.json` 里已有的星级 > 文件里的星级，只填 rating 仍为 0 的行；新增可脱离界面的 `file_rating_candidates / collect_file_ratings / apply_file_ratings`。时间线「工具」菜单新增「从照片文件读取星级…」给已导入照片补带（后台线程只读文件，界面线程确认后一次性写库）。
+2. **选片标记 4 处修复**：① 开筛选时「全选」只选当前筛出的照片（`TimelinePage._view_narrowed / _visible_ids`、`SelectBarMixin._all_selected`；不筛选时行为不变）；② `best_of_year`（年度十八图）排除拒绝片；③ `best_share_cards`（按日期范围批量出分享卡）排除拒绝片，`share_card_rows` 显式挑选不变；④ `set_pick` 未提供 note 时不再清空已有备注，显式空串仍清空，清态仍同时清备注。**用户决定：拒绝片不从统计数字中扣除**（`yearly_report` / `lifers` / `photo_count` 等未动）。
+3. **使用说明**：新增「【2026-12-13 第二次重打包…】」小节与「【选片标记用法：星级、保留 / 待定 / 拒绝】」一节（入口、含义、生效范围、不生效范围、推荐流程）。
+4. **验证**：新增 `tools/verify_file_rating.py`（44 条断言）与 `tools/verify_culling_fix.py`（29 条断言），均已进回归批；主代理用 Windows 资源管理器自己读出的分级做了对拍（XMP 在前 / 在后、仅 EXIF、两者都有、都没有 5 种样本全部一致）。
+
+**全量回归**：66 项：断言层面全过 62 项；仅退出阶段噪声 3 项（verify_concurrent_recog / verify_feedback2 / verify_i18n，退出码均 0xC0000409，断言层面全过）；环境跳过 1 项（verify_usb_scenario）；真失败 0 项。
+
+**打包链结果**：make_release RELEASE READY；assert_pkg_100 PASS=211 FAIL=0（本轮新增 9 条锚点）；frozen_check_100 PASS=14 FAIL=0；发布目录 `releases/鸟迹BirdTrace-1.0.0-test9` 共 255 文件 1217.7 MB（主代理逐文件核对：与 test8 相比只有名录、主程序、使用说明、网站脚本 4 个文件大小不同）；发布副本带 `--library` 临时库冒烟 25s 存活；zip `releases/BirdTrace-1.0.0-test9-portable-win64.zip` 758.8 MB，sha256 `6be44fbcf7bd9dff84d0e61f02f4b918cd908e766c5bb9aee99fff2d1dd09400`。
+
+**分发**：个人包内置凭据，不上公开发布；经用户同意以 GitHub 草稿发布（仅仓库所有者登录可见）分发，上传由主代理执行。
+
+**未执行/待标注**：冻结 exe 内的星级读取与 4 处修复未由用户真机验证；push 与正式 1.0.0 待用户指示。
+
+## 2026-12-13 · **1.0.0-test9 重打包（地区物种名录整体更新为 eBird 现行清单；版本号不变，未 push）**
+
+**起因**：用户在北京拍的蒙古银鸥被识别成「西伯利亚银鸥 3.11%」。模型原始输出其实是蒙古银鸥（casgul4）96.89%，但地区名录 `assets/data/sp_regions.json` 是从 SuperPicky 旧分类导出的，没有这个拆分后的新种，正确答案被地区硬过滤掉；全库有 326 个模型标签不在任何地区名录里。
+
+**本轮内容**（运行时只变 `assets/data/sp_regions.json` 一个文件，识别管线未动）：
+1. **名录以 eBird 现行清单为准重新生成**：抓 eBird API v2 分类表（18631 条）+ 原 343 个地区清单（缓存 `data/_ebird_cache/`，不入库）；`tools/export_sp_regions.py` 重写——eBird 码到模型标签五级映射（码直中 / 学名 / 英文名 / 拆分回溯 / 不映射），非物种条目按 reportAs 归并、合并跟随。规则 `new = (old ∪ EB) − LEAK`：只删「能证明归错」的条目（旧有、eBird 清单没有、且清单里有它的同源近缘种），带人工豁免表；写盘前过守卫 G1~G7。
+2. **结果**：原 343 个地区新增 3349 条 / 862 种，删除 506 条 / 25 种；孤儿 326 → 5。中国 1401 → 1430、北京 527 → 533、上海 539 → 551、云南 896 → 913、内蒙古 424 → 436。
+3. **可选拍摄地区全部接入**（同日第二轮，用户拍板「补齐」）：`assets/data/regions.json` 里 504 个可选拍摄地区，此前有 167 个不在 id_map 里，识别时等同不按地区过滤。来历：0.7.0 移植时旧导出按「国家码 + 英文名」对地区、对不上即静默丢弃（内蒙古 "Nei Mongol Zizhiqu" 对不上 "Nei Mongol"；港澳台在 regions.json 是 CN 下的 admin1、eBird 是独立码 HK/MO/TW），且 SP 原项目只做过中 / 澳 / 美三国省级名录。现在导出脚本构建时强制接线：不在 id_map 的可选拍摄地区按别名表 `ALIAS`（否则地域码即 eBird 码）追加，接线目标没有清单直接报错、不许生成空名单，并加守卫 G7。新抓 160 份清单（日 47 / 印 36 / 墨 32 / 巴 27 / 加 13 的省州，其中 5 个 eBird 沿用旧 ISO 码：IN-CT / IN-OR / IN-UL / IN-DN / MX-DIF）。id_map 336 → 503，地区名单 343 → 498；美国海外领地用两位码，奥兰群岛用芬兰名单，达德拉-纳加尔哈维利和达曼-第乌用合并前的 IN-DN 清单。原 343 个地区名单逐条未变。
+4. **验证**：新增 `tools/verify_sp_regions.py`（90 条断言全过，含「每个可选拍摄地区都有名录」）；`export_sp_regions.py --check` 内存构建与磁盘资产一致；主代理用独立脚本逐地区重算对账一致。
+5. **入库**：`.gitignore` 加例外，`assets/data/sp_regions.json` 进 git（一地区一行，diff 可读）；API Key 不入库不进包。
+6. **打包**：版本号仍为 `1.0.0-test9`；`tools/assert_pkg_100.py` 累计追加 22 条名录守护锚点（凌晨 11 条 + 本轮新增 11 条）；使用说明两份同步加「重打包」说明。
+
+**全量回归**：64 项：断言层面全过 62 项；仅退出阶段噪声 1 项（verify_concurrent_recog）；环境跳过 1 项（verify_usb_scenario）；真失败 0 项。
+
+**打包链结果**：make_release RELEASE READY；assert_pkg_100 PASS=202 FAIL=0；frozen_check_100 PASS=14 FAIL=0；发布目录 `releases/鸟迹BirdTrace-1.0.0-test9` 共 255 文件 1217.7 MB；发布副本带 `--library` 临时库冒烟 25s 存活。
+
+**未执行/待标注**：冻结 exe 内的识别未由用户真机验证；已识别过的照片结果不会自动变，需重新识别；另有 214 条旧条目 eBird 现清单没有但证明不了归错，按规则保留；push 与正式 1.0.0 待用户指示。
+
 ## 2026-12-12 · **1.0.0-test9 打包完成（自用自测包 = test8 + test8 反馈修复 + 挂载鸟点分段等，未 push）**
 
 **本轮内容**：test8 打包提交（`34380a9`）之后共 10 个本地分组提交，均未 push：`0500de4` 足迹 / `7d7a626` 年鉴 / `f84a8e2` 年度回顾页 / `cdd475c` 静态站地区 / `37b360a` 导入与挂载鸟点 / `0097a7c` 三处漏导入崩溃 / `3fbe5cf` verify_share_exif 复活 / `05c8246` 两个静态检查工具 / `1646f13` 分享卡挑片指引+验证脚本收尾 / `239d949` XMP 写回重试。要点：
