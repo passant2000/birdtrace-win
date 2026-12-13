@@ -12,6 +12,8 @@ mock site_sync._api 覆盖五种场景:
   [7] 取消: cancel_check=True -> SyncCancelled 且 deployments 未被调用
   [8] 设置存取: token 混淆落库不明文, read_config 还原, 项目名默认/校验
   [9] 分片check-missing: >1000哈希分批请求合并
+  [10] WP-WEB(16.2): .webmanifest -> application/manifest+json;
+       sw.js 与 manifest.webmanifest 进上传文件集
 """
 from __future__ import annotations
 
@@ -290,6 +292,41 @@ def main():
         check("[9] 1005个哈希分2片", len(seen) == 2,
               str([len(s) for s in seen]))
         check("[9b] 分片并集=全部", sum(len(s) for s in seen) == 1005)
+
+    # [10] WP-WEB(16.2): webmanifest MIME 映射 + 上传文件集含 sw/manifest
+    check("[10] .webmanifest -> application/manifest+json",
+          ss.content_type_for("manifest.webmanifest")
+          == "application/manifest+json",
+          ss.content_type_for("manifest.webmanifest"))
+    check("[10b] 带目录的 .webmanifest 同样映射",
+          ss.content_type_for("sub/dir/manifest.webmanifest")
+          == "application/manifest+json",
+          ss.content_type_for("sub/dir/manifest.webmanifest"))
+    check("[10c] 其他类型映射不受影响(.html)",
+          ss.content_type_for("index.html") == "text/html",
+          ss.content_type_for("index.html"))
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "index.html").write_text("<html>i</html>",
+                                             encoding="utf-8")
+        (Path(td) / "manifest.webmanifest").write_text(
+            '{"name": "x"}', encoding="utf-8")
+        (Path(td) / "sw.js").write_text("// sw", encoding="utf-8")
+        mf10, files10 = ss.build_manifest(Path(td))
+        rels10 = {f["rel"]: f["contentType"] for f in files10}
+        check("[10d] sw.js 与 manifest 进上传文件集",
+              {"sw.js", "manifest.webmanifest"} <= set(rels10),
+              str(sorted(rels10)))
+        check("[10e] 上传集 manifest contentType",
+              rels10.get("manifest.webmanifest")
+              == "application/manifest+json",
+              str(rels10.get("manifest.webmanifest")))
+        check("[10f] sw.js contentType 为 JS",
+              rels10.get("sw.js") in ("text/javascript",
+                                      "application/javascript"),
+              str(rels10.get("sw.js")))
+        check("[10g] 清单键以/开头且齐",
+              {"/index.html", "/sw.js", "/manifest.webmanifest"}
+              <= set(mf10), str(sorted(mf10)))
 
     # 汇总
     print()

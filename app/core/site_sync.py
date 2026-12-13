@@ -199,6 +199,10 @@ def file_hash(path: Path) -> str:
 
 
 def content_type_for(name: str) -> str:
+    # .webmanifest 显式映射(WP-WEB): 部分平台/旧版 Python 的 mimetypes
+    # 认不出该后缀会落成 octet-stream, 浏览器会因此忽略整个 manifest。
+    if str(name).lower().endswith(".webmanifest"):
+        return "application/manifest+json"
     return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 

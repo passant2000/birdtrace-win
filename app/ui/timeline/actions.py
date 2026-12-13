@@ -21,12 +21,14 @@ from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
 def site_sync_done_text(res: dict, out: dict) -> str:
     """同步完成弹窗正文(纯函数, 便于单测)。
     TL10(2026-12-13): 低置信鸟种数之后补上 WP-M build_site 的三个排除数
-    (因待定/拒绝/1~2星未上站的照片张数, 为0的项不显示)。"""
+    (因待定/拒绝/1~2星未上站的照片张数, 为0的项不显示)。
+    WP-WEB(2026-12-13): 正式网址/本次部署两行之后、低置信句之前加固定
+    提示——站内含生涯清单页, 手机「添加到主屏幕」后已打开的页面可离线看。"""
     exc = res.get("excluded_species") or 0
     exc_note = ""
     if exc:
         exc_note = t(
-            f"\n\n另有 {exc} 个低置信鸟种未上站，可在待复核"
+            f"\n\n另有 {exc} 个识别把握低的鸟种未上站，可在待复核"
             "页确认后重新同步。",
             f"\n\n{exc} low-confidence species are not "
             "published; confirm them in Review and sync "
@@ -44,15 +46,21 @@ def site_sync_done_text(res: dict, out: dict) -> str:
         if n:
             lines.append(t(zh_t.format(n=n), en_t.format(n=n)))
     extra = ("\n\n" + "\n".join(lines)) if lines else ""
+    tip = t(
+        "\n\n网站含生涯清单页。手机浏览器打开后可选「添加到主屏幕」，"
+        "断网也能看已经打开过的页面。",
+        "\n\nThe site includes a life-list page. On your phone, open "
+        "it in the browser and choose Add to Home Screen — pages you "
+        "have opened keep working offline.")
     return t(
         f"已部署 {res['species']} 个鸟种 / {res['thumb']} 张图。\n\n"
         f"正式网址：{out['project_url']}\n"
         f"本次部署：{out['url'] or out['project_url']}"
-        + exc_note + extra,
+        + tip + exc_note + extra,
         f"Deployed {res['species']} species / "
         f"{res['thumb']} images.\n\nSite: "
         f"{out['project_url']}\nThis deployment: "
-        f"{out['url'] or out['project_url']}" + exc_note + extra)
+        f"{out['url'] or out['project_url']}" + tip + exc_note + extra)
 
 
 class ActionsMixin:
