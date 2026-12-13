@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow,
 
 from ..db import Library
 from ..i18n import t
+from ..paths import proj_root
 from .. import theme
 from . import life_page, map_page, species_page
 from .timeline import TimelinePage
@@ -39,6 +40,11 @@ def _nav() -> list[tuple[str, str, str]]:
         ("import", t("导入", "Import"), "tidy"),
         ("settings", t("设置", "Settings"), "bottom"),
         ("about", t("关于", "About"), "bottom"),
+        # 帮助(WP-Q4): 不是页面, 点击开对话框(_nav_click里拦截)
+        ("help", t("帮助", "Help"), "bottom"),
+        # 示例库(WP-SAMPLE): 不是页面, 点击另起一个实例打开随包示例库
+        # (同样拦截; 包里没带「示例库」目录时置灰)
+        ("sample", t("打开示例库", "Open sample library"), "bottom"),
     ]
 
 
@@ -49,6 +55,21 @@ def _nav_group_label(group: str) -> str:
         "archive": t("档案", "Archive"),
         "tidy": t("整理", "Organize"),
     }.get(group, "")
+
+
+def _sample_library_dir() -> Path | None:
+    """随包示例库目录(WP-SAMPLE): 便携包=exe旁「示例库/」; 源码运行兼容
+    packaging/dist/sample_library(构建产物名, 打包时整个拷成「示例库/」)。
+    都没有→None, 菜单项据此置灰。"""
+    d = proj_root() / "示例库"   # i18n:ok(随包目录名, 固定中文, 非界面文字)
+    if d.is_dir():
+        return d
+    import sys
+    if not getattr(sys, "frozen", False):
+        d = proj_root() / "packaging" / "dist" / "sample_library"
+        if d.is_dir():
+            return d
+    return None
 
 
 class MainWindow(QMainWindow):
@@ -67,9 +88,25 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(860, 540)
         self.resize(1280, 820)
         self._build_ui()
+        # 拖拽转发(WP-Q5): 整窗接受图片/视频/文件夹, dropEvent转给导入页
+        self.setAcceptDrops(True)
+        # 帮助(WP-Q4): F1(QKeySequence.HelpContents)开使用指南
+        from PySide6.QtGui import QKeySequence, QShortcut
+        sc = QShortcut(QKeySequence.HelpContents, self)
+        sc.activated.connect(self.show_help)
         self.library_changed.connect(self._refresh_pages)
         self._refresh_pages()
-        self.switch_to("home")   # 默认启动页=首页(UI重设计c7)
+        # 状态记忆(WP-Q1): 几何/最大化恢复 + 启动页=上次顶层页(没有则首页)
+        geo = self.lib.get_setting("win_geometry", "")
+        if geo:
+            from PySide6.QtCore import QByteArray
+            self.restoreGeometry(QByteArray.fromHex(geo.encode("ascii")))
+            if self.lib.get_setting("win_max", "") == "1" \
+                    and not self.isMaximized():
+                self.setWindowState(self.windowState() | Qt.WindowMaximized)
+        last = self.lib.get_setting("last_page", "")
+        top_keys = {k for k, _l, _g in _nav()} - {"help", "sample"}
+        self.switch_to(last if last in top_keys else "home")
         # 老库美学分回填: 延后到启动稳定后安静跑(导入/识别进行中会自动让路)
         from PySide6.QtCore import QTimer
         QTimer.singleShot(8000, self.start_aesthetic_backfill)
@@ -175,6 +212,12 @@ class MainWindow(QMainWindow):
         if getattr(self, "_nav_dragged", False):
             self._nav_dragged = False
             return
+        if key == "help":          # 帮助(WP-Q4): 是动作不是页面
+            self.show_help()
+            return
+        if key == "sample":        # 示例库(WP-SAMPLE): 是动作不是页面
+            self.open_sample_library()
+            return
         self.switch_to(key)
 
     # ---- 后台编排委托(c12): 同签名, 调用点零改动 ----
@@ -242,7 +285,7 @@ class MainWindow(QMainWindow):
         self.pages["about"] = AboutPage(self.lib, self, self.assets)
         self.pages["settings"] = SettingsPage(self.lib, self)
         for key, _l, _g in _nav():
-            if self.pages[key] is not None:
+            if self.pages.get(key) is not None:   # help(WP-Q4)不是页面
                 self.stack.addWidget(self.pages[key])
         root.addWidget(self.stack, 1)
 
@@ -345,6 +388,14 @@ class MainWindow(QMainWindow):
                 self._nav_group[key] = g or ""
                 b.installEventFilter(self)
 
+        # 示例库(WP-SAMPLE): 包里没带「示例库」目录就置灰, 悬停给说明;
+        # 点击走 _nav_click→open_sample_library(另起实例, 本窗口不动)
+        sample_btn = self._nav_buttons["sample"]
+        sample_btn.setEnabled(_sample_library_dir() is not None)
+        if not sample_btn.isEnabled():
+            sample_btn.setToolTip(t("这个包里没有带示例库",
+                                    "No sample library in this package"))
+
         self.status_chip = QLabel("")
         self.status_chip.setObjectName("Hint")
         self.status_chip.setWordWrap(True)
@@ -422,6 +473,9 @@ class MainWindow(QMainWindow):
         page = self.pages[key]
         if page is not None and hasattr(page, "refresh"):
             page.refresh()
+        # 启动页记忆(WP-Q1): 顶层页面切换成功后写入(子页面态不单独记)
+        if key in self._nav_buttons and key != "help":
+            self.lib.set_setting("last_page", key)
 
     def _refresh_pages(self):
         # 后台任务(导入线程/识别worker)运行中: 跳过重型页refresh,
@@ -435,18 +489,138 @@ class MainWindow(QMainWindow):
         if recognizing:
             skip |= {"timeline", "review"}
         self._ctl._skipped_pages = (skip if skip else getattr(self._ctl, "_skipped_pages", set()) & set())
+        # 只刷当前可见页(2026-12-13 待复核性能): 切页时 switch_to 本来就会
+        # refresh 目标页, 隐藏页的整页重算纯属浪费——6000 张库实测, 一次
+        # 待复核「确认」里 8 个隐藏页合计重算约 1.6~2s(时间线单独就 1.6s)。
+        # 页面自己刚做过增量更新的, 用 _skip_next_refresh 标记跳过(否则整页
+        # 重建会把增量更新的收益抵消掉)。
+        cur_widget = self.stack.currentWidget()
         for key, page in self.pages.items():
+            if page is None or key == "settings" or page is not cur_widget:
+                continue
+            if getattr(page, "_skip_next_refresh", False):
+                page._skip_next_refresh = False
+                continue
             if key in skip:
                 continue
-            if page is not None and key != "settings" and hasattr(page, "refresh"):
+            if hasattr(page, "refresh"):
                 page.refresh()
         n = self.lib.conn.execute(
             "SELECT COUNT(*) FROM records WHERE rank=1 AND reviewed=0 "
             "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
         ).fetchone()[0]
         self.review_badge_btn.setText(t("待复核", "Pending review") + (f"  ● {n}" if n else ""))
+        # 待定角标(WP-Q2): 时间线导航项, 照「待复核 ● N」同款写法
+        n_pend = self.lib.conn.execute(
+            "SELECT COUNT(*) FROM photos WHERE pick='pending'").fetchone()[0]
+        tl_btn = self._nav_buttons.get("timeline")
+        if tl_btn is not None:
+            tl_btn.setText(t("时间线", "Timeline")
+                           + (f"  ● {n_pend}" if n_pend else ""))
+            tl_btn.setToolTip(t(f"{n_pend} 张照片标了待定",
+                                f"{n_pend} photos marked as pending")
+                              if n_pend else "")
         self._update_status()
         self._ctl.wake_video_queue()   # ⑬新视频入队补时长/缩略图
+
+    # ---- 帮助与筛选跳转(WP-Q4/Q2 公开接口) ----
+    def show_help(self):
+        """使用指南对话框(非模态): 重复触发复用已开的那个。"""
+        dlg = getattr(self, "_help_dlg", None)
+        if dlg is not None:
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+            return
+        from .help_dialog import HelpDialog
+        dlg = HelpDialog(self.lib, self)
+        self._help_dlg = dlg
+        dlg.show()
+
+    def open_sample_library(self):
+        """另起一个程序实例打开随包示例库(WP-SAMPLE): 以 --library 指向
+        示例库目录, 当前实例与真实图库完全不动。便携版直接重启同一exe;
+        源码运行用 -m app.main(cwd=项目根, 与启动脚本一致)。不等待。"""
+        d = _sample_library_dir()
+        if d is None:
+            return
+        import subprocess
+        import sys
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--library", str(d)]
+        else:
+            cmd = [sys.executable, "-X", "utf8", "-m", "app.main",
+                   "--library", str(d)]
+        subprocess.Popen(cmd, cwd=str(proj_root()))
+
+    def show_timeline_filtered(self, **kw):
+        """公开接口: 切到时间线并套用筛选(首页待办卡/作品集页调用)。
+        参数取值见 timeline.filters.set_filters; 页面没有该方法时只切页。"""
+        self.switch_to("timeline")
+        tl = self.pages.get("timeline")
+        fn = getattr(tl, "set_filters", None)
+        if callable(fn):
+            fn(**kw)
+
+    # ---- 拖拽转发(WP-Q5): 整窗接受图片/视频/文件夹, 转给导入页 ----
+    # 后缀与导入页口径一致(import_page._pick_files + importer视频四种)
+    _DROP_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif",
+                  ".bmp", ".tif", ".tiff", ".dng", ".arw", ".cr2", ".cr3",
+                  ".nef", ".raf", ".orf", ".rw2", ".pef", ".srw",
+                  ".mp4", ".mov", ".avi", ".mkv")
+
+    def _drop_local_paths(self, mime) -> list[str]:
+        """拖拽事件mimeData里的本地路径(统一 / 分隔)。"""
+        out = []
+        for u in mime.urls():
+            p = u.toLocalFile()
+            if p:
+                out.append(Path(p).as_posix())
+        return out
+
+    def _drop_acceptable(self, paths: list[str]) -> bool:
+        """含受支持的图片/视频文件或文件夹就接受。"""
+        for p in paths:
+            fp = Path(p)
+            if fp.is_dir() or fp.suffix.lower() in self._DROP_EXTS:
+                return True
+        return False
+
+    def dragEnterEvent(self, e):
+        if self._drop_acceptable(self._drop_local_paths(e.mimeData())):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        paths = self._drop_local_paths(e.mimeData())
+        if not paths or not self._drop_acceptable(paths):
+            e.ignore()
+            return
+        e.acceptProposedAction()
+        self.switch_to("import")
+        fn = getattr(self.pages.get("import"), "accept_dropped_paths", None)
+        if callable(fn):
+            fn(paths)               # WP-T 在导入页实现该方法
+        else:                       # 该方法就绪前的兜底指引
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(
+                self, t("拖拽导入", "Drag & drop import"),
+                t("请到导入页选择文件夹",
+                  "Please pick a folder on the Import page"))
+
+    def closeEvent(self, e):
+        # 状态记忆(WP-Q1): 几何/最大化 + 时间线筛选与地图视角落库后关闭
+        self.lib.set_setting(
+            "win_geometry", self.saveGeometry().toHex().data().decode("ascii"))
+        self.lib.set_setting("win_max", "1" if self.isMaximized() else "0")
+        tl = self.pages.get("timeline")
+        if tl is not None and hasattr(tl, "on_page_hidden"):
+            tl.on_page_hidden()     # 筛选值不等300ms防抖, 立即落库
+        mp = self.pages.get("map")
+        if mp is not None and hasattr(mp, "on_page_hidden"):
+            mp.on_page_hidden()     # 地图视角存 map_view_<引擎>
+        super().closeEvent(e)
 
     def open_species(self, code: str):
         """从时间线/每日一鸟跳转到鸟种详情。"""

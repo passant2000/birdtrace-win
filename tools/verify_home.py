@@ -78,8 +78,10 @@ def main():
     check("新功能导览" in t_all, "导览卡显示(seen_tour未置位)")
     check("打星与选片" in t_all or "保留" in t_all, "导览条目渲染")
     # 关闭 → seen_tour=1 → 刷新后不再显示
+    # (按「知道了」前缀精确匹配导览卡的按钮; 首页三步上手卡也有一个
+    # 「不再显示」, 子串匹配会点错那张卡——WP-Q三步上手)
     got = [w for w in page.content.findChildren(QPushButton)
-           if "不再显示" in w.text()]
+           if w.text().startswith("知道了")]
     check(bool(got), "导览卡有「知道了」按钮")
     if got:
         got[0].click()

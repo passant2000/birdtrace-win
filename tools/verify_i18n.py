@@ -378,6 +378,38 @@ def main():
                 dlgs.append(("tempid", TempIdDialog(lib, _W())))
             except Exception as e:
                 check(False, f"临时识别对话框可构造 ({e})")
+            try:
+                # 使用指南(WP-Q4): 内容按界面语言取 help_guide(_en).txt
+                from app.ui.help_dialog import HelpDialog
+                dlgs.append(("help", HelpDialog(lib, win)))
+            except Exception as e:
+                check(False, f"使用指南可构造 ({e})")
+            try:
+                # 导入小结(WP-T4): 取库里最新一批(没有批次时传0, 只验可构造与文案)
+                from app.ui.import_summary import ImportSummaryDialog
+
+                _b = lib.conn.execute(
+                    "SELECT batch_id FROM photos ORDER BY batch_id DESC LIMIT 1"
+                ).fetchone()
+                dlgs.append(("importsummary", ImportSummaryDialog(
+                    lib, int(_b[0]) if _b else 0, win=win)))
+            except Exception as e:
+                check(False, f"导入小结可构造 ({e})")
+            try:
+                # 今日收获卡(WP-CARD): 默认库内最新一天, 只验可构造与文案
+                from app.ui.day_card_dialog import DayCardDialog
+                dlgs.append(("daycard", DayCardDialog(lib, win)))
+            except Exception as e:
+                check(False, f"今日收获卡可构造 ({e})")
+            try:
+                # 过片模式(WP-TL TL3): 只验可构造与文案, 不真打标记
+                from app.ui.cull_dialog import CullDialog
+
+                _pids = [r["id"] for r in lib.conn.execute(
+                    "SELECT id FROM photos ORDER BY id LIMIT 3")]
+                dlgs.append(("cull", CullDialog(lib, win, _pids)))
+            except Exception as e:
+                check(False, f"过片模式可构造 ({e})")
             for name, d in dlgs:
                 d.resize(900, 640)
                 d.show()

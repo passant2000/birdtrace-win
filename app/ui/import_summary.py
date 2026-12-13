@@ -1,0 +1,242 @@
+# -*- coding: utf-8 -*-
+"""导入小结对话框(WP-T T4, 2026-12-13): 一批导入+识别收尾后告诉用户收获。
+
+数字: 导入张数 / 识别出的鸟种数(批内主鸟记录rank=1涉及的鸟种) /
+待复核张数(批内) / 没识别出鸟的张数(批内无任何识别记录的照片)。
+生涯新种: 批内出现的鸟种中, 全库该鸟种的主鸟记录全部落在这批里的
+——即这批带来了它的首见; 库里已有该种、这次补了张更早日期的照片时
+首见日期提前但不算新种(规格验收 A/B/C/D 场景)。
+按规格要求, 小结的查询 SQL 直接写在本文件, 不动 app/db.py。
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QPushButton, QVBoxLayout)
+
+from ..i18n import sname, t
+from ..media import cached_thumbnail, ensure_thumbnail
+from .. import theme
+
+
+class ImportSummaryDialog(QDialog):
+    """数字卡 + 生涯新种列表(中文名/首见日期/缩略图); 按钮按需出现。"""
+
+    def __init__(self, lib, batch_id: int, new_ids=None, win=None,
+                 parent=None):
+        super().__init__(parent or win)
+        self.lib = lib
+        self.win = win
+        self.batch_id = batch_id
+        # WP-CARD: 「生成今日收获卡」用的这批照片 id(调用方没给就按批次兜底)
+        self.new_ids = list(new_ids) if new_ids else []
+        self.day_card_date = self._latest_day()
+        self.setWindowTitle(t("导入小结", "Import summary"))
+        self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
+                            Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
+        self.resize(430, 420)
+
+        nums = self._numbers(batch_id)
+        self.n_photos = nums["photos"]
+        self.n_species = nums["species"]
+        self.n_pending = nums["pending"]
+        self.n_nobird = nums["nobird"]
+        self.lifers = self._life_species(batch_id)
+        self.cheer = None
+        self.b_review = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(12)
+
+        # 生涯新种非空时顶部加庆祝文案
+        if self.lifers:
+            self.cheer = QLabel(t(
+                f"恭喜！这批照片带来了 {len(self.lifers)} 个生涯新种。",
+                f"Congratulations — this batch added {len(self.lifers)} "
+                "life species."))
+            self.cheer.setWordWrap(True)
+            self.cheer.setStyleSheet(f"font-size:14px;font-weight:700;"
+                                     f"color:{theme.LABEL};background:transparent;")
+            lay.addWidget(self.cheer)
+
+        # 数字卡(2×2)
+        card = QFrame()
+        card.setObjectName("Card")
+        g = QGridLayout(card)
+        g.setContentsMargins(14, 10, 14, 10)
+        g.setHorizontalSpacing(24)
+        g.setVerticalSpacing(8)
+        rows = [
+            (t("导入张数", "Photos imported"), self.n_photos),
+            (t("识别出鸟种", "Species identified"), self.n_species),
+            (t("待复核", "Pending review"), self.n_pending),
+            (t("没识别出鸟", "No bird detected"), self.n_nobird),
+        ]
+        for i, (lab, val) in enumerate(rows):
+            l1 = QLabel(lab)
+            l1.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+                             "background:transparent;")
+            l2 = QLabel(str(val))
+            l2.setStyleSheet(f"font-size:18px;font-weight:700;"
+                             f"color:{theme.LABEL};background:transparent;")
+            g.addWidget(l1, i // 2, (i % 2) * 2)
+            g.addWidget(l2, i // 2, (i % 2) * 2 + 1)
+        lay.addWidget(card)
+
+        # 生涯新种
+        lab = QLabel(t("生涯新种", "Life species"))
+        lab.setStyleSheet(f"font-size:14px;font-weight:700;"
+                          f"color:{theme.LABEL};background:transparent;")
+        lay.addWidget(lab)
+        if self.lifers:
+            for it in self.lifers:
+                lay.addWidget(self._lifer_row(it))
+        else:
+            empty = QLabel(t("这次没有新的生涯鸟种",
+                             "No new life species this time"))
+            empty.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+                                "background:transparent;")
+            lay.addWidget(empty)
+        lay.addStretch(1)
+
+        # 按钮: 「生成今日收获卡」在最前(WP-CARD, 点了小结不关);
+        # 「去待复核」仅在本批有待复核时出现
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        self.b_daycard = QPushButton(t("生成今日收获卡",
+                                       "Create day's haul card"))
+        self.b_daycard.setCursor(Qt.PointingHandCursor)
+        self.b_daycard.clicked.connect(self._open_day_card)
+        btns.addWidget(self.b_daycard)
+        if self.n_pending:
+            self.b_review = QPushButton(t("去待复核", "Go to pending review"))
+            self.b_review.setObjectName("Primary")
+            self.b_review.setCursor(Qt.PointingHandCursor)
+            self.b_review.clicked.connect(self._go_review)
+            btns.addWidget(self.b_review)
+        b_ok = QPushButton(t("完成", "Done"))
+        b_ok.setCursor(Qt.PointingHandCursor)
+        b_ok.clicked.connect(self.accept)
+        btns.addWidget(b_ok)
+        lay.addLayout(btns)
+
+    # ---------- 小结查询(SQL写在本文件, 不动 app/db.py) ----------
+    def _latest_day(self) -> str | None:
+        """这批照片里最晚的拍摄日(今日收获卡的日期): 优先按 new_ids,
+        调用方没给(旧调用)退回整批; 都查不到给 None。"""
+        q = self.lib.conn.execute
+        if self.new_ids:
+            marks = ",".join("?" * len(self.new_ids))
+            r = q(f"SELECT MAX(substr(COALESCE(e.dt_original, p.added_at),"
+                  f"1,10)) d FROM photos p LEFT JOIN exif e "
+                  f"ON e.photo_id=p.id WHERE p.id IN ({marks})",
+                  self.new_ids).fetchone()
+        else:
+            r = q("SELECT MAX(substr(COALESCE(e.dt_original, p.added_at),"
+                  "1,10)) d FROM photos p LEFT JOIN exif e "
+                  "ON e.photo_id=p.id WHERE p.batch_id=?",
+                  (self.batch_id,)).fetchone()
+        return r["d"] if r and r["d"] else None
+
+    def _numbers(self, batch_id: int) -> dict:
+        """导入张数/鸟种数/待复核张数/没识别出鸟的张数(都以这批为准)。"""
+        q = self.lib.conn.execute
+        photos = q("SELECT COUNT(*) FROM photos WHERE batch_id=?",
+                   (batch_id,)).fetchone()[0]
+        # 主鸟记录(rank=1)涉及的鸟种; 用 eff_code 让人工纠正后的鸟种算数
+        species = q("SELECT COUNT(DISTINCT vr.eff_code) FROM v_records vr "
+                    "JOIN photos p ON p.id=vr.photo_id "
+                    "WHERE p.batch_id=? AND vr.rank=1",
+                    (batch_id,)).fetchone()[0]
+        # 待复核口径与导航「待复核 ● N」一致, 限定这批、按张数去重
+        pending = q("SELECT COUNT(DISTINCT vr.photo_id) FROM v_records vr "
+                    "JOIN photos p ON p.id=vr.photo_id "
+                    "WHERE p.batch_id=? AND vr.rank=1 AND vr.reviewed=0 "
+                    "AND vr.confirmed_code IS NULL "
+                    "AND (vr.confidence<0.5 OR vr.source='whole')",
+                    (batch_id,)).fetchone()[0]
+        nobird = q("SELECT COUNT(*) FROM photos p WHERE p.batch_id=? AND "
+                   "NOT EXISTS (SELECT 1 FROM records r WHERE r.photo_id=p.id)",
+                   (batch_id,)).fetchone()[0]
+        return {"photos": photos, "species": species,
+                "pending": pending, "nobird": nobird}
+
+    def _life_species(self, batch_id: int) -> list[dict]:
+        """生涯新种: 批内(rank=1)鸟种里, 全库该种的主鸟记录全部落在这批
+        的 → 这批带来了它的首见。按首见日期升序返回。"""
+        q = self.lib.conn.execute
+        codes = [r["code"] for r in q(
+            "SELECT DISTINCT vr.eff_code code FROM v_records vr "
+            "JOIN photos p ON p.id=vr.photo_id "
+            "WHERE p.batch_id=? AND vr.rank=1", (batch_id,)).fetchall()]
+        out = []
+        for code in codes:
+            r = q("SELECT s.cn cn, s.en en, MIN(vr.taken_at) first_seen, "
+                  "SUM(CASE WHEN (p.batch_id IS NULL OR p.batch_id<>?) "
+                  "THEN 1 ELSE 0 END) outside "
+                  "FROM v_records vr JOIN photos p ON p.id=vr.photo_id "
+                  "JOIN species s ON s.code=vr.eff_code "
+                  "WHERE vr.eff_code=? AND vr.rank=1",
+                  (batch_id, code)).fetchone()
+            if not r or (r["outside"] or 0):
+                continue   # 这批之外还有该种 → 不是本批首见
+            ph = q("SELECT p.path path, p.file_hash h FROM v_records vr "
+                   "JOIN photos p ON p.id=vr.photo_id "
+                   "WHERE vr.eff_code=? AND vr.rank=1 "
+                   "ORDER BY vr.taken_at LIMIT 1", (code,)).fetchone()
+            out.append({"code": code, "cn": r["cn"], "en": r["en"],
+                        "first_seen": r["first_seen"] or "",
+                        "path": ph["path"] if ph else "",
+                        "file_hash": ph["h"] if ph else ""})
+        out.sort(key=lambda d: d["first_seen"])
+        return out
+
+    # ---------- 界面 ----------
+    def _lifer_row(self, it: dict) -> QFrame:
+        row = QFrame()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 4, 0, 4)
+        h.setSpacing(10)
+        pic = QLabel()
+        pm = self._thumb_pixmap(it["path"], it["file_hash"])
+        if not pm.isNull():
+            pic.setPixmap(pm.scaled(48, 48, Qt.KeepAspectRatio,
+                                    Qt.SmoothTransformation))
+        else:
+            pic.setFixedWidth(48)
+        h.addWidget(pic)
+        name = QLabel(sname(it["cn"], it["en"]))
+        name.setStyleSheet(f"font-size:13px;color:{theme.LABEL};"
+                           "background:transparent;")
+        h.addWidget(name, 1)
+        seen = QLabel(t(f"首见 {it['first_seen'][:10]}",
+                        f"First seen {it['first_seen'][:10]}"))
+        seen.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+                           "background:transparent;")
+        h.addWidget(seen)
+        return row
+
+    def _thumb_pixmap(self, path: str, fhash: str) -> QPixmap:
+        """首见照片缩略图(96档缓存, 缺了现做; 文件也读不到就给空)。"""
+        tp = cached_thumbnail(self.lib.root, fhash, 96) if fhash else None
+        if tp is None and path:
+            tp = ensure_thumbnail(self.lib.root, path, fhash, 96)
+        if tp is not None:
+            pm = QPixmap(str(tp))
+            if not pm.isNull():
+                return pm
+        return QPixmap(path) if path else QPixmap()
+
+    def _go_review(self):
+        self.accept()
+        if self.win is not None and hasattr(self.win, "switch_to"):
+            self.win.switch_to("review")
+
+    def _open_day_card(self):
+        """在本小结之上再开今日收获卡(WP-CARD); 日期=这批最晚拍摄日,
+        小结不关(收获卡关掉后回到小结继续看)。"""
+        from .day_card_dialog import open_day_card_dialog
+        open_day_card_dialog(self.lib, self.win, date=self.day_card_date,
+                             parent=self)

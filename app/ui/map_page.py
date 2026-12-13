@@ -817,6 +817,10 @@ class MapPage(QWidget):
         self._build_ui()
         self.refresh()
 
+    def on_page_hidden(self):
+        """离开地图页存视角(WP-Q1); 主窗口关闭时也会调一次(main_window.closeEvent)。"""
+        self.amap.save_view_state()
+
     def _build_ui(self):
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -1303,6 +1307,8 @@ class MapPage(QWidget):
             self.coord_label.setText(t("坐标已复制", "Coordinates copied"))
 
     def _fit_all(self):
+        # 回到全部鸟点(WP-Q1): 清掉视角记忆, 之后的建图回归自动适配
+        self.amap.clear_saved_view()
         pts = [(s["lat"], s["lon"]) for s in self._spots.values()
                if s["lat"] is not None and s["lon"] is not None]
         if pts:

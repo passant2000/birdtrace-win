@@ -52,7 +52,7 @@ TOUR_ITEMS = [
       "Timeline → Tools → Bird report exports CSV rows plus one best photo "
       "per species"), "timeline"),
     ("filter", "🧰", ("组合筛选", "Combined filters"),
-     ("时间线第二行：评分×选片×标签×作品集×鸟点×置信度 多维叠加过滤视图",
+     ("时间线第二行：星级×选片×标签×作品集×鸟点×置信度 多维叠加过滤视图",
       "Timeline's second row stacks rating×pick×tag×collection×spot×"
       "confidence view filters"), "timeline"),
     ("tag", "🏷️", ("标签 & 作品集", "Tags & collections"),
@@ -237,6 +237,7 @@ class HomePage(QWidget):
         super().__init__()
         self.lib = lib
         self.win = win
+        self._new_in_roots = None   # 常用目录新照片数(WP-T调用set_new_in_roots才有)
         self._build_ui()
 
     # ---------- UI ----------
@@ -275,9 +276,17 @@ class HomePage(QWidget):
         self._daily_card()
         self._recent_card()
         self._quick_card()
+        self._steps_card()      # 三步上手(WP-Q3), 三步全完成就不出现
+        self._todo_card()       # 待办(WP-Q2), 在「我的档案」之前
         self._archive_row()
         self._tour_card()
         self.content_lay.addStretch(1)
+
+    def set_new_in_roots(self, n: int):
+        """常用目录新照片数(WP-T 自动扫描后调用): 存值并重排待办卡;
+        没有调用过就一直不显示这一行。"""
+        self._new_in_roots = max(0, int(n))
+        self.refresh()
 
     # ---------- 新功能导览 ----------
     def _tour_card(self):
@@ -340,6 +349,148 @@ class HomePage(QWidget):
         name, desc = getattr(self, "_tour_first", None) or ("", "")
         detail.setText(f"<b style='color:{theme.LABEL}'>{name}</b>　"
                        f"<span style='color:{theme.LABEL_2}'>{desc}</span>")
+
+    # ---------- 三步上手(WP-Q3): 首启引导, 三步全完成或点了不再显示就不出现 ----------
+    def _steps_card(self):
+        if self.lib.get_setting("seen_steps", "") == "1":
+            return
+        n_photos = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM photos").fetchone()["c"]
+        n_review = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM records WHERE rank=1 AND reviewed=0 "
+            "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
+        ).fetchone()["c"]
+        done = (
+            n_photos > 0,                                  # ① 导入第一批照片
+            n_photos > 0 and n_review == 0,                # ② 处理待复核
+            self.lib.get_setting("share_card_exported", "") == "1",
+        )                                                  # ③ 第一张分享卡(WP-P写)
+        if all(done):
+            return
+        card = QFrame()
+        card.setObjectName("Card")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(18, 14, 18, 16)
+        v.setSpacing(10)
+        head = QHBoxLayout()
+        hl = QLabel(icons.markup("sparkles", "🎉", theme.ORANGE, 17) + " "
+                    + t("三步上手", "Get started in three steps"))
+        hl.setTextFormat(Qt.TextFormat.RichText)
+        hl.setObjectName("CardTitle")
+        head.addWidget(hl)
+        head.addStretch(1)
+        dismiss = QPushButton(t("不再显示", "Don't show again"))
+        dismiss.setObjectName("Link")
+        dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
+        dismiss.clicked.connect(lambda: (
+            self.lib.set_setting("seen_steps", "1"),
+            card.setVisible(False)))
+        head.addWidget(dismiss)
+        v.addLayout(head)
+        steps = (
+            (t("导入第一批照片", "Import your first photos"),
+             t("去导入", "Import"), lambda: self.win.switch_to("import")),
+            (t("处理待复核", "Clear the pending review"),
+             t("去待复核", "Review"), lambda: self.win.switch_to("review")),
+            (t("生成第一张分享卡", "Make your first share card"),
+             t("去时间线", "Timeline"), lambda: self.win.switch_to("timeline")),
+        )
+        for i, ((label, btn_txt, fn), ok) in enumerate(zip(steps, done), 1):
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            mark = QLabel("✓" if ok else str(i))
+            mark.setStyleSheet(
+                f"font-size:17px;font-weight:800;color:{theme.OLIVE if ok else theme.LABEL_3};"
+                "min-width:22px;background:transparent;")
+            mark.setAlignment(Qt.AlignCenter)
+            row.addWidget(mark)
+            lab = QLabel(label)
+            lab.setStyleSheet(f"font-size:14px;color:{theme.LABEL};"
+                              "background:transparent;")
+            row.addWidget(lab)
+            row.addStretch(1)
+            go = QPushButton(btn_txt)
+            go.setCursor(Qt.CursorShape.PointingHandCursor)
+            go.clicked.connect(lambda _=False, f=fn: f())
+            row.addWidget(go)
+            host = QWidget()
+            host.setLayout(row)
+            v.addWidget(host)
+        self.content_lay.addWidget(card)
+
+    # ---------- 待办(WP-Q2): 数字行=可点跳转, 0的行不显示, 全0整卡不显示 ----------
+    def _todo_card(self):
+        n_review = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM records WHERE rank=1 AND reviewed=0 "
+            "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
+        ).fetchone()["c"]
+        n_pending = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM photos WHERE pick='pending'").fetchone()["c"]
+        n_uncull = self.lib.conn.execute(
+            "SELECT COUNT(*) c FROM photos WHERE (rating IS NULL OR rating=0) "
+            "AND (pick IS NULL OR pick='')").fetchone()["c"]
+        n_new = getattr(self, "_new_in_roots", None)
+        rows = []
+        if n_review:
+            rows.append((n_review, t("待复核", "Pending review"),
+                         lambda: self.win.switch_to("review")))
+        if n_pending:
+            rows.append((n_pending, t("待定", "Pending"), self._go_pending))
+        if n_uncull:
+            rows.append((n_uncull, t("还没过片", "Not culled yet"),
+                         self._go_uncull))
+        if n_new:
+            rows.append((int(n_new),
+                         t("常用目录有新照片", "New photos in watched folders"),
+                         lambda: self.win.switch_to("import")))
+        if not rows:
+            return
+        card = QFrame()
+        card.setObjectName("Card")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(18, 14, 18, 16)
+        v.setSpacing(10)
+        hl = QLabel(t("待办", "To-do"))
+        hl.setObjectName("CardTitle")
+        v.addWidget(hl)
+        for n, label, fn in rows:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            num = QLabel(str(n))
+            num.setStyleSheet(f"font-size:20px;font-weight:800;"
+                              f"color:{theme.BLUE};min-width:44px;"
+                              "background:transparent;")
+            row.addWidget(num)
+            lab = QLabel(label)
+            lab.setStyleSheet(f"font-size:14px;color:{theme.LABEL};"
+                              "background:transparent;")
+            row.addWidget(lab)
+            row.addStretch(1)
+            go = QPushButton(t("查看 ›", "View ›"))
+            go.setObjectName("Link")     # 与「查看全部 ›」同款
+            go.setCursor(Qt.CursorShape.PointingHandCursor)
+            go.clicked.connect(lambda _=False, f=fn: f())
+            row.addWidget(go)
+            host = QWidget()
+            host.setLayout(row)
+            v.addWidget(host)
+        self.content_lay.addWidget(card)
+
+    def _go_pending(self):
+        """看待定照片: 主窗口有筛选跳转接口就用之(WP-Q2)。"""
+        fn = getattr(self.win, "show_timeline_filtered", None)
+        if callable(fn):
+            fn(pick="pending")
+        else:
+            self.win.switch_to("timeline")
+
+    def _go_uncull(self):
+        """看还没过片(未评星且未标)的照片。"""
+        fn = getattr(self.win, "show_timeline_filtered", None)
+        if callable(fn):
+            fn(rating="none", pick="none")
+        else:
+            self.win.switch_to("timeline")
 
     # ---------- 每日一鸟 ----------
     def _daily_card(self):

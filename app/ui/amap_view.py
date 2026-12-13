@@ -311,6 +311,7 @@ class AmapView(QWidget):
         self._secret = ""
         self._engine = "maplibre_free"
         self._center_state = (35.0, 105.0, 4.0)   # WGS84 lat, lon, zoom
+        self._center_reported = False   # JS侧已上报过真实中心(视角记忆兜底用)
 
         self._bridge = _Bridge(self)
         self._bridge.ready.connect(self._on_ready)
@@ -353,11 +354,15 @@ class AmapView(QWidget):
     def showEvent(self, e):
         super().showEvent(e)
         # 首次真正可见时容器才有尺寸; 此前fit会在0x0容器上算出错误缩放,
-        # 重发一次带fit的点位把视野校正回来(仅一次)
+        # 重发一次带fit的点位把视野校正回来(仅一次)。有存值视角(WP-Q1)时
+        # 改为按存值定位——不能让这次fit把记忆的视野冲掉
         if not self._fitted_visible and self._last_payload:
             self._fitted_visible = True
-            payload, _ = self._last_payload
-            self.js(f"apiSetSpots({payload},true)")
+            if self._load_saved_view() is not None:
+                self._apply_saved_view()
+            else:
+                payload, _ = self._last_payload
+                self.js(f"apiSetSpots({payload},true)")
 
     # ---- 页面装载 ----
     # 引擎枚举: maplibre_free(默认, 高德栅格瓦片零Key) / amap(高德官方JS,
@@ -484,6 +489,12 @@ class AmapView(QWidget):
         for code in pending:
             self.web.page().runJavaScript(code)
         self.mapReady.emit()
+        # 视角记忆(WP-Q1): 有存值按存值定位(排在pending的fit之后=覆盖之);
+        # 没有存值才走本次自动适配, 等适配动画结束后存一次初始视角
+        if self._load_saved_view() is not None:
+            self._apply_saved_view()
+        else:
+            QTimer.singleShot(1800, self.save_view_state)
 
     def js(self, code: str):
         if self._ready:
@@ -533,10 +544,70 @@ class AmapView(QWidget):
     def set_pick(self, on: bool):
         self.js(f"apiSetPick({str(bool(on)).lower()})")
 
+    # ---- 视角记忆(WP-Q1): 每引擎一个键 map_view_<engine>, 存WGS84中心+缩放 ----
+    def _load_saved_view(self):
+        """上次视角(WGS84 lat, lon, zoom); 没存过/坏数据返回None。"""
+        raw = self.lib.get_setting(f"map_view_{self._engine}", "")
+        if not raw:
+            return None
+        try:
+            d = json.loads(raw)
+            return (float(d["lat"]), float(d["lon"]), float(d["z"]))
+        except (ValueError, TypeError, KeyError):
+            return None
+
+    def _apply_saved_view(self):
+        """建图后按存值定位(有存值时替代本次自动适配)。"""
+        v = self._load_saved_view()
+        if v is not None:
+            self.focus_wgs84(v[0], v[1], v[2])
+
+    def save_view_state(self):
+        """存当前中心/缩放(页面隐藏/主窗口关闭时调用)。
+        先用moveend上报过的_center_state同步落一版(关窗竞态兜底), 再用
+        runJavaScript取JS侧实时值覆盖; 页面没建好(占位中)没有视角可存。"""
+        if not self._ready:
+            return
+        if self._center_reported:
+            w_lat, w_lon, w_z = self._center_state
+            self._write_view_setting(w_lat, w_lon, w_z)
+        if self._engine == "maplibre_free":
+            code = ("JSON.stringify({lat:map.getCenter().lat,"
+                    "lon:map.getCenter().lng,z:map.getZoom()})")
+        else:
+            code = ("JSON.stringify({lat:map.getCenter().getLat(),"
+                    "lon:map.getCenter().getLng(),z:map.getZoom()})")
+
+        def _cb(v):
+            try:
+                d = json.loads(v) if isinstance(v, str) else None
+                if d:
+                    self._write_view_setting(float(d["lat"]),
+                                             float(d["lon"]), float(d["z"]))
+            except (ValueError, TypeError, RuntimeError):
+                pass      # 关窗竞态/页面已拆: 留用同步落的那版
+        self.web.page().runJavaScript(code, 0, _cb)
+
+    def _write_view_setting(self, m_lat: float, m_lon: float, z: float):
+        """引擎坐标(两引擎均GCJ-02)→WGS84后写 map_view_<引擎>(JSON)。"""
+        try:
+            w_lat, w_lon = self._from_map(m_lat, m_lon)
+            self.lib.set_setting(
+                f"map_view_{self._engine}",
+                json.dumps({"lat": round(w_lat, 6), "lon": round(w_lon, 6),
+                            "z": round(float(z), 2)}))
+        except (TypeError, ValueError):
+            pass
+
+    def clear_saved_view(self):
+        """清除本引擎的视角记忆(地图页「回到全部鸟点」= 回归自动适配)。"""
+        self.lib.set_setting(f"map_view_{self._engine}", "")
+
     # ---- JS回调 ----
     def _on_moved(self, lat: float, lon: float, z: float):
         w_lat, w_lon = self._from_map(lat, lon)
         self._center_state = (w_lat, w_lon, z)
+        self._center_reported = True
         self.center_moved.emit(w_lat, w_lon, z)
 
     def _on_picked(self, lat: float, lon: float):

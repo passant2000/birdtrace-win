@@ -9,15 +9,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QMessageBox,
-                               QProgressBar, QPushButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                               QMessageBox, QProgressBar, QPushButton,
+                               QScrollArea, QVBoxLayout, QWidget)
 
 from ..core import regions
-from ..core.importer import import_files, scan_sources
+from ..core.importer import IMPORT_EXTS, import_files, scan_sources
 from ..core.scan import scan_roots_get, scan_roots_set
 from ..db import Library
 from ..i18n import t
@@ -93,11 +93,18 @@ class ImportThread(QThread):
         self.region_id = region_id
         self.spot_id = spot_id
         self.auto_spot = auto_spot
+        self._stop = False   # request_stop 置位(WP-T T1), 线程安全
+
+    def request_stop(self):
+        """取消导入(WP-T T1): 置位标志, import_files 的 should_stop 里读;
+        已入库的照片保留。"""
+        self._stop = True
 
     def run(self):
         stats = import_files(self.lib, self.files, self.mode, self.dest,
                              self.region_id, spot_id=self.spot_id,
                              auto_spot=self.auto_spot,
+                             should_stop=lambda: self._stop,
                              progress_cb=lambda d, t, name: self.progress.emit(d, t, name))
         self.done.emit(stats)
 
@@ -113,7 +120,15 @@ class ImportPage(QWidget):
         self.import_thread = None
         self.preview_thread = None
         self._known_hashes: dict = {}     # Path -> hash(预览线程回传)
+        # WP-T T4 导入小结: 有新入库的批次等识别收尾信号来了再弹(每批一次)
+        self._pending_summary = None
+        self._pending_summary_batch = None
+        self.setAcceptDrops(True)   # WP-T T2: 文件/文件夹拖进导入页
         self._build_ui()
+        # WP-T T4: 识别收尾(controller信号)→有待小结批次就弹导入小结
+        ctl = getattr(self.win, "_ctl", None)
+        if ctl is not None and hasattr(ctl, "recognition_finished"):
+            ctl.recognition_finished.connect(self._maybe_show_summary)
 
     def _build_ui(self):
         # 整页可滚动: 卡片多时不再撑大窗口最小高度(窗口可自由缩小)
@@ -132,6 +147,23 @@ class ImportPage(QWidget):
 
         from ..theme.widgets import PageHeader
         lay.addWidget(PageHeader(t("导入照片", "Import photos")))
+
+        # ---- 常用目录新照片内嵌提示(WP-T T3): controller后台扫描发现新
+        # 照片时出现, 点「去导入」把目录填进来源并开始预览; 不弹模态框 ----
+        self.roots_notice = QFrame()
+        self.roots_notice.setObjectName("Card")
+        rn = QHBoxLayout(self.roots_notice)
+        rn.setContentsMargins(14, 8, 14, 8)
+        self.roots_notice_lab = QLabel("")
+        self.roots_notice_lab.setObjectName("Hint")
+        rn.addWidget(self.roots_notice_lab, 1)
+        self.roots_notice_btn = QPushButton(t("去导入", "Import now"))
+        self.roots_notice_btn.setObjectName("Primary")
+        self.roots_notice_btn.setCursor(Qt.PointingHandCursor)
+        self.roots_notice_btn.clicked.connect(self._go_new_in_roots)
+        rn.addWidget(self.roots_notice_btn)
+        self.roots_notice.setVisible(False)
+        lay.addWidget(self.roots_notice)
 
         # ---- 地区(重要: 边框高亮——选错地区=识别按错误名录跑, 2026-11-04用户) ----
         # 样式选择器必须限定#Card: 裸QFrame{}会级联到全部子控件(QLabel也继承
@@ -178,6 +210,12 @@ class ImportPage(QWidget):
         self.go_btn.setEnabled(False)
         self.go_btn.clicked.connect(self._start_import)
         row.addWidget(self.go_btn)
+        # 取消导入(WP-T T1): 导入期间显示在开始按钮旁
+        self.cancel_btn = QPushButton(t("取消导入", "Cancel import"))
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setVisible(False)
+        self.cancel_btn.clicked.connect(self._cancel_import)
+        row.addWidget(self.cancel_btn)
         # 临时识别: 截图/任选图片直接识别, 不入库
         from ..theme import icons
         self.tempid_btn = QPushButton(
@@ -491,6 +529,27 @@ class ImportPage(QWidget):
                 self, t("扫描完成", "Scan done"),
                 t("没有发现变化。", "Nothing changed."))
 
+    # ---------- 常用目录自动扫描提示(WP-T T3) ----------
+    def show_new_in_roots(self, n: int, root: str = ""):
+        """controller后台自动扫描发现新照片后调用: 顶部内嵌提示一条
+        (带「去导入」按钮), 不弹模态框。root=首个发现新照片的目录。"""
+        self._roots_notice_root = root
+        self.roots_notice_lab.setText(t(
+            f"常用目录发现 {n} 张新照片",
+            f"{n} new photo(s) found in your library folders"))
+        self.roots_notice.setVisible(True)
+
+    def _go_new_in_roots(self):
+        """「去导入」: 把目录填进来源并开始预览(与手动选文件夹一致)。"""
+        root = getattr(self, "_roots_notice_root", "")
+        if root:
+            self._set_sources([Path(root)], folder=True)
+        self.roots_notice.setVisible(False)
+
+    def _clear_roots_notice(self):
+        """用户导入过后清掉提示(角标/首页数字由controller.clear_new_in_roots清)。"""
+        self.roots_notice.setVisible(False)
+
     def _load_spots(self):
         """刷新鸟点下拉, 尽量保持当前选择。"""  # i18n:ok docstring
         cur = self.spot_combo.currentData()
@@ -637,6 +696,34 @@ class ImportPage(QWidget):
         self.go_btn.setEnabled(n > 0)
         self._start_preview()
 
+    # ---------- 拖拽(WP-T T2): 文件/文件夹直接拖进导入页 ----------
+    def dragEnterEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls()
+                 if u.isLocalFile()]
+        for p in paths:
+            pp = Path(p)
+            if pp.is_dir() or pp.suffix.lower() in IMPORT_EXTS:
+                e.acceptProposedAction()
+                return
+        e.ignore()
+
+    def dropEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls()
+                 if u.isLocalFile()]
+        e.acceptProposedAction()
+        self.accept_dropped_paths(paths)
+
+    def accept_dropped_paths(self, paths: list[str]):
+        """拖拽入口(页面自身与主窗口整窗转发共用, WP-Q会把整窗拖拽转发到
+        这里): 全是文件→与「选择图片文件…」相同的设源流程; 含文件夹→与
+        「选择文件夹…」相同的流程(取第一个文件夹)。"""
+        files = [p for p in paths if Path(p).is_file()]
+        folders = [p for p in paths if Path(p).is_dir()]
+        if folders:
+            self._set_sources([Path(folders[0])], folder=True)
+        elif files:
+            self._set_sources([Path(f) for f in files])
+
     def _start_preview(self):
         # 预览后台化(修bug: 大文件夹选完卡死几十秒): hash+缩略图全在子线程
         if self.preview_thread and self.preview_thread.isRunning():
@@ -723,6 +810,9 @@ class ImportPage(QWidget):
         spot_id = spot_data if isinstance(spot_data, int) else None
         auto_spot = spot_data == self.AUTO
         self.go_btn.setEnabled(False)
+        # 取消导入(WP-T T1): 导入期间显示在开始按钮旁, 点了置停机标志
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setVisible(True)
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.status.setText(t("导入中…", "Importing…"))
@@ -732,6 +822,13 @@ class ImportPage(QWidget):
         self.import_thread.progress.connect(self._import_progress)
         self.import_thread.done.connect(self._import_done)
         self.import_thread.start()
+
+    def _cancel_import(self):
+        """「取消导入」(WP-T T1): 置停机标志, 当前照片处理完就停;
+        已入库的保留。按钮停用防重复点。"""
+        if self.import_thread is not None:
+            self.import_thread.request_stop()
+            self.cancel_btn.setEnabled(False)
 
     def _start_import(self):
         mode = {0: "ref", 1: "copy", 2: "move"}[self.mode_seg.currentIndex()]
@@ -785,14 +882,30 @@ class ImportPage(QWidget):
 
     def _import_done(self, stats: dict):
         self.progress.setVisible(False)
-        txt = (t(f"导入完成：新增 {stats['added']}，跳过重复 {stats['skipped_dup']}",
-                 f"Import complete: {stats['added']} added, {stats['skipped_dup']} duplicates skipped")
-               + (t(f"，失败 {stats['failed']}", f", {stats['failed']} failed") if stats['failed'] else ""))
+        self.cancel_btn.setVisible(False)   # 取消按钮只在导入期间显示(WP-T T1)
+        if stats.get("cancelled"):
+            # 可取消导入(WP-T T1): 停下时已入库的保留, 状态写明取消
+            txt = t(f"已取消：已导入 {stats['added']} 张后停止",
+                    f"Cancelled: stopped after importing {stats['added']} photo(s)")
+        else:
+            txt = (t(f"导入完成：新增 {stats['added']}，跳过重复 {stats['skipped_dup']}",
+                     f"Import complete: {stats['added']} added, {stats['skipped_dup']} duplicates skipped")
+                   + (t(f"，失败 {stats['failed']}", f", {stats['failed']} failed") if stats['failed'] else ""))
         if stats.get("spots_created"):
             txt += t(f"，自动新建 {stats['spots_created']} 个鸟点",
                      f", auto-created {stats['spots_created']} spot(s)")
         self.status.setText(txt)
         self.files = []
+        # 用户导入过后清掉常用目录新照片提示(WP-T T3, 角标/首页数字一并清)
+        ctl = getattr(self.win, "_ctl", None)
+        if ctl is not None and hasattr(ctl, "clear_new_in_roots"):
+            ctl.clear_new_in_roots()
+        # WP-T T4 导入小结: 本次有新入库才登记待小结批次
+        # (全为重复跳过时 new_ids 为空, 不登记也就不弹)
+        new_ids = stats.get("new_ids") or []
+        if new_ids:
+            self._pending_summary = list(new_ids)
+            self._pending_summary_batch = stats["batch_id"]
 
         # 导入后批量挂鸟点: 选了"不挂"或"自动但没有任何GPS可归组"时询问
         added_ids = [r["id"] for r in self.lib.conn.execute(
@@ -837,3 +950,22 @@ class ImportPage(QWidget):
         else:
             txt += t("，已取消挂载", ", unmounted")
         return txt
+
+    # ---------- 导入小结(WP-T T4) ----------
+    def _maybe_show_summary(self):
+        """识别收尾(controller.recognition_finished): 还有待小结的批次时
+        弹 ImportSummaryDialog。每批只弹一次(先清登记); 挂点询问等模态
+        还开着时稍后重试, 不叠着弹。"""
+        if not getattr(self, "_pending_summary", None):
+            return
+        from PySide6.QtWidgets import QApplication
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(400, self._maybe_show_summary)
+            return
+        batch_id = self._pending_summary_batch
+        new_ids = self._pending_summary
+        self._pending_summary = None   # 先清: 每批只弹一次
+        from .import_summary import ImportSummaryDialog
+        dlg = ImportSummaryDialog(self.lib, batch_id, new_ids,
+                                  win=self.win, parent=self.win)
+        dlg.exec()

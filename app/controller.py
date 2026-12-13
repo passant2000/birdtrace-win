@@ -10,14 +10,44 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 
 from .i18n import t
+
+
+class _RootsScanThread(QThread):
+    """常用目录自动扫描(WP-T T3): 后台线程对每个常用目录跑 scan_increment,
+    只取「新照片」计数(绝不写库/移动文件), done带回新照片总数与首个
+    有新照片的目录。lib.conn 是线程本地连接, 子线程自取, 互不干扰。"""
+    done = Signal(int, str)   # 新照片总数, 首个发现新照片的目录
+
+    def __init__(self, lib, roots, parent=None):
+        super().__init__(parent)
+        self.lib = lib
+        self.roots = roots
+
+    def run(self):
+        from .core.scan import scan_increment
+        n = 0
+        first_root = ""
+        for r in self.roots:
+            try:
+                res = scan_increment(self.lib, r)
+                cnt = len(res.get("new") or [])
+            except Exception:
+                cnt = 0   # 单个目录出错不拖垮其余目录(错误只弃本次计数)
+            if cnt:
+                n += cnt
+                if not first_root:
+                    first_root = r
+        self.done.emit(n, first_root)
 
 
 class AppController(QObject):
     # 识别刚完成且库有变化: MainWindow.library_changed 原样透传
     # (信号本体仍在 MainWindow, controller 经 win.library_changed.emit 触发)
+    # 一轮识别收尾且导入已结束(WP-T T4): 导入页据此弹导入小结
+    recognition_finished = Signal()
 
     def __init__(self, win):
         super().__init__(win)
@@ -42,6 +72,11 @@ class AppController(QObject):
         self._vid_timer.setInterval(1200)
         self._vid_timer.timeout.connect(self._video_tick)
         self._vid_timer.start()
+        # 常用目录自动扫描(WP-T T3): 启动10秒后安静扫一次, 之后每10分钟
+        # 最多一次; 不弹模态框, 有新照片→导航角标+首页数字+导入页内嵌提示
+        self._roots_thread = None
+        self._roots_last = 0.0   # 上次实际扫描时间(10分钟内不重复)
+        QTimer.singleShot(10000, self._auto_scan_roots)
 
     # ---------- ⑬视频后处理 ----------
     def _video_tick(self):
@@ -81,6 +116,60 @@ class AppController(QObject):
     def wake_video_queue(self):
         if not self._vid_timer.isActive():
             self._vid_timer.start()
+
+    # ---------- 常用目录自动扫描(WP-T T3) ----------
+    def _auto_scan_roots(self):
+        """到点先排下一次(10分钟后, 同一次运行里10分钟内不重复扫描);
+        没有导入/识别在跑且常用目录非空才真正扫。"""
+        QTimer.singleShot(600000, self._auto_scan_roots)
+        if self._roots_thread is not None and self._roots_thread.isRunning():
+            return
+        if time.time() - self._roots_last < 600:
+            return   # 10分钟内已扫过
+        if self.worker and self.worker.isRunning():
+            return
+        imp = self.win.pages.get("import")
+        if imp is not None and imp.import_thread is not None \
+                and imp.import_thread.isRunning():
+            return
+        from .core.scan import scan_roots_get
+        roots = scan_roots_get(self.win.lib)
+        if not roots:
+            return
+        self._roots_last = time.time()
+        self._roots_thread = _RootsScanThread(self.win.lib, roots, parent=self)
+        self._roots_thread.done.connect(self._roots_scan_done)
+        self._roots_thread.start()
+
+    def _roots_scan_done(self, n: int, root: str):
+        self._roots_thread = None
+        if n > 0:
+            self.set_new_in_roots(n, root)
+
+    def set_new_in_roots(self, n: int, root: str = ""):
+        """常用目录发现新照片: ① 导航「导入」角标「导入  ● N」;
+        ② 首页待办数字(首页没有该方法就不显示该行); ③ 导入页顶部内嵌提示。"""
+        btn = getattr(self.win, "_nav_buttons", {}).get("import")
+        if btn is not None:
+            btn.setText(t("导入", "Import") + f"  ● {n}")
+        home = self.win.pages.get("home")
+        if home is not None and hasattr(home, "set_new_in_roots"):
+            home.set_new_in_roots(n)
+        imp = self.win.pages.get("import")
+        if imp is not None and hasattr(imp, "show_new_in_roots"):
+            imp.show_new_in_roots(n, root)
+
+    def clear_new_in_roots(self):
+        """用户导入过后清掉提醒: 角标复原+首页数字清零+导入页提示隐藏。"""
+        btn = getattr(self.win, "_nav_buttons", {}).get("import")
+        if btn is not None:
+            btn.setText(t("导入", "Import"))
+        home = self.win.pages.get("home")
+        if home is not None and hasattr(home, "set_new_in_roots"):
+            home.set_new_in_roots(0)
+        imp = self.win.pages.get("import")
+        if imp is not None and hasattr(imp, "_clear_roots_notice"):
+            imp._clear_roots_notice()
 
     # ---------- 识别(自 main_window 纯搬家) ----------
     def start_recognition(self):
@@ -155,6 +244,34 @@ class AppController(QObject):
                   "· Use “Select” on the Timeline to remove these records "
                   "in bulk\n"
                   "· Re-import with “copy/move to a new location”"))
+        # TL1(2026-12-13): 识别收尾弹一条结果通知——文字与侧栏状态栏同一份
+        # (status_chip 刚由 _update_status 写好, 直接复用, 不另组口径),
+        # 侧栏文字原样保留, 弹窗只是额外提醒。导入小结马上会弹的那轮
+        # (_pending_summary 非空)内容重复, 这一轮跳过通知。
+        imp = self.win.pages.get("import")
+        if imp is None or not getattr(imp, "_pending_summary", None):
+            self._rec_notify()
+        # WP-T T4: 本轮识别彻底收尾(导入已结束的分支末尾)——导入页据此
+        # 在有待小结批次时弹导入小结
+        self.recognition_finished.emit()
+
+    def _rec_notify(self):
+        """识别结果通知(TL1): 复用侧栏状态栏刚写的文案; 有待复核照片时
+        给「去待复核」按钮直达复核页。弹窗不抢焦点、自动消失。"""
+        text = self.win.status_chip.text()
+        if not text:
+            return
+        # 与 _update_status 同一条待复核口径(只为决定是否给按钮, 不改文案)
+        review_n = self.win.lib.conn.execute(
+            "SELECT COUNT(*) FROM records WHERE rank=1 AND reviewed=0 "
+            "AND confirmed_code IS NULL AND (confidence<0.5 OR "
+            "source='whole')").fetchone()[0]
+        from .ui.notify_popup import NotifyPopup
+        if review_n:
+            NotifyPopup.show(self.win, text, t("去待复核", "Review now"),
+                             lambda: self.win.switch_to("review"))
+        else:
+            NotifyPopup.show(self.win, text)
 
     def _refresh_skipped(self):
         for key in getattr(self, "_skipped_pages", set()):
@@ -303,7 +420,7 @@ class AppController(QObject):
                 "AND confirmed_code IS NULL AND (confidence<0.5 OR "
                 "source='whole')").fetchone()[0]
             extra = (t(f"待复核 {review_n} 张", f"{review_n} pending review")
-                     if review_n else t("全部高置信度", "All high confidence"))
+                     if review_n else t("全部识别把握高", "All high confidence"))
             self.win.status_chip.setText(
                 t(f"识别完成 {s['ok']}/{s['total']}\n{extra}，鸟种库已更新",
                   f"Recognition done: {s['ok']}/{s['total']}\n"
@@ -325,7 +442,7 @@ class AppController(QObject):
         if self.aes_worker and self.aes_worker.isRunning():
             adone, atotal = getattr(self, "_aes_prog", (0, 0))
             self.win.status_chip.setText(
-                t(f"美学评分中 {adone}/{atotal}（挑最美照片，可正常使用）",
+                t(f"AI 美学评分中 {adone}/{atotal}（挑最美照片，可正常使用）",
                   f"Scoring aesthetics {adone}/{atotal} "
                   "(picking your best-looking photos; you can keep working)"))
             return

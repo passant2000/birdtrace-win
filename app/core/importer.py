@@ -22,6 +22,8 @@ from .exporter import RAW_EXTS
 # 主导入链可收的扩展名=成品图 + RAW/DNG(1.0冲刺⑧成对编目:
 # 同名对JPG做主文件, RAW挂附属; 纯RAW自己当主文件照常识别)
 _IMPORT_EXTS = SUPPORTED_EXTS | RAW_EXTS
+# 公开别名(2026-12-13 WP-T): 拖拽判定用(页面侧不引私有名)
+IMPORT_EXTS = _IMPORT_EXTS
 
 # 视频归档(1.0冲刺⑬): mp4/mov/avi/mkv 像照片一样编目(时长+抽帧缩略图+
 # 抽帧识别+播放); 识别worker跳过视频(pending排除), 抽帧识别走时间线
@@ -74,11 +76,14 @@ def _copy_dest(dest_root: Path, src: Path, dt_original: str | None) -> Path:
 def import_files(lib: Library, files: list[Path], mode: str = "ref",
                  dest_root: Path | None = None, region_id: str | None = None,
                  spot_id: int | None = None, auto_spot: bool = True,
-                 progress_cb=None) -> dict:
-    """执行导入, 返回 {batch_id, added, skipped_dup, failed, spots_created}。
+                 progress_cb=None, should_stop=None) -> dict:
+    """执行导入, 返回 {batch_id, added, skipped_dup, failed, spots_created,
+    new_ids, cancelled}。
 
-    spot_id   指定鸟点: 本批全部照片挂到该点
-    auto_spot 未指定鸟点时按EXIF GPS自动归组(300m, app.core.spots)
+    spot_id     指定鸟点: 本批全部照片挂到该点
+    auto_spot   未指定鸟点时按EXIF GPS自动归组(300m, app.core.spots)
+    should_stop 无参回调(WP-T T1 可取消导入): 每张照片处理前检查, 返回
+                True 就停下; 已入库的保留, stats 加 "cancelled": True
     """
     cur = lib.conn.execute(
         "INSERT INTO batches(mode,dest,region_id,count) VALUES(?,?,?,0)",
@@ -87,7 +92,7 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     lib.conn.commit()
 
     stats = {"batch_id": batch_id, "added": 0, "skipped_dup": 0, "failed": 0,
-             "spots_created": 0}
+             "spots_created": 0, "new_ids": [], "cancelled": False}
     total = len(files)
     hash_cache: dict[str, str] = {}
     imported: list[tuple[int, str, str]] = []   # (pid, hash, 源文件夹)
@@ -108,7 +113,10 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
 
     # 按内容hash去重(分批查库)
     CHUNK = 400
+    stopped = False
     for i in range(0, len(todo), CHUNK):
+        if stopped:
+            break
         chunk = todo[i:i + CHUNK]
         hashes = {}
         for f in chunk:
@@ -118,6 +126,12 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 hashes[f] = None
         known = lib.existing_hashes([h for h in hashes.values() if h])
         for f, fh in zip(chunk, hashes.values()):
+            # 每张照片处理前检查取消(WP-T T1): 逐张入库本就一张一提交,
+            # 停下时已入库的保留
+            if should_stop is not None and should_stop():
+                stopped = True
+                stats["cancelled"] = True
+                break
             try:
                 if fh and fh in known:
                     stats["skipped_dup"] += 1
@@ -158,6 +172,7 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 fr_by_pid[pid] = ex.get("rating") or 0
                 known.add(fh)
                 stats["added"] += 1
+                stats["new_ids"].append(pid)   # WP-T T4 导入小结用
             except Exception:
                 if os.environ.get("BIRDTRACE_IMPORT_DEBUG"):
                     import traceback

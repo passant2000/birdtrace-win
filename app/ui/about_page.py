@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QFrame, QLabel, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QFrame, QLabel, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from .. import theme
 from ..i18n import t
@@ -82,6 +82,11 @@ class AboutPage(QWidget):
         ver.setStyleSheet(f"font-size:13px;color:{theme.BLUE};font-weight:600;"
                           "background:transparent;")
         hv.addWidget(ver)
+        # 使用指南(WP-Q4): 与导航「帮助」/F1 开同一个对话框(主窗口复用)
+        guide = QPushButton(t("使用指南", "User guide"))
+        guide.setCursor(Qt.PointingHandCursor)
+        guide.clicked.connect(self._open_guide)
+        hv.addWidget(guide, 0, Qt.AlignHCenter)
         cv.addWidget(head)
 
         # ---- 关于（原文案精简排版）----
@@ -179,6 +184,12 @@ class AboutPage(QWidget):
                            "padding:6px;")
         cv.addWidget(tail)
         cv.addStretch(1)
+
+    def _open_guide(self):
+        """打开主窗口的使用指南对话框(WP-Q4; 无主窗口引用时静默)。"""
+        fn = getattr(self.win, "show_help", None)
+        if callable(fn):
+            fn()
 
     def refresh(self):
         pass

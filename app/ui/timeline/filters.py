@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
-"""时间线筛选(c8): 六维下拉(评分/选片/标签/作品集/鸟点/置信)+鸟种胶囊+
-组合过滤逻辑(自refresh切出)。"""
+"""时间线筛选(c8): 六维下拉(星级/选片/标签/作品集/鸟点/识别把握)+鸟种胶囊+
+组合过滤逻辑(自refresh切出)。筛选值的跨重启记忆(WP-Q1, tl_filters键)
+集中在本mixin末尾的几个方法里——WP-TL 重排筛选条时保留那几个方法即可。
+TL5(2026-12-13): 筛选条收一行, 低频三筛收进「更多筛选」弹出面板,
+生效筛选以胶囊形式排在其后(点×清除, 末尾清除全部)。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import json
+import sqlite3
+
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ...i18n import t, sname
@@ -14,6 +20,35 @@ from ...theme.widgets import PhotoGridItem, grid_tile_of, ThemedDateEdit
 
 class FiltersMixin:
     """FiltersMixin(c8自timeline_page纯搬家, 方法体零改动)。"""
+
+    # 筛选记忆(WP-Q1)的语义档位值(tl_filters JSON里存这些, 不存显示文本):
+    # 下拉序号→语义值: rating 1~5=★N+, 6="none"(未评星);
+    # pick 1~4=keep/pending/reject/none(未标); conf 1~4=low/ge50/ge80/none(无识别)
+    _FILTER_PICK = ("keep", "pending", "reject", "none")
+    _FILTER_CONF = ("low", "ge50", "ge80", "none")
+
+    @staticmethod
+    def _rating_index(v) -> int:
+        """语义值→评分下拉序号; 不认得的返回-1。"""
+        if v == "none":
+            return 6
+        try:
+            iv = int(v)
+        except (TypeError, ValueError):
+            return -1
+        return iv if 1 <= iv <= 5 else -1
+
+    def _pick_index(self, v) -> int:
+        try:
+            return self._FILTER_PICK.index(v) + 1
+        except ValueError:
+            return -1
+
+    def _conf_index(self, v) -> int:
+        try:
+            return self._FILTER_CONF.index(v) + 1
+        except ValueError:
+            return -1
 
     def _refresh_tag_filter(self):
         """标签下拉重填(保留当前选中; refresh 前调用)。"""
@@ -200,18 +235,20 @@ class FiltersMixin:
         return raw
 
     def _build_fbar(self):
-        """筛选条(c8自_build_ui切出): 六个下拉横排。
-
-        2026-11-30审视: 原是单行QHBoxLayout, 窄窗口下六个下拉被压到只剩
-        "评分: ■"; 改成可换行布局——宽时仍是一行, 放不下才折行。"""
+        """筛选条(c8自_build_ui切出; TL5 2026-12-13收成一行):
+        高频三筛(星级/选片/鸟点)直接排首行, 低频三筛(标签/作品集/识别把握)
+        收进「更多筛选 ▾」弹出面板; 之后是活动筛选胶囊(每个生效筛选一枚,
+        点×清除, 末尾「清除全部」)。六个下拉仍是WP-Q记忆的那六个控件——
+        只是位置重排, filters_state / apply_filters_state / set_filters 不变。
+        FlowLayout宽时一行, 窄窗口自动折行(照现有做法)。"""
         from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QComboBox
+        from PySide6.QtWidgets import QComboBox, QToolButton
         from ...theme.widgets import FlowLayout
         fbar = FlowLayout(spacing=10, compact_hint=True)
         self.fbar = fbar
         self.rating_filter = QComboBox()
         self.rating_filter.addItems([
-            t("评分: 全部", "Rating: all"), t("★1+", "★1+"), t("★2+", "★2+"),
+            t("星级: 全部", "Rating: all"), t("★1+", "★1+"), t("★2+", "★2+"),
             t("★3+", "★3+"), t("★4+", "★4+"), t("★5", "★5"),
             t("未评星", "Unrated")])
         self.rating_filter.setCursor(Qt.PointingHandCursor)
@@ -226,12 +263,21 @@ class FiltersMixin:
         self.pick_filter.currentIndexChanged.connect(
             lambda _: self.refresh(force=True))
         fbar.addWidget(self.pick_filter)
+        # 鸟点/识别把握(1.0冲刺⑤组合筛选: 多维下拉叠加, 全部只动视图)
+        # TL5: 鸟点高频留首行; 标签/作品集/识别把握三个控件只在「更多筛选」
+        # 弹出面板里显示(控件本身不挪进任何布局, 由面板show时addRow挂入,
+        # 引用全程有效——WP-Q筛选记忆与verify脚本都按属性直接访问)
+        self.spot_filter = QComboBox()
+        self.spot_filter.addItem(t("鸟点: 全部", "Spot: all"), None)
+        self.spot_filter.setCursor(Qt.PointingHandCursor)
+        self.spot_filter.currentIndexChanged.connect(
+            lambda _: self.refresh(force=True))
+        fbar.addWidget(self.spot_filter)
         self.tag_filter = QComboBox()
         self.tag_filter.addItem(t("标签: 全部", "Tags: all"), None)
         self.tag_filter.setCursor(Qt.PointingHandCursor)
         self.tag_filter.currentIndexChanged.connect(
             lambda _: self.refresh(force=True))
-        fbar.addWidget(self.tag_filter)
         # 作品集筛选(UI重设计c3, 补⑮"只能加不能看"缺口):
         # 与其余筛选叠加; 作品集页「在时间线查看」经 apply_collection_filter 联动
         self.col_filter = QComboBox()
@@ -239,21 +285,255 @@ class FiltersMixin:
         self.col_filter.setCursor(Qt.PointingHandCursor)
         self.col_filter.currentIndexChanged.connect(
             lambda _: self.refresh(force=True))
-        fbar.addWidget(self.col_filter)
-        # 鸟点/置信度(1.0冲刺⑤组合筛选: 多维下拉叠加, 全部只动视图)
-        self.spot_filter = QComboBox()
-        self.spot_filter.addItem(t("鸟点: 全部", "Spot: all"), None)
-        self.spot_filter.setCursor(Qt.PointingHandCursor)
-        self.spot_filter.currentIndexChanged.connect(
-            lambda _: self.refresh(force=True))
-        fbar.addWidget(self.spot_filter)
         self.conf_filter = QComboBox()
         self.conf_filter.addItems([
-            t("置信: 全部", "Conf: all"), t("待复核(<50%)", "Pending (<50%)"),
+            t("识别把握: 全部", "Confidence: all"),
+            t("待复核(<50%)", "Pending (<50%)"),
             t("≥50%", "≥50%"), t("≥80%", "≥80%"),
             t("无识别", "Unidentified")])
         self.conf_filter.setCursor(Qt.PointingHandCursor)
         self.conf_filter.currentIndexChanged.connect(
             lambda _: self.refresh(force=True))
-        fbar.addWidget(self.conf_filter)
+        # 「更多筛选 ▾」(TL5): 点击弹出面板收纳上面三个低频下拉
+        self.more_filter_btn = QToolButton()
+        self.more_filter_btn.setObjectName("ToolsBtn")   # 全局QSS带▾箭头
+        self.more_filter_btn.setText(t("更多筛选", "More filters"))
+        self.more_filter_btn.setCursor(Qt.PointingHandCursor)
+        self.more_filter_btn.setToolTip(t(
+            "标签 / 作品集 / 识别把握 筛选", "Filter by tags / collections / "
+            "confidence"))
+        self.more_filter_btn.clicked.connect(self._show_more_filters)
+        fbar.addWidget(self.more_filter_btn)
+        self._fbar_extras: list = []   # 活动胶囊+清除全部(refresh里重建)
+        # 筛选记忆(WP-Q1): 任一下拉变化 → 300ms防抖存 tl_filters
+        # (读写集中在 _schedule_filter_save / _save_filters_state 等方法)
+        for cmb in (self.rating_filter, self.pick_filter, self.tag_filter,
+                    self.col_filter, self.spot_filter, self.conf_filter):
+            cmb.currentIndexChanged.connect(
+                lambda _i: self._schedule_filter_save())
         return fbar
+
+    # ---------- 「更多筛选」弹出面板 + 活动筛选胶囊(TL5 2026-12-13) ----------
+
+    def _show_more_filters(self):
+        """「更多筛选 ▾」点击: 在按钮正下方弹出面板(标签/作品集/识别把握)。
+        照 ThemedDateEdit 的 _DatePopup 做法(QDialog+Qt.Popup, 点外面自动关);
+        面板随页面懒建常驻(只show/hide), 保证三个下拉的控件引用全程有效。"""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QDialog, QFormLayout
+        panel = getattr(self, "_more_panel", None)
+        if panel is None:
+            panel = QDialog(self, Qt.Popup)
+            panel.setObjectName("Card")
+            form = QFormLayout(panel)
+            form.setContentsMargins(14, 12, 14, 12)
+            form.setSpacing(8)
+            for label, cmb in ((t("标签", "Tags"), self.tag_filter),
+                               (t("作品集", "Collections"), self.col_filter),
+                               (t("识别把握", "Confidence"), self.conf_filter)):
+                cmb.setMinimumWidth(200)
+                form.addRow(label, cmb)
+            self._more_panel = panel
+        panel.adjustSize()
+        pos = self.more_filter_btn.mapToGlobal(QPoint(0, self.more_filter_btn.height()))
+        panel.move(max(8, pos.x()), pos.y() + 4)
+        panel.show()
+
+    def _active_filters(self) -> list:
+        """当前生效的六维筛选(下拉序号>0), [(下拉, 显示文本)]按行序。"""
+        acts = []
+        for cmb in (self.rating_filter, self.pick_filter, self.spot_filter,
+                    self.tag_filter, self.col_filter, self.conf_filter):
+            if cmb.currentIndex() > 0:
+                acts.append((cmb, cmb.currentText()))
+        return acts
+
+    def _rebuild_filter_chips(self):
+        """活动筛选胶囊(TL5): 每个生效筛选一枚「当前值 ×」, 点×清除该项;
+        末尾「清除全部」。在 refresh 里调用(下拉变化必走refresh(force=True)
+        →胶囊随筛选取值重建; 鸟种胶囊行是另一套, 不在这管)。"""
+        for w in getattr(self, "_fbar_extras", []):
+            try:
+                self.fbar.removeWidget(w)
+                w.deleteLater()
+            except RuntimeError:
+                pass   # 上一轮refresh拆过的僵尸胶囊
+        extras = self._fbar_extras = []
+        acts = self._active_filters()
+        for cmb, label in acts:
+            chip = QPushButton(f"{label} ×")
+            chip.setObjectName("Chip")
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.setToolTip(t("点 × 清除该筛选", "Click × to clear this filter"))
+            chip.clicked.connect(lambda _=False, _c=cmb: self._clear_one_filter(_c))
+            self.fbar.addWidget(chip)
+            extras.append(chip)
+        if acts:
+            cb = QPushButton(t("清除全部", "Clear all"))
+            cb.setObjectName("Chip")
+            cb.setCursor(Qt.PointingHandCursor)
+            cb.clicked.connect(self._clear_all_filters)
+            self.fbar.addWidget(cb)
+            extras.append(cb)
+        self.fbar.invalidate()
+
+    def _clear_one_filter(self, cmb):
+        """胶囊×: 还原该项为「全部」(信号不挡→refresh(force)+存筛选自触发)。"""
+        if cmb.currentIndex() != 0:
+            cmb.setCurrentIndex(0)
+
+    def _clear_all_filters(self):
+        """「清除全部」(TL5): 六维一起还原为「全部」后刷新一次。"""
+        combos = (self.rating_filter, self.pick_filter, self.tag_filter,
+                  self.col_filter, self.spot_filter, self.conf_filter)
+        for c in combos:
+            c.blockSignals(True)
+            c.setCurrentIndex(0)
+            c.blockSignals(False)
+        self.refresh(force=True)
+        self._save_filters_state()
+
+    # ---------- 筛选记忆(WP-Q1): 六维下拉值跨重启恢复(tl_filters键) ----------
+    # 存的是下拉的"数据值"(「全部」存None; 评分/选片/置信无业务userData,
+    # 按语义档位存——见类头注释)。读写集中在下面几个方法, 便于WP-TL重排。
+
+    def filters_state(self) -> dict:
+        """六维筛选当前值(tl_filters存储格式): None=「全部」。
+        rating: 1~5=★N+ / "none"=未评星; pick: keep/pending/reject/none(未标);
+        conf: low/ge50/ge80/none(无识别); tag/collection=id; spot=鸟点名。"""
+        ri = (self.rating_filter.currentIndex()
+              if hasattr(self, "rating_filter") else 0)
+        pi = (self.pick_filter.currentIndex()
+              if hasattr(self, "pick_filter") else 0)
+        fi = (self.conf_filter.currentIndex()
+              if hasattr(self, "conf_filter") else 0)
+        return {
+            "rating": None if ri == 0 else ("none" if ri == 6 else ri),
+            "pick": None if pi == 0 else self._FILTER_PICK[pi - 1],
+            "tag": self.tag_filter.currentData(),
+            "collection": self.col_filter.currentData(),
+            "spot": self.spot_filter.currentData(),
+            "conf": None if fi == 0 else self._FILTER_CONF[fi - 1],
+        }
+
+    def apply_filters_state(self, d: dict) -> None:
+        """恢复六维筛选(WP-Q1): 键缺/值不认得=「全部」。
+        只改下拉本身(全程挡信号不刷新), 调用方随后自行 refresh。"""
+        combos = [getattr(self, n, None) for n in
+                  ("rating_filter", "pick_filter", "tag_filter", "col_filter",
+                   "spot_filter", "conf_filter")]
+        for c in combos:
+            if c is not None:
+                c.blockSignals(True)
+        try:
+            for cmb, key, fn in (
+                    (self.rating_filter, "rating", self._rating_index),
+                    (self.pick_filter, "pick", self._pick_index),
+                    (self.conf_filter, "conf", self._conf_index)):
+                if cmb is None:
+                    continue
+                idx = fn(d.get(key))
+                cmb.setCurrentIndex(idx if idx >= 0 else 0)
+            # 标签/作品集/鸟点按itemData选中(id/名字); 值已不在列表里=「全部」
+            for cmb, key in ((self.tag_filter, "tag"),
+                             (self.col_filter, "collection"),
+                             (self.spot_filter, "spot")):
+                if cmb is None:
+                    continue
+                val = d.get(key)
+                idx = cmb.findData(val) if val is not None else 0
+                cmb.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            for c in combos:
+                if c is not None:
+                    c.blockSignals(False)
+
+    def set_filters(self, rating=None, rating_min=None, pick=None, tag=None,
+                    collection=None, spot=None, conf=None):
+        """程序化设置筛选(WP-Q2 show_timeline_filtered 等调用): 传None=该项不动。
+        rating: 1~5=★N+ / "none"=未评星; rating_min: int(★N+);
+        pick: "keep"/"pending"/"reject"/"none"(未标);
+        conf: "low"/"ge50"/"ge80"/"none"(无识别);
+        tag/collection: id; spot: 鸟点名。设置后刷新一次并存 tl_filters。"""
+        plan = []
+        if rating is not None:
+            plan.append((self.rating_filter, self._rating_index(rating)))
+        if rating_min is not None:
+            plan.append((self.rating_filter, self._rating_index(rating_min)))
+        if pick is not None:
+            plan.append((self.pick_filter, self._pick_index(pick)))
+        if conf is not None:
+            plan.append((self.conf_filter, self._conf_index(conf)))
+
+        def _set_data(combo, val, refresh_fn):
+            """按itemData选中; 值还没进下拉(新作品集等)就重填一次再找。"""
+            if combo is None or val is None:
+                return
+            idx = combo.findData(val)
+            if idx < 0 and refresh_fn is not None:
+                refresh_fn()
+                idx = combo.findData(val)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+
+        combos = (self.rating_filter, self.pick_filter, self.tag_filter,
+                  self.col_filter, self.spot_filter, self.conf_filter)
+        for c in combos:
+            c.blockSignals(True)
+        try:
+            for cmb, idx in plan:
+                if idx >= 0:
+                    cmb.setCurrentIndex(idx)
+            _set_data(self.tag_filter, tag, self._refresh_tag_filter)
+            _set_data(self.col_filter, collection, self._refresh_col_filter)
+            _set_data(self.spot_filter, spot, self._refresh_spot_filter)
+        finally:
+            for c in combos:
+                c.blockSignals(False)
+        self.refresh(force=True)
+        self._save_filters_state()
+
+    def _schedule_filter_save(self):
+        """任一下拉变化 → 300ms防抖落库(页面隐藏时由 on_page_hidden 立即存)。"""
+        if getattr(self, "_filter_save_timer", None) is None:
+            self._filter_save_timer = QTimer(self)
+            self._filter_save_timer.setSingleShot(True)
+            self._filter_save_timer.setInterval(300)
+            self._filter_save_timer.timeout.connect(self._save_filters_state)
+        self._filter_save_timer.start()
+
+    def _save_filters_state(self):
+        """六维筛选数据值存 tl_filters(JSON)。
+        存筛选绝不能把异常抛进Qt事件处理: 库连接已关(测试脚本关库后才拆
+        页面, hide钩子仍会被调到)→sqlite3.Error; 下拉控件已拆→RuntimeError;
+        一律静默跳过本次保存。"""
+        try:
+            self.lib.set_setting(
+                "tl_filters",
+                json.dumps(self.filters_state(), ensure_ascii=False))
+        except (TypeError, ValueError, sqlite3.Error, RuntimeError):
+            pass
+
+    def on_page_hidden(self):
+        """离开时间线(主窗口切页)时立即落库一次, 不等防抖(顺手停掉防抖)。"""
+        timer = getattr(self, "_filter_save_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._save_filters_state()
+
+    def _restore_tl_filters(self):
+        """页面构造完成后恢复上次筛选(WP-Q1): 先填好标签/作品集/鸟点三个
+        动态下拉(findData才找得到), 再套存的值; 首次refresh自然带上。"""
+        raw = self.lib.get_setting("tl_filters", "")
+        if not raw:
+            return
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(d, dict):
+            return
+        self._refresh_tag_filter()
+        self._refresh_col_filter()
+        self._refresh_spot_filter()
+        self.apply_filters_state(d)
