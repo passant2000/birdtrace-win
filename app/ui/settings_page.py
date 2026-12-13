@@ -48,8 +48,10 @@ class _DataPackWorker(QThread):
             remote = self.remote or {}
             url = remote.get("url") or ""
             if not url:
-                raise data_pack.DataPackError(
-                    "format", "更新清单里没有下载地址，请稍后再试")  # i18n:ok
+                raise data_pack.DataPackError("format", t(
+                    "更新清单里没有下载地址，请稍后再试",
+                    "The update manifest has no download address. "
+                    "Try again later"))
             ver = remote.get("data_version") or "unknown"
             dest = self.lib.root / "data_update" / f"birdtrace-data-{ver}.zip"
             data_pack.download_pack(
@@ -325,6 +327,8 @@ class SettingsPage(QWidget):
         form3.addWidget(bk_note)
         lay.addWidget(card3)
 
+        # WP-KEYS: 凭据是否随包内置(个人版=是, 开源版=否), 决定占位文案
+        bi = self._builtin()
         card5, form5 = make_card(t("地图", "Map"))
 
         eng_row = QHBoxLayout()
@@ -364,7 +368,11 @@ class SettingsPage(QWidget):
             self.key_edit.setPlaceholderText(
                 t("已内置免费Key（隐藏），开箱可搜；可填自己的替换",
                   "A free built-in key (hidden) works out of the box; "
-                  "optionally enter your own"))
+                  "optionally enter your own")
+                if bi["web"] else
+                t("未内置——请申请并填写自己的 Key（申请方法见下方链接）",
+                  "Not built in — apply for your own key "
+                  "(see How to apply below)"))
         self.key_edit.editingFinished.connect(self._save_amap_key)
         row5.addWidget(lab5)
         row5.addWidget(self.key_edit)
@@ -382,7 +390,10 @@ class SettingsPage(QWidget):
         self.jskey_edit.setPlaceholderText(
             t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
               "Built-in key (hidden) works out of the box; leave blank "
-              "to keep, type to replace"))
+              "to keep, type to replace")
+            if bi["js"] else
+            t("请填写自己申请的高德 JS API Key",
+              "Enter your own Amap JS API key"))
         self.jskey_edit.editingFinished.connect(self._save_js_key)
         row6.addWidget(lab6)
         row6.addWidget(self.jskey_edit)
@@ -398,7 +409,10 @@ class SettingsPage(QWidget):
         self.jssec_edit.setPlaceholderText(
             t("已内置（隐藏）；与高德JS Key成对使用，留空保持",
               "Built-in (hidden); paired with the Amap JS key, leave "
-              "blank to keep"))
+              "blank to keep")
+            if bi["js"] else
+            t("与上面的 JS Key 一起填写（安全密钥）",
+              "Enter together with the JS key above (security code)"))
         self.jssec_edit.editingFinished.connect(self._save_js_key)
         row7.addWidget(lab7)
         row7.addWidget(self.jssec_edit)
@@ -414,10 +428,13 @@ class SettingsPage(QWidget):
               "raster tiles, no key needed, fastest in China;\n"
               "\"Amap official\" = the official Amap JS map (your own key "
               "required). Place search uses the Amap Web service — enter "
-              "your own key.\nReopen the map page to apply engine/key changes."))
+              "your own key.\nReopen the map page to apply engine/key changes.")
+            + ("" if bi["web"] and bi["js"]
+               else t("申请方法见下方链接。", "See How to apply below.")))
         key_hint.setObjectName("Hint")
         key_hint.setWordWrap(True)
         form5.addWidget(key_hint)
+        form5.addWidget(self._apply_link())   # WP-KEYS 申请方法链接
         lay.addWidget(card5)
 
         # ---- 数据与更新(WP-G3): 名录/地区/图鉴数据不发整包也能更新 ----
@@ -587,9 +604,17 @@ class SettingsPage(QWidget):
         lab_a.setObjectName("RowLabel")
         self.cf_acc_edit = QLineEdit()
         self.cf_acc_edit.setFixedWidth(520)
-        self.cf_acc_edit.setPlaceholderText(
-            t("已内置（隐藏）——留空保持，输入新值替换",
-              "Built-in (hidden) — leave blank to keep, type to replace"))
+        if self.lib.get_setting("cf_account_id", ""):
+            self.cf_acc_edit.setPlaceholderText(
+                t("已保存（不显示）——留空保持，输入新值替换",
+                  "Saved (hidden) — leave blank to keep, type to replace"))
+        else:
+            self.cf_acc_edit.setPlaceholderText(
+                t("已内置（隐藏）——留空保持，输入新值替换",
+                  "Built-in (hidden) — leave blank to keep, type to replace")
+                if bi["cf_acc"] else
+                t("未内置——请填写你自己的 Account ID",
+                  "Not built in — enter your own Account ID"))
         self.cf_acc_edit.editingFinished.connect(self._save_cf_account)
         row_a.addWidget(lab_a)
         row_a.addWidget(self.cf_acc_edit)
@@ -612,7 +637,10 @@ class SettingsPage(QWidget):
             self.cf_tok_edit.setPlaceholderText(
                 t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
                   "Built-in token (hidden) works out of the box; "
-                  "leave blank to keep, type to replace"))
+                  "leave blank to keep, type to replace")
+                if bi["cf_tok"] else
+                t("未内置——请填写你自己的 API Token",
+                  "Not built in — enter your own API Token"))
         self.cf_tok_edit.editingFinished.connect(self._save_cf_token)
         row_t.addWidget(lab_t)
         row_t.addWidget(self.cf_tok_edit)
@@ -635,6 +663,7 @@ class SettingsPage(QWidget):
         check_btn = QPushButton(t("检查连接", "Check connection"))
         check_btn.clicked.connect(self._cf_check_connection)
         check_row.addWidget(check_btn)
+        check_row.addWidget(self._apply_link())   # WP-KEYS 申请方法链接
         check_row.addStretch(1)
         form_s.addLayout(check_row)
 
@@ -643,16 +672,28 @@ class SettingsPage(QWidget):
         self.cf_status.setWordWrap(True)
         form_s.addWidget(self.cf_status)
 
-        sync_hint = QLabel(t(
-            "「时间线 → 工具 → 同步到云端…」把静态站发布到 Cloudflare Pages，"
-            "网址 = https://<项目名>.pages.dev，\n增量上传（只传新图）。"
-            "凭据已内置，换机零配置；也可粘贴自己的 Account ID / Token 覆盖。"
-            "首次部署自动创建项目。",
-            "Timeline → Tools → Sync to cloud publishes the static site to "
-            "Cloudflare Pages at https://<project>.pages.dev,\nwith "
-            "incremental uploads. Credentials are built in (works on any "
-            "machine); you can paste your own Account ID / Token to "
-            "override. The project is created automatically on first sync."))
+        if bi["cf_acc"] and bi["cf_tok"]:
+            sync_hint = QLabel(t(
+                "「时间线 → 工具 → 同步到云端…」把静态站发布到 Cloudflare Pages，"
+                "网址 = https://<项目名>.pages.dev，\n增量上传（只传新图）。"
+                "凭据已内置，换机零配置；也可粘贴自己的 Account ID / Token 覆盖。"
+                "首次部署自动创建项目。",
+                "Timeline → Tools → Sync to cloud publishes the static site to "
+                "Cloudflare Pages at https://<project>.pages.dev,\nwith "
+                "incremental uploads. Credentials are built in (works on any "
+                "machine); you can paste your own Account ID / Token to "
+                "override. The project is created automatically on first sync."))
+        else:
+            sync_hint = QLabel(t(
+                "「时间线 → 工具 → 同步到云端…」把静态站发布到 Cloudflare Pages，"
+                "网址 = https://<项目名>.pages.dev，\n增量上传（只传新图）。"
+                "需要填写你自己的 Account ID / Token（Cloudflare 免费注册，"
+                "申请方法见下方链接）。首次部署自动创建项目。",
+                "Timeline → Tools → Sync to cloud publishes the static site to "
+                "Cloudflare Pages at https://<project>.pages.dev,\nwith "
+                "incremental uploads. You need your own Account ID / Token "
+                "(Cloudflare is free to sign up — see How to apply below). "
+                "The project is created automatically on first sync."))
         sync_hint.setObjectName("Hint")
         sync_hint.setWordWrap(True)
         form_s.addWidget(sync_hint)
@@ -674,6 +715,39 @@ class SettingsPage(QWidget):
         lay.addWidget(card4)
 
         lay.addStretch(1)
+
+    # ---- WP-KEYS: 「是否内置」判断与申请方法链接 ----
+    def _builtin(self) -> dict[str, bool]:
+        """各类凭据是否随包内置: 取 core/map_creds(轻, 不依赖Qt) 与
+        site_sync 的模块级默认值是否非空。模块在方法里(而非文件顶)导入,
+        测试可先替换模块属性再构造本页, 强制「未内置」; 也保证设置页
+        构造不拉起 amap_view/QtWebEngine(保持地图模块懒加载)。"""
+        from ..core import map_creds, site_sync
+        return {"web": bool(map_creds.AMAP_WEB_KEY),
+                "js": bool(map_creds.AMAP_JS_KEY),
+                "cf_acc": bool(site_sync.DEFAULT_CF_ACCOUNT),
+                "cf_tok": bool(site_sync.DEFAULT_CF_TOKEN)}
+
+    def _apply_link(self) -> QLabel:
+        """「申请方法详见使用说明」富文本链接(WP-KEYS): 与查看器「打开
+        位置」链接同款(去下划线的 <a>), 点击打开使用指南并定位「申请」章。"""
+        lab = QLabel(
+            "<a href='apply-guide' style='text-decoration:none'>"
+            + t("申请方法详见使用说明", "How to apply: see the user guide")
+            + "</a>")
+        lab.setTextFormat(Qt.RichText)
+        lab.setOpenExternalLinks(False)
+        lab.linkActivated.connect(lambda _url: self._open_apply_guide())
+        return lab
+
+    def _open_apply_guide(self):
+        """打开使用指南并定位到申请章; win 为 None 或没有 show_help
+        (测试桩)时点击不动作、不报错。定位关键字随界面语言(t() 点击时
+        求值): 说明书章节标题中文「申请高德 Key 与 Cloudflare 凭据」、
+        英文 "Apply for Amap keys and Cloudflare credentials"(WP-KEYS)。"""
+        show = getattr(self.win, "show_help", None)
+        if show is not None:
+            show(t("申请", "Apply"))
 
     def _toggle_xmp(self, on: bool):
         from PySide6.QtWidgets import QMessageBox
@@ -879,8 +953,10 @@ class SettingsPage(QWidget):
         if m is None:
             m = data_pack.builtin_manifest(self.assets_data)
         ver = str(m.get("data_version") or "未知")  # i18n:ok(数据兜底值)
+        # 仅显示层翻译哨兵值; ver 本身仍是数据值, 不回传 data_pack
+        shown = t("未知", "Unknown") if ver == "未知" else ver  # i18n:ok(比对哨兵)
         built = (str(m.get("built_at") or "")[:10]).strip()
-        self.data_ver_label.setText(f"{ver}（{built}）" if built else ver)
+        self.data_ver_label.setText(f"{shown}（{built}）" if built else shown)
 
     def _set_dp_busy(self, busy: bool):
         self.data_check_btn.setEnabled(not busy)
@@ -926,9 +1002,11 @@ class SettingsPage(QWidget):
                 self.lib.get_setting("data_version_applied", "")):
             cur = (self.lib.get_setting("data_version_applied", "")
                    or str(builtin.get("data_version") or "未知"))  # i18n:ok(数据兜底值)
+            # 仅显示层翻译哨兵值; cur 本身仍是数据值 (同 _refresh_data_version)
+            shown = t("未知", "Unknown") if cur == "未知" else cur  # i18n:ok(比对哨兵)
             QMessageBox.information(
                 self, t("检查更新", "Check for updates"),
-                t(f"已是最新（当前 {cur}）。", f"Up to date (current {cur})."))
+                t(f"已是最新（当前 {shown}）。", f"Up to date (current {shown})."))
             return
         # 有更新 → 弹对话框列出版本/日期/说明/包含文件, 「更新」进下载
         remote = payload

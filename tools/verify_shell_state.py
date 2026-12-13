@@ -435,6 +435,33 @@ def run(app, i18n):
         dlg.chapter_list.setCurrentRow(1)
         app.processEvents()
         check(bool(dlg.text.toPlainText()), "点章节切换正文")
+        # WP-KEYS: show_chapter_containing(标题含关键字的第一章; 找到返回
+        # True, 找不到返回 False 且当前章不动)。说明书「申请」章由说明书
+        # 侧稍后加入——加入前只打印待办, 不判失败。
+        row_prev = dlg.chapter_list.currentRow()
+        check(dlg.show_chapter_containing("根本不存在的章节关键字xyz") is False
+              and dlg.chapter_list.currentRow() == row_prev,
+              "show_chapter_containing无匹配返回False且当前章不变")
+        check(dlg.show_chapter_containing("申请")
+              and "申请" in dlg.chapter_list.currentItem().text()
+              and "高德" in dlg.text.toPlainText()
+              and "Cloudflare" in dlg.text.toPlainText(),
+              "show_chapter_containing('申请')选中该章, 正文含高德与Cloudflare")
+        # WP-KEYS: 设置页链接的定位关键字随界面语言——给 show_help 套一个
+        # 记录参数的替身窗口, emit linkActivated 验证收到的关键字(点击时
+        # 经 t() 求值, 同一实例换语言后再点应得 "Apply")
+        from app.ui.settings_page import SettingsPage
+        clicks = []
+
+        class _RecWin:
+            def show_help(self, chapter=""):
+                clicks.append(chapter)
+
+        rec_sp = SettingsPage(lib, _RecWin())
+        rec_link = [w for w in rec_sp.findChildren(QLabel)
+                    if "href='apply-guide'" in w.text()][0]
+        rec_link.linkActivated.emit("apply-guide")
+        check(clicks == ["申请"], f"中文界面链接用「申请」定位 (得{clicks})")
         dlg.close()
         win5._nav_buttons["help"].click()
         app.processEvents()
@@ -455,7 +482,18 @@ def run(app, i18n):
                      for i in range(dlg_en.chapter_list.count())]
         check("Import" in titles_en and "导入" not in titles_en,
               f"英文界面取 help_guide_en.txt (得{titles_en})")
+        # WP-KEYS: 英文界面按 "Apply" 定位(英文章节标题以 Apply 开头)。
+        check(dlg_en.show_chapter_containing("Apply")
+              and "Apply" in dlg_en.chapter_list.currentItem().text()
+              and "Amap" in dlg_en.text.toPlainText()
+              and "Cloudflare" in dlg_en.text.toPlainText(),
+              "英文界面 show_chapter_containing('Apply')选中该章, "
+              "正文含Amap与Cloudflare")
         dlg_en.close()
+        # 同一设置页实例换英文后再点链接: 关键字应随语言变为 "Apply"
+        rec_link.linkActivated.emit("apply-guide")
+        check(clicks == ["申请", "Apply"],
+              f"英文界面链接改用 Apply 定位 (得{clicks})")
         i18n.set_lang("zh")
         empty_assets = LIB_DIR / "no_assets"
         (empty_assets / "data").mkdir(parents=True, exist_ok=True)

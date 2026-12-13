@@ -27,6 +27,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from ..i18n import t
 from ..paths import assets_dir
 from ..version import VERSION
 
@@ -57,7 +58,7 @@ CHUNK = 256 * 1024
 
 class DataPackError(Exception):
     """reason: offline/http/sha/size/format/corrupt/path/empty/busy/no_backup/
-    cancelled; detail 恒为一句给人看的中文(界面直接 str(e) 展示)。"""
+    cancelled; detail 是一句给人看的说明(t() 双语, 界面直接 str(e) 展示)。"""
 
     def __init__(self, reason: str, detail: str = ""):
         super().__init__(detail or reason)
@@ -101,19 +102,30 @@ def fetch_remote_manifest(base_url: str, timeout: float = 5.0) -> dict:
     try:
         resp = _ua_get(url, timeout)
     except Exception as e:
-        raise DataPackError(
-            "offline", f"连不上更新服务（{url}），请检查网络或稍后再试") from e  # i18n:ok
+        raise DataPackError("offline", t(
+            f"连不上更新服务（{url}），请检查网络或稍后再试",
+            f"Cannot reach the update service ({url}). Check your network "
+            "or try again later")) from e
     with resp:
         status = getattr(resp, "status", 200)
         if status != 200:
-            raise DataPackError("http", f"更新服务返回异常（HTTP {status}），请稍后再试")  # i18n:ok
+            raise DataPackError("http", t(
+                f"更新服务返回异常（HTTP {status}），请稍后再试",
+                f"Update service returned an error (HTTP {status}). "
+                "Try again later"))
         raw = resp.read()
     try:
         data = json.loads(raw.decode("utf-8"))
     except Exception as e:
-        raise DataPackError("corrupt", "更新服务返回的清单损坏，请稍后再试") from e  # i18n:ok
+        raise DataPackError("corrupt", t(
+            "更新服务返回的清单损坏，请稍后再试",
+            "The manifest from the update service is corrupted. "
+            "Try again later")) from e
     if not isinstance(data, dict) or data.get("format") != PACK_FORMAT:
-        raise DataPackError("format", "更新服务返回的清单格式不对，请稍后再试")  # i18n:ok
+        raise DataPackError("format", t(
+            "更新服务返回的清单格式不对，请稍后再试",
+            "The manifest from the update service has an unexpected format. "
+            "Try again later"))
     return data
 
 
@@ -139,8 +151,10 @@ def download_pack(url: str, dest, progress_cb=None, cancel_cb=None,
     try:
         resp = _ua_get(url, 30.0)
     except Exception as e:
-        raise DataPackError(
-            "offline", f"连不上更新服务（{url}），请检查网络或稍后再试") from e  # i18n:ok
+        raise DataPackError("offline", t(
+            f"连不上更新服务（{url}），请检查网络或稍后再试",
+            f"Cannot reach the update service ({url}). Check your network "
+            "or try again later")) from e
     h = hashlib.sha256()
     cur = 0
     total = size if size and size > 0 else 0
@@ -151,7 +165,8 @@ def download_pack(url: str, dest, progress_cb=None, cancel_cb=None,
                 total = head
             while True:
                 if cancel_cb is not None and cancel_cb():
-                    raise DataPackError("cancelled", "已取消下载")  # i18n:ok
+                    raise DataPackError("cancelled", t(
+                        "已取消下载", "Download cancelled"))
                 b = resp.read(CHUNK)
                 if not b:
                     break
@@ -165,13 +180,22 @@ def download_pack(url: str, dest, progress_cb=None, cancel_cb=None,
         raise
     except Exception as e:
         _quiet_unlink(part)
-        raise DataPackError("offline", f"下载中断（{e}），请检查网络后重试") from e  # i18n:ok
+        raise DataPackError("offline", t(
+            f"下载中断（{e}），请检查网络后重试",
+            f"Download interrupted ({e}). Check your network and try again")
+            ) from e
     if sha256 and h.hexdigest().lower() != sha256.lower():
         _quiet_unlink(part)
-        raise DataPackError("sha", "数据包校验失败（SHA256 不符），已删除，请重试")  # i18n:ok
+        raise DataPackError("sha", t(
+            "数据包校验失败（SHA256 不符），已删除，请重试",
+            "Data pack failed verification (SHA256 mismatch) and was "
+            "deleted. Please try again"))
     if size is not None and size >= 0 and cur != size:
         _quiet_unlink(part)
-        raise DataPackError("size", "数据包不完整（字节数不符），已删除，请重试")  # i18n:ok
+        raise DataPackError("size", t(
+            "数据包不完整（字节数不符），已删除，请重试",
+            "Data pack is incomplete (size mismatch) and was deleted. "
+            "Please try again"))
     part.replace(dest)
     return dest
 
@@ -212,8 +236,10 @@ def stage_pack(zip_path, staging_dir, manifest) -> dict:
                 if name.endswith("/"):
                     continue                    # 目录条目跳过
                 if _entry_unsafe(info.filename, info):
-                    raise DataPackError(
-                        "path", f"数据包里有非法路径条目（{info.filename}），已拒绝")  # i18n:ok
+                    raise DataPackError("path", t(
+                        f"数据包里有非法路径条目（{info.filename}），已拒绝",
+                        f"Unsafe path entry in the data pack "
+                        f"({info.filename}); rejected"))
                 fname = name.rsplit("/", 1)[-1]
                 want = listed.get(fname)
                 if fname not in WHITELIST or want is None:
@@ -221,11 +247,15 @@ def stage_pack(zip_path, staging_dir, manifest) -> dict:
                     continue
                 data = z.read(info)
                 if sha256_hex(data) != (want.get("sha256") or ""):
-                    raise DataPackError(
-                        "sha", f"文件校验失败（{fname}），数据包已损坏")  # i18n:ok
+                    raise DataPackError("sha", t(
+                        f"文件校验失败（{fname}），数据包已损坏",
+                        f"File failed verification ({fname}); the data pack "
+                        "is corrupted"))
                 if want.get("size") is not None and len(data) != want["size"]:
-                    raise DataPackError(
-                        "size", f"文件大小不符（{fname}），数据包已损坏")  # i18n:ok
+                    raise DataPackError("size", t(
+                        f"文件大小不符（{fname}），数据包已损坏",
+                        f"File size mismatch ({fname}); the data pack is "
+                        "corrupted"))
                 (pending / fname).write_bytes(data)
                 accepted += 1
     except DataPackError:
@@ -233,7 +263,10 @@ def stage_pack(zip_path, staging_dir, manifest) -> dict:
         raise
     except zipfile.BadZipFile as e:
         shutil.rmtree(pending, ignore_errors=True)
-        raise DataPackError("corrupt", "数据包损坏（不是有效的 zip），请重试") from e  # i18n:ok
+        raise DataPackError("corrupt", t(
+            "数据包损坏（不是有效的 zip），请重试",
+            "The data pack is corrupted (not a valid zip). Please try again")
+            ) from e
     if accepted:
         (pending / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=1) + "\n",
@@ -298,8 +331,10 @@ def apply_pending(assets_data, library, log=print) -> dict:
     try:
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
     except Exception as e:
-        raise DataPackError(
-            "corrupt", "待安装的更新清单损坏，请重新检查更新") from e  # i18n:ok
+        raise DataPackError("corrupt", t(
+            "待安装的更新清单损坏，请重新检查更新",
+            "The pending update manifest is corrupted. Please check for "
+            "updates again")) from e
     files = [f for f in (manifest.get("files") or [])
              if f.get("path") in WHITELIST]
     if not files:
@@ -313,12 +348,15 @@ def apply_pending(assets_data, library, log=print) -> dict:
         probe.write_text("t", encoding="utf-8")
         probe.unlink()
     except OSError as e:
-        msg = ("程序目录不可写，无法安装数据更新。请把鸟迹解压到可写的文件夹"  # i18n:ok
-               "（例如 D:\\BirdTrace）后再更新数据")
+        msg = t("程序目录不可写，无法安装数据更新。请把鸟迹解压到可写的"
+                "文件夹（例如 D:\\BirdTrace）后再更新数据",
+                "The app folder is not writable; the data update cannot be "
+                "installed. Extract BirdTrace to a writable folder "
+                "(e.g. D:\\BirdTrace) and try updating again")
         _setting(library, "data_update_error", msg)
         out["reason"] = "assets_readonly"
         out["detail"] = str(e)
-        log(msg + " (data pack)")  # i18n:ok
+        log(msg + " (data pack)")
         return out
 
     # 备份目录名: 旧数据版本(已应用的>内置清单的), 都没有就用时间戳;
@@ -341,7 +379,7 @@ def apply_pending(assets_data, library, log=print) -> dict:
         if dst.exists():
             shutil.copy2(dst, backup / f["path"])
             n_bak += 1
-    log(f"data pack: backup {n_bak} file(s) -> {backup.name}")  # i18n:ok
+    log(f"data pack: backup {n_bak} file(s) -> {backup.name}")
 
     # 逐个替换(临时文件放同目录, 同盘 os.replace 才原子); sha 再核对一遍
     # (暂存时已验, 这里防 pending 在两次启动之间被改动)
@@ -351,8 +389,10 @@ def apply_pending(assets_data, library, log=print) -> dict:
             fname = f["path"]
             data = (pending / fname).read_bytes()
             if sha256_hex(data) != (f.get("sha256") or ""):
-                raise DataPackError(
-                    "sha", f"待安装文件校验失败（{fname}），已回滚")  # i18n:ok
+                raise DataPackError("sha", t(
+                    f"待安装文件校验失败（{fname}），已回滚",
+                    f"Pending file failed verification ({fname}); changes "
+                    "were rolled back"))
             dst = assets_data / fname
             tmp = dst.with_name(dst.name + f".new_{ts}")
             tmp.write_bytes(data)
@@ -360,8 +400,10 @@ def apply_pending(assets_data, library, log=print) -> dict:
                 os.replace(tmp, dst)
             except OSError as e:
                 _quiet_unlink(tmp)
-                raise DataPackError(
-                    "busy", f"替换 {fname} 失败，请先关闭其他鸟迹窗口后重启重试"  # i18n:ok
+                raise DataPackError("busy", t(
+                    f"替换 {fname} 失败，请先关闭其他鸟迹窗口后重启重试",
+                    f"Failed to replace {fname}. Close other BirdTrace "
+                    "windows, then restart and try again")
                     ) from e
             replaced.append(fname)
     except DataPackError as e:
@@ -383,14 +425,15 @@ def apply_pending(assets_data, library, log=print) -> dict:
             out["reason"] = "gave_up"
             out["detail"] = str(e)
             log(f"data pack: gave up after {FAIL_LIMIT} failures, kept at "
-                f"{done.name}")  # i18n:ok
+                f"{done.name}")
         else:
             _setting(library, "data_update_fails", str(fails))
             out["reason"] = "replace_failed"
             out["detail"] = str(e)
-            _setting(library, "data_update_error",
-                     f"{e}；下次启动会自动重试")  # i18n:ok
-            log(f"data pack: apply failed, rolled back ({e})")  # i18n:ok
+            _setting(library, "data_update_error", t(
+                f"{e}；下次启动会自动重试",
+                f"{e}; will retry automatically on the next startup"))
+            log(f"data pack: apply failed, rolled back ({e})")
         return out
 
     _setting(library, "data_version_applied", ver)
@@ -401,7 +444,7 @@ def apply_pending(assets_data, library, log=print) -> dict:
     shutil.copy2(mpath, update_dir / "applied.json")
     shutil.rmtree(pending, ignore_errors=True)
     out.update(applied=True, reason="", data_version=ver, n=len(replaced))
-    log(f"data pack: applied {ver} ({len(replaced)} file(s))")  # i18n:ok
+    log(f"data pack: applied {ver} ({len(replaced)} file(s))")
     return out
 
 
@@ -411,7 +454,9 @@ def restore_builtin(assets_data, library, log=print) -> dict:
     backups = _lib_root(library) / "data_backup"
     dirs = [d for d in backups.iterdir() if d.is_dir()] if backups.is_dir() else []
     if not dirs:
-        raise DataPackError("no_backup", "没有可用的备份，无法恢复内置数据")  # i18n:ok
+        raise DataPackError("no_backup", t(
+            "没有可用的备份，无法恢复内置数据",
+            "No backup available; cannot restore built-in data"))
     src = max(dirs, key=lambda d: d.stat().st_mtime)   # 最近一次备份
     ts = time.strftime("%Y%m%d-%H%M%S")
     n = 0
@@ -425,5 +470,5 @@ def restore_builtin(assets_data, library, log=print) -> dict:
         n += 1
     if hasattr(library, "set_setting"):
         library.set_setting("data_version_applied", "")   # 回到内置基线
-    log(f"data pack: restored {n} file(s) from backup {src.name}")  # i18n:ok
+    log(f"data pack: restored {n} file(s) from backup {src.name}")
     return {"restored": n, "from": src}

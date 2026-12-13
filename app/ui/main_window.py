@@ -524,18 +524,23 @@ class MainWindow(QMainWindow):
         self._ctl.wake_video_queue()   # ⑬新视频入队补时长/缩略图
 
     # ---- 帮助与筛选跳转(WP-Q4/Q2 公开接口) ----
-    def show_help(self):
-        """使用指南对话框(非模态): 重复触发复用已开的那个。"""
+    def show_help(self, chapter: str = ""):
+        """使用指南对话框(非模态): 重复触发复用已开的那个。
+        chapter 非空(WP-KEYS 设置页「申请方法详见使用说明」链接)时,
+        新建或复用都切到标题含该关键字的第一章——新实例章节在构造时
+        已加载, 可直接定位。"""
         dlg = getattr(self, "_help_dlg", None)
-        if dlg is not None:
+        if dlg is None:
+            from .help_dialog import HelpDialog
+            dlg = HelpDialog(self.lib, self)
+            self._help_dlg = dlg
+            dlg.show()
+        else:
             dlg.show()
             dlg.raise_()
             dlg.activateWindow()
-            return
-        from .help_dialog import HelpDialog
-        dlg = HelpDialog(self.lib, self)
-        self._help_dlg = dlg
-        dlg.show()
+        if chapter:
+            dlg.show_chapter_containing(chapter)
 
     def open_sample_library(self):
         """另起一个程序实例打开随包示例库(WP-SAMPLE): 以 --library 指向

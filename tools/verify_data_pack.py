@@ -629,6 +629,38 @@ def run(app):
           "占位文案展示内置地址(DEFAULT_DATA_URL)")
     page.hide()
 
+    # ---------- [10b] 「已是最新」弹窗: 哨兵值只翻显示层 ----------
+    # 内置清单缺失时 data_version 是哨兵「未知」(数据值, 不动); 英文界面
+    # 弹的「已是最新」也须显示 Unknown 而非中文哨兵——同
+    # _refresh_data_version 的处理(仅显示层翻译, 见 settings_page)。
+    from app import i18n
+    from PySide6.QtWidgets import QMessageBox
+
+    class _WinNoAssets:
+        assets = TEST / "no_assets"    # 无清单目录 → 内置版本即哨兵「未知」
+        worker = None
+
+    page_m = SettingsPage(lib_p, _WinNoAssets())
+    recorded = {}
+    _real_info = QMessageBox.information
+
+    def _rec_info(_parent, _title, text, *a, **k):
+        recorded["text"] = text
+        return QMessageBox.StandardButton.Ok
+
+    QMessageBox.information = staticmethod(_rec_info)
+    old_lang = i18n.lang()
+    try:
+        i18n.set_lang("en")
+        # 与内置同版本的清单(内置缺清单→版本即哨兵) → 无更新 → 弹「已是最新」
+        page_m._data_check_done("ok", {"data_version": "未知"})
+    finally:
+        QMessageBox.information = _real_info
+        i18n.set_lang(old_lang or "zh")
+    got_text = recorded.get("text", "")
+    check("未知" not in got_text and "Unknown" in got_text,
+          f"英文模式哨兵显示 Unknown 不冒中文({got_text})")
+
     # ---------- [11] 启动冒烟: 子进程真窗 10 秒 ----------
     print("[11] 启动冒烟(子进程 -m app.main)")
     env = dict(os.environ, PYTHONIOENCODING="utf-8")

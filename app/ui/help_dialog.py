@@ -5,7 +5,9 @@
 文件不存在时退回中文), 章节按「行首是 ## 」切分; 末尾固定追加一节
 「快捷键」(静态表, 与查看器/时间线现状一致)。两个内容文件都不存在时
 显示「使用指南尚未随包提供」。入口: 侧栏「帮助」/ 主窗口 F1 / 关于页
-「使用指南」, 三处共用主窗口 show_help() 里的同一个非模态实例。
+「使用指南」, 三处共用主窗口 show_help() 里的同一个非模态实例;
+设置页「申请方法详见使用说明」链接经 show_help(chapter="申请") 定位
+到标题含关键字的那一章(WP-KEYS)。
 """
 from __future__ import annotations
 
@@ -111,3 +113,13 @@ class HelpDialog(QDialog):
             return
         _title, txt = self._chapters[row]
         self.text.setPlainText(txt)
+
+    def show_chapter_containing(self, text: str) -> bool:
+        """公开接口(WP-KEYS): 选中标题里含 text 的第一章并显示正文
+        (setCurrentRow 触发 currentRowChanged → _show_chapter);
+        找不到返回 False 且当前章不动。"""
+        for row, (title, _txt) in enumerate(self._chapters):
+            if text in title:
+                self.chapter_list.setCurrentRow(row)
+                return True
+        return False

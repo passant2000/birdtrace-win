@@ -56,6 +56,13 @@ def main():
     from app.ui.timeline.actions import site_sync_done_text
     lib = FakeLib()
     sp = SettingsPage(lib, None)
+    # WP-KEYS: 设置页判断「是否内置」不得拉起地图模块——amap_view 顶部
+    # import QtWebEngineWidgets(约190MB DLL), 会破坏「首开地图页才加载」
+    # 的懒加载。本脚本到此没有任何路径导入过它们, _builtin 若误经
+    # amap_view 取值, 这里立即变红(故放在最前、构造首个页面后即验)。
+    check("app.ui.amap_view" not in sys.modules
+          and "PySide6.QtWebEngineWidgets" not in sys.modules,
+          "设置页构造不导入 amap_view / QtWebEngineWidgets")
 
     print("[1] 站点卡控件")
     check(hasattr(sp, "site_title_edit") and hasattr(sp, "site_bio_edit")
@@ -125,12 +132,14 @@ def main():
         out = {"project_url": "https://x", "url": ""}
         body_exc = site_sync_done_text(
             {"species": 3, "thumb": 7, "excluded_species": 3}, out)
-        check("3 个低置信" in body_exc, "中文 excluded=3 含低置信提示")
+        check("3 个识别把握低的鸟种未上站" in body_exc,
+              "中文 excluded=3 含识别把握低提示(2026-12-13 措辞统一)")
         body_zero = site_sync_done_text(
             {"species": 3, "thumb": 7, "excluded_species": 0}, out)
-        check("低置信" not in body_zero, "中文 excluded=0 不含低置信")
+        check("识别把握低" not in body_zero,
+              "中文 excluded=0 不含识别把握低提示")
         body_none = site_sync_done_text({"species": 3, "thumb": 7}, out)
-        check("低置信" not in body_none, "中文无 excluded 键不含低置信")
+        check("识别把握低" not in body_none, "中文无 excluded 键不含识别把握低")
 
         i18n.set_lang("en")
         body_en = site_sync_done_text(
@@ -142,6 +151,71 @@ def main():
         check("low-confidence" not in body_en0, "英文 excluded=0 不含低置信")
     finally:
         i18n.set_lang(old_lang or "zh")
+
+    print("[7] WP-KEYS: 申请方法链接与占位文案(按是否内置)")
+    from PySide6.QtWidgets import QLabel, QLineEdit
+    from app.core import map_creds, site_sync
+    apply_links = [w for w in sp.findChildren(QLabel)
+                   if "申请方法详见使用说明" in w.text()]
+    check(any(w.parentWidget() is sp.key_edit.parentWidget()
+              for w in apply_links)
+          and any(w.parentWidget() is sp.cf_acc_edit.parentWidget()
+                  for w in apply_links),
+          f"地图卡与云端卡各有「申请方法详见使用说明」链接(共{len(apply_links)}个)")
+    try:          # win=None(测试桩): 点击链接不应抛异常
+        for w in apply_links:
+            w.linkActivated.emit("apply-guide")
+    except Exception as e:   # noqa: BLE001
+        check(False, f"win=None 时点申请链接不应报错: {e}")
+    else:
+        check(True, "win=None(测试桩)时点申请链接不报错")
+
+    saved_keys = (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+                  map_creds.AMAP_JS_SECRET,
+                  site_sync.DEFAULT_CF_ACCOUNT, site_sync.DEFAULT_CF_TOKEN)
+    try:
+        # 强制「未内置」(开源包状态): 替换 _builtin() 读的模块属性后重建
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET) = ("", "", "")
+        site_sync.DEFAULT_CF_ACCOUNT = site_sync.DEFAULT_CF_TOKEN = ""
+        sp_off = SettingsPage(lib, None)
+        texts_off = "\n".join(
+            [w.placeholderText() for w in sp_off.findChildren(QLineEdit)]
+            + [w.text() for w in sp_off.findChildren(QLabel)])
+        check("已内置" not in texts_off,
+              "全部未内置: 占位/说明不再出现「已内置」")
+        check("未内置" in texts_off, "全部未内置: 出现「未内置」提示")
+        check("需要填写你自己的 Account ID / Token" in texts_off,
+              "全部未内置: sync_hint 换成自填说明")
+        check("申请方法详见使用说明" in texts_off,
+              "全部未内置: 申请链接仍在")
+    finally:
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET,
+         site_sync.DEFAULT_CF_ACCOUNT, site_sync.DEFAULT_CF_TOKEN) = saved_keys
+
+    try:
+        # 用哑值模拟「内置」(不依赖本机有无密钥文件, 两分支都可复现)
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET, site_sync.DEFAULT_CF_ACCOUNT,
+         site_sync.DEFAULT_CF_TOKEN) = ("k-web", "k-js", "k-sec",
+                                        "k-acc", "k-tok")
+        sp_on = SettingsPage(lib, None)
+        check("已内置免费Key" in sp_on.key_edit.placeholderText()
+              and "已内置（隐藏），开箱可用" in sp_on.jskey_edit.placeholderText()
+              and "已内置（隐藏）；与高德JS Key成对使用"
+              in sp_on.jssec_edit.placeholderText(),
+              "恢复内置: 三个高德占位保持原文")
+        check("已内置（隐藏）——留空保持" in sp_on.cf_acc_edit.placeholderText()
+              and "已内置（隐藏），开箱可用" in sp_on.cf_tok_edit.placeholderText(),
+              "恢复内置: Cloudflare 占位保持原文")
+        labels_on = "\n".join(w.text() for w in sp_on.findChildren(QLabel))
+        check("凭据已内置，换机零配置" in labels_on,
+              "恢复内置: sync_hint 保持原文")
+    finally:
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET,
+         site_sync.DEFAULT_CF_ACCOUNT, site_sync.DEFAULT_CF_TOKEN) = saved_keys
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0
