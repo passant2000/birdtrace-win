@@ -1658,8 +1658,15 @@ class Library:
             "SELECT sp.*, COUNT(DISTINCT p.id) AS n_photos, "
             "  COUNT(DISTINCT v.eff_code) AS n_species, "
             "  MAX(v.taken_at) AS last_at, "
+            # 封面照「选最美」同款口径(WP-M M1, 2026-12-13修: 此前按
+            # p2.id 挑导入最先的, 1★ 也压过 5★): 档位第一关键字+美学,
+            # 拒绝片在 WHERE 排除——全被拒/无照片时子查询无行,
+            # cover_photo_id=NULL(消费方 thumb_data_url 对 None 返回占位)。
             "  (SELECT p2.id FROM photos p2 WHERE p2.spot_id=sp.id "
-            "   ORDER BY p2.id LIMIT 1) AS cover_photo_id "
+            "   AND IFNULL(p2.pick,'')<>'reject' "
+            f"   ORDER BY {mark_tier_sql('p2')} DESC, "
+            "   IFNULL(p2.aesthetic,0) DESC, p2.id LIMIT 1) "
+            "   AS cover_photo_id "
             "FROM spots sp "
             "LEFT JOIN photos p ON p.spot_id=sp.id "
             "LEFT JOIN v_records v ON v.photo_id=p.id "
@@ -1894,33 +1901,93 @@ class Library:
         {"ok": n, "offline": {卷根: [ids]}, "missing": [ids], "n_offline": n}。
 
         同一刷新周期多页共享(缓存max_age秒); 结果写回 photos.missing
-        (0可用/1离线卷/2不在原位置)供轻量查询。离线卷按卷只stat一次。"""
+        (0可用/1离线卷/2不在原位置)供轻量查询。离线卷按卷只stat一次。
+        同步语义不变(WP-V2): 缓存新鲜返回同一对象, 否则当场扫完才返回;
+        时间线的后台扫描走 rows/apply 两块复用, 不经过这里。"""
+        fs = self.file_status_cached(max_age)
+        if fs is not None:
+            return fs
+        # 同步真扫描也是一次「更新的库状态」(WP-V2代际守卫): 推进代数,
+        # 让比它更早快照的在飞后台扫描回传时整份丢弃——apply_file_status
+        # 本身不加(后台回传与同步扫描共用它), 代数只在状态推进处加。
+        self._fs_gen = getattr(self, "_fs_gen", 0) + 1
+        from .core.offline import classify_paths
+        return self.apply_file_status(classify_paths(self.file_status_rows()))
+
+    def file_status_cached(self, max_age: float = 3.0) -> dict | None:
+        """只读缓存: 新鲜就返回上次扫描结果, 过期返回 None(不扫描)。"""
         import time
         cached = getattr(self, "_fs_cache", None)
         if cached and time.monotonic() - cached[0] < max_age:
             return cached[1]
-        from .core.offline import classify_paths
-        rows = self.conn.execute("SELECT id, path FROM photos").fetchall()
-        cls = classify_paths((r["id"], r["path"]) for r in rows)
-        n_off = sum(len(v) for v in cls["offline"].values())
+        return None
+
+    def file_status_rows(self) -> list[tuple[int, str]]:
+        """扫描输入快照: [(photo_id, path)]。一条SQL, 界面线程调也很快;
+        后台作业拿到的只是普通元组, 全程不碰数据库。"""
+        return [(r["id"], r["path"])
+                for r in self.conn.execute(
+                    "SELECT id, path FROM photos").fetchall()]
+
+    def file_status_known(self) -> dict:
+        """不碰磁盘: 按上次扫描回写的 photos.missing(0/1/2)拼出与
+        file_status() 同结构的结果(WP-V2 时间线先用它画, 扫描挪后台)。"""
+        from .core.offline import drive_root
+        offline: dict[str, list[int]] = {}
+        missing: list[int] = []
+        ok = 0
+        for r in self.conn.execute(
+                "SELECT id, missing, path FROM photos").fetchall():
+            if r["missing"] == 1:
+                root = drive_root(r["path"])
+                if root:
+                    offline.setdefault(root, []).append(r["id"])
+                else:      # 记着离线却算不出卷根: 只能按不在原位置处理
+                    missing.append(r["id"])
+            elif r["missing"] == 2:
+                missing.append(r["id"])
+            else:
+                ok += 1
+        return {"ok": ok, "offline": offline, "missing": missing,
+                "n_offline": sum(len(v) for v in offline.values())}
+
+    def apply_file_status(self, cls: dict) -> dict:
+        """把一次 classify_paths 的结果整理成同结构结果、回写
+        photos.missing、记缓存并返回(WP-V2: 同步扫描与后台扫描回传共用)。
+
+        结果没变就不写库(此前每次扫描都白写一遍): 先和 file_status_known()
+        比按卷根分组的离线集合与丢失集合, 相同只刷新缓存时间。只能在
+        界面线程调用(它写 SQLite)。"""
+        import time
         res = {"ok": len(cls["ok"]), "offline": cls["offline"],
-               "missing": cls["missing"], "n_offline": n_off}
-        try:
-            self.conn.execute("UPDATE photos SET missing=0 WHERE missing<>0")
-            for ids in cls["offline"].values():
-                self.conn.executemany(
-                    "UPDATE photos SET missing=1 WHERE id=?",
-                    [(i,) for i in ids])
-            self.conn.executemany("UPDATE photos SET missing=2 WHERE id=?",
-                                  [(i,) for i in cls["missing"]])
-            self.conn.commit()
-        except sqlite3.Error:
-            pass
+               "missing": cls["missing"],
+               "n_offline": sum(len(v) for v in cls["offline"].values())}
+        known = self.file_status_known()
+        same = (known["ok"] == res["ok"]
+                and set(known["missing"]) == set(res["missing"])
+                and {k: set(v) for k, v in known["offline"].items()}
+                == {k: set(v) for k, v in res["offline"].items()})
+        if not same:
+            try:
+                self.conn.execute("UPDATE photos SET missing=0 WHERE missing<>0")
+                for ids in cls["offline"].values():
+                    self.conn.executemany(
+                        "UPDATE photos SET missing=1 WHERE id=?",
+                        [(i,) for i in ids])
+                self.conn.executemany("UPDATE photos SET missing=2 WHERE id=?",
+                                      [(i,) for i in cls["missing"]])
+                self.conn.commit()
+            except sqlite3.Error:
+                pass
         self._fs_cache = (time.monotonic(), res)
         return res
 
     def invalidate_file_status(self):
+        # WP-V2代际守卫: 清缓存同时推进代数——在飞的旧快照(如 relink 把
+        # 路径改好之前取的)回传时对不上号, 整份丢弃并重扫, 不会把刚
+        # 重新链接好的照片又写回 missing=2 挂到下一次刷新。
         self._fs_cache = None
+        self._fs_gen = getattr(self, "_fs_gen", 0) + 1
 
     # ---------- 标注随文件夹走(0.8-①): 脏目录标记 + flush ----------
     def _sidecar_touch(self, photo_ids=None, record_id=None, spot_id=None,

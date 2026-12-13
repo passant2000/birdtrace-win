@@ -31,12 +31,24 @@ def drive_label(root: str) -> str:
     return root.rstrip("\\/") or root
 
 
-def classify_paths(items: Iterable[tuple[int, str]]) -> dict:
+def classify_paths(items: Iterable[tuple[int, str]],
+                   stop=None) -> dict | None:
     """批量判定 [(id, path)] →
-    {"ok": [ids], "offline": {卷根: [ids]}, "missing": [ids]}。"""
+    {"ok": [ids], "offline": {卷根: [ids]}, "missing": [ids]}。
+
+    stop: 可选中止回调(后台扫描用, WP-V2)——开始前与每处理 256 个条目
+    各查一次, 要求停就返回 None(调用方据此放弃这次结果); 不传时行为
+    与原来完全一致。"""
     online_cache: dict[str, bool] = {}
     out = {"ok": [], "offline": {}, "missing": []}
+    if stop is not None and stop():
+        return None
+    n = 0
     for pid, path in items:
+        if stop is not None:
+            n += 1
+            if n % 256 == 0 and stop():
+                return None
         root = drive_root(path)
         if root:
             online = online_cache.get(root)

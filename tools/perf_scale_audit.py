@@ -15,7 +15,11 @@ file_hash 不撞车), 拍摄日期分布在 3 年里、每天几张到几十张,
   · 进程内存增量(psutil 缺失时用 ctypes 调 GetProcessMemoryInfo);
   · 滚到最底再滚回顶部到空闲;
   · 星级筛选切到 ★3+ 到空闲;
-  · 再 refresh() 一次(数据没变, 应命中数据签名跳过)。
+  · 再 refresh() 一次(数据没变, 应命中数据签名跳过);
+  · 后台原图扫描完成(WP-V2 新增, 字段 scan_done_s): 首刷「到空闲」时
+    真扫描还在页面自有线程池里跑, 量完空闲后等 page._scan_pool 排空
+    (waitForDone 阻塞等待不持 GIL, 不会饿死扫描线程)再泵一次到空闲,
+    记 首刷起→扫描完成+事件收尾 的墙钟。只新增字段, 现有字段口径不动。
 另测一组预生成缩略图(96 档 + 256 档)后的同组指标(单次)。预生成两档的
 原因: month_view._thumb 请求 max(256, 网格档位), 默认档 132 → 实际请求
 256, 只预生成 96 时间线根本用不到。
@@ -346,6 +350,18 @@ def measure_once(app, lib, n: int) -> dict:
     first_s = (t_sync - t0) + busy          # 同步刷新耗时 + 事件收尾耗时
     rss1, priv1 = proc_mem_mb()
 
+    # WP-V2 后台原图扫描: 「到空闲」时真扫描多半还没结束, 在这里补等
+    # 扫描池排空 + 再泵到空闲(回传/回写/自动重画落地), 记录首刷起→
+    # 原图可用性最终落定的墙钟。放在内存快照之后: 不挪动上面各指标的
+    # 取样时刻, 只新增 scan_done_s 一个字段。
+    scan_done_s = None
+    scan_pool = getattr(page, "_scan_pool", None)
+    if scan_pool is not None:
+        scan_pool.waitForDone(120000)
+        _busy2, _cap2 = pump_until_idle(app, max_s=60)
+        capped |= _cap2
+        scan_done_s = time.perf_counter() - t0
+
     scroll_s = 0.0
     bar = page.scroll.verticalScrollBar()
     for val in (bar.maximum(), 0):          # 滚到底 → 回顶
@@ -379,7 +395,8 @@ def measure_once(app, lib, n: int) -> dict:
             "mem_before_mb": rss0, "mem_after_mb": rss1,
             "mem_delta_mb": rss1 - rss0, "priv_delta_mb": priv1 - priv0,
             "scroll_s": scroll_s, "filter_s": filter_s,
-            "skip_ms": skip_ms, "capped": bool(capped)}
+            "skip_ms": skip_ms, "scan_done_s": scan_done_s,
+            "capped": bool(capped)}
 
 
 # ---------------- 子进程模式: 单规模 ----------------
@@ -415,7 +432,8 @@ def run_size(n: int, keep: bool) -> int:
               f"(净 +{m['mem_clean_delta_mb']:.0f})"
               f"{'(截断)' if m['capped'] else ''} | 滚到底+回顶 {m['scroll_s']:.2f}s"
               f" | 星级筛选切换 {m['filter_s']:.2f}s | 签名跳过 "
-              f"{m['skip_ms']:.0f}ms", flush=True)
+              f"{m['skip_ms']:.0f}ms | 后台扫描完成 {m['scan_done_s']:.2f}s",
+              flush=True)
 
     print(f"--- 规模{n} 预生成缩略图(96+256)后复测 ---", flush=True)
     t0 = time.perf_counter()
@@ -428,7 +446,8 @@ def run_size(n: int, keep: bool) -> int:
           f"{pre['first_s']:.2f}s | 内存增量 +{pre['mem_delta_mb']:.0f}MB"
           f"(净 +{pre['mem_clean_delta_mb']:.0f})"
           f" | 滚到底+回顶 {pre['scroll_s']:.2f}s | 星级筛选切换 "
-          f"{pre['filter_s']:.2f}s | 签名跳过 {pre['skip_ms']:.0f}ms", flush=True)
+          f"{pre['filter_s']:.2f}s | 签名跳过 {pre['skip_ms']:.0f}ms | "
+          f"后台扫描完成 {pre['scan_done_s']:.2f}s", flush=True)
 
     res = {"size": n, "gen_s": gen_s, "lib_reused": reused,
            "mem_clean_base_mb": base_rss,
@@ -497,6 +516,15 @@ def print_report(results: dict) -> bool:
                   f"{m['first_s']:>18.2f}s  {m['mem_delta_mb']:>16.0f}  "
                   f"{m['scroll_s']:>18.2f}s  {m['filter_s']:>18.2f}s  "
                   f"{m['skip_ms']:>20.0f}ms")
+    # WP-V2 新增指标: 「首刷到空闲」时后台原图扫描往往还在跑, 这里单独
+    # 给出扫描最终落定(池排空+事件收尾)的中位墙钟——原图可用性的真实
+    # 确认时刻, 现有各列口径不受影响。
+    for n in sorted(results):
+        vals = [m.get("scan_done_s") for m in results[n].get("cold") or []
+                if m.get("scan_done_s") is not None]
+        if vals:
+            print(f"后台原图扫描完成 规模{n}: {_fmt_s(vals)} "
+                  "(首刷起→扫描池排空+事件收尾, 冷启动中位)")
     print()
     ok = True
     checked = 0

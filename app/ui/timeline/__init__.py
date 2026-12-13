@@ -4,11 +4,12 @@ filters(六维筛选+胶囊) / select_bar(多选+批量) / month_view(月块+时
 actions(工具与批量对话框)。方法体自原 timeline_page.py 纯搬家零改动。"""
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from ...i18n import t, tn
 from ... import theme
@@ -18,7 +19,7 @@ from ..viewer import PhotoViewer
 from .actions import ActionsMixin
 from .filters import FiltersMixin
 from .select_bar import SelectBarMixin
-from .month_view import MonthViewMixin
+from .month_view import MonthViewMixin, _FileScanJob, _ScanSignals, _ThumbSignals
 
 
 class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
@@ -37,7 +38,36 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._tl_sp = None            # 鸟种筛选code(None=全部, 0.8.6胶囊)
         self._chips_key = None        # 鸟种胶囊范围=最近树点击(年/月/日)
         self._raw = {}                # 未过滤时间线数据(胶囊统计用)
-        self._thumb_cache: dict[int, QPixmap] = {}
+        # 缩略图内存缓存是 LRU(2026-12-13 大图库首刷优化): 只保留最近用过
+        # 的 _thumb_cap 张, 滚一遍大库不再把所有缩略图永久留在内存
+        self._thumb_cache: OrderedDict[int, tuple] = OrderedDict()   # pid→(尺寸, 图)
+        self._thumb_cap = 1500
+        self._thumb_tile = None          # 缓存里的缩略图档位: 档位变了清空重读
+        self._blocks: list = []          # 月/日块(虚拟网格), 按视口物化行
+        # 缩略图后台生成(同上): 缺的交线程池, 格子先占位, 生成完回填
+        self._thumb_sig = _ThumbSignals(self)
+        self._thumb_sig.ready.connect(self._thumb_ready)
+        # 页面自有线程池(2026-12-13 退出收尾加固): 之前用全局池, 与其它模块
+        # 共用且退出时不便只等自己的作业; 线程数不调(与全局池默认一致, 性能
+        # 数字不变), 父对象是页面——页面销毁时析构会等作业结束
+        self._thumb_pool = QThreadPool(self)
+        self._thumb_stop = {}            # 应用退出时置stop: 后台不再回传
+        self._thumb_pending = {}         # 已排队未完成: (pid, 尺寸)→path
+        self._thumb_waiting = set()      # 屏上还等着缩略图的pid(滚走即移除)
+        self._thumb_failed = set()       # 生成不了的(视频未抽帧等), 刷新前不重排
+        # 原图可用性后台扫描(WP-V2 2026-12-13): 刷新不再同步等全库逐卷stat
+        # (2万张0.7~1.7秒), 先按 photos.missing 画, 真扫描丢到页面自有的
+        # 单线程池, 扫完与画的不一致才自动重画一次。单线程=同一时刻至多
+        # 一个扫描(旧结果没必要重复算); 不与缩略图池混用——缩略图作业小
+        # 而多, 全库扫描一坑到底会把回填堵死
+        self._scan_pool = QThreadPool(self)
+        self._scan_pool.setMaxThreadCount(1)
+        self._scan_sig = _ScanSignals(self)
+        self._scan_sig.done.connect(self._file_status_done)
+        self._scan_running = False       # 已有一个扫描在跑/在队
+        self._scan_stop = {}             # 应用退出时置stop: 在跑的不回传
+        self._fs_dirty = False   # 页面隐藏期间扫出差异: 下次refresh强制重画
+        self._vis_ok = (None, None)      # 上次物化行时覆盖的视口范围
         self._select_mode = False
         self._selected: set[int] = set()
         self._anchor_id: int | None = None   # Shift范围选择的锚点
@@ -48,10 +78,16 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._view_narrowed = False    # 有任一筛选生效(全选口径收窄, 2026-12-13)
         self._visible_ids: set[int] = set()   # 筛选后全部照片id(refresh填充)
         self._visible_order: list[int] = []   # 同上, 按显示顺序(过片TL3用)
-        self._grid_items: dict[int, PhotoGridItem] = {}   # id→网格项(全选就地更新)
+        # id→网格项。虚拟网格后只含**已物化**(视口附近)的格子; 就地更新
+        # 选中/角标的代码都按「有就改、没有跳过」写, 新格子建出时按当前
+        # 状态还原(_make_grid_item)
+        self._grid_items: dict[int, PhotoGridItem] = {}
         self._ym_head: dict[str, QLabel] = {}   # "YYYY-MM"→月标题(时间树锚点)
-        self._day_item: dict[str, PhotoGridItem] = {}   # "YYYY-MM|DD"→日首图
+        self._day_item = {}       # "YYYY-MM|DD"→(所在块, 行号) 跳转锚点, 不依赖格子
         self._cur_cols = 0             # 当前网格列数(窗口变化时自适应重排)
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._thumb_shutdown)
         self._resize_debounce = QTimer(self)
         self._resize_debounce.setSingleShot(True)
         self._resize_debounce.setInterval(250)
@@ -61,6 +97,22 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         # 上次的六维筛选(WP-Q1): 构造完成即恢复(动态下拉已填好), 之后
         # 首次refresh自然带上; 下拉变化由filters.py里防抖自动存
         self._restore_tl_filters()
+
+    def _thumb_shutdown(self):
+        """应用退出收尾(aboutToQuit): 只置「不再回传」的标记不够——用户刚
+        滚过一片没生成过缩略图的照片就关窗口时, 后台线程还在跑 Python
+        (PIL 生成缩略图), 解释器收尾阶段会崩(项目以前记录过的退出阶段
+        0xC0000409 噪声即此类)。所以三步: 置 stop(在跑的不再回传) →
+        clear(丢掉还没开始的作业) → waitForDone(等在跑的收尾, 限时 3 秒
+        防卡退出)。页面自有线程池, 只等自己的作业不牵连别的模块。
+        原图可用性扫描池(WP-V2)同样三步收尾: 扫描是纯文件系统判定,
+        被打断的直接不回传(不回写 photos.missing), 不碰库不会崩。"""
+        self._thumb_stop["stop"] = True
+        self._thumb_pool.clear()
+        self._thumb_pool.waitForDone(3000)
+        self._scan_stop["stop"] = True
+        self._scan_pool.clear()
+        self._scan_pool.waitForDone(3000)
 
     def _build_ui(self):
         lay = QVBoxLayout(self)
@@ -137,6 +189,13 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self.content_lay.setSpacing(10)
         self.scroll.setWidget(self.content)
         body.addWidget(self.scroll, 1)
+        # 滚动→按视口物化/回收各块的行(虚拟网格; 2026-12-13 大图库首刷优化):
+        # 连续滚动节流 40ms 合并, 大跳转立即处理(见 month_view._on_scroll)
+        self._vis_timer = QTimer(self)
+        self._vis_timer.setSingleShot(True)
+        self._vis_timer.setInterval(40)
+        self._vis_timer.timeout.connect(self._update_visible_blocks)
+        self.scroll.verticalScrollBar().valueChanged.connect(self._on_scroll)
         lay.addLayout(body, 1)
 
     def _data_sig(self):
@@ -169,6 +228,11 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self.refresh(force=True)
 
     def refresh(self, force: bool = False):
+        # 页面隐藏期间后台扫出了差异(WP-V2): 下一次刷新哪怕数据签名没变
+        # 也要强制重画, 否则切回时间线会停留在旧标记
+        if self._fs_dirty:
+            force = True
+            self._fs_dirty = False
         if not force and self._tl_sig == self._data_sig():
             return
         if hasattr(self, "tag_filter"):
@@ -181,6 +245,13 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         # 重建前记住位置: 识别完成/库变化刷新时用户可能正浏览, 不跳顶
         self._keep_scroll = self.scroll.verticalScrollBar().value()
         self._grid_items = {}
+        self._blocks = []        # 月块(虚拟网格)随之重建
+        self._vis_ok = (None, None)   # 重建期间任何滚动都按新视口重算
+        self._thumb_waiting.clear()   # 旧行的缩略图请求作废(在跑的作业自己跳过)
+        self._thumb_failed.clear()
+        if self._thumb_tile != self._tile:   # 档位变了=缩略图尺寸不同, 重读
+            self._thumb_cache.clear()
+            self._thumb_tile = self._tile
         self._ym_head = {}       # "YYYY-MM"→月份标题QLabel(时间树锚点)
         self._day_item = {}      # "YYYY-MM|DD"→当日首个网格项(时间树锚点)
         self._order_ids = []     # 显示顺序(Shift范围选择/日期选择用)
@@ -288,10 +359,9 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self.cull_btn.setEnabled(bool(self._visible_ids))
         # 原图可用性(0.8-②): 离线卷(移动硬盘没插)与真丢失分开——离线不是
         # 丢失, 缩略图/标注/统计照常, 插回即恢复, 不引导"重新链接"。
-        try:
-            fs = self.lib.file_status()
-        except Exception:
-            fs = {"offline": {}, "missing": [], "n_offline": 0}
+        # WP-V2: 这里不再同步等扫描(缓存过期就按 photos.missing 先画,
+        # 后台真扫, 扫完不一致自动重画), 见 _file_status_for_paint。
+        fs = self._file_status_for_paint()
         self._offline_ids = {i for ids in fs["offline"].values() for i in ids}
         self._missing_ids = set(fs["missing"])
         if fs["n_offline"]:
@@ -322,7 +392,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             ot.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                              "background:transparent;")
             oh.addWidget(ot, 1)
-            self.content_lay.addWidget(ob)
+            self._add_content(ob)
         if fs["missing"]:
             mb = QFrame()
             mb.setObjectName("Card")
@@ -341,7 +411,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             rb.setCursor(Qt.PointingHandCursor)
             rb.clicked.connect(self._relink)
             mh.addWidget(rb)
-            self.content_lay.addWidget(mb)
+            self._add_content(mb)
         if not data:
             # 每次新建: 持久QLabel会被refresh的deleteLater删除, 复用会崩
             empty = QLabel(t("还没有照片 · 去「导入」页添加你的第一张鸟类照片吧",
@@ -349,7 +419,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                              "\"Import\" page"))
             empty.setAlignment(Qt.AlignCenter)
             empty.setStyleSheet(f"color:{theme.LABEL_2};font-size:15px;padding:60px;")
-            self.content_lay.addWidget(empty)
+            self._add_content(empty)
             self._keep_scroll = 0
             self._tl_sig = self._data_sig()
             self._grid_items = {}
@@ -398,9 +468,74 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         # (1.0冲刺实测verify_scroll_restore max=0px); 真实GUI此调用
         # 无害(sizeHint未变时零开销)
         self.content.adjustSize()
+        # 重建后按当前视口同步物化可见行(虚拟网格; 2026-12-13 大图库首刷
+        # 优化): 首帧就有内容。布局稳定后 singleShot 再校一次(此刻视口
+        # 高度/列数可能还不是最终值)
+        self.content_lay.activate()
+        self._update_visible_blocks()
+        QTimer.singleShot(0, self._update_visible_blocks)
         # 初次打开时页面尚未布局, 列数按陈旧宽度算(曾固定4列)——布局
         # 稳定后再校正一次(列数没变则直接返回, 无开销)
         QTimer.singleShot(0, self._on_relayout)
+
+    def _file_status_for_paint(self) -> dict:
+        """刷新画「原图离线/文件丢失」用的状态(WP-V2 2026-12-13): 缓存
+        新鲜直接用; 过期就按库里上次扫描回写的 photos.missing 先拼一份
+        (不碰磁盘, 刷新不被0.7~1.7秒的全库扫描挡住), 同时发起一次后台
+        扫描, 扫完与画的不一致由 _file_status_done 重画。任何一步出错都
+        退回「全部可用」的空结果, 不抛到界面。"""
+        try:
+            fs = self.lib.file_status_cached()
+            if fs is not None:
+                return fs
+            fs = self.lib.file_status_known()
+            self._file_status_scan()
+            return fs
+        except Exception:
+            return {"offline": {}, "missing": [], "n_offline": 0}
+
+    def _file_status_scan(self):
+        """发起一次后台全库扫描(同一时刻至多一个): 行快照在界面线程取好,
+        作业里只做纯文件系统判定(classify_paths), 不碰数据库。"""
+        if self._scan_running or self._scan_stop.get("stop"):
+            return
+        try:
+            rows = self.lib.file_status_rows()
+        except Exception:
+            return
+        # 记下快照代数(WP-V2代际守卫): 快照之后库状态若被推进过(relink
+        # 的 invalidate / 同步扫描), 回传时对不上号就整份丢弃重扫
+        gen = getattr(self.lib, "_fs_gen", 0)
+        self._scan_running = True
+        self._scan_pool.start(_FileScanJob(rows, gen, self._scan_sig,
+                                           self._scan_stop))
+
+    def _file_status_done(self, gen: int, cls: dict):
+        """扫描完成(界面线程): 回写 photos.missing + 记缓存; 与上次画上去
+        的不一致才重画——页面可见立刻刷, 不可见记脏标记等下次刷新(切回
+        时间线不停留在旧标记)。不会死循环: 重画时缓存刚刚刷新, 走
+        file_status_cached 分支, 不再发起扫描。
+        代际守卫(WP-V2): 快照期间库状态被推进过(relink/同步扫描推了
+        代数)或在退出中 → 整份丢弃不回写, 并立刻按当前库状态重扫一遍
+        (页面隐藏也重扫, 重画交给脏标记)——否则旧结果会把刚修好的照片
+        又写成丢失、还挂进3秒缓存, 看起来像「重新链接没生效」。"""
+        self._scan_running = False
+        if gen != getattr(self.lib, "_fs_gen", 0) \
+                or self._scan_stop.get("stop"):
+            self._file_status_scan()
+            return
+        try:
+            fs = self.lib.apply_file_status(cls)
+        except Exception:
+            return
+        now = ({i for ids in fs["offline"].values() for i in ids}
+               | set(fs["missing"]))
+        if now == self._offline_ids | self._missing_ids:
+            return                 # 与画的一致: 用户看到的已经是对的
+        if self.isVisible():
+            self.refresh(force=True)
+        else:
+            self._fs_dirty = True
 
     def _open(self, photo_id: int, ids: list[int]):
         dlg = PhotoViewer(self.lib, self.win, photo_id, ids)

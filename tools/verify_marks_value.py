@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """标记变现·数据层验证(收口与长远 2026-12-13 WP-M M1/M2/M3):
 
-[1] 同鸟种两张, AI美学高的被打1★ → 封面(鸟种库/作品集)、十八图、
+[1] 同鸟种两张, AI美学高的被打1★ → 封面(鸟种库/鸟点/作品集)、十八图、
     批量分享卡、年鉴代表照(year_species/year_timeline)、网站best
     都选未评星那张;
 [2] 档位链: 5★>4★>3★>未评星且保留>未评星>2★>1★(美学分反向摆,
@@ -197,10 +197,25 @@ def run(app):
     print("[1] 高美学被打1★ → 各处「选最美」选未评星那张")
     hi = add(0.95, day=10)
     lo = add(0.60, day=11)
+    sid = lib.create_spot("档位测试鸟点", 40.1, 116.1)
+
+    def to_spot(*pids):
+        """照片挂到测试鸟点(鸟点封面 spots_overview.cover_photo_id 用)。"""
+        lib.conn.executemany("UPDATE photos SET spot_id=? WHERE id=?",
+                             [(sid, p) for p in pids])
+        lib.conn.commit()
+
+    def spot_cover() -> int | None:
+        """鸟点封面(spots_overview 的 cover_photo_id)。"""
+        return next(x for x in lib.spots_overview()
+                    if x["id"] == sid)["cover_photo_id"]
+
+    to_spot(hi, lo)
     col1 = lib.collection_create("封面测试")
     lib.collection_set_photos(col1, [hi, lo])
     lib.set_rating([hi], 1)
     check(sp_cover() == lo, "鸟种库封面=未评星那张(1★的AI美学再高也靠后)")
+    check(spot_cover() == lo, "鸟点封面=未评星那张(1★的AI美学再高也靠后)")
     check(lib.collection_cover(col1) == lo, "作品集封面=未评星那张")
     best18 = [b["photo_id"] for b in lib.best_of_year("2026")]
     check(best18 and best18[0] == lo, "年度十八图第一位=未评星那张")
@@ -243,13 +258,19 @@ def run(app):
     check(pos[p5] < pos[p4] < pos[p3] < pos[pk] < pos[pu] < pos[p1],
           f"分享卡候选全序按档位(美学反向摆仍成立) {pos}")
     check(champ_hash() == fh(p5), "生涯美学冠军=5★(美学1.0胜过未评星1.4)")
+    to_spot(p5, p4, p3, pk, pu, p1)      # 鸟点封面走同一条档位链
+    check(spot_cover() == p5,
+          "鸟点封面=5★(美学9.9的1★/1.4的未评星都压不过档位第一关键字)")
 
     # ---------- [3] 拒绝片不进任何「选最美」(有非拒绝备选时) ----------
     print("[3] 拒绝片不被选为代表/封面/十八图/网站best/hero/冠军"
           "(库里存在非拒绝的照片时)")
     rj = add(9.80, day=13)               # 全库最高美学
     lib.set_pick([rj], "reject", "糊了")
+    to_spot(rj)                          # 拒绝片也挂在这个鸟点里
     check(sp_cover() != rj, "鸟种库封面不选拒绝片(有非拒绝备选)")
+    check(spot_cover() == p5 and spot_cover() != rj,
+          "鸟点封面不选拒绝片(拒绝片美学全库最高, WHERE 排除后仍是5★)")
     col2 = lib.collection_create("拒绝封面测试")
     lib.collection_set_photos(col2, [rj, lo])
     check(lib.collection_cover(col2) == lo, "作品集封面不选拒绝片(有非拒绝备选)")

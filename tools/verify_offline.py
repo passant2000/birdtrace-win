@@ -2,9 +2,11 @@
 """0.8-② 移动硬盘离线韧性验证(离线, 合成库)。
 
   [1] core.offline: 可用/离线卷/不在原位置 三态判定; 离线卷按卷聚合
-  [2] Library.file_status: 计数+photos.missing回写(0/1/2)+缓存/失效
+  [2] Library.file_status: 计数+photos.missing回写(0/1/2)+缓存/失效;
+      file_status_known 按回写值拼出与刚扫完一致的四字段
   [3] relink_photos: 同名hash校验 / 改名按size+hash找回 / 同名假货不误配
   [4] 时间线: 离线横幅(不带重新链接)与丢失横幅(带)分开; 角标"原图离线"/"文件丢失"
+      (WP-V2: 刷新先按 photos.missing 画, 断言等后台扫描完成回画后再做)
   [5] 查看器/画框/分享卡: 离线文案(含盘符) vs 丢失文案
 
 用法: .venv/Scripts/python.exe tools/verify_offline.py
@@ -15,6 +17,7 @@ import os
 import shutil
 import string
 import sys
+import time
 from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
@@ -54,6 +57,27 @@ def add(lib, p: Path, seed: int, code: str | None = None) -> int:
     if code:
         lib.add_records(pid, [{"species_code": code, "confidence": 0.9}])
     return pid
+
+
+def wait_scan(page, app, timeout: float = 20.0):
+    """等时间线页的后台原图扫描(WP-V2)完成并让界面线程处理完回传:
+    扫完与画上去的不一致时, 页面自己会 refresh(force=True) 重画, 这里
+    等它落地(含重画里 deleteLater 的旧横幅/格子真正销毁——它们要等真
+    事件循环, 单纯 processEvents 冲不掉), 之后的横幅/角标判定才是
+    最终状态。"""
+    from PySide6.QtCore import QEventLoop, QTimer
+    pool = getattr(page, "_scan_pool", None)
+    if pool is not None:
+        pool.waitForDone(int(timeout * 1000))
+    t0 = time.time()
+    while getattr(page, "_scan_running", False) and time.time() - t0 < 5:
+        loop = QEventLoop()
+        QTimer.singleShot(30, loop.quit)
+        loop.exec()
+    loop = QEventLoop()
+    QTimer.singleShot(150, loop.quit)
+    loop.exec()
+    app.processEvents()
 
 
 def main():
@@ -111,10 +135,22 @@ def main():
     col = {r["id"]: r["missing"] for r in lib.conn.execute(
         "SELECT id, missing FROM photos")}
     check(col == {p_ok: 0, p_off: 1, p_miss: 2}, f"photos.missing回写 {col}")
+    # WP-V2: 不碰磁盘, 按回写的 photos.missing 拼出的应与刚扫完的完全一致
+    known = lib.file_status_known()
+    check(known["ok"] == fs["ok"] and known["offline"] == fs["offline"]
+          and known["missing"] == fs["missing"]
+          and known["n_offline"] == fs["n_offline"],
+          f"file_status_known 四字段=刚扫完的(ok/offline/missing/n_offline) "
+          f"({known})")
     fs2 = lib.file_status()
     check(fs2 is fs, "3s内缓存命中(同一对象)")
+    gen0 = getattr(lib, "_fs_gen", 0)
     lib.invalidate_file_status()
+    check(getattr(lib, "_fs_gen", 0) == gen0 + 1,
+          "invalidate: 代数+1(在飞旧快照回传时整份丢弃)")
     check(lib.file_status() is not fs, "invalidate后重扫")
+    check(getattr(lib, "_fs_gen", 0) == gen0 + 2,
+          "同步真扫描: 代数+1(同样作废更旧的在飞快照)")
     check(sorted(lib.missing_photo_ids()) == sorted([p_off, p_miss]),
           "missing_photo_ids=离线+丢失")
 
@@ -154,11 +190,8 @@ def main():
     page.resize(1300, 800)
     page.show()
     app.processEvents()
-    page.refresh(force=True)
-    from PySide6.QtCore import QEventLoop, QTimer
-    loop = QEventLoop()
-    QTimer.singleShot(600, loop.quit)
-    loop.exec()
+    page.refresh(force=True)      # WP-V2: 同步返回, 先按 photos.missing 画
+    wait_scan(page, app)          # 等后台扫描完成并回画(结果与旧状态不同)
     labels = [w.text() for w in page.content.findChildren(QLabel)]
     off_banner = [x for x in labels if "原图离线" in x and OFF in x]
     miss_banner = [x for x in labels if "不在原位置" in x]

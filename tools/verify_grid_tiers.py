@@ -112,14 +112,31 @@ def main():
         lib.set_setting("grid_tile", "320")
         page._tier_changed()
         app.processEvents()
-        items2 = list(page._grid_items.values())
+        # 缩略图自 2026-12-13 起在时间线页面自有的后台线程池(_thumb_pool,
+        # 不是全局池)生成, 格子先占位、生成完回填: 等该池跑完、回填信号送达
+        # 再量显示图。轮询用 processEvents + sleep(不用 QTest.qWait——实测
+        # 它整段持有 GIL, 会把 Python 后台作业饿死)。
+        import time as _time
+        page._thumb_pool.waitForDone(15000)
+        t_wait = _time.perf_counter()
+        items2, d2 = [], None
+        while _time.perf_counter() - t_wait < 15.0:
+            app.processEvents()
+            items2 = list(page._grid_items.values())
+            d2 = items2[0]._scaled_disp() if items2 else None
+            if d2 is not None:
+                break
+            _time.sleep(0.01)
         check(bool(items2) and items2[0].width() == 320,
               f"档位切换生效 {w0}→{items2[0].width() if items2 else 0}")
-        d2 = items2[0]._scaled_disp() if items2 else None
         check(d2 is not None and d2.width() == 320 and d2.height() == 240,
               f"时间线横图整图可见(320×240) "
               f"实际{d2.width() if d2 else 0}×{d2.height() if d2 else 0}")
+    # 页面自有的两个线程池(缩略图/原图扫描)退出前收尾, 不留给解释器拆除阶段
+    page._thumb_shutdown()
     page.hide()
+    page.deleteLater()
+    app.processEvents()
 
     print("\n[6] 鸟点详情档位切换功能级(0.8.5实测修)")
     from PySide6.QtWidgets import QWidget

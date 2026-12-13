@@ -157,6 +157,32 @@ def _shot(app, lib, path: Path):
     return win
 
 
+
+
+def _settle_before_exit():
+    """退出前收尾(照 verify_batch_share 同名函数, 2026-12-13): 批跑时本脚本
+    ALL PASS 之后偶发退出码 3221226505 + "QThread: Destroyed while thread is
+    still running"——脚本结束时仍有顶层窗口对象未销毁。等全局线程池排空 →
+    gc → 事件循环空转约 400ms → 关闭并 deleteLater 顶层窗口 → 再 gc。"""
+    import gc
+    import time
+    from PySide6.QtCore import QThreadPool
+    from PySide6.QtWidgets import QApplication
+    QThreadPool.globalInstance().waitForDone(5000)
+    gc.collect()
+    app = QApplication.instance()
+    if app is not None:
+        t0 = time.time()
+        while time.time() - t0 < 0.4:
+            app.processEvents()
+            time.sleep(0.02)
+        for w in list(app.topLevelWidgets()):
+            w.close()
+            w.deleteLater()
+        app.processEvents()
+        gc.collect()
+
+
 def main():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
@@ -272,7 +298,8 @@ def main():
           and items[idx][2] == "archive",
           f"yearreview 在 archive 组紧跟 yearbook ({idx})")
 
-    win_d.close()
+    # 先收尾再关库: 收尾里 close() 会再走一次主窗口 closeEvent(写窗口几何到库), 库先关会报错
+    _settle_before_exit()
     lib.close()
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

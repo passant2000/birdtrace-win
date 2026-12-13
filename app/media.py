@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import threading
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -32,9 +34,15 @@ def thumb_path(lib_root: Path, fhash: str, size: int) -> Path:
     return d / f"{fhash}_{size}.webp"
 
 
+def thumb_file(lib_root: Path, fhash: str, size: int) -> Path:
+    """缩略图路径(纯拼路径: 不建目录、不碰磁盘)。调用方紧接着自己读这个
+    文件, 读不出(不存在/损坏)再走生成——比「先查存在再读」少一次磁盘访问。"""
+    return lib_root / "thumbnails" / fhash[:2] / f"{fhash}_{size}.webp"
+
+
 def cached_thumbnail(lib_root: Path, fhash: str, size: int) -> Path | None:
     """只查缓存: 精确尺寸缩略图已存在则返回路径, 缺失不生成。"""
-    tp = lib_root / "thumbnails" / fhash[:2] / f"{fhash}_{size}.webp"
+    tp = thumb_file(lib_root, fhash, size)
     return tp if tp.exists() else None
 
 
@@ -53,6 +61,20 @@ def _cached_usable(lib_root: Path, fhash: str, size: int) -> Path | None:
     except OSError:
         return None
     return best
+
+
+def _save_thumb(im: Image.Image, tp: Path) -> None:
+    """缩略图落盘: 先写临时文件, 再原子替换到目标路径。
+
+    2026-12-13 起时间线在后台线程生成缩略图, 可能与界面线程同时写同一张
+    ——直接写目标路径会留下半截文件(之后永远读不出图, 也不会再重生成)。"""
+    tmp = tp.with_name(f"{tp.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        im.save(tmp, "WEBP", quality=82)
+        os.replace(tmp, tp)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def ensure_thumbnail(lib_root: Path, path: str | Path, fhash: str,
@@ -76,12 +98,12 @@ def ensure_thumbnail(lib_root: Path, path: str | Path, fhash: str,
             with Image.open(src) as im:
                 im = im.convert("RGB")
                 im.thumbnail((size, size), Image.LANCZOS)
-                im.save(tp, "WEBP", quality=82)
+                _save_thumb(im, tp)
             return tp
         with Image.open(path) as im:
             im = ImageOps.exif_transpose(im).convert("RGB")
             im.thumbnail((size, size), Image.LANCZOS)
-            im.save(tp, "WEBP", quality=82)
+            _save_thumb(im, tp)
         return tp
     except Exception:
         return None
