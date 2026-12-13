@@ -45,6 +45,8 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._iso_dates: dict[int, str] = {}  # photo_id → YYYY-MM-DD
         self._keep_scroll = 0          # 刷新前位置: 识别完成等刷新不跳顶
         self._tl_sig = None            # 上次构建的数据签名(无变化跳过重建)
+        self._view_narrowed = False    # 有任一筛选生效(全选口径收窄, 2026-12-13)
+        self._visible_ids: set[int] = set()   # 筛选后全部照片id(refresh填充)
         self._grid_items: dict[int, PhotoGridItem] = {}   # id→网格项(全选就地更新)
         self._ym_head: dict[str, QLabel] = {}   # "YYYY-MM"→月标题(时间树锚点)
         self._day_item: dict[str, PhotoGridItem] = {}   # "YYYY-MM|DD"→日首图
@@ -246,6 +248,12 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                 raw = {ym: [p for p in v if p.get("main_conf") is None]
                        for ym, v in raw.items()}
             raw = {ym: v for ym, v in raw.items() if v}
+        # 全选口径(2026-12-13修): 有任一筛选生效(鸟种胶囊/评分/选片/标签/
+        # 作品集/鸟点/置信度)时「全选」只选当前筛选出的照片; _visible_ids
+        # 取连拍折叠之前的raw
+        self._view_narrowed = bool(self._tl_sp) or bool(
+            ri or pi or ti or ci_col or si or ci)
+        self._visible_ids = {p["id"] for v in raw.values() for p in v}
         counts = {ym: len(v) for ym, v in raw.items()}
         if self._collapse_on():
             from ...core.burst import collapse_bursts

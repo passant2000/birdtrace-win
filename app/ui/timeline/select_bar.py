@@ -107,13 +107,32 @@ class SelectBarMixin:
                                 else t("选择中…", "Selecting…"))
         self.refresh()
 
+    def _all_selected(self) -> bool:
+        """「全选/全不选」按钮的判定: 筛选生效=当前选中已覆盖全部可见
+        照片(可见范围之外的残留旧选择不算数, 2026-12-13修); 无筛选=
+        选中数达到整个图库(旧行为)。"""
+        if self._view_narrowed:
+            return self._selected >= self._visible_ids
+        return len(self._selected) >= self.lib.photo_count()
+
     def _select_all(self):
-        ids = [r["id"] for r in self.lib.conn.execute(
-            "SELECT id FROM photos ORDER BY id")]
-        if len(self._selected) >= len(ids):
-            self._selected.clear()
+        if self._view_narrowed:
+            # 筛选生效: 只选当前筛选出的照片——此前任何筛选下「全选」
+            # 都是整个图库, 接着按X会把全库标成拒绝(2026-12-13修)。
+            # 选中已覆盖全部可见片才算"已全选"翻成清空; 否则把残留的
+            # 旧选择整个替换成可见集
+            ids = sorted(self._visible_ids)
+            if self._selected >= set(ids):
+                self._selected.clear()
+            else:
+                self._selected = set(ids)
         else:
-            self._selected = set(ids)
+            ids = [r["id"] for r in self.lib.conn.execute(
+                "SELECT id FROM photos ORDER BY id")]
+            if len(self._selected) >= len(ids):
+                self._selected.clear()
+            else:
+                self._selected = set(ids)
         self._anchor_id = None
         # 数据签名没变, refresh会跳过重建——选中态必须就地更新到网格项
         # (曾靠refresh重绘, 签名跳过后全选点了没反应)
@@ -131,7 +150,7 @@ class SelectBarMixin:
         self.selshare_btn.setEnabled(n > 0)
         self.rm_btn.setEnabled(n > 0)
         self.rere_btn.setEnabled(n > 0)
-        self.all_btn.setText(t("全不选", "Deselect all") if n >= self.lib.photo_count()
+        self.all_btn.setText(t("全不选", "Deselect all") if self._all_selected()
                              else t("全选", "Select all"))
 
     def _on_item_click(self, pid: int, item=None, group_ids=None, ev=None):

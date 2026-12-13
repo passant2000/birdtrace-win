@@ -826,7 +826,9 @@ class Library:
 
     def set_pick(self, photo_ids, pick: str, note: str | None = None) -> int:
         """选片三态: 'keep'保留/'pending'待定/'reject'拒绝/''清除;
-        note=备注(只记库不碰文件)。pick!=''时note才落库(清态即弃注)。"""
+        note=备注(只记库不碰文件)。pick非空且note未提供(None)→只改
+        三态保留原备注(批量打三态不清备注, 2026-12-13); note显式给出
+        (含空串=清空备注)才改写; pick=''清态仍同时清备注。"""
         if pick not in ("", "keep", "pending", "reject"):
             raise ValueError(f"bad pick: {pick!r}")
         ids = list(photo_ids)
@@ -834,9 +836,14 @@ class Library:
             return 0
         q = ",".join("?" * len(ids))
         if pick:
-            cur = self.conn.execute(
-                f"UPDATE photos SET pick=?, pick_note=? WHERE id IN ({q})",
-                [pick, note or ""] + ids)
+            if note is None:   # 未提供备注: 批量打三态不清已有备注
+                cur = self.conn.execute(
+                    f"UPDATE photos SET pick=? WHERE id IN ({q})",
+                    [pick] + ids)
+            else:              # 显式给出(空串=清空备注)
+                cur = self.conn.execute(
+                    f"UPDATE photos SET pick=?, pick_note=? WHERE id IN ({q})",
+                    [pick, note] + ids)
         else:
             cur = self.conn.execute(
                 f"UPDATE photos SET pick='', pick_note='' WHERE id IN ({q})",
@@ -2620,7 +2627,8 @@ class Library:
         先按美学分**每鸟种一张**取满18; 凑不够(鸟种少)再从各鸟种第2张补,
         第2张放宽条件 = 与该种第1张感知哈希距离≥BEST18_DIFF_MIN(不同构图/
         姿态, 原图离线算不出哈希则不补) 且美学分高于已选图的中位数。
-        只取rank=1(主鸟)记录; 未评分照片不参与。
+        只取rank=1(主鸟)记录; 未评分照片不参与; 标「拒绝」的照片不参与
+        (2026-12-13, 与其它排除拒绝片的查询同口径)。
         """
         rows = self.conn.execute(
             "SELECT v.photo_id, v.eff_code, v.path, p.file_hash AS hash, "
@@ -2629,6 +2637,7 @@ class Library:
             "FROM v_records v JOIN photos p ON p.id=v.photo_id "
             "LEFT JOIN species s ON s.code=v.eff_code "
             "WHERE v.yr=? AND v.rank=1 AND p.aesthetic IS NOT NULL "
+            "AND (p.pick IS NULL OR p.pick<>'reject') "
             "ORDER BY p.aesthetic DESC", (year,)).fetchall()
         # 第一遍: 每种最高分1张
         picked: list[dict] = []
@@ -2819,11 +2828,13 @@ class Library:
 
         "最美" = 美学分 × 置信度 取最高; 只取 已确认(confirmed_code非空,
         含手工标注, 其confidence=1.0) 或 原始置信≥0.5 的rank=1记录——
-        待复核里的低置信错名不印进卡。未评分照片不参与。
+        待复核里的低置信错名不印进卡。未评分照片不参与; 标「拒绝」的
+        照片不参与(2026-12-13; share_card_rows按用户显式所选出卡不受此限)。
         """
         sql = self._CARD_SELECT + (
             "WHERE v.rank=1 AND p.aesthetic IS NOT NULL "
             "  AND (v.confirmed_code IS NOT NULL OR v.confidence >= 0.5) "
+            "  AND (p.pick IS NULL OR p.pick<>'reject') "
             "  AND substr(v.taken_at,1,10) BETWEEN ? AND ? ")
         args: list = [date_from, date_to]
         if code:
