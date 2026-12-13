@@ -122,7 +122,11 @@ def main():
     tl._toggle_select()
     tl._selected.add(pid)
     tl._sync_sel_ui()
-    check(hasattr(tl, "vrec_btn"), "识别视频帧按钮存在")
+    # TL6(2026-12-13): 「识别视频帧…」从独立主按钮移进「更多 ▾」菜单
+    more_menu = tl.more_btn.menu()
+    vrec_acts = [a for a in (more_menu.actions() if more_menu else [])
+                 if "识别视频帧" in a.text()]
+    check(len(vrec_acts) == 1, "识别视频帧按钮存在(「更多」菜单里)")
     # 仍不在本脚本范围的部分如实标注; 真解码(时长/抽帧/缩略图)由 [10]
     # 用 imageio_ffmpeg 自带 ffmpeg 合成真 mp4 覆盖(可用时)
     try:
@@ -205,6 +209,7 @@ def main():
     v2 = D / "nodur.mp4"
     v2.write_bytes(b"\x00\x00\x00\x18ftypmp42fake-fixture" + b"\x00" * 64)
     vid2_path = str(D / "src" / "nodur.mp4")
+    (D / "src").mkdir(parents=True, exist_ok=True)   # 导入链没建 src 时兜底
     shutil.copy2(v2, vid2_path)
     pid2 = lib.add_photo(vid2_path, media.file_hash(vid2_path),
                          Path(vid2_path).stat().st_size,

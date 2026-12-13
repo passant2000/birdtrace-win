@@ -17,19 +17,22 @@ from PySide6.QtWidgets import (QApplication, QCheckBox,
 
 from ...i18n import t, sname
 from ... import theme
+from ...core import prefs, rating_sync
 from ...media import ensure_thumbnail
 from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
                               FlowLayout, make_menu, mark_menu_button)
 
 
 class SelectBarMixin:
-    """SelectBarMixin(c8自timeline_page纯搬家, 方法体零改动)。"""
+    """SelectBarMixin(c8自timeline_page纯搬家)。WP-TL(2026-12-13):
+    工具条按使用频率重排(TL6), 右键菜单(TL4), 批量改鸟种, 星级写回(TL7),
+    标记/星级接入撤销通知弹窗(TL2), 过片入口(TL3)。"""
 
     def _setup_shortcuts(self):
         """选片快捷键(1.0冲刺①+⑨, Lightroom式): 1~5打星/0清星,
-        K保留/P待定/X拒绝/U清除——只在多选模式且有选中时生效
-        (handler自查 _select_mode/_selected/isVisible, 时间线页无
-        文本输入框, 单键不与任何输入冲突)。"""
+        K保留/P待定/X拒绝/U清除, Ctrl+Z撤销上一步(TL2)——只在多选模式
+        且有选中时生效(handler自查 _select_mode/_selected/isVisible,
+        时间线页无文本输入框, 单键不与任何输入冲突)。"""
         from PySide6.QtGui import QKeySequence, QShortcut
         acts = {"k": lambda: self._mark_apply("keep"),
                 "p": lambda: self._mark_apply("pending"),
@@ -41,6 +44,14 @@ class SelectBarMixin:
         for k, fn in acts.items():
             sc = QShortcut(QKeySequence(k), self)
             sc.activated.connect(fn)
+        sc = QShortcut(QKeySequence("Ctrl+Z"), self)
+        sc.activated.connect(self._undo_shortcut)
+
+    def _undo_shortcut(self):
+        """Ctrl+Z(TL2): 仅多选模式动作(弹窗上的「撤销」按钮不受此限)。"""
+        if not self._select_mode or not self.isVisible():
+            return
+        self._undo_last_mark()
 
     def _sel_date_range(self):
         """当前树点击节点→(d1,d2); 未点/杂项节点→None(回落今天)。"""
@@ -60,11 +71,15 @@ class SelectBarMixin:
         return None
 
     def _add_to_collection(self):
-        ids = sorted(self._selected)
+        self._add_to_collection_ids(sorted(self._selected), self.col_btn)
+
+    def _add_to_collection_ids(self, ids, anchor):
+        """按ids弹出「加入作品集」菜单(TL4拆出的内核; 原槽读选区后调它,
+        右键菜单也走这里)。anchor=菜单锚定控件。"""
         if not ids:
             return
         from PySide6.QtWidgets import QInputDialog
-        m = make_menu(self.col_btn)
+        m = make_menu(anchor)
         cols = self.lib.collections_list()
         for c in cols[:12]:
             m.addAction(f"{c['name']} ({c['n']})",
@@ -73,8 +88,7 @@ class SelectBarMixin:
             m.addSeparator()
         m.addAction(t("新建作品集…", "New collection…"),
                     lambda: self._apply_collection(None, ids))
-        m.exec(self.col_btn.mapToGlobal(
-            self.col_btn.rect().bottomLeft()))
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def _apply_collection(self, col_id, ids):
         from PySide6.QtWidgets import QInputDialog
@@ -149,20 +163,25 @@ class SelectBarMixin:
         self.spot_btn.setEnabled(n > 0)
         self.selshare_btn.setEnabled(n > 0)
         self.rm_btn.setEnabled(n > 0)
-        self.rere_btn.setEnabled(n > 0)
+        self.species_btn.setEnabled(n > 0)
+        self.cull_sel_btn.setEnabled(n > 0)
         self.all_btn.setText(t("全不选", "Deselect all") if self._all_selected()
                              else t("全选", "Select all"))
 
     def _on_item_click(self, pid: int, item=None, group_ids=None, ev=None):
-        # 0.8.6连拍修错: 封面右键=组级菜单(整组改鸟种/整组重新识别);
-        # 非连拍单张不弹(改判走多选工具条, 保持原路径)
+        # TL4(2026-12-13): 连拍封面右键=组级菜单在最前, 分隔线后追加同一套
+        # 单项菜单(作用于封面那张); 其余缩略图直接弹单项菜单
         if ev is not None and getattr(ev, "button", None) is not None                 and ev.button() == Qt.RightButton:
             from ..burst_actions import make_group_menu
             try:
-                make_group_menu(self.lib, self.win, pid, self,
-                                ev.globalPos())
+                shown = make_group_menu(self.lib, self.win, pid, self,
+                                        ev.globalPos(),
+                                        single_fill=self._fill_single_ctx_menu)
             except RuntimeError:
-                pass
+                pass    # 僵尸控件(重建间隙): 与旧行为一致直接吞掉
+            else:
+                if not shown:
+                    self._show_context_menu(pid, ev.globalPos())
             return
         if self._select_mode:
                 # Shift+click: 以上次点击为锚点, 按显示顺序选中头尾之间全部
@@ -275,7 +294,10 @@ class SelectBarMixin:
             QApplication.beep()
 
     def _batch_share_sel(self):
-        ids = sorted(self._selected)
+        self._batch_share_ids(sorted(self._selected))
+
+    def _batch_share_ids(self, ids):
+        """按ids逐张出分享卡(TL3/TL4拆出的内核; 原槽读选区后调它)。"""
         if not ids:
             return
         from ..batch_share_dialog import BatchShareDialog
@@ -286,25 +308,94 @@ class SelectBarMixin:
     # 快捷键只在多选模式且有选中时生效(单张打星走查看器); 就地更新
     # 网格角标避免整页重建(多选模式网格必全展开, _grid_items全覆盖)
 
+    # ---------- 标记/星级应用(TL2撤销接入) + 撤销 ----------
+
+    def _mark_undo(self):
+        """MarkUndo单例(TL2): 一个图库一个实例(按图库缓存, 挂在模块里)。
+        改库之前 push_*; 模块尚未就绪时返回None(静默跳过, 不打断打标)。"""
+        try:
+            from ...core.mark_undo import MarkUndo
+        except ImportError:
+            return None
+        return MarkUndo.get(self.lib)
+
     def _mark_apply(self, pick: str):
         if not self._select_mode or not self._selected or not self.isVisible():
             return
-        self.lib.set_pick(sorted(self._selected), pick)
+        ids = sorted(self._selected)
+        mu = self._mark_undo()
+        if mu is not None:
+            mu.push_pick(ids, pick)     # 改库之前入栈(TL2)
+        self.lib.set_pick(ids, pick)
         self._after_mark(pick=pick)
+        if mu is not None:
+            self._notify_marked(n=len(ids), pick=pick, mu=mu)
 
     def _rate_apply(self, n: int):
         if not self._select_mode or not self._selected or not self.isVisible():
             return
-        self.lib.set_rating(sorted(self._selected), n)
+        ids = sorted(self._selected)
+        mu = self._mark_undo()
+        if mu is not None:
+            mu.push_rating(ids, n)      # 改库之前入栈(TL2)
+        # TL7: 打星统一走 rating_sync(设置里开了写回时顺带写进照片文件)
+        rating_sync.set_rating(self.lib, ids, n)
         self._after_mark(stars=n)
+        if mu is not None:
+            self._notify_marked(n=len(ids), stars=n, mu=mu)
 
-    def _after_mark(self, pick: str | None = None, stars: int | None = None):
-        """就地刷新选中项角标; 筛选激活时(标记可能让项移出筛选)整页刷。"""
+    def _undo_last_mark(self):
+        """Ctrl+Z/弹窗「撤销」(TL2): 还原上一步→刷新+发信号→弹「已撤销」。
+        can_undo() 为假时不动作。"""
+        mu = self._mark_undo()
+        if mu is None or not mu.can_undo():
+            return
+        if not mu.undo():
+            return
+        # 星级/标记不在数据签名里, refresh()会被签名门跳过→force重建
+        self.refresh(force=True)
+        if hasattr(self.win, "library_changed"):
+            self.win.library_changed.emit()
+        try:
+            from ..notify_popup import NotifyPopup
+            NotifyPopup.show(self.win, t("已撤销", "Undone"), ms=3000)
+        except ImportError:
+            pass
+
+    def _notify_marked(self, n: int, pick=None, stars=None, mu=None):
+        """TL2: 打标/打星后弹不抢焦点的通知(带「撤销」)。侧栏状态栏里
+        原有的提示文字照常保留——弹窗是额外提醒, 不是替代(用户2026-12-13
+        确认「弹窗，同时提示也留在侧栏」)。"""
+        try:
+            from ..notify_popup import NotifyPopup
+        except ImportError:
+            return
+        if pick is not None:
+            txt = {"keep": t(f"已把 {n} 张标为保留", f"Marked {n} as keep"),
+                   "pending": t(f"已把 {n} 张标为待定",
+                                f"Marked {n} as pending"),
+                   "reject": t(f"已把 {n} 张标为拒绝",
+                               f"Marked {n} as reject"),
+                   "": t(f"已清除 {n} 张的标记",
+                         f"Cleared pick for {n} photo(s)")}.get(
+                pick, t(f"已改 {n} 张标记", f"Updated {n} photo(s)"))
+        else:
+            txt = (t(f"已给 {n} 张打 {stars} 星", f"Rated {n} photo(s) "
+                     f"{stars} stars") if stars
+                   else t(f"已清除 {n} 张的星级",
+                          f"Cleared rating for {n} photo(s)"))
+        NotifyPopup.show(self.win, txt, action_text=t("撤销", "Undo"),
+                         action_fn=self._undo_last_mark)
+
+    def _after_mark(self, pick: str | None = None, stars: int | None = None,
+                    ids=None):
+        """就地刷新项角标(ids缺省=选区); 筛选激活时(标记可能让项移出
+        筛选)整页刷。TL4: 右键单张(不在选区)也走这里。"""
         if (self.rating_filter.currentIndex() or
                 self.pick_filter.currentIndex()):
             self.refresh(force=True)
             return
-        for pid in self._selected:
+        for pid in (self._selected if ids is None else ids):
             it = self._grid_items.get(pid)
             if it is None:
                 continue
@@ -448,7 +539,10 @@ class SelectBarMixin:
               f"Written {ok} · skipped (non-JPEG) {skip} · failed {fail}"))
 
     def _batch_set_spot(self):
-        ids = sorted(self._selected)
+        self._batch_set_spot_ids(sorted(self._selected))
+
+    def _batch_set_spot_ids(self, ids):
+        """按ids批量挂鸟点(TL4拆出的内核; 原槽读选区后调它)。"""
         if not ids:
             return
         from ..spot_dialog import BatchSpotDialog
@@ -474,11 +568,15 @@ class SelectBarMixin:
                 for p in v]
 
     def _batch_remove(self):
-        ids = sorted(self._selected)
+        self._batch_remove_ids(sorted(self._selected))
+
+    def _batch_remove_ids(self, ids):
+        """按ids移出鸟迹(TL4拆出的内核; 带确认)。移除后清空选区——
+        多选场景下选区成员已不存在; 单张右键场景选区本来就为空。"""
         if not ids:
             return
         r = QMessageBox.question(
-            self, t("批量从鸟迹移除", "Batch remove from BirdTrace"),
+            self, t("从鸟迹移除", "Remove from BirdTrace"),
             t(f"从鸟迹移除选中的 {len(ids)} 张照片？\n\n"
               "原始照片文件不会被移动或删除，只是鸟迹不再记录它们"
               "（识别记录、鸟点挂载一并移除）。",
@@ -573,13 +671,18 @@ class SelectBarMixin:
         dlg.setWindowTitle(t("识别地区与鸟点", "Region & spot"))
         form = QFormLayout(dlg)
         # 识别范围(1.0冲刺②): 默认增量=不动人工确认(安全默认);
-        # 全量=旧行为(覆盖人工确认, 确认框已警告)
+        # 全量=旧行为(覆盖人工确认, 确认框已警告)。
+        # TL8(2026-12-13): 上次选择的范围跨次记忆(prefs.reidentify键);
+        # 识别地区与鸟点按规格不记。
         scope_combo = QComboBox()
-        scope_combo.addItem(t("增量：只跑未识别/待复核/低置信",
+        scope_combo.addItem(t("增量：只跑未识别/待复核/低把握",
                               "Incremental: unidentified/pending/low conf only"),
                             "pending")
         scope_combo.addItem(t("全量：覆盖全部（含人工确认）",
                               "Full: overwrite all (incl. manual)"), "all")
+        saved_scope = prefs.recall(self.lib, "reidentify").get("scope")
+        if saved_scope in ("pending", "all"):
+            scope_combo.setCurrentIndex(scope_combo.findData(saved_scope))
         form.addRow(t("识别范围", "Scope"), scope_combo)
         regions_mod = __import__("app.core.regions", fromlist=["regions"])
         reg_combo = QComboBox()
@@ -633,6 +736,7 @@ class SelectBarMixin:
         if spot_choice != "keep":
             self.lib.set_photos_spot(ids, spot_choice)
         scope = scope_combo.currentData() or "pending"
+        prefs.remember(self.lib, "reidentify", {"scope": scope})   # TL8记忆
         reset_ids = self.lib.reset_recognition(ids, scope=scope)
         if scope == "pending" and len(reset_ids) < len(ids):
             QMessageBox.information(
@@ -676,12 +780,13 @@ class SelectBarMixin:
         self.refresh()
 
     def _build_sel_bar(self):
-        """多选工具条(c8自_build_ui切出)。
-
-        2026-11-30审视: 13个按钮挤在单行QHBoxLayout里, 自然宽1357px——窗宽
-        不到约1600就被布局压窄, 文字成片被截("重新识别…"只剩"识")。现把
-        动作区换成可换行的FlowLayout: 宽时仍是一行靠右(与原布局同), 放不下
-        才折行、工具条随之变高; 按钮顺序不变。「完成」固定在右端。"""
+        """多选工具条(TL6 2026-12-13按使用频率重排):
+        已选N张 · 全选/全不选 · 按日期… ｜ 标记▾(主按钮) · 改鸟种… · 分享卡… ·
+        设置鸟点… · 加入作品集… · 过片… ｜ 更多▾(重新识别…/写回XMP/
+        把星级写回照片…/识别视频帧…) ｜ 隔离区… · 从鸟迹移除…(红) · 完成。
+        「标记」菜单内容沿用现状, 升为主按钮样式; 「重新识别」从主按钮
+        降为「更多」里的普通项。动作区沿用可换行FlowLayout(2026-11-30
+        审视: 宽时一行靠右, 放不下折行), 「完成」固定在右端。"""
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QHBoxLayout
         self.sel_bar = QFrame()
@@ -707,27 +812,9 @@ class SelectBarMixin:
         sb.addStretch(1)
         acts = FlowLayout(spacing=8, compact_hint=True)
         sb.addLayout(acts)
-        self.spot_btn = QPushButton(t("设置鸟点…", "Set spot…"))
-        self.spot_btn.setCursor(Qt.PointingHandCursor)
-        self.spot_btn.setToolTip(t(
-            "给选中的照片批量挂载同一个鸟点（可搜索/新建/取消挂载）",
-            "Mount the selected photos to one spot "
-            "(search / create / unmount)"))
-        self.spot_btn.clicked.connect(self._batch_set_spot)
-        acts.addWidget(self.spot_btn)
-        self.selshare_btn = QPushButton(t("分享卡…", "Share cards…"))
-        self.selshare_btn.setCursor(Qt.PointingHandCursor)
-        self.selshare_btn.setToolTip(t(
-            "按所选照片逐张导出分享卡", "Export one share card per selected photo"))
-        self.selshare_btn.clicked.connect(self._batch_share_sel)
-        acts.addWidget(self.selshare_btn)
-        self.rere_btn = QPushButton(t("重新识别…", "Re-identify…"))
-        self.rere_btn.setObjectName("Primary")
-        self.rere_btn.setCursor(Qt.PointingHandCursor)
-        self.rere_btn.clicked.connect(self._batch_rerecognize)
-        acts.addWidget(self.rere_btn)
-        # 标记菜单(1.0冲刺①+⑨): 三态+星级, 也可用快捷键 K/P/X/U/0-5
-        self.mark_btn = QPushButton(t("标记…", "Mark…"))
+        # 标记(TL6主按钮): 菜单内容沿用现状(快捷键 K/P/X/U/0-5 不变)
+        self.mark_btn = QPushButton(t("标记", "Mark"))
+        self.mark_btn.setObjectName("Primary")
         self.mark_btn.setCursor(Qt.PointingHandCursor)
         m = make_menu(self.mark_btn)
         m.addAction(t("保留 (K)", "Keep (K)"),
@@ -746,16 +833,29 @@ class SelectBarMixin:
         self.mark_btn.setMenu(m)
         mark_menu_button(self.mark_btn)      # 右侧留箭头位+主题色自绘箭头
         acts.addWidget(self.mark_btn)
-        self.quar_btn = QPushButton(t("隔离区…", "Quarantine…"))
-        self.quar_btn.setCursor(Qt.PointingHandCursor)
-        self.quar_btn.setToolTip(t(
-            "把选中的照片移入库目录下的隔离区（可预览清单后确认，随时恢复，"
-            "绝不覆盖同名文件，不提供永久删除）",
-            "Move selected photos into the library quarantine folder "
-            "(preview first, restore anytime; never overwrites existing "
-            "files, no permanent delete)"))
-        self.quar_btn.clicked.connect(self._open_quarantine)
-        acts.addWidget(self.quar_btn)
+        # 改鸟种(TL4/TL6): 弹选鸟器, 确认文案照鸟种页「改鸟种…」
+        self.species_btn = QPushButton(t("改鸟种…", "Change species…"))
+        self.species_btn.setCursor(Qt.PointingHandCursor)
+        self.species_btn.setToolTip(t(
+            "把所选照片的鸟种改为另一鸟种（写入人工确认，AI原值不动）",
+            "Re-assign the selected photos to another species (a manual "
+            "confirmation is written; the AI's raw value is kept)"))
+        self.species_btn.clicked.connect(self._batch_change_species)
+        acts.addWidget(self.species_btn)
+        self.selshare_btn = QPushButton(t("分享卡…", "Share cards…"))
+        self.selshare_btn.setCursor(Qt.PointingHandCursor)
+        self.selshare_btn.setToolTip(t(
+            "按所选照片逐张导出分享卡", "Export one share card per selected photo"))
+        self.selshare_btn.clicked.connect(self._batch_share_sel)
+        acts.addWidget(self.selshare_btn)
+        self.spot_btn = QPushButton(t("设置鸟点…", "Set spot…"))
+        self.spot_btn.setCursor(Qt.PointingHandCursor)
+        self.spot_btn.setToolTip(t(
+            "给选中的照片批量挂载同一个鸟点（可搜索/新建/取消挂载）",
+            "Mount the selected photos to one spot "
+            "(search / create / unmount)"))
+        self.spot_btn.clicked.connect(self._batch_set_spot)
+        acts.addWidget(self.spot_btn)
         # 加入作品集(1.0冲刺⑮): 选中集追加, 也可现场新建
         self.col_btn = QPushButton(t("加入作品集…", "Add to collection…"))
         self.col_btn.setCursor(Qt.PointingHandCursor)
@@ -766,28 +866,60 @@ class SelectBarMixin:
             "one photo can belong to many"))
         self.col_btn.clicked.connect(self._add_to_collection)
         acts.addWidget(self.col_btn)
-        # ⑪XMP回填(默认关, 开启后可用): 把当前生效鸟种批量写进原图XMP
-        self.xmp_btn = QPushButton(t("写回XMP", "Write XMP"))
-        self.xmp_btn.setCursor(Qt.PointingHandCursor)
-        self.xmp_btn.setToolTip(t(
+        # 过片(TL3): 以选区(显示顺序)开过片对话框
+        self.cull_sel_btn = QPushButton(t("过片…", "Cull…"))
+        self.cull_sel_btn.setCursor(Qt.PointingHandCursor)
+        self.cull_sel_btn.setToolTip(t(
+            "过片模式：逐张看选中的照片，打标记后自动跳下一张",
+            "Cull mode for the selection: view one by one; marking "
+            "auto-advances to the next"))
+        self.cull_sel_btn.clicked.connect(self._open_cull_sel)
+        acts.addWidget(self.cull_sel_btn)
+        # 更多▾(TL6): 中频批量动作收纳(「重新识别」自主按钮降为普通项)
+        self.more_btn = QPushButton(t("更多", "More"))
+        self.more_btn.setCursor(Qt.PointingHandCursor)
+        mm = make_menu(self.more_btn)
+        a_rere = mm.addAction(t("重新识别…", "Re-identify…"))
+        a_rere.setToolTip(t("对所选照片重新识别（增量默认不动人工确认）",
+                            "Re-identify the selected photos"))
+        a_rere.triggered.connect(self._batch_rerecognize)
+        a_xmp = mm.addAction(t("写回XMP", "Write XMP"))
+        a_xmp.setToolTip(t(
             "把所选照片当前生效的鸟种关键词/日期/版权写进 JPEG 的 XMP 段"
             "（需先在设置里开启 XMP 写回；只处理 JPEG，失败逐条报告）",
             "Write the effective species keywords/date/copyright into the "
             "JPEG XMP segment (enable in Settings first; JPEG only, "
             "per-file failures reported)"))
-        self.xmp_btn.clicked.connect(self._batch_write_xmp)
-        acts.addWidget(self.xmp_btn)
+        a_xmp.triggered.connect(self._batch_write_xmp)
+        a_wb = mm.addAction(t("把星级写回照片…", "Write ratings back to photos…"))
+        a_wb.setToolTip(t(
+            "把库里的人工星级写进照片文件（JPEG 的 XMP Rating，"
+            "Lightroom/资源管理器可见；需先在设置里开启）",
+            "Write the manual star ratings into the photo files (JPEG XMP "
+            "Rating, visible in Lightroom/Explorer; enable in Settings first)"))
+        a_wb.triggered.connect(self._batch_writeback_ratings)
         # ⑬抽帧识别: 所选视频抽首/中/尾帧喂现有引擎, 不碰识别worker(冻结)
-        self.vrec_btn = QPushButton(t("识别视频帧…", "Identify video frames…"))
-        self.vrec_btn.setCursor(Qt.PointingHandCursor)
-        self.vrec_btn.setToolTip(t(
+        a_vrec = mm.addAction(t("识别视频帧…", "Identify video frames…"))
+        a_vrec.setToolTip(t(
             "对所选视频抽首/中/尾三帧送识别，取最高置信结果入库"
             "（低置信自动进待复核；视频不参与自动识别池）",
             "Extract first/middle/last frames of the selected videos for "
             "identification; the best result is recorded (low confidence "
             "goes to pending review)"))
-        self.vrec_btn.clicked.connect(self._batch_identify_videos)
-        acts.addWidget(self.vrec_btn)
+        a_vrec.triggered.connect(self._batch_identify_videos)
+        self.more_btn.setMenu(mm)
+        mark_menu_button(self.more_btn)      # 右侧留箭头位+主题色自绘箭头
+        acts.addWidget(self.more_btn)
+        self.quar_btn = QPushButton(t("隔离区…", "Quarantine…"))
+        self.quar_btn.setCursor(Qt.PointingHandCursor)
+        self.quar_btn.setToolTip(t(
+            "把选中的照片移入库目录下的隔离区（可预览清单后确认，随时恢复，"
+            "绝不覆盖同名文件，不提供永久删除）",
+            "Move selected photos into the library quarantine folder "
+            "(preview first, restore anytime; never overwrites existing "
+            "files, no permanent delete)"))
+        self.quar_btn.clicked.connect(self._open_quarantine)
+        acts.addWidget(self.quar_btn)
         self.rm_btn = QPushButton(t("从鸟迹移除…", "Remove from BirdTrace…"))
         # 危险动作=红字描边; 禁用态走主题的灰(旧版写死浅粉, 深色下发白)
         self.rm_btn.setStyleSheet(
@@ -804,3 +936,273 @@ class SelectBarMixin:
         sb.addWidget(done_btn)
         self.sel_bar.setVisible(False)
         return self.sel_bar
+
+    # ---------- 过片入口(TL3, WP-TL批次) ----------
+
+    def _open_cull_visible(self):
+        """头部「过片」(TL3): 以当前筛选后所有可见照片(显示顺序)开过片
+        对话框; 没有可见照片时按钮置灰(refresh里同步), 这里再兜底一次。"""
+        ids = list(getattr(self, "_visible_order", []) or [])
+        if not ids:
+            return
+        self._open_cull(ids)
+
+    def _open_cull_sel(self):
+        """多选工具条「过片…」(TL3): 以选区(显示顺序)开过片对话框。"""
+        order = list(getattr(self, "_visible_order", [])
+                     or self._order_ids or [])
+        ids = [p for p in order if p in self._selected] \
+            if order else sorted(self._selected)
+        if not ids:
+            return
+        self._open_cull(ids)
+
+    def _open_cull(self, ids):
+        """开过片对话框(WP-TL批次提供); 小结按钮交给时间线现成能力
+        (share/collection=按ids的内核, export=导出向导); 返回后刷新+发信号
+        (星级/标记不在数据签名里, refresh用force防签名门吞掉)。"""
+        from ..cull_dialog import CullDialog
+        dlg = CullDialog(self.lib, self.win, ids, parent=self.win, handlers={
+            "share": self._batch_share_ids,
+            "collection": lambda pids: self._add_to_collection_ids(
+                list(pids), self.win),
+            "export": lambda _pids: self._export_wizard(),
+        })
+        dlg.exec()
+        self.refresh(force=True)
+        if hasattr(self.win, "library_changed"):
+            self.win.library_changed.emit()
+
+    # ---------- 批量改鸟种(TL4/TL6) ----------
+
+    def _batch_change_species(self):
+        """改鸟种(多选工具条): 弹选鸟器, 确认文案照鸟种页「改鸟种…」
+        (含「候选里本就包含目标鸟种的有几张」), 调 lib.set_species_batch
+        写人工确认(AI原值不动)。时间线不限来源鸟种(与鸟种页不同)。"""
+        ids = sorted(self._selected)
+        if not ids:
+            return
+        from ..species_pick import SpeciesPickDialog
+        dlg = SpeciesPickDialog(
+            self.lib, t(f"改鸟种 · 已选 {len(ids)} 张",
+                        f"Change species · {len(ids)} selected"), self)
+        dlg.exec()
+        code = dlg.selected_code
+        if not code:
+            return
+        sp = self.lib.species_info(code)
+        name = (sp["cn"] if sp else code)
+        # 候选命中提示(照鸟种页写法): 所选里多少张的候选本就包含目标种
+        n_hit = self._top5_hit(ids, code)
+        msg = t(
+            f"把所选 {len(ids)} 张照片的鸟种改为「{name}」？\n\n"
+            "将写入人工确认标记（覆盖这些照片现有的人工确认状态）；"
+            "AI识别原值保留，统计与鸟种库随即更新。\n\n"
+            "一图多鸟的照片请到查看器里逐张处理。",
+            f"Change the species of the {len(ids)} selected photos to "
+            f"\"{sp['en'] if sp else code}\"?\n\nA manual confirmation is "
+            "written (overriding any existing one); the AI's raw value is "
+            "kept, and stats & the species library update at once.\n\n"
+            "Photos showing several birds: handle them one by one in "
+            "the viewer.")
+        if n_hit:
+            msg += "\n\n" + t(
+                f"所选中有 {n_hit} 张的候选列表里本就包含目标鸟种（低风险改判）。",
+                f"{n_hit} of them already had the target species among "
+                "their candidates (low-risk correction).")
+        if QMessageBox.question(
+                self, t("批量改鸟种", "Batch change species"),
+                msg, QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.lib.set_species_batch(ids, code)
+        self.win.library_changed.emit()
+        self.refresh(force=True)
+
+    def _top5_hit(self, ids: list[int], code: str) -> int:
+        """所选照片里候选(top5)包含目标鸟种的张数(照鸟种页_top5_hit写法)。"""
+        import json
+        q = ",".join("?" * len(ids))
+        hits: set[int] = set()
+        for r in self.lib.conn.execute(
+                f"SELECT photo_id, top5_json FROM records "
+                f"WHERE photo_id IN ({q})", ids).fetchall():
+            try:
+                top5 = json.loads(r["top5_json"] or "[]")
+            except Exception:
+                top5 = []
+            if any(c.get("code") == code for c in top5):
+                hits.add(r["photo_id"])
+        return len(hits)
+
+    # ---------- 星级写回照片(TL7, WP-R) ----------
+
+    def _batch_writeback_ratings(self):
+        """把星级写回照片…(TL7): 对选区里库内有星级的照片跑
+        rating_sync.write_back_batch(进度框+可取消), 结束报成功/失败/跳过;
+        没有选区=先确认再对全库有星级的照片写回; 开关(rating_writeback)
+        没开时提示并给「去设置」。"""
+        from PySide6.QtWidgets import QProgressDialog
+        from ...core import rating_sync
+        if self.lib.get_setting("rating_writeback", "0") != "1":
+            box = QMessageBox(self)
+            box.setWindowTitle(t("星级写回未开启", "Rating write-back is off"))
+            box.setText(t(
+                "把星级写进照片文件（JPEG 的 XMP Rating，Lightroom / "
+                "资源管理器可见）的开关还没打开——先到设置里开启。",
+                "The switch for writing star ratings into photo files "
+                "(JPEG XMP Rating, visible in Lightroom/Explorer) is off "
+                "— enable it in Settings first."))
+            go = box.addButton(t("去设置", "Go to settings"),
+                               QMessageBox.AcceptRole)
+            box.addButton(t("取消", "Cancel"), QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is go and hasattr(self.win, "switch_to"):
+                self.win.switch_to("settings")
+            return
+        if self._selected:
+            q = ",".join("?" * len(self._selected))
+            targets = [r["id"] for r in self.lib.conn.execute(
+                f"SELECT id FROM photos WHERE id IN ({q}) "
+                f"AND IFNULL(rating,0)>0 ORDER BY id",
+                sorted(self._selected)).fetchall()]
+            if not targets:
+                QMessageBox.information(
+                    self, t("把星级写回照片", "Write ratings back to files"),
+                    t("所选照片里没有已评星级的。",
+                      "None of the selected photos has a star rating."))
+                return
+        else:
+            n = self.lib.conn.execute(
+                "SELECT COUNT(*) FROM photos WHERE IFNULL(rating,0)>0"
+            ).fetchone()[0]
+            if not n:
+                QMessageBox.information(
+                    self, t("把星级写回照片", "Write ratings back to files"),
+                    t("库里还没有已评星级的照片。",
+                      "No rated photos in the library yet."))
+                return
+            if QMessageBox.question(
+                    self, t("把星级写回照片", "Write ratings back to files"),
+                    t(f"当前没有选中照片——对全库 {n} 张已评星级的照片写回？",
+                      f"No photos selected — write ratings back for all {n} "
+                      "rated photos in the library?"),
+                    QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                return
+            targets = [r["id"] for r in self.lib.conn.execute(
+                "SELECT id FROM photos WHERE IFNULL(rating,0)>0 ORDER BY id")]
+        prog = QProgressDialog(t("正在把星级写回照片文件…",
+                                 "Writing ratings back to files…"),
+                               t("取消", "Cancel"), 0, len(targets), self.win)
+        prog.setWindowModality(Qt.WindowModal)
+        res = rating_sync.write_back_batch(
+            self.lib, targets,
+            progress_cb=lambda done, _total: prog.setValue(done),
+            cancelled_cb=prog.wasCanceled)
+        prog.close()
+        QMessageBox.information(
+            self.win, t("星级写回完成", "Rating write-back done"),
+            t(f"成功 {res['ok']} · 失败 {res['failed']} · 跳过 {res['skipped']}",
+              f"Written {res['ok']} · failed {res['failed']} · "
+              f"skipped {res['skipped']}"))
+
+    # ---------- 右键菜单(TL4) ----------
+
+    def _ctx_ids(self, pid: int) -> list[int]:
+        """右键标记/星级/鸟点/作品集/移除的作用对象(TL4): 多选模式下该张
+        在选区内=整个选区, 否则=该张自己。"""
+        if self._select_mode and pid in self._selected:
+            return sorted(self._selected)
+        return [pid]
+
+    def _show_context_menu(self, pid: int, global_pos):
+        """缩略图右键菜单(TL4): 打开/生成分享卡/标记/星级/鸟点/作品集/
+        资源管理器/移除(红, 需确认)。"""
+        from PySide6.QtWidgets import QMenu
+        m = make_menu(self)
+        self._fill_single_ctx_menu(m, pid)
+        m.exec(global_pos)
+
+    def _fill_single_ctx_menu(self, m, pid: int):
+        """单项右键菜单内容(TL4): 连拍封面场景追加在组级菜单之后
+        (作用于封面那张), 单张场景自成菜单。标记/星级经 _apply_*_ids
+        接入TL2撤销弹窗(仅多选模式弹)。"""
+        from PySide6.QtWidgets import QLabel, QWidgetAction
+        ids = self._ctx_ids(pid)
+        one = [pid]
+        m.addAction(t("打开", "Open"), lambda: self._ctx_open(pid))
+        m.addAction(t("生成分享卡…", "Share card…"),
+                    lambda: self._batch_share_ids(one))
+        mm = m.addMenu(t("标记", "Mark"))
+        for label, val in ((t("保留", "Keep"), "keep"),
+                           (t("待定", "Pending"), "pending"),
+                           (t("拒绝", "Reject"), "reject"),
+                           (t("清除", "Clear"), "")):
+            mm.addAction(label, lambda _v=val: self._apply_mark_ids(ids, _v))
+        mr = m.addMenu(t("星级", "Rating"))
+        for n in range(1, 6):
+            mr.addAction("★" * n, lambda _n=n: self._apply_rate_ids(ids, _n))
+        mr.addAction(t("清星", "Clear rating"),
+                     lambda: self._apply_rate_ids(ids, 0))
+        m.addAction(t("设置鸟点…", "Set spot…"),
+                    lambda: self._batch_set_spot_ids(ids))
+        m.addAction(t("加入作品集…", "Add to collection…"),
+                    lambda: self._add_to_collection_ids(ids, self))
+        m.addAction(t("在资源管理器中显示", "Show in Explorer"),
+                    lambda: self._show_in_explorer(pid))
+        m.addSeparator()
+        # 危险动作=红字(QAction无样式, 用QWidgetAction托红QLabel, 照全局
+        # QSS对QMenu item的行高留白; QLabel不吃鼠标按下→点击落到菜单上照常触发)
+        lab = QLabel(t("从鸟迹移除…", "Remove from BirdTrace…"))
+        lab.setStyleSheet(
+            f"color:{theme.RED};background:transparent;padding:5px 22px 5px 12px;")
+        wa = QWidgetAction(m)
+        wa.setDefaultWidget(lab)
+        wa.triggered.connect(lambda: self._batch_remove_ids(ids))
+        m.addAction(wa)
+
+    def _ctx_open(self, pid: int):
+        """右键「打开」=左键同路径: 连拍封面在组内翻看, 其余按库序进查看器。"""
+        from ..burst_actions import group_photo_ids
+        if self._collapse_on():
+            gids = group_photo_ids(self.lib, pid)
+            if len(gids) > 1:
+                self._open(pid, gids)
+                return
+        ids = [r["id"] for r in self.lib.conn.execute(
+            "SELECT id FROM photos ORDER BY id")]
+        self._open(pid, ids)
+
+    def _show_in_explorer(self, pid: int):
+        """在资源管理器中显示(照查看器_path_clicked的做法: 选中该文件)。"""
+        import subprocess
+        r = self.lib.conn.execute(
+            "SELECT path FROM photos WHERE id=?", (pid,)).fetchone()
+        p = r["path"] if r else ""
+        if p and Path(p).exists():
+            subprocess.Popen(["explorer", "/select,", p])
+
+    def _apply_mark_ids(self, ids, pick: str):
+        """按ids打标记(TL4右键内核): 多选模式接入TL2撤销弹窗; 非多选单张
+        直接改不弹通知(规格: 撤销只覆盖时间线多选与过片两处)。"""
+        if not ids:
+            return
+        mu = self._mark_undo() if self._select_mode else None
+        if mu is not None:
+            mu.push_pick(list(ids), pick)   # 改库之前入栈(TL2)
+        self.lib.set_pick(list(ids), pick)
+        self._after_mark(pick=pick, ids=ids)
+        if mu is not None:
+            self._notify_marked(n=len(ids), pick=pick, mu=mu)
+
+    def _apply_rate_ids(self, ids, n: int):
+        """按ids打星级(TL4右键内核): 撤销接入同 _apply_mark_ids;
+        星级走 rating_sync.set_rating(TL7统一入口)。"""
+        if not ids:
+            return
+        mu = self._mark_undo() if self._select_mode else None
+        if mu is not None:
+            mu.push_rating(list(ids), n)    # 改库之前入栈(TL2)
+        rating_sync.set_rating(self.lib, list(ids), n)
+        self._after_mark(stars=n, ids=ids)
+        if mu is not None:
+            self._notify_marked(n=len(ids), stars=n, mu=mu)

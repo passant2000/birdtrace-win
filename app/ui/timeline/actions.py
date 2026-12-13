@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from ...i18n import t, sname
+from ...core import prefs
 from ... import theme
 from ...media import ensure_thumbnail
 from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
@@ -18,7 +19,9 @@ from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
 
 
 def site_sync_done_text(res: dict, out: dict) -> str:
-    """同步完成弹窗正文(纯函数, 便于单测)。"""
+    """同步完成弹窗正文(纯函数, 便于单测)。
+    TL10(2026-12-13): 低置信鸟种数之后补上 WP-M build_site 的三个排除数
+    (因待定/拒绝/1~2星未上站的照片张数, 为0的项不显示)。"""
     exc = res.get("excluded_species") or 0
     exc_note = ""
     if exc:
@@ -28,15 +31,28 @@ def site_sync_done_text(res: dict, out: dict) -> str:
             f"\n\n{exc} low-confidence species are not "
             "published; confirm them in Review and sync "
             "again.")
+    # 因标记档位未上站的照片数(WP-M excluded_*): 各自一行, 0不显示
+    lines = []
+    for key, zh_t, en_t in (
+            ("excluded_pending", "因标记为待定未上站 {n} 张",
+             "{n} photo(s) not published: marked pending"),
+            ("excluded_reject", "因标记为拒绝未上站 {n} 张",
+             "{n} photo(s) not published: marked reject"),
+            ("excluded_low_star", "因星级只有 1~2 星未上站 {n} 张",
+             "{n} photo(s) not published: rating only 1~2 stars")):
+        n = res.get(key) or 0
+        if n:
+            lines.append(t(zh_t.format(n=n), en_t.format(n=n)))
+    extra = ("\n\n" + "\n".join(lines)) if lines else ""
     return t(
         f"已部署 {res['species']} 个鸟种 / {res['thumb']} 张图。\n\n"
         f"正式网址：{out['project_url']}\n"
         f"本次部署：{out['url'] or out['project_url']}"
-        + exc_note,
+        + exc_note + extra,
         f"Deployed {res['species']} species / "
         f"{res['thumb']} images.\n\nSite: "
         f"{out['project_url']}\nThis deployment: "
-        f"{out['url'] or out['project_url']}" + exc_note)
+        f"{out['url'] or out['project_url']}" + exc_note + extra)
 
 
 class ActionsMixin:
@@ -70,12 +86,15 @@ class ActionsMixin:
     def _open_site(self):
         """静态图库站(1.0冲刺⑩): 一键生成纯静态站。"""
         from PySide6.QtWidgets import QFileDialog, QProgressDialog
+        # WP-P: 起始=上次站点输出目录, 没有才落图片目录
         dest = QFileDialog.getExistingDirectory(
             self, t("选择站点输出文件夹（建议空目录）",
                     "Choose output folder (empty recommended)"),
-            str(Path.home() / "Pictures"))
+            str(prefs.last_dir(self.lib, "static_site",
+                               Path.home() / "Pictures")))
         if not dest:
             return
+        prefs.set_last_dir(self.lib, "static_site", dest)
         from ...core.static_site import build_site
         pd = QProgressDialog(t("正在生成站点…", "Building site…"),
                              t("取消", "Cancel"), 0, 0, self)
@@ -88,6 +107,19 @@ class ActionsMixin:
             QMessageBox.warning(self, t("生成失败", "Build failed"), str(e))
             return
         pd.cancel()
+        # TL10(2026-12-13): 完成提示补上因待定/拒绝/低星未上站的张数(0不显示)
+        lines = []
+        for key, zh_t, en_t in (
+                ("excluded_pending", "因标记为待定未上站 {n} 张",
+                 "{n} photo(s) not published: marked pending"),
+                ("excluded_reject", "因标记为拒绝未上站 {n} 张",
+                 "{n} photo(s) not published: marked reject"),
+                ("excluded_low_star", "因星级只有 1~2 星未上站 {n} 张",
+                 "{n} photo(s) not published: rating only 1~2 stars")):
+            n = res.get(key) or 0
+            if n:
+                lines.append(t(zh_t.format(n=n), en_t.format(n=n)))
+        excl_note = ("\n\n" + "\n".join(lines)) if lines else ""
         QMessageBox.information(
             self, t("静态站已生成", "Site built"),
             t(f"已生成 {res['species']} 个鸟种 / {res['thumb']} 张缩略图 到\n"
@@ -95,7 +127,7 @@ class ActionsMixin:
               "即可上线；index.html 双击本地也能看。",
               f"Built {res['species']} species / {res['thumb']} thumbs at\n"
               f"{res['dest']}\n\nDrag the folder to Cloudflare Pages to "
-              "publish; index.html also opens locally."))
+              "publish; index.html also opens locally.") + excl_note)
 
     def _sync_site_cloud(self):
         """同步到云端(2026-12-01): 静态站直传 Cloudflare Pages,
@@ -315,7 +347,9 @@ class ActionsMixin:
         记录中心/静态站收进菜单, 头部只留高频(选择/批量分享/连拍折叠/档位)。
         右侧箭头由全局QSS(QToolButton#ToolsBtn + ::menu-indicator)用主题色
         自绘——旧版文字里带「▾」且 QToolButton 没有任何全局样式, 深色主题下
-        是白底原生外观。"""
+        是白底原生外观。
+        WP-P(2026-12-13): 菜单按用途分三组(导出/发布/整理), 组间加分隔,
+        组名用 QMenu.addSection; 各项的槽与提示文字不变。"""
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QToolButton
         btn = QToolButton()
@@ -324,16 +358,10 @@ class ActionsMixin:
         btn.setCursor(Qt.PointingHandCursor)
         btn.setPopupMode(QToolButton.InstantPopup)
         m = make_menu(btn)
+        m.addSection(t("导出", "Export"))
         a_exp = m.addAction(t("导出…", "Export…"))
         a_exp.setToolTip(t("按范围/方式批量导出或原地重命名",
                            "Batch export or rename in place by range/mode"))
-        a_dup = m.addAction(t("查重…", "Find duplicates…"))
-        a_dup.setToolTip(t(
-            "找重复/相似照片候选：完全相同文件（跨月）+画面相似（同月）；"
-            "是否移除由你逐组确认",
-            "Find duplicate/similar photo candidates (identical files "
-            "across months + visually similar within a month); you confirm "
-            "each group before removing"))
         a_rep = m.addAction(t("记录中心…", "Bird report…"))
         a_rep.setToolTip(t(
             "按观鸟记录中心(birdreport.cn)导入思路导出上报行 CSV，"
@@ -347,6 +375,12 @@ class ActionsMixin:
             "Generate a static gallery site (mobile-first, three views); "
             "spot names/coordinates never included, originals never "
             "exported"))
+        # 今日收获卡入口(TL9 2026-12-13, WP-CARD): 以日期树选中的日期打开
+        a_day = m.addAction(t("今日收获卡…", "Today's harvest card…"))
+        a_day.setToolTip(t(
+            "把某一天的照片做成一张可分享的收获卡",
+            "Turn one day's photos into a shareable harvest card"))
+        m.addSection(t("发布", "Publish"))
         a_sync = m.addAction(t("同步到云端…", "Sync to cloud…"))
         a_sync.setToolTip(t(
             "把静态站一键发布到 Cloudflare Pages（增量，只传新图）；"
@@ -354,6 +388,14 @@ class ActionsMixin:
             "Publish the static site to Cloudflare Pages in one click "
             "(incremental); set the Account ID and API token in Settings "
             "first"))
+        m.addSection(t("整理", "Organize"))
+        a_dup = m.addAction(t("查重…", "Find duplicates…"))
+        a_dup.setToolTip(t(
+            "找重复/相似照片候选：完全相同文件（跨月）+画面相似（同月）；"
+            "是否移除由你逐组确认",
+            "Find duplicate/similar photo candidates (identical files "
+            "across months + visually similar within a month); you confirm "
+            "each group before removing"))
         a_rate = m.addAction(t("从照片文件读取星级…",
                                "Read star ratings from files…"))
         a_rate.setToolTip(t(
@@ -368,7 +410,17 @@ class ActionsMixin:
         a_dup.triggered.connect(self._open_dups)
         a_rep.triggered.connect(self._open_birdreport)
         a_site.triggered.connect(self._open_site)
+        a_day.triggered.connect(self._open_day_card)
         a_sync.triggered.connect(self._sync_site_cloud)
         a_rate.triggered.connect(self._read_file_ratings)
         btn.setMenu(m)
         return btn
+
+    def _open_day_card(self):
+        """今日收获卡(TL9→WP-CARD): 以当前日期树选中的日期(没有则None)
+        打开收获卡对话框; 惰性import(对话框由WP-CARD提供)。"""
+        from ..day_card_dialog import open_day_card_dialog
+        key = getattr(self, "_chips_key", None)
+        # 只有日节点("YYYY-MM|DD")是具体日期; 年/月节点不带日期
+        day = "-".join(key.split("|", 1)) if key and "|" in key else None
+        open_day_card_dialog(self.lib, self.win, date=day, parent=self)

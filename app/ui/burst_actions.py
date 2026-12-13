@@ -123,7 +123,7 @@ def reidentify_group(lib, win, parent, photo_id: int,
                 parent, t("整组重新识别完成", "Burst re-identified"),
                 t(f"整组 {summary['changed']} 张已统一为："
                   f"{info.get('cn') or summary.get('species')}"
-                  f"（置信 {summary.get('confidence', 0):.0%}）。",
+                  f"（识别把握 {summary.get('confidence', 0):.0%}）。",
                   f"The whole burst ({summary['changed']} photos) is now: "
                   f"{info.get('en') or summary.get('species')} "
                   f"({summary.get('confidence', 0):.0%})."))
@@ -146,9 +146,13 @@ def reidentify_group(lib, win, parent, photo_id: int,
     worker.start()
 
 
-def make_group_menu(lib, win, photo_id: int, parent_widget, global_pos):
+def make_group_menu(lib, win, photo_id: int, parent_widget, global_pos,
+                    single_fill=None):
     """连拍封面/组内右键菜单: 整组改鸟种 / 整组重新识别 / 组内对比选片 /
-    拆组(当前照片脱组) / 合组(同时间链邻帧并组) / 恢复自动分组。无组不弹。"""
+    拆组(当前照片脱组) / 合组(同时间链邻帧并组) / 恢复自动分组。无组不弹。
+    TL4(2026-12-13): single_fill(menu, photo_id) 给定时, 组级菜单之后加分隔线
+    并追加单项菜单(时间线的那一套, 作用于封面那张)——各项自带 triggered
+    连接, 点击即执行, 不影响组级项的 act 分发。"""
     ids = group_photo_ids(lib, photo_id)
     if len(ids) < 2:
         return False
@@ -169,6 +173,9 @@ def make_group_menu(lib, win, photo_id: int, parent_widget, global_pos):
     a5.setEnabled(not locked)
     a6 = menu.addAction(t("恢复自动分组", "Restore auto grouping"))
     a6.setEnabled(locked)
+    if single_fill is not None:
+        menu.addSeparator()
+        single_fill(menu, photo_id)   # TL4: 单项菜单在组级之后(封面那张)
     act = menu.exec(global_pos)
     if act == a1:
         change_group_species(lib, win, parent_widget, photo_id)

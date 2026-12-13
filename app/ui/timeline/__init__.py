@@ -47,6 +47,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._tl_sig = None            # 上次构建的数据签名(无变化跳过重建)
         self._view_narrowed = False    # 有任一筛选生效(全选口径收窄, 2026-12-13)
         self._visible_ids: set[int] = set()   # 筛选后全部照片id(refresh填充)
+        self._visible_order: list[int] = []   # 同上, 按显示顺序(过片TL3用)
         self._grid_items: dict[int, PhotoGridItem] = {}   # id→网格项(全选就地更新)
         self._ym_head: dict[str, QLabel] = {}   # "YYYY-MM"→月标题(时间树锚点)
         self._day_item: dict[str, PhotoGridItem] = {}   # "YYYY-MM|DD"→日首图
@@ -57,6 +58,9 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._resize_debounce.timeout.connect(self._on_relayout)
         self._build_ui()
         self._setup_shortcuts()
+        # 上次的六维筛选(WP-Q1): 构造完成即恢复(动态下拉已填好), 之后
+        # 首次refresh自然带上; 下拉变化由filters.py里防抖自动存
+        self._restore_tl_filters()
 
     def _build_ui(self):
         lay = QVBoxLayout(self)
@@ -84,6 +88,15 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self.title.add_action(self.share_btn)
         # 低频工具收纳(UI重设计c8): 导出/查重/记录中心/静态站 → 「工具 ▾」
         self.title.add_action(self._build_tools_button())
+        # 过片入口(TL3 2026-12-13): 以当前筛选后所有可见照片开过片对话框;
+        # 没有可见照片时置灰(可见集在refresh里填, 状态也随refresh更新)
+        self.cull_btn = QPushButton(t("过片", "Cull"))
+        self.cull_btn.setCursor(Qt.PointingHandCursor)
+        self.cull_btn.setToolTip(t(
+            "过片模式：逐张看，打标记后自动跳下一张",
+            "Cull mode: view one by one; marking auto-advances to the next"))
+        self.cull_btn.clicked.connect(self._open_cull_visible)
+        self.title.add_action(self.cull_btn)
         self.select_btn = QPushButton(t("选择", "Select"))
         self.select_btn.setObjectName("Primary")
         self.select_btn.setCursor(Qt.PointingHandCursor)
@@ -254,6 +267,8 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._view_narrowed = bool(self._tl_sp) or bool(
             ri or pi or ti or ci_col or si or ci)
         self._visible_ids = {p["id"] for v in raw.values() for p in v}
+        # 显示顺序(连拍折叠之前, TL3过片入口按此顺序处理全部可见照片)
+        self._visible_order = [p["id"] for v in raw.values() for p in v]
         counts = {ym: len(v) for ym, v in raw.items()}
         if self._collapse_on():
             from ...core.burst import collapse_bursts
@@ -267,6 +282,10 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self.title.set_title(tn(f"时间线 · {total} 张照片", f"Timeline · {total} photo",
                                   f"Timeline · {total} photos", total))
         self._sync_sel_ui()
+        # 活动筛选胶囊(TL5): 六维下拉变化必走refresh(force=True)→这里重建;
+        # 同时刷新头部「过片」按钮的可用态(可见照片数由本次refresh得出)
+        self._rebuild_filter_chips()
+        self.cull_btn.setEnabled(bool(self._visible_ids))
         # 原图可用性(0.8-②): 离线卷(移动硬盘没插)与真丢失分开——离线不是
         # 丢失, 缩略图/标注/统计照常, 插回即恢复, 不引导"重新链接"。
         try:

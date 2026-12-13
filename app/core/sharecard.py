@@ -18,9 +18,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QBuffer, QPointF, QRectF, Qt
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter,
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage, QPainter,
                            QPainterPath, QPen, QPixmap)
 
+from ..db import mark_tier_sql
 from ..i18n import t, sname
 
 CARD_W = 2000          # 默认输出宽(物理)
@@ -688,3 +689,266 @@ def pixmap_to_png_bytes(pm: QPixmap) -> bytes:
     buf.open(QBuffer.ReadWrite)
     pm.save(buf, "PNG")
     return bytes(buf.data())
+
+
+# ==================== 今日收获卡(WP-CARD, 收口与长远§9, 2026-12-13) ====================
+# 一次出片结束后, 一张卡告诉鸟友今天拍了什么: 标题+日期地点+当天鸟种
+# 网格(每格代表照+中文名)+底部「N 种 · M 张 · 拍摄者」。版式/主题/圆角/
+# 字体/品牌角标沿用上面的现有常量; 数据口径见 day_card_data。
+
+DAY_CARD_MAX_CELLS = 24    # 鸟种网格最多24格, 超出补一格「+k 种」(任务书口径)
+DAY_CARD_THUMB = 256       # 每格缩略图档位(磁盘缓存, 与站点全量档同尺寸)
+
+
+def day_grid_cells(species: list, max_cells: int = DAY_CARD_MAX_CELLS
+                   ) -> tuple[list, int]:
+    """收获卡网格取格(纯函数, 渲染与验证共用): 前 max_cells 格 +
+    超出数 k(最后一格写「+k 种」)。species 已按代表照最美排序。"""
+    cells = list(species[:max(1, max_cells)])
+    return cells, max(0, len(species) - len(cells))
+
+
+def day_name_font(name: str, cell_w: float, base_size: int
+                  ) -> tuple[int, bool]:
+    """收获卡格内鸟种名的字号与是否需省略(纯函数, 渲染与验证共用)。
+
+    从 base_size 起逐级(每级2px)缩号, 直到整名装进 cell_w; 地板=
+    base_size 的 60% 且不低于 26 设计px(2026-12-13验收: 6~8字名在
+    5列格宽256里不再截省略号, 只有地板仍装不下的 11+ 字名才省略)。
+    返回 (字号, 地板字号下仍放不空=True)。度量用与渲染同一套
+    _font(size, 700) 的 QFontMetrics, 与画笔实际绘制一致。"""
+    if not name:
+        return base_size, False
+    floor = max(26, int(base_size * 0.6))
+    size = base_size
+    while size > floor \
+            and QFontMetrics(_font(size, 700)).horizontalAdvance(name) > cell_w:
+        size -= 2
+    size = max(floor, min(base_size, size))
+    return size, QFontMetrics(_font(size, 700)).horizontalAdvance(name) > cell_w
+
+
+def day_place_line(province: str, spot: str, show_spot: bool,
+                   has_spot: bool) -> str | None:
+    """收获卡地点行文本(纯函数): 省级+鸟点简称; 显示鸟点关时只到省级;
+    当天没有鸟点信息时不显示地点行(返回 None)。"""
+    if not has_spot:
+        return None
+    if show_spot and spot:
+        return f"{province}·{spot}" if province else spot
+    return province
+
+
+def day_card_data(lib, date: str, spot_id: int | None = None) -> dict:
+    """一天收获的结构数据(渲染与对话框/验证共用单源)。
+
+    口径(收口与长远§9澄清): 当天拍摄(taken_at 的日期)且非拒绝的照片里,
+    主鸟记录(rank=1)涉及的鸟种; 拒绝片不计种也不计张, 待定片/低星片
+    照常计入(给鸟友看的收获卡, 不是网站)。M=上述照片张数。每格代表照
+    =该鸟种当天按「标记档位 DESC, AI 美学 DESC」选出(收口与长远0.3),
+    平锚按拍摄时间/照片id, 与 photos_of_species 同写法。spot_id=None=
+    当天全部鸟点。
+
+    返回: {date, n_species, n_photos, species:[{code,cn,en,photo_id,path,
+    hash}...](最美在前), province, spot_short|None, has_spot, region_id}。
+    """
+    sql = (
+        "SELECT v.photo_id, v.eff_code, v.path, p.file_hash AS hash, "
+        "  COALESCE(s.cn, s.en, v.eff_code) AS cn, s.en AS en_name, "
+        "  b.region_id AS region_id, st.id AS spot_id, "
+        "  st.short_name AS spot_short, st.name AS spot_name "
+        "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+        "LEFT JOIN species s ON s.code=v.eff_code "
+        "LEFT JOIN batches b ON b.id=p.batch_id "
+        "LEFT JOIN spots st ON st.id=p.spot_id "
+        "WHERE v.rank=1 AND (p.pick IS NULL OR p.pick<>'reject') "
+        "AND substr(v.taken_at,1,10)=? ")
+    args: list = [date]
+    if spot_id is not None:
+        sql += "AND p.spot_id=? "
+        args.append(spot_id)
+    sql += (f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+            "v.taken_at ASC, v.photo_id ASC")
+    rows = [dict(r) for r in lib.conn.execute(sql, args).fetchall()]
+
+    # 每种取排序里的第一张=代表照; 种间次序也按各自代表照的名次
+    best: dict[str, dict] = {}
+    order: list[str] = []
+    for r in rows:
+        c = r["eff_code"]
+        if c not in best:
+            best[c] = r
+            order.append(c)
+
+    # 省级=范围内照片批次地区的众数; 鸟点简称=选中点(「全部」且全天
+    # 只有一个点时也给出, 多点时不点名只到省级)
+    from collections import Counter
+    from ..core import regions
+    rid = next((v for v, _n in Counter(
+        r["region_id"] for r in rows if r["region_id"]).most_common(1)), None)
+    spots = {r["spot_id"]: r for r in rows if r["spot_id"] is not None}
+    if spot_id is not None and spot_id in spots:
+        r0 = spots[spot_id]
+    elif len(spots) == 1:
+        r0 = next(iter(spots.values()))
+    else:
+        r0 = None
+    spot_short = ((r0["spot_short"] or r0["spot_name"] or "").strip()
+                  if r0 else "")
+    province = regions.region_display(rid) if rid and rid != "GLOBAL" else ""
+    return {"date": date, "n_species": len(order), "n_photos": len(rows),
+            "species": [best[c] for c in order],
+            "province": province, "spot_short": spot_short or None,
+            "has_spot": bool(spots), "region_id": rid}
+
+
+def _day_thumb(lib, sp: dict) -> QPixmap:
+    """收获卡格内缩略图(256档磁盘缓存, 照static_site用法); 原图兜底。"""
+    from ..media import cached_thumbnail, ensure_thumbnail
+    tp = (cached_thumbnail(lib.root, sp["hash"], DAY_CARD_THUMB)
+          if sp.get("hash") else None)
+    if tp is None and sp.get("hash") and sp.get("path"):
+        tp = ensure_thumbnail(lib.root, sp["path"], sp["hash"],
+                              DAY_CARD_THUMB)
+    pm = QPixmap(str(tp)) if tp is not None else QPixmap()
+    if pm.isNull() and sp.get("path"):
+        pm = QPixmap(sp["path"])
+    return pm
+
+
+def build_day_card(lib, date: str, spot_id: int | None, *, layout: str,
+                   theme: str, show_spot: bool, photographer: str,
+                   out_size: int) -> QImage:
+    """渲染今日收获卡(WP-CARD)。像素尺寸与现有分享卡同法: 卡宽=out_size
+    (标准2000/高清3000), 整卡按比例渲染——设计坐标DESIGN_W×版式总高
+    (3:5=2667 / 3:4=2133)经画笔等比放大, 故 2000 档 3:5 实际
+    2000×3334、3:4 为 2000×2666; 3000 档分别为 3000×5001 / 3000×3999。
+    圆角沿用库设置card_rounded(与单卡/批量卡同一开关)。"""
+    key = layout if layout in XHS_LAYOUTS else "3:5"     # 只认两档, 兜底竖版
+    tc = THEMES.get(theme, THEMES["light"])
+    k = (int(out_size) or CARD_W) / DESIGN_W
+    W, H = DESIGN_W, XHS_LAYOUTS[key][0]
+
+    data = day_card_data(lib, date, spot_id)
+    place = day_place_line(data["province"], data["spot_short"] or "",
+                           show_spot, data["has_spot"])
+    rounded = True
+    try:
+        rounded = lib.get_setting("card_rounded", "1") == "1"
+    except Exception:
+        pass
+
+    img = QImage(round(W * k), round(H * k),
+                 QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.scale(k, k)
+    p.setClipPath(_card_path(W, H, RADIUS if rounded else 0))
+    p.fillRect(0, 0, W, H, QColor(tc["bg"]))
+
+    # ---- 头部: 标题 / 日期 / 地点 ----
+    p.setPen(QColor(tc["title"]))
+    p.setFont(_font(96, 900))
+    p.drawText(QRectF(PAD, 78, W - PAD * 2, 130),
+               Qt.AlignLeft | Qt.AlignVCenter, t("今日收获", "Day's haul"))
+    bits = (date or "").split("-")
+    date_txt = " · ".join(bits) if len(bits) == 3 else (date or "")
+    p.setFont(_font(48, 600))
+    p.drawText(QRectF(PAD, 218, W - PAD * 2, 66),
+               Qt.AlignLeft | Qt.AlignVCenter, date_txt)
+    if place:
+        p.setPen(QColor(tc["meta"]))
+        p.setFont(_font(44, 500))
+        fm = p.fontMetrics()
+        p.drawText(QRectF(PAD, 286, W - PAD * 2, 60),
+                   Qt.AlignLeft | Qt.AlignVCenter,
+                   _fit(fm, place, Qt.ElideRight, W - PAD * 2))
+
+    # ---- 鸟种网格(垂直居中于剩余空间) ----
+    cells, overflow = day_grid_cells(data["species"])
+    total = len(cells) + (1 if overflow else 0)
+    footer_h = 110                                       # 底行logo高
+    gy0, gy1 = 366, H - PAD - footer_h - 30              # 网格可用区
+    gap = 24
+    cols = (1 if total <= 1 else 2 if total <= 4 else
+            3 if total <= 9 else 4 if total <= 14 else 5)
+    rows = -(-total // cols)
+    avail_w = W - PAD * 2
+    cw = (avail_w - gap * (cols - 1)) / cols             # 格宽(≈缩略图256)
+    ih = max(96.0, min(cw * 0.75, (gy1 - gy0 - (rows - 1) * gap)
+                       / max(1, rows) - 64))             # 格内图高(留名字行)
+    pitch = ih + 64 + gap
+    grid_h = rows * pitch - gap
+    y0 = gy0 + max(0.0, (gy1 - gy0 - grid_h) / 2)        # 不足5行时垂直居中
+    name_size = int(min(48, max(30, cw * 0.17)))
+    for i in range(total):
+        cx = PAD + (i % cols) * (cw + gap)
+        cy = y0 + (i // cols) * pitch
+        is_more = overflow and i == total - 1
+        p.save()
+        cell_path = QPainterPath()
+        cell_path.addRoundedRect(QRectF(cx, cy, cw, ih),
+                                 18 if rounded else 0, 18 if rounded else 0)
+        p.setClipPath(cell_path)
+        if is_more:
+            p.fillRect(QRectF(cx, cy, cw, ih), QColor(tc["line"]))
+            p.setPen(QColor(tc["pill_bg"]))
+            p.setFont(_font(int(max(40, min(72, cw * 0.28))), 800))
+            p.drawText(QRectF(cx, cy, cw, ih), Qt.AlignCenter,
+                       t(f"+{overflow} 种", f"+{overflow} more"))
+        else:
+            pm = _day_thumb(lib, cells[i])
+            if pm.isNull():
+                p.fillRect(QRectF(cx, cy, cw, ih), QColor("#D8D8DE"))
+            else:
+                scaled = pm.scaled(round(cw * k), round(ih * k),
+                                   Qt.KeepAspectRatioByExpanding,
+                                   Qt.SmoothTransformation)
+                sx = (scaled.width() - cw * k) / 2
+                sy = (scaled.height() - ih * k) / 2
+                p.drawPixmap(QRectF(cx, cy, cw, ih), scaled,
+                             QRectF(sx, sy, cw * k, ih * k))
+        p.restore()
+        if not is_more:
+            nm = cells[i]["cn"] or ""
+            fs, _el = day_name_font(nm, cw, name_size)
+            p.setPen(QColor(tc["title"]))
+            p.setFont(_font(fs, 700))
+            fm = p.fontMetrics()
+            p.drawText(QRectF(cx, cy + ih + 8, cw, 52),
+                       Qt.AlignCenter,
+                       _fit(fm, nm, Qt.ElideRight, cw))
+
+    # ---- 底行: 「N 种 · M 张 · 拍摄者」 + 品牌落款+logo(照现有卡) ----
+    by = H - PAD - footer_h + 10
+    n, m = data["n_species"], data["n_photos"]
+    count_txt = t(f"{n} 种 · {m} 张", f"{n} species · {m} photos")
+    photog = (photographer or "").strip()
+    if photog:
+        count_txt += " · " + photog
+    logo = _logo_pixmap()
+    lw = int(logo.width() * footer_h / logo.height()) \
+        if not logo.isNull() else 108
+    p.setPen(QColor(tc["title"]))
+    p.setFont(_font(52, 800))
+    fm = p.fontMetrics()
+    p.drawText(QRectF(PAD, by, W - PAD * 2 - lw - 24, footer_h),
+               Qt.AlignLeft | Qt.AlignVCenter,
+               _fit(fm, count_txt, Qt.ElideRight, W - PAD * 2 - lw - 24))
+    p.setPen(QColor(tc["meta"]))
+    p.setFont(_font(34, 500, italic=True))
+    brand = "produced by BirdTrace"
+    bw = p.fontMetrics().horizontalAdvance(brand)
+    p.drawText(QRectF(W - PAD - lw - bw - 16, by + footer_h - 52, bw + 4, 44),
+               Qt.AlignRight | Qt.AlignVCenter, brand)
+    if not logo.isNull():
+        p.drawPixmap(int(W - PAD - lw + 8), int(by) - 6,
+                     logo.scaled(lw, footer_h, Qt.KeepAspectRatio,
+                                 Qt.SmoothTransformation))
+    else:
+        _draw_bird_logo(p, W - PAD + 8, by + footer_h - 10, 108)
+
+    p.end()
+    return img
