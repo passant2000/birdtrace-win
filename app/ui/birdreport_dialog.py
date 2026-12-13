@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QHeaderView,
                                QVBoxLayout)
 
 from .. import theme
+from ..core import prefs
 from ..i18n import t
 from ..theme.widgets import ThemedDateEdit
 
@@ -151,7 +152,10 @@ class BirdReportDialog(QDialog):
             return
         path, _ = QFileDialog.getSaveFileName(
             self, t("导出 CSV", "Export CSV"),
-            str(Path.home() / "Documents" / "birdreport.csv"),
+            # WP-P: 起始=上次导出目录, 没有才落文档目录
+            str(prefs.last_dir(self.lib, "birdreport_csv",
+                               Path.home() / "Documents")
+                / "birdreport.csv"),
             "CSV (*.csv)")
         if not path:
             return
@@ -172,6 +176,7 @@ class BirdReportDialog(QDialog):
         except OSError as e:
             QMessageBox.warning(self, t("导出失败", "Export failed"), str(e))
             return
+        prefs.set_last_dir(self.lib, "birdreport_csv", path)
         self.status.setText(t(f"CSV 已导出: {path}", f"CSV exported: {path}"))
         QMessageBox.information(
             self, t("完成", "Done"),
@@ -191,9 +196,12 @@ class BirdReportDialog(QDialog):
         d2 = self.d2.date().toString("yyyy-MM-dd")
         dest = QFileDialog.getExistingDirectory(
             self, t("选择归集文件夹", "Choose folder"),
-            str(Path.home() / "Pictures"))
+            # WP-P: 起始=上次归集目录, 没有才落图片目录
+            str(prefs.last_dir(self.lib, "birdreport_best",
+                               Path.home() / "Pictures")))
         if not dest:
             return
+        prefs.set_last_dir(self.lib, "birdreport_best", dest)
         cards = self.lib.best_share_cards(d1, d2, per_species=1)
         n = 0
         for c in cards:

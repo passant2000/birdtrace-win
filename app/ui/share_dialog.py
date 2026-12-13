@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QPixmap
-from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QScrollArea, QSlider,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QPushButton,
+                               QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 import json
 import os
+from pathlib import Path
 
-from ..core import regions
+from ..core import prefs, regions
 from ..core.sharecard import (ADJUST_ZOOM_MAX, DESIGN_W, TEXT_SCALE_MAX,
                               TEXT_SCALE_MIN, XHS_LAYOUTS, auto_text_scale,
                               nocrop_line, photo_placement, render_card,
@@ -191,7 +192,9 @@ class ShareDialog(QDialog):
         self._lay_key = None            # 解析出的固定版式key(classic=None)
         self._zh = 0                    # 照片区物理高(px)
         self._drag = None
+        self._applying_preset = False   # 套用预设期间抑制"离开预设"回置
         self._build_ui()
+        self._name_initial = self.name_edit.text()   # 记住用户改过的拍摄者
         self._update()
         # 默认窗口(0.8.5用户: 卡都是竖图, 不要最大化——竖向用满屏幕,
         # 左右紧凑: 宽=最宽卡(3:4)按高适配的宽度+右栏(0.8.6右栏宽随
@@ -203,6 +206,7 @@ class ShareDialog(QDialog):
         self.resize(max(self.minimumWidth(), w), h)
 
     def _build_ui(self):
+        m = prefs.recall(self.lib, "share_dialog")   # WP-P: 上次的选项
         root = QHBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(12)
@@ -275,9 +279,34 @@ class ShareDialog(QDialog):
 
         # 样式卡(选项与旧版一致)
         opt_card, opt = make_card(t("样式", "Style"))
+        # 预设行(WP-P): 一键套用整套样式(只动样式选项, 不动拍摄者/地点文字)。
+        # 窄面板分两行(下拉一行, 存/删一行)——旧版面板宽不因本行变宽
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(rlabel(t("预设", "Preset")))
+        self.preset_combo = QComboBox()
+        self.preset_combo.setCursor(Qt.PointingHandCursor)
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_selected)
+        preset_row.addWidget(self.preset_combo, 1)
+        opt.addLayout(preset_row)
+        preset_btn_row = QHBoxLayout()
+        preset_btn_row.addStretch(1)
+        self.preset_save_btn = QPushButton(t("存为预设…", "Save preset…"))
+        self.preset_save_btn.setCursor(Qt.PointingHandCursor)
+        self.preset_save_btn.clicked.connect(self._save_preset)
+        preset_btn_row.addWidget(self.preset_save_btn)
+        self.preset_del_btn = QPushButton(t("删除预设", "Delete"))
+        self.preset_del_btn.setCursor(Qt.PointingHandCursor)
+        self.preset_del_btn.clicked.connect(self._delete_preset)
+        self.preset_del_btn.setEnabled(False)   # 默认/内置不可删, 选中才点亮
+        preset_btn_row.addWidget(self.preset_del_btn)
+        opt.addLayout(preset_btn_row)
+        self._reload_presets()
+
         theme_row = QHBoxLayout()
         theme_row.addWidget(rlabel(t("主题", "Theme")))
-        self.theme_seg = SegmentedControl([t("浅色", "Light"), t("深色", "Dark")])
+        self.theme_seg = SegmentedControl(
+            [t("浅色", "Light"), t("深色", "Dark")],
+            current=prefs.clamp_idx(m.get("theme"), 0, 2))
         self.theme_seg.changed.connect(lambda _=0: self._update())
         theme_row.addWidget(self.theme_seg, 1)
         opt.addLayout(theme_row)
@@ -301,7 +330,9 @@ class ShareDialog(QDialog):
         # 三段在窄栏里末端裁切成"Orig…"(0.8.6英文适配实测)
         self.res_seg = SegmentedControl([t("标准 2000", "2000"),
                                          t("高清 3000", "3000"),
-                                         t("原图", "Original")])
+                                         t("原图", "Original")],
+                                        current=prefs.clamp_idx(
+                                            m.get("res"), 0, 3))
         self.res_seg.setToolTip(t(
             "原图档：卡片宽度=照片自身像素宽（竖图即原图短边），"
             "照片不做任何缩放；小图钳到1200防止文字过小。",
@@ -319,7 +350,8 @@ class ShareDialog(QDialog):
         # 0.8.6: 英文段名缩短(3:5/3:4)——四段长英文在368px栏里挤出面板
         self.lay_seg = SegmentedControl(
             [t("自动", "Auto"), t("竖 3:5", "3:5"),
-             t("横 3:4", "3:4"), t("经典", "Classic")])
+             t("横 3:4", "3:4"), t("经典", "Classic")],
+            current=prefs.clamp_idx(m.get("lay"), 0, 4))
         self.lay_seg.setToolTip(t(
             "自动：按照片方向选版式（横图3:4，竖图/方图3:5）。\n"
             "3:5（=9:15）=小红书竖版全屏图文；3:4=信息流预览完整；"
@@ -334,7 +366,7 @@ class ShareDialog(QDialog):
 
         life_row = QHBoxLayout()
         life_row.addWidget(rlabel(t("显示 Life # 序号", "Show Life #")))
-        self.lifer_toggle = ToggleSwitch(True)
+        self.lifer_toggle = ToggleSwitch(bool(m.get("lifer", True)))
         self.lifer_toggle.toggled.connect(lambda _v: self._update())
         life_row.addStretch(1)
         life_row.addWidget(self.lifer_toggle)
@@ -342,8 +374,12 @@ class ShareDialog(QDialog):
 
         name_row = QHBoxLayout()
         name_row.addWidget(rlabel(t("拍摄者", "Photographer")))
+        # 记忆值优先(用户上次改过的文字); 没有才落库级默认, EXIF 署名
+        # 回填在 _build_info 里只对空框生效
+        self._name_from_prefs = isinstance(m.get("name"), str)
         self.name_edit = QLineEdit(
-            self.lib.copyright_defaults_get().get("creator", ""))
+            m["name"] if self._name_from_prefs
+            else self.lib.copyright_defaults_get().get("creator", ""))
         self.name_edit.setPlaceholderText(t("你的名字", "Your name"))
         self.name_edit.setClearButtonEnabled(True)
         self.name_edit.textChanged.connect(lambda _t: self._update())
@@ -362,7 +398,7 @@ class ShareDialog(QDialog):
         # 拍摄参数(EXIF: 机身/镜头/焦距/光圈/快门/ISO, 有什么显示什么)
         exif_row = QHBoxLayout()
         exif_row.addWidget(rlabel(t("拍摄参数", "Camera data")))
-        self.exif_toggle = ToggleSwitch(True)
+        self.exif_toggle = ToggleSwitch(bool(m.get("exif", True)))
         self.exif_toggle.toggled.connect(self._on_exif_toggle)
         exif_row.addStretch(1)
         exif_row.addWidget(self.exif_toggle)
@@ -372,6 +408,11 @@ class ShareDialog(QDialog):
         self.exif_hint.setWordWrap(True)
         self.exif_hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
         opt.addWidget(self.exif_hint)
+        # 手动改任一样式=离开预设: 下拉回「默认」(套用预设期间由标记抑制)
+        for w in (self.theme_seg, self.res_seg, self.lay_seg):
+            w.changed.connect(self._on_style_touched)
+        for w in (self.lifer_toggle, self.exif_toggle, self.round_toggle):
+            w.toggled.connect(self._on_style_touched)
         pv.addWidget(opt_card)
 
         # 照片构图卡(0.8.5手动裁切: 滑杆缩放+自动复位)
@@ -470,7 +511,8 @@ class ShareDialog(QDialog):
         cp = self.lib.effective_copyright(self.photo_id)
         self.photographer = (photo.get("artist")
                              or cp.get("creator") or "")
-        if self.photographer and not self.name_edit.text():
+        if self.photographer and not self.name_edit.text() \
+                and not getattr(self, "_name_from_prefs", False):
             self.name_edit.setText(self.photographer)
         # 拍摄参数摘要(取自库内EXIF字段, 照片文件丢失也能显示)
         parts = self._exif_parts(respect_toggle=False)
@@ -500,6 +542,103 @@ class ShareDialog(QDialog):
     def _on_exif_toggle(self, on: bool):
         self.exif_hint.setEnabled(on)
         self._update()
+
+    # ---------- 样式预设(WP-P, 批量分享卡同款) ----------
+    def _reload_presets(self, select_name: str | None = None):
+        """重填预设下拉(默认 / 内置 / 用户存的); select_name 选中同名项。"""
+        self._applying_preset = True
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        self.preset_combo.addItem(t("默认", "Default"), None)
+        for p in prefs.card_presets_get(self.lib):
+            self.preset_combo.addItem(prefs.preset_label(p), p)
+        if select_name:
+            for i in range(self.preset_combo.count()):
+                d = self.preset_combo.itemData(i)
+                if d and d.get("name") == select_name:
+                    self.preset_combo.setCurrentIndex(i)
+                    break
+        self.preset_combo.blockSignals(False)
+        self._applying_preset = False
+        p = self.preset_combo.currentData()
+        self.preset_del_btn.setEnabled(p is not None and not p.get("builtin"))
+
+    def _on_preset_selected(self, _i: int):
+        if getattr(self, "_applying_preset", False):
+            return
+        p = self.preset_combo.currentData()
+        self.preset_del_btn.setEnabled(p is not None and not p.get("builtin"))
+        self._apply_preset(p)
+
+    def _apply_preset(self, p: dict | None):
+        """套用预设(只动样式选项, 不动拍摄者/地点等文字输入)。None=默认。"""
+        self._applying_preset = True
+        try:
+            if p is None:
+                self.theme_seg.setCurrent(0)
+                self.res_seg.setCurrent(0)
+                self.lay_seg.setCurrent(0)
+                self.lifer_toggle.setChecked(True)
+                self.exif_toggle.setChecked(True)
+                self.round_toggle.setChecked(True)
+            else:
+                self.theme_seg.setCurrent(prefs.clamp_idx(p.get("theme"), 0, 2))
+                self.res_seg.setCurrent(prefs.clamp_idx(p.get("res"), 0, 3))
+                self.lay_seg.setCurrent(prefs.clamp_idx(p.get("layout"), 0, 4))
+                self.lifer_toggle.setChecked(bool(p.get("lifer", True)))
+                self.exif_toggle.setChecked(bool(p.get("exif", True)))
+                self.round_toggle.setChecked(bool(p.get("rounded", True)))
+        finally:
+            self._applying_preset = False
+        self._update()
+
+    def _on_style_touched(self, *_a):
+        """手动改任一样式选项=离开预设(下拉回「默认」)。"""
+        if getattr(self, "_applying_preset", False):
+            return
+        if self.preset_combo.currentIndex() != 0:
+            self.preset_combo.setCurrentIndex(0)
+        self.preset_del_btn.setEnabled(False)
+
+    def _save_preset(self):
+        """存当前样式为预设(QInputDialog 取名, 同名覆盖)。"""
+        cur = self.preset_combo.currentData()
+        name, ok = QInputDialog.getText(
+            self, t("存为预设", "Save as preset"),
+            t("预设名称", "Preset name"),
+            text="" if cur is None else cur.get("name", ""))
+        if not ok:
+            return
+        name = name.strip()
+        if not name:
+            return
+        prefs.card_preset_upsert(self.lib, {
+            "name": name, "theme": self.theme_seg.currentIndex(),
+            "layout": self.lay_seg.currentIndex(),
+            "res": self.res_seg.currentIndex(),
+            "lifer": self.lifer_toggle.isChecked(),
+            "exif": self.exif_toggle.isChecked(),
+            "rounded": self.round_toggle.isChecked(), "spot": False})
+        self._reload_presets(select_name=name)
+
+    def _delete_preset(self):
+        p = self.preset_combo.currentData()
+        if p is None or p.get("builtin"):
+            return              # 只许删用户存的(按钮对默认/内置置灰)
+        prefs.card_preset_delete(self.lib, p["name"])
+        self._reload_presets()
+
+    def done(self, r):
+        """关窗记住样式选项(WP-P); 拍摄者只记用户改过的文字。"""
+        vals = {"theme": self.theme_seg.currentIndex(),
+                "res": self.res_seg.currentIndex(),
+                "lay": self.lay_seg.currentIndex(),
+                "lifer": self.lifer_toggle.isChecked(),
+                "exif": self.exif_toggle.isChecked()}
+        if self.name_edit.text() != getattr(self, "_name_initial", None):
+            vals["name"] = self.name_edit.text()
+        prefs.remember(self.lib, "share_dialog", vals)
+        super().done(r)
 
     def _exif_parts(self, respect_toggle: bool = True) -> dict:
         """拍摄参数三段(勾选后); 取自库内EXIF字段。"""
@@ -882,13 +1021,20 @@ class ShareDialog(QDialog):
     def _copy(self):
         from PySide6.QtWidgets import QApplication
         QApplication.clipboard().setPixmap(self.pm)
+        # WP-P: 首启三步「生成第一张分享卡」的完成标记
+        self.lib.set_setting("share_card_exported", "1")
         self.accept()
 
     def _save(self):
+        # 起始目录=上次保存的文件夹(WP-P), 没有才落图片目录
+        start = prefs.last_dir(self.lib, "share_card_save",
+                               Path.home() / "Pictures")
         path, _ = QFileDialog.getSaveFileName(
             self, t("保存分享卡", "Save share card"),
-            f"bird_{self.species['cn'] if self.species else 'card'}.png",
+            str(start / f"bird_{self.species['cn'] if self.species else 'card'}.png"),
             t("PNG 图片 (*.png)", "PNG image (*.png)"))
         if path:
             self.pm.save(path, "PNG")
+            prefs.set_last_dir(self.lib, "share_card_save", path)
+            self.lib.set_setting("share_card_exported", "1")   # 同上
             self.accept()

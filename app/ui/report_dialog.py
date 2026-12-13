@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QVBoxLayout, QWidget)
 
 from .. import theme
+from ..core import prefs
 from ..i18n import t, sname
 from ..media import ensure_thumbnail
 from ..theme.widgets import make_card
@@ -103,7 +105,13 @@ class YearlyReportDialog(QFrame):
         self.year_combo = QComboBox()
         for y in lib.available_years():
             self.year_combo.addItem(t(f"{y} 年", str(y)), y)
-        self.year_combo.currentIndexChanged.connect(lambda _i: self.refresh())
+        # WP-P: 记住上次的年份(改选即存, 下次打开回到它)
+        my = prefs.recall(lib, "report_poster").get("year")
+        if isinstance(my, str):
+            i = self.year_combo.findData(my)
+            if i >= 0:
+                self.year_combo.setCurrentIndex(i)
+        self.year_combo.currentIndexChanged.connect(self._on_year_changed)
         top.addWidget(self.year_combo)
         self.export_btn = QPushButton(t("导出长图…", "Export image…"))
         self.export_btn.setObjectName("Primary")
@@ -121,6 +129,12 @@ class YearlyReportDialog(QFrame):
         scroll.setWidget(content)
         v.addWidget(scroll, 1)
 
+        self.refresh()
+
+    def _on_year_changed(self, _i):
+        """换年即存(WP-P), 再刷新内容。"""
+        prefs.remember(self.lib, "report_poster",
+                       {"year": self.year_combo.currentData()})
         self.refresh()
 
     def set_year(self, year: str):
@@ -248,12 +262,12 @@ class YearlyReportDialog(QFrame):
                         thumb.set_pixmap(QPixmap(str(tp)))
                 g3.addWidget(thumb, i // 6, i % 6)
             cv3.addWidget(host3)
-            cap = QLabel(t("按美学评分自动挑选 · 每种鸟最多两张",
+            cap = QLabel(t("按 AI 美学自动挑选 · 每种鸟最多两张",
                            "Auto-picked by aesthetic score · max two per species"))
             cap.setObjectName("Hint")
             cv3.addWidget(cap)
         else:
-            tip3 = QLabel(t("照片完成美学评分后，这里会展示年度最佳"
+            tip3 = QLabel(t("照片完成 AI 美学评分后，这里会展示年度最佳"
                             "（识别完成会自动在后台评分）",
                             "Once photos have aesthetic scores, the year's "
                             "best will appear here (scoring runs automatically "
@@ -264,8 +278,10 @@ class YearlyReportDialog(QFrame):
         self.body.addStretch(1)
 
     def _export_image(self):
-        default = t(f"鸟迹年度报告_{self.year}.png",
-                    f"BirdTrace_annual_report_{self.year}.png")
+        # WP-P: 起始目录=上次导出长图的文件夹, 没有才落主目录
+        start = prefs.last_dir(self.lib, "report_poster", Path.home())
+        default = str(start / t(f"鸟迹年度报告_{self.year}.png",
+                                f"BirdTrace_annual_report_{self.year}.png"))
         path, _ = QFileDialog.getSaveFileName(
             self, t("导出年度报告长图", "Export annual report image"),
             default, t("PNG 图片 (*.png)", "PNG image (*.png)"))
@@ -273,6 +289,7 @@ class YearlyReportDialog(QFrame):
             return
         pm = self._render_poster()
         pm.save(path, "PNG")
+        prefs.set_last_dir(self.lib, "report_poster", path)
 
     def _render_poster(self) -> QPixmap:
         d = self.data

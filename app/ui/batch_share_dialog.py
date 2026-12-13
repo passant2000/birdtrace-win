@@ -15,13 +15,14 @@ import os
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QEventLoop, Qt, QThread, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QProgressBar, QPushButton, QVBoxLayout)
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QMessageBox, QProgressBar, QPushButton,
+                               QVBoxLayout)
 
 from .. import theme
-from ..core import regions
+from ..core import prefs, regions
 from ..core.sharecard import auto_text_scale, render_card, resolve_layout
 from ..i18n import t, sname
 from ..theme.widgets import (SegmentedControl, ThemedDateEdit, ToggleSwitch,
@@ -50,6 +51,85 @@ def _safe_name(s: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", s).strip("_") or "card"
 
 
+class _CardsWorker(QThread):
+    """批量出卡工作线程(P3): 渲染在此线程, 界面线程只收进度/结果;
+    cancel() 后停在下一张之前(已出的卡保留); 渲染抛异常也照常回 done
+    (带错误文本), 界面线程照常收尾——绝不让线程"无声死亡"。"""
+
+    tick = Signal(int)                      # 完成张数(进度条)
+    done = Signal(list, list, bool, str)    # (已导出路径, 离线标题, 是否取消,
+                                            #  错误文本: ""=成功/取消)
+
+    def __init__(self, dlg, cands: list[dict], out_dir: Path, style: dict):
+        super().__init__()
+        self._dlg = dlg                     # 只用其 lib 与 _card_info(库读+纯函数)
+        self.cands = cands
+        self.out_dir = out_dir
+        self.style = style
+        self._used: set[str] = set()        # 同计划内文件名去重(绝不覆盖)
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        exported: list[Path] = []
+        offline: list[str] = []
+        style = self.style
+        theme_name = "dark" if style["theme"] == 1 else "light"
+        dst: Path | None = None
+        try:
+            for i, row in enumerate(self.cands):
+                if self._cancel:
+                    self.done.emit(exported, offline, True, "")
+                    return
+                self.tick.emit(i)
+                dst = None   # 每张先清"当前正在写的文件"(出错只清这张)
+                title = sname(row["cn"], row["en_name"])
+                if not os.path.exists(row["path"]):
+                    offline.append(title)
+                    continue
+                date = (row.get("taken_at") or "")[:10]
+                base = f"{date}_{_safe_name(title)}"
+                # 同种同日多张(连拍/多选出卡): 循环递增绝不覆盖(0.8.4)
+                name = base
+                seq = 2
+                while name in self._used:
+                    name = f"{base}_{seq}"
+                    seq += 1
+                self._used.add(name)
+                if style["res"] == 2:
+                    # 原图档: 卡宽=照片像素宽(竖图即短边), 1:1零重采样
+                    w = max(1200, int(row.get("width") or 2000))
+                else:
+                    w = 3000 if style["res"] == 1 else 2000
+                layout = ("auto", "3:5", "3:4", "classic")[style["lay"]]
+                # 自动默认分界线=无裁切线(与单卡同源, 按每张原图比例算)
+                ts = 1.0
+                try:
+                    rw, rh = int(row["width"]), int(row["height"])
+                    if rw > 0 and rh > 0:
+                        key = resolve_layout(rw, rh, layout)
+                        ts = auto_text_scale(rw, rh, key)
+                except (KeyError, IndexError, TypeError, ValueError):
+                    pass
+                pm = render_card(row["path"], self._dlg._card_info(row, style),
+                                 theme_name, width=w, layout=layout,
+                                 text_scale=ts, rounded=style["rounded"])
+                dst = self.out_dir / f"{name}.png"
+                pm.save(str(dst), "PNG")
+                exported.append(dst)
+            self.done.emit(exported, offline, False, "")
+        except Exception as e:
+            # 出错收尾: 失败这张(可能写了一半)清掉, 其余已出的保留, 报告错误
+            try:
+                if dst is not None and dst.exists():
+                    dst.unlink()
+            except OSError:
+                pass
+            self.done.emit(exported, offline, False, str(e))
+
+
 class BatchShareDialog(QDialog):
     def __init__(self, lib, win, photo_ids: list[int] | None = None,
                  preset: tuple[str, str] | None = None):
@@ -60,6 +140,10 @@ class BatchShareDialog(QDialog):
         self._preset = preset          # (d1,d2)初始日期范围(0.8.6
                                       # 时间线: 默认=当前选中日期非今天)
         self._exported: list[Path] = []
+        self._worker: _CardsWorker | None = None
+        self._close_after = False      # 导出中点关闭: 先取消, 收尾后再关
+        self._export_total = 0
+        self._applying_preset = False  # 套用预设期间抑制"离开预设"回置
         self.setWindowTitle(t("批量分享卡", "Batch share cards")
                             if not self._photo_ids else
                             t(f"批量分享卡 · 已选 {len(self._photo_ids)} 张",
@@ -73,6 +157,7 @@ class BatchShareDialog(QDialog):
 
     # ---------- UI ----------
     def _build_ui(self):
+        m = prefs.recall(self.lib, "batch_share")   # WP-P: 上次的选项
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 20, 20, 20)
         lay.setSpacing(12)
@@ -114,6 +199,7 @@ class BatchShareDialog(QDialog):
         self.per_combo = QComboBox()
         for n in (1, 2, 3, 4):
             self.per_combo.addItem(t(f"每种 {n} 张", f"{n} per species"), n)
+        self.per_combo.setCurrentIndex(prefs.clamp_idx(m.get("per"), 0, 4))
         self.per_combo.currentIndexChanged.connect(lambda _i: self._update_count())
         srow.addWidget(self.per_combo)
         self.species_combo = QLineEdit()
@@ -131,7 +217,9 @@ class BatchShareDialog(QDialog):
 
         orow = QHBoxLayout()
         orow.addWidget(QLabel(t("导出到", "Export to")))
-        self.dir_edit = QLineEdit(str(self._default_dir()))
+        # WP-P: 起始=上次导出目录, 没有才用默认
+        self.dir_edit = QLineEdit(str(prefs.last_dir(
+            self.lib, "batch_card_dir", self._default_dir())))
         orow.addWidget(self.dir_edit, 1)
         b_dir = QPushButton(t("浏览…", "Browse…"))
         b_dir.setCursor(Qt.PointingHandCursor)
@@ -161,9 +249,30 @@ class BatchShareDialog(QDialog):
 
         style_card, sc = make_card(t("卡片样式（对整批生效）",
                                      "Card style (applies to the batch)"))
+        # 预设行(WP-P): 与单卡分享同一套预设(card_presets); 只套样式不动文字
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(QLabel(t("预设", "Preset")))
+        self.preset_combo = QComboBox()
+        self.preset_combo.setCursor(Qt.PointingHandCursor)
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_selected)
+        preset_row.addWidget(self.preset_combo, 1)
+        self.preset_save_btn = QPushButton(t("存为预设…", "Save preset…"))
+        self.preset_save_btn.setCursor(Qt.PointingHandCursor)
+        self.preset_save_btn.clicked.connect(self._save_preset)
+        preset_row.addWidget(self.preset_save_btn)
+        self.preset_del_btn = QPushButton(t("删除预设", "Delete"))
+        self.preset_del_btn.setCursor(Qt.PointingHandCursor)
+        self.preset_del_btn.clicked.connect(self._delete_preset)
+        self.preset_del_btn.setEnabled(False)   # 默认/内置不可删, 选中才点亮
+        preset_row.addWidget(self.preset_del_btn)
+        sc.addLayout(preset_row)
+        self._reload_presets()
+
         theme_row = QHBoxLayout()
         theme_row.addWidget(QLabel(t("主题", "Theme")))
-        self.theme_seg = SegmentedControl([t("浅色", "Light"), t("深色", "Dark")])
+        self.theme_seg = SegmentedControl(
+            [t("浅色", "Light"), t("深色", "Dark")],
+            current=prefs.clamp_idx(m.get("theme"), 0, 2))
         theme_row.addWidget(self.theme_seg, 1)
         sc.addLayout(theme_row)
 
@@ -184,7 +293,9 @@ class BatchShareDialog(QDialog):
         res_row.addWidget(QLabel(t("分辨率", "Resolution")))
         self.res_seg = SegmentedControl([t("标准 2000", "Standard 2000"),
                                          t("高清 3000", "HD 3000"),
-                                         t("原图", "Original")])
+                                         t("原图", "Original")],
+                                        current=prefs.clamp_idx(
+                                            m.get("res"), 0, 3))
         self.res_seg.setToolTip(t(
             "原图档：卡片宽度=照片自身像素宽（竖图即原图短边），"
             "照片不做任何缩放；超大原图文件会非常大。",
@@ -200,7 +311,8 @@ class BatchShareDialog(QDialog):
         # 0.8.6: 英文段名缩短(3:5/3:4), 长英文挤溢出窄面板
         self.lay_seg = SegmentedControl(
             [t("自动", "Auto"), t("竖 3:5", "3:5"),
-             t("横 3:4", "3:4"), t("经典", "Classic")])
+             t("横 3:4", "3:4"), t("经典", "Classic")],
+            current=prefs.clamp_idx(m.get("lay"), 0, 4))
         self.lay_seg.setToolTip(t(
             "自动：每张照片按方向选版式（横图3:4，竖图/方图3:5）。\n"
             "3:5（=9:15）=小红书竖版全屏图文；3:4=信息流预览完整；"
@@ -214,7 +326,7 @@ class BatchShareDialog(QDialog):
 
         life_row = QHBoxLayout()
         life_row.addWidget(QLabel(t("显示 Life # 序号", "Show Life #")))
-        self.lifer_toggle = ToggleSwitch(True)
+        self.lifer_toggle = ToggleSwitch(bool(m.get("lifer", True)))
         life_row.addStretch(1)
         life_row.addWidget(self.lifer_toggle)
         sc.addLayout(life_row)
@@ -222,7 +334,8 @@ class BatchShareDialog(QDialog):
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel(t("拍摄者", "Photographer")))
         self.name_edit = QLineEdit(
-            self.lib.copyright_defaults_get().get("creator", ""))
+            m["name"] if isinstance(m.get("name"), str)
+            else self.lib.copyright_defaults_get().get("creator", ""))
         self.name_edit.setPlaceholderText(t("留空则用照片EXIF署名",
                                             "Empty = use photo EXIF artist"))
         name_row.addWidget(self.name_edit, 1)
@@ -230,7 +343,7 @@ class BatchShareDialog(QDialog):
 
         exif_row = QHBoxLayout()
         exif_row.addWidget(QLabel(t("拍摄参数", "Camera data")))
-        self.exif_toggle = ToggleSwitch(True)
+        self.exif_toggle = ToggleSwitch(bool(m.get("exif", True)))
         exif_row.addStretch(1)
         exif_row.addWidget(self.exif_toggle)
         sc.addLayout(exif_row)
@@ -239,15 +352,29 @@ class BatchShareDialog(QDialog):
         # 分享卡常发公开平台, 鸟点=精确位置(防盗猎/骚扰)
         spot_row = QHBoxLayout()
         spot_row.addWidget(QLabel(t("显示鸟点", "Show birding spot")))
-        self.spot_toggle = ToggleSwitch(True)
+        self.spot_toggle = ToggleSwitch(bool(m.get("spot", True)))
         spot_row.addStretch(1)
         spot_row.addWidget(self.spot_toggle)
         sc.addLayout(spot_row)
+        # 手动改任一样式=离开预设: 下拉回「默认」(套用预设期间由标记抑制)
+        for w in (self.theme_seg, self.res_seg, self.lay_seg):
+            w.changed.connect(self._on_style_touched)
+        for w in (self.lifer_toggle, self.exif_toggle, self.spot_toggle,
+                  self.round_toggle):
+            w.toggled.connect(self._on_style_touched)
         lay.addWidget(style_card)
 
         self.progress = QProgressBar()
         self.progress.setVisible(False)
-        lay.addWidget(self.progress)
+        prog_row = QHBoxLayout()
+        prog_row.addWidget(self.progress, 1)
+        # P3: 进度条旁的取消(导出进行中可见; 已出的卡保留)
+        self.cancel_btn = QPushButton(t("取消", "Cancel"))
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self._cancel_export)
+        self.cancel_btn.setVisible(False)
+        prog_row.addWidget(self.cancel_btn)
+        lay.addLayout(prog_row)
 
         row = QHBoxLayout()
         self.open_btn = QPushButton(t("打开导出文件夹", "Open export folder"))
@@ -307,6 +434,112 @@ class BatchShareDialog(QDialog):
                                              self.dir_edit.text())
         if d:
             self.dir_edit.setText(d)
+            prefs.set_last_dir(self.lib, "batch_card_dir", d)
+
+    # ---------- 预设(WP-P, 单卡分享同款) ----------
+    def _reload_presets(self, select_name: str | None = None):
+        """重填预设下拉(默认 / 内置 / 用户存的); select_name 选中同名项。"""
+        self._applying_preset = True
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        self.preset_combo.addItem(t("默认", "Default"), None)
+        for p in prefs.card_presets_get(self.lib):
+            self.preset_combo.addItem(prefs.preset_label(p), p)
+        if select_name:
+            for i in range(self.preset_combo.count()):
+                d = self.preset_combo.itemData(i)
+                if d and d.get("name") == select_name:
+                    self.preset_combo.setCurrentIndex(i)
+                    break
+        self.preset_combo.blockSignals(False)
+        self._applying_preset = False
+        p = self.preset_combo.currentData()
+        self.preset_del_btn.setEnabled(p is not None and not p.get("builtin"))
+
+    def _on_preset_selected(self, _i: int):
+        if getattr(self, "_applying_preset", False):
+            return
+        p = self.preset_combo.currentData()
+        self.preset_del_btn.setEnabled(p is not None and not p.get("builtin"))
+        self._apply_preset(p)
+
+    def _apply_preset(self, p: dict | None):
+        """套用预设(只动样式选项, 不动拍摄者/鸟种等文字输入)。None=默认。"""
+        self._applying_preset = True
+        try:
+            if p is None:
+                self.theme_seg.setCurrent(0)
+                self.res_seg.setCurrent(0)
+                self.lay_seg.setCurrent(0)
+                self.lifer_toggle.setChecked(True)
+                self.exif_toggle.setChecked(True)
+                self.spot_toggle.setChecked(True)
+                self.round_toggle.setChecked(True)
+            else:
+                self.theme_seg.setCurrent(prefs.clamp_idx(p.get("theme"), 0, 2))
+                self.res_seg.setCurrent(prefs.clamp_idx(p.get("res"), 0, 3))
+                self.lay_seg.setCurrent(prefs.clamp_idx(p.get("layout"), 0, 4))
+                self.lifer_toggle.setChecked(bool(p.get("lifer", True)))
+                self.exif_toggle.setChecked(bool(p.get("exif", True)))
+                self.spot_toggle.setChecked(bool(p.get("spot", True)))
+                self.round_toggle.setChecked(bool(p.get("rounded", True)))
+        finally:
+            self._applying_preset = False
+        self._update_count()
+
+    def _on_style_touched(self, *_a):
+        """手动改任一样式选项=离开预设(下拉回「默认」)。"""
+        if getattr(self, "_applying_preset", False):
+            return
+        if self.preset_combo.currentIndex() != 0:
+            self.preset_combo.setCurrentIndex(0)
+        self.preset_del_btn.setEnabled(False)
+
+    def _save_preset(self):
+        """存当前样式为预设(QInputDialog 取名, 同名覆盖)。"""
+        cur = self.preset_combo.currentData()
+        name, ok = QInputDialog.getText(
+            self, t("存为预设", "Save as preset"),
+            t("预设名称", "Preset name"),
+            text="" if cur is None else cur.get("name", ""))
+        if not ok:
+            return
+        name = name.strip()
+        if not name:
+            return
+        prefs.card_preset_upsert(self.lib, {
+            "name": name, "theme": self.theme_seg.currentIndex(),
+            "layout": self.lay_seg.currentIndex(),
+            "res": self.res_seg.currentIndex(),
+            "lifer": self.lifer_toggle.isChecked(),
+            "exif": self.exif_toggle.isChecked(),
+            "rounded": self.round_toggle.isChecked(),
+            "spot": self.spot_toggle.isChecked()})
+        self._reload_presets(select_name=name)
+
+    def _delete_preset(self):
+        p = self.preset_combo.currentData()
+        if p is None or p.get("builtin"):
+            return              # 只许删用户存的(按钮对默认/内置置灰)
+        prefs.card_preset_delete(self.lib, p["name"])
+        self._reload_presets()
+
+    def done(self, r):
+        """关窗记住样式选项(WP-P); 导出进行中→先请求取消, 收尾后再关。"""
+        if self._worker is not None and self._worker.isRunning():
+            self._close_after = True
+            self._worker.cancel()
+            return
+        prefs.remember(self.lib, "batch_share", {
+            "per": self.per_combo.currentIndex(),
+            "theme": self.theme_seg.currentIndex(),
+            "res": self.res_seg.currentIndex(),
+            "lay": self.lay_seg.currentIndex(),
+            "lifer": self.lifer_toggle.isChecked(),
+            "exif": self.exif_toggle.isChecked(),
+            "spot": self.spot_toggle.isChecked(),
+            "name": self.name_edit.text()})
+        super().done(r)
 
     def _selected_code(self) -> str | None:
         return self.species_combo.property("code") or None
@@ -333,7 +566,13 @@ class BatchShareDialog(QDialog):
             "species: aesthetic × confidence; confirmed or ≥ 0.5 only)"))
 
     # ---------- 导出 ----------
-    def _card_info(self, row: dict) -> dict:
+    def _card_info(self, row: dict, style: dict | None = None) -> dict:
+        # P3: 工作线程里按导出开始时的样式快照出卡, 不再回读控件
+        if style is None:
+            style = {"lifer": self.lifer_toggle.isChecked(),
+                     "name": self.name_edit.text(),
+                     "spot": self.spot_toggle.isChecked(),
+                     "exif": self.exif_toggle.isChecked()}
         code = row["eff_code"]
         title = sname(row["cn"], row["en_name"])
         pys = pinyin_spaced(title)
@@ -344,7 +583,7 @@ class BatchShareDialog(QDialog):
         # 署名单源化(1.0冲刺⑫同批⑰): cp.creator(照片级>库级)>EXIF Artist
         # >手填设置; 框内手填仍是最高(显式临时覆盖)
         cp = self.lib.effective_copyright(row.get("photo_id"))
-        photographer = self.name_edit.text().strip() or \
+        photographer = style["name"].strip() or \
             cp.get("creator") or (row.get("artist") or "").strip()
         # 框对准锚点(0.8.4保头): 眼睛点优先(惰性算一次落库)→框心→None
         focus = focus_point(self.lib, row, row)
@@ -356,17 +595,17 @@ class BatchShareDialog(QDialog):
             "en": row["en_name"] or "",
             "sci": row["sci"] or "",
             "lifer_no": self.lib.lifer_no_for_species(code)
-                        if self.lifer_toggle.isChecked() else None,
+                        if style["lifer"] else None,
             "rarity": rarity,
             "rarity_pct": pct,
             "rarity_score": score,
             "iucn": iucn_of(self.lib, code),
             "photographer": photographer,
             "date": (row.get("taken_at") or "")[:10],
-            "place": _place_with_spot(row, rid) if self.spot_toggle.isChecked()
+            "place": _place_with_spot(row, rid) if style["spot"]
                       else (regions.region_display(rid)
                             if rid and rid != "GLOBAL" else ""),
-            "exif": exif_parts_of(row) if self.exif_toggle.isChecked() else {},
+            "exif": exif_parts_of(row) if style["exif"] else {},
             "focus": focus,
         }
 
@@ -393,68 +632,83 @@ class BatchShareDialog(QDialog):
                                 t("导出文件夹不存在且无法创建",
                                   "Export folder missing and cannot be created"))
             return
-        theme_name = "dark" if self.theme_seg.currentIndex() == 1 else "light"
+        prefs.set_last_dir(self.lib, "batch_card_dir", out_dir)
+        # P3: 渲染放工作线程(样式在按下时快照), 界面线程跑事件循环保持
+        # 响应; 取消即停, 已出的卡保留
+        style = {"theme": self.theme_seg.currentIndex(),
+                 "res": self.res_seg.currentIndex(),
+                 "lay": self.lay_seg.currentIndex(),
+                 "lifer": self.lifer_toggle.isChecked(),
+                 "exif": self.exif_toggle.isChecked(),
+                 "spot": self.spot_toggle.isChecked(),
+                 "rounded": self.round_toggle.isChecked(),
+                 "name": self.name_edit.text()}
         self.go_btn.setEnabled(False)
+        self.cancel_btn.setVisible(True)
         self.progress.setVisible(True)
         self.progress.setRange(0, len(cands))
+        self.progress.setValue(0)
         self._exported = []
-        offline: list[str] = []
-        used: set[str] = set()
-        for i, row in enumerate(cands, 1):
-            self.progress.setValue(i - 1)
-            from PySide6.QtWidgets import QApplication
-            QApplication.processEvents()
-            title = sname(row["cn"], row["en_name"])
-            if not os.path.exists(row["path"]):
-                offline.append(title)
-                continue
-            date = (row.get("taken_at") or "")[:10]
-            base = f"{date}_{_safe_name(title)}"
-            # 同种同日多张(连拍/多选出卡, 0.8.4用户实测5张只剩2张):
-            # 旧兜底只拼一次eff_code, 第3张起同名静默覆盖——循环递增绝不覆盖
-            name = base
-            seq = 2
-            while name in used:
-                name = f"{base}_{seq}"
-                seq += 1
-            used.add(name)
-            if self.res_seg.currentIndex() == 2:
-                # 原图档: 卡宽=照片像素宽(竖图即短边), 1:1零重采样
-                w = max(1200, int(row.get("width") or 2000))
-            else:
-                w = 3000 if self.res_seg.currentIndex() == 1 else 2000
-            layout = ("auto", "3:5", "3:4", "classic")[
-                self.lay_seg.currentIndex()]
-            # 0.8.6: 自动默认分界线=无裁切线(与单卡ShareDialog同源;
-            # 按每张原图比例算, 批量不做逐卡手动, 全走自动默认)
-            ts = 1.0
-            try:
-                rw, rh = int(row["width"]), int(row["height"])
-                if rw > 0 and rh > 0:
-                    key = resolve_layout(rw, rh, layout)
-                    ts = auto_text_scale(rw, rh, key)
-            except (KeyError, IndexError, TypeError, ValueError):
-                pass
-            pm = render_card(row["path"], self._card_info(row), theme_name,
-                             width=w, layout=layout, text_scale=ts,
-                             rounded=self.round_toggle.isChecked())
-            dst = out_dir / f"{name}.png"
-            pm.save(str(dst), "PNG")
-            self._exported.append(dst)
-        self.progress.setValue(len(cands))
-        self.go_btn.setEnabled(True)
+        self._export_total = len(cands)
+        self._worker = w = _CardsWorker(self, cands, out_dir, style)
+        w.tick.connect(self.progress.setValue)
+        w.done.connect(self._on_cards_done)
+        loop = QEventLoop()
+        w.done.connect(loop.quit)
+        w.finished.connect(loop.quit)   # 线程异常退出也能收尾
+        w.start()
+        loop.exec()
+        w.wait()                        # 等线程真正退出再放手(防"Destroyed
+        self._worker = None             # while running")
+
+    def _cancel_export(self):
+        if self._worker is not None:
+            self._worker.cancel()
+
+    def _on_cards_done(self, exported: list, offline: list, cancelled: bool,
+                       err: str = ""):
+        self._worker = None
+        self.progress.setValue(self._export_total)
         self.progress.setVisible(False)
+        self.cancel_btn.setVisible(False)
+        self.go_btn.setEnabled(True)
+        self._exported = list(exported)
         self.open_btn.setVisible(bool(self._exported))
-        n = len(self._exported)
-        msg = t(f"已导出 {n} 张分享卡到\n{out_dir}",
-                f"Exported {n} cards to\n{out_dir}")
-        if offline:
-            msg += "\n\n" + t(
-                f"跳过 {len(offline)} 张（原图离线）：" + "、".join(offline[:6])
-                + ("…" if len(offline) > 6 else ""),
-                f"Skipped {len(offline)} (original offline): "
-                + ", ".join(offline[:6]) + ("…" if len(offline) > 6 else ""))
-        QMessageBox.information(self, t("批量分享卡", "Batch share cards"), msg)
+        n, m = len(self._exported), self._export_total
+        out_dir = Path(self.dir_edit.text().strip())
+        if err:
+            # P3 收尾兜底: 渲染线程异常也照常恢复界面并说明(出错的这张不计)
+            title = t("导出失败", "Export failed")
+            msg = t(f"出卡时出错，已停止：{err}",
+                    f"Something went wrong while making the cards; "
+                    f"stopped: {err}")
+            if n:
+                msg += "\n" + t(f"已完成 {n} 张，保留在\n{out_dir}",
+                                f"{n} finished and kept in\n{out_dir}")
+        else:
+            title = t("批量分享卡", "Batch share cards")
+            if cancelled:
+                # P3: 已出的卡保留, 结果写完成数
+                msg = t(f"已取消：完成 {n} / 共 {m}",
+                        f"Cancelled: {n} of {m} done")
+                msg += "\n" + t(f"已出的 {n} 张保留在\n{out_dir}",
+                                f"The {n} finished cards remain in\n{out_dir}")
+            else:
+                msg = t(f"已导出 {n} 张分享卡到\n{out_dir}",
+                        f"Exported {n} cards to\n{out_dir}")
+            if offline:
+                msg += "\n\n" + t(
+                    f"跳过 {len(offline)} 张（原图离线）："
+                    + "、".join(offline[:6]) + ("…" if len(offline) > 6 else ""),
+                    f"Skipped {len(offline)} (original offline): "
+                    + ", ".join(offline[:6]) + ("…" if len(offline) > 6 else ""))
+        if err:
+            QMessageBox.warning(self, title, msg)
+        else:
+            QMessageBox.information(self, title, msg)
+        if self._close_after:      # 导出中点了关闭: 线程已收尾, 现在关
+            self._close_after = False
+            QDialog.done(self, QDialog.Rejected)
 
     def _open_dir(self):
         d = self.dir_edit.text().strip()

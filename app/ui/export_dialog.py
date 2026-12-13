@@ -14,17 +14,58 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QEventLoop, Qt, QThread, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog,
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QProgressBar, QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import theme
-from ..core import exporter
+from ..core import exporter, prefs
 from ..i18n import t, sname
 from ..theme.widgets import (SegmentedControl, ThemedDateEdit,
                              ToggleSwitch, make_card)
+
+
+class _ExportWorker(QThread):
+    """导出执行线程(P3): 复制/改名按批在此线程跑, 界面只收进度与结果;
+    cancel() 停在下一批之前(已复制的文件保留); 执行抛异常也照常回 done
+    (带错误文本), 界面线程照常收尾——绝不让线程"无声死亡"。"""
+
+    tick = Signal(int)
+    done = Signal(list, list, bool, str)   # (完成op列表, 失败列表, 是否取消,
+                                           #  错误文本: ""=成功/取消)
+
+    def __init__(self, lib, ops: list[dict], action: str):
+        super().__init__()
+        self.lib = lib
+        self.ops = ops
+        self.action = action
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        done_all: list[dict] = []
+        failed: list[dict] = []
+        BATCH = 200
+        try:
+            for i in range(0, len(self.ops), BATCH):
+                if self._cancel:
+                    self.done.emit(done_all, failed, True, "")
+                    return
+                chunk = self.ops[i:i + BATCH]
+                res = exporter.execute_plan(chunk, action=self.action)
+                if self.action == "rename":
+                    exporter.apply_rename_to_db(self.lib, res["done"])
+                done_all += res["done"]
+                failed += res["failed"]
+                self.tick.emit(min(i + BATCH, len(self.ops)))
+            self.done.emit(done_all, failed, False, "")
+        except Exception as e:
+            # 出错收尾: 已复制的文件保留, 报告错误文本给界面收尾
+            self.done.emit(done_all, failed, False, str(e))
 
 
 class ExportDialog(QDialog):
@@ -36,6 +77,10 @@ class ExportDialog(QDialog):
         self.win = win
         self._plan: dict | None = None
         self._mode = "copy"
+        self._worker: _ExportWorker | None = None
+        self._close_after = False    # 导出中点关闭: 先取消, 收尾后再关
+        self._export_total = 0
+        self._last_plan: dict | None = None
         self.setWindowTitle(t("导出照片", "Export photos"))
         self.setModal(True)
         self.resize(860, 760)
@@ -49,6 +94,7 @@ class ExportDialog(QDialog):
 
     # ---------- UI ----------
     def _build_ui(self):
+        m = prefs.recall(self.lib, "export")   # WP-P: 上次的选项
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 20, 20, 20)
         lay.setSpacing(12)
@@ -103,8 +149,8 @@ class ExportDialog(QDialog):
             self.spot_combo.addItem(sp["name"], sp["id"])
         prow.addWidget(self.spot_combo, 1)
         rated_row = QHBoxLayout()
-        rated_row.addWidget(QLabel(t("仅评分照片", "Rated only")))
-        self.rated_toggle = ToggleSwitch(False)
+        rated_row.addWidget(QLabel(t("仅带星级的照片", "Rated photos only")))
+        self.rated_toggle = ToggleSwitch(bool(m.get("rated", False)))
         rated_row.addStretch(1)
         rated_row.addWidget(self.rated_toggle)
         prow.addLayout(rated_row)
@@ -117,6 +163,7 @@ class ExportDialog(QDialog):
         self.pick_combo.addItem(t("仅保留", "Keep only"), "keep")
         self.pick_combo.addItem(t("仅待定", "Pending only"), "pending")
         self.pick_combo.addItem(t("仅拒绝", "Rejected only"), "reject")
+        self.pick_combo.setCurrentIndex(prefs.clamp_idx(m.get("pick"), 0, 5))
         self.pick_combo.setCursor(Qt.PointingHandCursor)
         pickrow.addWidget(self.pick_combo, 1)
         rc.addLayout(pickrow)
@@ -141,7 +188,9 @@ class ExportDialog(QDialog):
         mode_card, mc = make_card(t("方式", "Mode"))
         self.mode_seg = SegmentedControl([t("复制到新位置", "Copy to folder"),
                                           t("原地重命名（不复制）",
-                                            "Rename in place (no copy)")])
+                                            "Rename in place (no copy)")],
+                                         current=prefs.clamp_idx(
+                                             m.get("mode"), 0, 2))
         self.mode_seg.changed.connect(self._on_mode)
         mc.addWidget(self.mode_seg)
         self.copy_box = QWidget()
@@ -150,8 +199,10 @@ class ExportDialog(QDialog):
         cb.setSpacing(8)
         drow2 = QHBoxLayout()
         drow2.addWidget(QLabel(t("导出到", "Export to")))
-        self.dir_edit = QLineEdit(str(Path.home() / "Pictures" /
-                                      t("鸟迹导出", "BirdTrace Export")))
+        # WP-P: 起始=上次导出目录, 没有才用默认
+        self.dir_edit = QLineEdit(str(prefs.last_dir(
+            self.lib, "export_dir",
+            Path.home() / "Pictures" / t("鸟迹导出", "BirdTrace Export"))))
         drow2.addWidget(self.dir_edit, 1)
         b_dir = QPushButton(t("浏览…", "Browse…"))
         b_dir.setCursor(Qt.PointingHandCursor)
@@ -162,7 +213,9 @@ class ExportDialog(QDialog):
         hrow.addWidget(QLabel(t("目录层级", "Folder layout")))
         self.hier_seg = SegmentedControl([t("时间→鸟种", "Time→Species"),
                                           t("鸟种→时间", "Species→Time"),
-                                          t("平铺", "Flat")])
+                                          t("平铺", "Flat")],
+                                         current=prefs.clamp_idx(
+                                             m.get("hier"), 0, 3))
         hrow.addWidget(self.hier_seg, 1)
         cb.addLayout(hrow)
         mc.addWidget(self.copy_box)
@@ -170,7 +223,7 @@ class ExportDialog(QDialog):
         # 每段∈ 无/原文件名/日期/鸟名/序号/鸟点, 用"_"连接;
         # 默认 日期+鸟名+序号 (=原"日期_鸟种_序号")
         self._SEG_ITEMS = [t("（无）", "(none)"), t("原文件名", "Filename"),
-                           t("置信度", "Confidence"),
+                           t("识别把握", "Confidence"),
                            t("日期", "Date"), t("鸟名", "Species"),
                            t("序号", "No."), t("鸟点", "Spot")]
         self._SEG_KEYS = [None, "filename", "confidence", "date", "name", "seq",
@@ -189,6 +242,11 @@ class ExportDialog(QDialog):
         self.tpl_combos[0].setCurrentIndex(self._SEG_ITEMS.index(t("日期", "Date")))
         self.tpl_combos[1].setCurrentIndex(self._SEG_ITEMS.index(t("鸟名", "Species")))
         self.tpl_combos[2].setCurrentIndex(self._SEG_ITEMS.index(t("序号", "No.")))
+        # WP-P: 上次的文件名模板(四段索引)
+        tpl_m = m.get("tpl")
+        if isinstance(tpl_m, list) and len(tpl_m) == 4:
+            for c, idx in zip(self.tpl_combos, tpl_m):
+                c.setCurrentIndex(prefs.clamp_idx(idx, 0, len(self._SEG_ITEMS)))
         tpl_row.addStretch(1)
         mc.addLayout(tpl_row)
         self.warn_lab = QLabel()
@@ -213,7 +271,15 @@ class ExportDialog(QDialog):
         # 底部
         self.progress = QProgressBar()
         self.progress.setVisible(False)
-        lay.addWidget(self.progress)
+        prog_row = QHBoxLayout()
+        prog_row.addWidget(self.progress, 1)
+        # P3: 进度条旁的取消(导出进行中可见; 已复制的文件保留)
+        self.cancel_btn = QPushButton(t("取消", "Cancel"))
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self._cancel_export)
+        self.cancel_btn.setVisible(False)
+        prog_row.addWidget(self.cancel_btn)
+        lay.addLayout(prog_row)
         row = QHBoxLayout()
         self.hint = QLabel()
         self.hint.setObjectName("Hint")
@@ -238,6 +304,9 @@ class ExportDialog(QDialog):
         self.rated_toggle.toggled.connect(lambda _v: self._update_preview())
         self.pick_combo.currentIndexChanged.connect(
             lambda _v: self._update_preview())
+        # WP-P: 记忆值的可见性同步(重命名模式藏复制区; 放在本方法末尾,
+        # warn_lab/tree 都已就位——_on_mode 内部会刷预览)
+        self._on_mode(self.mode_seg.currentIndex())
 
     def _apply_quick(self, idx: int):
         # 快捷范围: 今天/近7天/本月/今年/全部(2000-01-01=不限)
@@ -274,6 +343,7 @@ class ExportDialog(QDialog):
                                              self.dir_edit.text())
         if d:
             self.dir_edit.setText(d)
+            prefs.set_last_dir(self.lib, "export_dir", d)
 
     def _on_mode(self, idx: int):
         self._mode = "copy" if idx == 0 else "rename"
@@ -356,6 +426,90 @@ class ExportDialog(QDialog):
     def _spot_id(self) -> int | None:
         return self.spot_combo.currentData()
 
+    def done(self, r):
+        """关窗记住选项(WP-P); 导出进行中→先请求取消, 收尾后再关。"""
+        if self._worker is not None and self._worker.isRunning():
+            self._close_after = True
+            self._worker.cancel()
+            return
+        prefs.remember(self.lib, "export", {
+            "mode": self.mode_seg.currentIndex(),
+            "hier": self.hier_seg.currentIndex(),
+            "tpl": [c.currentIndex() for c in self.tpl_combos],
+            "rated": self.rated_toggle.isChecked(),
+            "pick": self.pick_combo.currentIndex()})
+        super().done(r)
+
+    def _cancel_export(self):
+        if self._worker is not None:
+            self._worker.cancel()
+
+    def _on_export_done(self, done_all: list, failed: list, cancelled: bool,
+                        err: str = ""):
+        self._worker = None
+        plan = self._last_plan or {}
+        try:
+            self.lib.flush_sidecars()
+        except Exception:
+            pass
+        self.progress.setValue(self._export_total)
+        self.progress.setVisible(False)
+        self.cancel_btn.setVisible(False)
+        self.go_btn.setEnabled(True)
+        n = len(done_all)
+        if err:
+            # P3 收尾兜底: 执行线程异常也照常恢复界面并说明(已复制的保留)
+            title = t("导出失败", "Export failed")
+            msg = t(f"导出时出错，已停止：{err}",
+                    f"Something went wrong while exporting; stopped: {err}")
+            if n:
+                msg += "\n" + t(f"已完成 {n} 个文件，保留在\n"
+                                f"{self.dir_edit.text().strip()}",
+                                f"{n} files finished and kept in\n"
+                                f"{self.dir_edit.text().strip()}")
+        elif cancelled:
+            # P3: 已复制的文件保留, 结果写完成数; 不做打开文件夹这类收尾
+            title = t("导出", "Export")
+            msg = t(f"已取消：完成 {n} / 共 {self._export_total}",
+                    f"Cancelled: {n} of {self._export_total} done")
+        else:
+            title = t("导出", "Export")
+            msg = t(f"完成：{mode_txt(self._mode)} {n} 个文件",
+                    f"Done: {n} files")
+        if failed:
+            msg += "\n" + t(f"失败 {len(failed)} 个（文件被占用/无权限）：",
+                            f"{len(failed)} failed (in use / no permission):")
+            msg += "\n".join("  " + Path(f["op"]["src"]).name
+                             for f in failed[:8])
+        skipped = plan.get("skipped_offline")
+        if skipped and not err:
+            msg += "\n\n" + t(
+                f"跳过 {len(skipped)} 张原图离线的照片（插回硬盘后再导出）",
+                f"Skipped {len(skipped)} photos whose originals are offline "
+                "(reconnect the drive and export again)")
+        if err:
+            QMessageBox.warning(self, title, msg)
+        else:
+            QMessageBox.information(self, title, msg)
+        if not cancelled and not err:
+            # 导出后直接打开新位置文件夹(2026-11-04用户); 取消/出错时不开
+            # copy打开所选目标根目录(第一个文件的dst可能深埋在鸟种/年月子
+            # 目录里, 打开它用户摸不着头绪); rename原地改名→打开照片原文件夹
+            try:
+                if self._mode == "copy" and done_all:
+                    root = self.dir_edit.text().strip()
+                    prefs.set_last_dir(self.lib, "export_dir", root)
+                    os.startfile(root if root
+                                 else str(Path(done_all[0]["dst"]).parent))
+                elif self._mode == "rename" and plan.get("ops"):
+                    os.startfile(str(Path(plan["ops"][0]["src"]).parent))
+            except OSError:
+                pass
+        self._update_preview()
+        if self._close_after:      # 导出中点了关闭: 线程已收尾, 现在关
+            self._close_after = False
+            QDialog.done(self, QDialog.Rejected)
+
     def _run(self):
         plan = self._plan_now()          # 以按下时点为准重新计划
         ops = plan["ops"]
@@ -374,57 +528,24 @@ class ExportDialog(QDialog):
             if r != QMessageBox.Yes:
                 return
         self.go_btn.setEnabled(False)
+        self.cancel_btn.setVisible(True)
         self.progress.setVisible(True)
         self.progress.setRange(0, len(ops))
-        # 分批执行(每批刷新进度; 重命名模式下批次间更新库path)
-        done_all: list[dict] = []
-        failed: list[dict] = []
-        BATCH = 200
-        for i in range(0, len(ops), BATCH):
-            chunk = ops[i:i + BATCH]
-            res = exporter.execute_plan(
-                chunk, action="rename" if self._mode == "rename" else "copy")
-            if self._mode == "rename":
-                exporter.apply_rename_to_db(self.lib, res["done"])
-            done_all += res["done"]
-            failed += res["failed"]
-            self.progress.setValue(min(i + BATCH, len(ops)))
-            from PySide6.QtWidgets import QApplication
-            QApplication.processEvents()
-        try:
-            self.lib.flush_sidecars()
-        except Exception:
-            pass
-        self.progress.setVisible(False)
-        self.go_btn.setEnabled(True)
-        n = len(done_all)
-        msg = t(f"完成：{mode_txt(self._mode)} {n} 个文件",
-                f"Done: {n} files")
-        if failed:
-            msg += "\n" + t(f"失败 {len(failed)} 个（文件被占用/无权限）：",
-                            f"{len(failed)} failed (in use / no permission):")
-            msg += "\n".join("  " + Path(f["op"]["src"]).name
-                             for f in failed[:8])
-        skipped = plan["skipped_offline"]
-        if skipped:
-            msg += "\n\n" + t(
-                f"跳过 {len(skipped)} 张原图离线的照片（插回硬盘后再导出）",
-                f"Skipped {len(skipped)} photos whose originals are offline "
-                "(reconnect the drive and export again)")
-        QMessageBox.information(self, t("导出", "Export"), msg)
-        # 导出后直接打开新位置文件夹(2026-11-04用户)
-        # copy打开所选目标根目录(第一个文件的dst可能深埋在鸟种/年月子
-        # 目录里, 打开它用户摸不着头绪); rename原地改名→打开照片原文件夹
-        try:
-            if self._mode == "copy" and done_all:
-                root = self.dir_edit.text().strip()
-                os.startfile(root if root
-                             else str(Path(done_all[0]["dst"]).parent))
-            elif self._mode == "rename" and plan["ops"]:
-                os.startfile(str(Path(plan["ops"][0]["src"]).parent))
-        except OSError:
-            pass
-        self._update_preview()
+        self.progress.setValue(0)
+        self._export_total = len(ops)
+        self._last_plan = plan
+        # P3: 执行放工作线程, 界面线程跑事件循环保持响应
+        self._worker = w = _ExportWorker(
+            self.lib, ops, "rename" if self._mode == "rename" else "copy")
+        w.tick.connect(self.progress.setValue)
+        w.done.connect(self._on_export_done)
+        loop = QEventLoop()
+        w.done.connect(loop.quit)
+        w.finished.connect(loop.quit)   # 线程异常退出也能收尾
+        w.start()
+        loop.exec()
+        w.wait()                        # 等线程真正退出再放手(防"Destroyed
+        self._worker = None             # while running")
 
 
 def mode_txt(mode: str) -> str:

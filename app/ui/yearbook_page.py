@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import media, theme
-from ..core import yearbook as YB
+from ..core import prefs, yearbook as YB
 from ..i18n import t
 
 
@@ -121,6 +121,7 @@ class YearbookPage(QWidget):
         self.win = win
         self._year = None
         self._doc = None
+        self._memo_year = None          # 上次年份(WP-P): 首次 refresh 时套用
         self._tried: set = set()        # (hash, px) 本次文档已补过的图
         self._thumb_sig = _ThumbReady()
         self._thumb_sig.ready.connect(self._thumb_ready)
@@ -146,6 +147,11 @@ class YearbookPage(QWidget):
                             ("75%", (False, 0.75)), ("100%", (False, 1.0)),
                             ("125%", (False, 1.25))):
             self.zoom_combo.addItem(label, data)
+        # WP-P: 记住上次的年份与预览缩放档
+        m = prefs.recall(self.lib, "yearbook_page")
+        if isinstance(m.get("year"), str):
+            self._memo_year = m["year"]
+        self.zoom_combo.setCurrentIndex(prefs.clamp_idx(m.get("zoom"), 0, 4))
         self.zoom_combo.currentIndexChanged.connect(self._zoom_changed)
         self.title.add_action(self.zoom_combo)
         # 旧「年度报告」对话框现在只作为年鉴的长图导出形式保留(发朋友圈/
@@ -178,6 +184,7 @@ class YearbookPage(QWidget):
         self.preview.cap_provider = self._preview_cap
         self.scroll.setWidget(self.preview)
         lay.addWidget(self.scroll, 1)
+        self._zoom_changed(self.zoom_combo.currentIndex())   # 套用记住的缩放档
 
     def on_page_hidden(self):
         pass
@@ -192,7 +199,7 @@ class YearbookPage(QWidget):
 
     def refresh(self):
         years = self._years()
-        cur = self.year_combo.currentData()
+        cur = self.year_combo.currentData() or self._memo_year   # WP-P: 上次年
         if [self.year_combo.itemData(i) for i in range(
                 self.year_combo.count())] != years:
             self.year_combo.blockSignals(True)
@@ -205,6 +212,12 @@ class YearbookPage(QWidget):
             self.year_combo.blockSignals(False)
         self._year = self.year_combo.currentData() or (
             years[0] if years else None)
+        if self._year and self._year != self._memo_year:
+            self._memo_year = None
+        if self._year:
+            prefs.remember(self.lib, "yearbook_page",
+                           {"year": self._year,
+                            "zoom": self.zoom_combo.currentIndex()})
         if not self._year:
             self.title.set_title(t("年度年鉴", "Yearbook"))
             self._doc = None
@@ -286,6 +299,8 @@ class YearbookPage(QWidget):
     def _zoom_changed(self, _i):
         fit, factor = self.zoom_combo.currentData() or (True, 1.0)
         self.preview.set_zoom(fit, factor)
+        prefs.remember(self.lib, "yearbook_page",
+                       {"zoom": self.zoom_combo.currentIndex()})
 
     # ---------- 动作 ----------
     def _export_pdf(self):

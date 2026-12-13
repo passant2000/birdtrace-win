@@ -16,6 +16,7 @@ from PySide6.QtGui import QPdfWriter
 from PySide6.QtGui import QPageSize
 
 from .. import theme
+from ..core import prefs
 from ..i18n import t, sname
 from ..media import cached_thumbnail, ensure_thumbnail
 
@@ -51,7 +52,8 @@ def export_collection_pdf(lib, win, cid: int):
     st = lib.collection_stats(cid)
     pids = lib.collection_photos_of(cid)
     creator = lib.copyright_defaults_get().get("creator") or ""
-    default_path = str(Path.home()
+    # WP-P: 起始目录=上次导出画册的文件夹, 没有才落主目录
+    default_path = str(prefs.last_dir(lib, "collection_pdf", Path.home())
                        / f"{t('画册-', 'Album-')}{name}.pdf")
     path, _ = QFileDialog.getSaveFileName(
         win, t("导出画册 PDF", "Export album PDF"), default_path,
@@ -213,6 +215,7 @@ def export_collection_pdf(lib, win, cid: int):
             writer.newPage()
     p.end()
 
+    prefs.set_last_dir(lib, "collection_pdf", path)   # WP-P: 记住上次目录
     QMessageBox.information(
         win, t("导出完成", "Export complete"),
         t(f"画册已导出（{page_no} 页）：\n{path}\n\n"

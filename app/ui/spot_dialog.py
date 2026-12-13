@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
                                QPushButton, QVBoxLayout, QWidget)
 
 from ..core.spots import format_coord, segment_by_time
+from ..core import prefs
 from .. import theme
 from ..i18n import t, sname
 from .map_page import PoiSearcher, MapPickDialog, poi_location_wgs84
@@ -595,8 +596,15 @@ class BatchSpotDialog(QDialog):
                              (t("2 小时", "2 hours"), 120),
                              (t("按天", "By day"), 0)):
             self.gap_combo.addItem(txt, minutes)
-        self.gap_combo.setCurrentIndex(2)    # 默认60分钟
+        # WP-P: 记住上次选的间隔(用户手选才记——activated 只在用户操作时发,
+        # 程序切换不落库); 没记过=默认60分钟
+        gi = prefs.clamp_idx(prefs.recall(self.lib, "spot_mount").get("gap"),
+                             2, 5)
+        self.gap_combo.setCurrentIndex(gi)
         self.gap_combo.currentIndexChanged.connect(self._on_gap_changed)
+        self.gap_combo.activated.connect(
+            lambda _i: prefs.remember(self.lib, "spot_mount",
+                                      {"gap": self.gap_combo.currentIndex()}))
         row.addWidget(self.gap_combo)
         row.addStretch(1)
         v.addLayout(row)
