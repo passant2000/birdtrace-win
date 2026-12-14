@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel,
 
 from .. import theme
 from ..core import rating_sync
+from ..db import mark_tier
 from ..i18n import t
 from .burst_actions import group_photo_ids
 from .viewer import ZoomableView
@@ -162,8 +163,13 @@ class CompareDialog(QDialog):
 
     def _recommend(self, mode: str):
         """返回(排序后frames, 状态)。稳妥: 主体尺度差(框高比极差)>0.5
-        →不推荐(交人工); 宽松: 只标前3。推荐永不自动写标注。"""
-        scored = sorted(self.frames, key=lambda f: -f["score"])
+        →不推荐(交人工); 宽松: 只标前3。推荐永不自动写标注。
+        排序: 标记档位(mark_tier)在前, 同档 美学×把握(2026-12-14:
+        5★不再被无星高美学帧压过)。"""
+        scored = sorted(self.frames,
+                        key=lambda f: (-mark_tier(f.get("rating"),
+                                                  f.get("pick")),
+                                       -f["score"]))
         if mode == "safe":
             ratios = [f["box_ratio"] for f in scored if f["box_ratio"]]
             if len(scored) >= 2 and ratios and (max(ratios) - min(ratios)) > 0.5:

@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -16,7 +17,15 @@ from pathlib import Path
 PROJ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJ))
 
-LIB = Path(r"C:/Users/zhaohp2116/Documents/BirdTraceWin/catalog.db")
+# 照片库路径: 优先取环境变量 BT_LIBRARY(照片库目录), 否则用
+# ~/Documents/BirdTraceWin, 再拼 catalog.db
+LIB = (Path(os.environ.get("BT_LIBRARY") or (Path.home() / "Documents" / "BirdTraceWin"))
+       / "catalog.db")
+if __name__ == "__main__" and not LIB.is_file():   # 只读打开: 缺库先提示后退出, 绝不新建空库
+    print(f"未找到照片库: {LIB}")
+    print("请设置环境变量 BT_LIBRARY 指向照片库目录, "
+          "或把 catalog.db 放在 ~/Documents/BirdTraceWin 下。")
+    sys.exit(1)
 IOS_MODEL = PROJ / "data/model_experiments/BirdClassifier_iOS.onnx"
 
 

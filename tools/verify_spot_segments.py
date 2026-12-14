@@ -174,6 +174,9 @@ def part3_multi_dialog(lib, bid, ids_m1, sp_nh, sp_wan, sp_po):
           and dlg.gap_combo.currentData() == 60, "间隔下拉默认60分钟")
     check(dlg.seg_list.count() == 3,
           f"默认间隔(60分)分3段 ({dlg.seg_list.count()})")
+    check(all(dlg.seg_list.itemWidget(dlg.seg_list.item(i)) is None
+              for i in range(dlg.seg_list.count())),
+          "分段列表不使用 itemWidget 叠加绘制(防文字重影)")
     heads = [lb for lb in dlg.findChildren(QLabel)
              if lb.text() == t("为这 6 张照片设置鸟点",
                                f"Set spots for these 6 photos")]
@@ -241,14 +244,21 @@ def part3_multi_dialog(lib, bid, ids_m1, sp_nh, sp_wan, sp_po):
     # 切换间隔: 重新分段, 已挂的不丢(按天=前两段混挂→显示"多个鸟点"; 第2段仍→坡上)
     mounted_before = lib.conn.execute(
         "SELECT COUNT(*) FROM photos WHERE spot_id IS NOT NULL").fetchone()[0]
+    h_3seg = dlg.seg_list.height()
     dlg.gap_combo.setCurrentIndex(4)   # 按天
     APP.processEvents()
+    h_2seg = dlg.seg_list.height()
     check(dlg.seg_list.count() == 2
           and "2026-12-08 · 4 张" in dlg.seg_list.item(0).text()
           and dlg.seg_list.item(0).text().endswith(t(" · 多个鸟点",
                                                      " · Multiple spots"))
           and dlg.seg_list.item(1).text().endswith(" → 坡上"),
           f"切到按天分2段且混挂段如实显示 ({[dlg.seg_list.item(i).text() for i in range(2)]})")
+    check(h_2seg < h_3seg,
+          f"切换间隔后分段列表高度同步收缩 (3段={h_3seg}px → 2段={h_2seg}px)")
+    check(all(dlg.seg_list.itemWidget(dlg.seg_list.item(i)) is None
+              for i in range(dlg.seg_list.count())),
+          "切间隔重填后仍无 itemWidget 叠加")
     dlg.gap_combo.setCurrentIndex(0)   # 15分钟
     APP.processEvents()
     check(dlg.seg_list.count() == 3
@@ -259,6 +269,8 @@ def part3_multi_dialog(lib, bid, ids_m1, sp_nh, sp_wan, sp_po):
               "SELECT COUNT(*) FROM photos WHERE spot_id IS NOT NULL")
           .fetchone()[0] == mounted_before,
           "切到15分钟重新分3段且已挂照片不丢")
+    check(dlg.seg_list.height() == h_3seg,
+          f"切回3段后分段列表高度恢复 ({dlg.seg_list.height()}px == {h_3seg}px)")
     check(not dlg.apply_btn.isEnabled(), "切换间隔后无段选中: 应用按钮置灰")
     dlg.reject()
     dlg.deleteLater()
@@ -324,9 +336,15 @@ def part4_no_gps_multi(lib, bid, ids_m2, sp_wan, sp_po):
     dlg.show()
     APP.processEvents()
     check(dlg.seg_list.count() == 1, f"默认60分间隔下是1段 ({dlg.seg_list.count()})")
+    h_1seg = dlg.seg_list.height()
     dlg.gap_combo.setCurrentIndex(1)   # 切到30分钟 → 2段
     APP.processEvents()
     check(dlg.seg_list.count() == 2, f"30分间隔分2段 ({dlg.seg_list.count()})")
+    check(dlg.seg_list.height() > h_1seg,
+          f"1段切2段后分段列表高度同步增高 ({h_1seg}px → {dlg.seg_list.height()}px)")
+    check(all(dlg.seg_list.itemWidget(dlg.seg_list.item(i)) is None
+              for i in range(dlg.seg_list.count())),
+          "无GPS多段切换后仍无 itemWidget 叠加")
     check(not dlg.gps_hint.isVisible(), "无GPS: 无任何GPS提示")
     check(not dlg.apply_btn.isEnabled() and not dlg.all_btn.isEnabled(),
           "刚打开: 两个应用按钮置灰(列表无当前项)")

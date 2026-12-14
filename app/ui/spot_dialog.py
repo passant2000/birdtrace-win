@@ -2,7 +2,7 @@
 """鸟点挂载对话框。
 
 搜索是"二合一": 上半是匹配的已有鸟点(精确位置), 下半是地名POI(粗略位置,
-内置高德Key, 设置页可自填更准)。选中POI直接按其位置建鸟点
+高德Key由用户在设置页自填; 默认地图引擎不需要Key)。选中POI直接按其位置建鸟点
 (同名复用), 想精修再到地图上选点。
 - SpotPickDialog: 单张照片挂载
 - BatchSpotDialog: 整批挂载(导入完成后/时间线多选均可), 含整批取消挂载;
@@ -11,14 +11,16 @@
 """
 from __future__ import annotations
 
-import html
 import statistics
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
+                               QDialog, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QPushButton, QStyle,
+                               QStyledItemDelegate, QStyleOptionViewItem,
+                               QVBoxLayout, QWidget)
 
 from ..core.spots import format_coord, segment_by_time
 from ..core import prefs
@@ -420,6 +422,78 @@ class SpotPickDialog(QDialog):
         self._attach_spot(sid, info["name"] if info else "")
 
 
+_SEG_BASE_ROLE = Qt.ItemDataRole.UserRole + 1
+_SEG_SUFFIX_ROLE = Qt.ItemDataRole.UserRole + 2
+_SEG_COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
+
+
+class _SegmentDelegate(QStyledItemDelegate):
+    """分段列表自绘代理: 一次画出主文与状态后缀, 避免 setItemWidget 叠加重影。"""
+
+    def sizeHint(self, option, index) -> QSize:
+        sz = super().sizeHint(option, index)
+        return QSize(sz.width(), max(sz.height(), 32))
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        text_rect = style.subElementRect(
+            QStyle.SubElement.SE_ItemViewItemText, opt, opt.widget)
+        opt.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt,
+                          painter, opt.widget)
+        if not text_rect.isValid() or text_rect.width() <= 0:
+            text_rect = opt.rect
+        text_rect = text_rect.adjusted(8, 0, -8, 0)
+        if text_rect.width() <= 0:
+            return
+
+        base = index.data(_SEG_BASE_ROLE)
+        suffix = index.data(_SEG_SUFFIX_ROLE)
+        color_hex = index.data(_SEG_COLOR_ROLE)
+        if base is None:
+            base = index.data(Qt.ItemDataRole.DisplayRole) or ""
+            suffix = ""
+            color_hex = theme.LABEL
+
+        painter.save()
+        painter.setFont(opt.font)
+        fm = QFontMetrics(opt.font)
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        # QListWidget::item:selected 用浅/深蓝半透明底 + LABEL 字色(见 theme.py)
+        base_col = QColor(theme.LABEL)
+        if selected:
+            suf_col = (QColor(theme.LABEL) if color_hex == theme.LABEL
+                       else QColor(theme.LABEL_2))
+        else:
+            suf_col = QColor(color_hex or theme.LABEL_3)
+
+        avail = text_rect.width()
+        flags = (Qt.AlignmentFlag.AlignLeft
+                 | Qt.AlignmentFlag.AlignVCenter
+                 | Qt.TextFlag.TextSingleLine)
+        base_w = fm.horizontalAdvance(base)
+        if not suffix:
+            elided = fm.elidedText(base, Qt.TextElideMode.ElideRight, avail)
+            painter.setPen(base_col)
+            painter.drawText(text_rect, flags, elided)
+        elif base_w >= avail:
+            elided = fm.elidedText(base + suffix,
+                                   Qt.TextElideMode.ElideRight, avail)
+            painter.setPen(base_col)
+            painter.drawText(text_rect, flags, elided)
+        else:
+            painter.setPen(base_col)
+            painter.drawText(text_rect, flags, base)
+            suf_rect = text_rect.adjusted(base_w, 0, 0, 0)
+            elided_suf = fm.elidedText(suffix, Qt.TextElideMode.ElideRight,
+                                       avail - base_w)
+            painter.setPen(suf_col)
+            painter.drawText(suf_rect, flags, elided_suf)
+        painter.restore()
+
+
 class BatchSpotDialog(QDialog):
     """为一批照片设置鸟点(导入完成后/时间线多选)。
 
@@ -609,6 +683,7 @@ class BatchSpotDialog(QDialog):
         row.addStretch(1)
         v.addLayout(row)
         self.seg_list = QListWidget()
+        self.seg_list.setItemDelegate(_SegmentDelegate(self.seg_list))
         self.seg_list.setSelectionMode(
             QAbstractItemView.SelectionMode.ExtendedSelection)
         self.seg_list.itemSelectionChanged.connect(self._on_seg_selection)
@@ -621,7 +696,7 @@ class BatchSpotDialog(QDialog):
         """约4行高, 多了滚动。"""
         h = self.seg_list.sizeHintForRow(0)
         if not h or h <= 0:
-            h = 24
+            h = 32
         rows = min(4, max(1, self.seg_list.count()))
         self.seg_list.setFixedHeight(rows * h + 2 * self.seg_list.frameWidth()
                                      + 2 * self.seg_list.spacing())
@@ -645,17 +720,15 @@ class BatchSpotDialog(QDialog):
                 suffix = t(" · 未设置", " · Not set")
                 color = theme.LABEL_3
             it = QListWidgetItem(base + suffix)
-            lbl = QLabel(html.escape(base)
-                         + f'<span style="color:{color};">'
-                         + html.escape(suffix) + "</span>")
-            lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
-            lbl.setStyleSheet("background:transparent;")
+            it.setData(_SEG_BASE_ROLE, base)
+            it.setData(_SEG_SUFFIX_ROLE, suffix)
+            it.setData(_SEG_COLOR_ROLE, color)
             self.seg_list.addItem(it)
-            self.seg_list.setItemWidget(it, lbl)
         self.seg_list.blockSignals(False)
 
     def _on_gap_changed(self, *_):
         self._reload_segments()
+        self._fit_segment_height()
         self.seg_list.clearSelection()
         self.seg_list.setCurrentRow(-1)
         self._sync_buttons()

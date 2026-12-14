@@ -12,10 +12,14 @@
 | 地名搜索 | 仅当你在地图页搜索地名（搜索词会发给该服务） | `restapi.amap.com/v3/place/text` |
 | 鸟种迁徙地图 | 仅当打开某个鸟种的迁徙图，按鸟种代码下载数据（无账号、无鉴权，服务器只看到"有人请求了这个鸟种的图"） | `migration.birdtrace.org` |
 | 网站发布 | 仅当你点"同步到云端"发布静态网站：把你**生成的站点**（照片与说明）上传到你自己的 Cloudflare Pages 项目 | `api.cloudflare.com` |
+| 数据包「检查更新」 | 仅当你点「检查更新」，或开启**默认关闭**的「自动检查更新」（开着时启动后后台查一次）。从本仓库 GitHub Releases 的专用 `data-latest` 发布下载清单与数据包（首个数据包发布前，检查会提示当前没有可更新的数据包）；无账号、无鉴权，服务器只看到"有人下载了数据包" | `github.com` / `release-assets.githubusercontent.com`（`passant2000/birdtrace-win` 的 `data-latest` 发布） |
+| 软件「检查软件更新」 | 仅当你在「关于」页点「检查软件更新」（不自动联网）。匿名查询本仓库 GitHub Releases 列表对比当前版本号，有新版时由你手动点击打开浏览器下载；无账号、无鉴权 | `api.github.com`（`passant2000/birdtrace-win` Releases） |
+| 生成的网站里的软件链接 | **不是你的电脑在访问**：生成的静态网站的页脚（「由 BirdTrace 生成」与下载链接）和关于页的软件介绍卡片带指向 `github.com` 的链接，由**访客的浏览器**打开时才访问 | `github.com` |
+| `birdtrace.pages.dev` | 程序**不访问**它——它只是设置页「我的站点网址」里预填的默认示例地址，供你换成自己实际的 Pages 网址 | （无） |
 
 地名搜索与地图引擎需要你在设置页自填高德 Key；网站发布需要你在设置页
 自填 Cloudflare 凭据。这些凭据存在本地图库设置里，不随网站、不随照片外发。
-个人版构建可把凭据内置在构建机本地（`app/core/credentials_local.py`，
+个人构建可把凭据内置在构建机本地（`app/core/credentials_local.py`，
 不入仓库），公开构建不带任何内置凭据。
 
 ## 什么永远不会离开你的电脑

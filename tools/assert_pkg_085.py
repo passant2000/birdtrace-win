@@ -13,7 +13,7 @@ from pathlib import Path
 
 from _pkg_secrets import mt_key, plain_keys  # noqa: E402  打包断言用的 Key 不入库
 
-DIST = Path(r"D:/tmp2/birdtrace-win/packaging/dist/birdtrace")
+DIST = Path(__file__).resolve().parents[1] / "packaging" / "dist" / "birdtrace"
 ok = fail = 0
 
 

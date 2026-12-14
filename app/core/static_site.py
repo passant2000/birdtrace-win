@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""静态图库站生成(静态站v2, 规格docs/执行规格-静态站v2-2026-12-02):
+"""静态图库站生成(静态站v2):
 多页纯静态站 + 灯箱 + 年度/作品集/关于/生涯清单页 + 站内中英切换 +
 PWA 离线缓存(manifest/sw/图标, 收口与长远 WP-WEB 16.2)。
 
@@ -26,9 +26,9 @@ _TMPL = assets_dir() / "templates" / "site"
 
 # 开源项目主页与下载地址(WP-SITE2 16.4): 安装包 700MB+ 放不进 Cloudflare
 # Pages 单文件上限(site_sync.MAX_FILE_BYTES=25MiB), 下载一律指 GitHub
-# Releases 的最新公开版。
+# Releases 列表(预发布也出现在列表里; /releases/latest 只认正式版)。
 PROJECT_URL = "https://github.com/passant2000/birdtrace-win"
-DOWNLOAD_URL = PROJECT_URL + "/releases/latest"
+DOWNLOAD_URL = PROJECT_URL + "/releases"
 
 # 站点文案表(规格§七; check_i18n_static 只认 t() 调用内的中文,
 # 字典字面量行尾统一 # i18n:ok)

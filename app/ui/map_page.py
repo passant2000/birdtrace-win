@@ -264,6 +264,8 @@ class MapPickDialog(QDialog):
 
     def __init__(self, lib, lat=None, lon=None, parent=None):
         super().__init__(parent)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMinimizeButtonHint
+                            | Qt.WindowMaximizeButtonHint)
         self.setWindowTitle(t("在地图上选点", "Pick location on map"))
         self.resize(960, 680)
         self.picked_wgs84: tuple[float, float] | None = None

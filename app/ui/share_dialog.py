@@ -2,7 +2,7 @@
 """分享卡对话框: 预览 + 主题/署名/地点选项 + 复制剪贴板 / 保存。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QPushButton,
@@ -742,22 +742,31 @@ class ShareDialog(QDialog):
     def _show_preview(self):
         if not hasattr(self, "pm") or self.pm.isNull():
             return
+        dpr = max(1.0, float(self.devicePixelRatioF()))
         if self._view["mode"] == "fit":
             # 整卡一屏看全: 宽高都适配视口(卡是长图, 只按宽缩看不到底)
-            vw = max(200, self.scroll.width() - 28)
-            vh = max(240, self.scroll.height() - 28)
-            scaled = self.pm.scaled(vw, vh, Qt.KeepAspectRatio,
+            vp = self.scroll.viewport()
+            vw = max(200, vp.width() - 24)
+            vh = max(240, vp.height() - 24)
+            scaled = self.pm.scaled(round(vw * dpr), round(vh * dpr),
+                                    Qt.KeepAspectRatio,
                                     Qt.SmoothTransformation)
         else:
-            scaled = self.pm.scaled(
-                max(40, round(self.pm.width() * self._view["pct"])),
-                max(40, round(self.pm.height() * self._view["pct"])),
-                Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        self._view_s = scaled.width() / max(1, self.pm.width())
+            lw = max(40, round(self.pm.width() * self._view["pct"]))
+            lh = max(40, round(self.pm.height() * self._view["pct"]))
+            scaled = self.pm.scaled(round(lw * dpr), round(lh * dpr),
+                                    Qt.KeepAspectRatio,
+                                    Qt.SmoothTransformation)
+        scaled.setDevicePixelRatio(dpr)
+        self._view_s = (scaled.width() / dpr) / max(1, self.pm.width())
         self.preview_host.setPixmap(scaled)
         self.vz_pct.setText(t("适应", "Fit")
                             if self._view["mode"] == "fit"
                             else f"{round(self._view_s * 100)}%")
+
+    def _refit_if_fit(self):
+        if self._view["mode"] == "fit":
+            self._show_preview()
 
     def _view_zoom(self, factor: float):
         self._view_set(self._view_s * factor)
@@ -770,6 +779,12 @@ class ShareDialog(QDialog):
         self._view = {"mode": "fit"}
         self._show_preview()
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._view["mode"] == "fit":
+            self._show_preview()
+            QTimer.singleShot(0, self._refit_if_fit)
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self._view["mode"] == "fit":
@@ -781,8 +796,9 @@ class ShareDialog(QDialog):
         pm = self.preview_host.pixmap()
         if pm is None or pm.isNull() or self._view_s <= 0:
             return None
-        ox = (self.preview_host.width() - pm.width()) / 2
-        oy = (self.preview_host.height() - pm.height()) / 2
+        dpr = max(1.0, float(pm.devicePixelRatio()))
+        ox = (self.preview_host.width() - pm.width() / dpr) / 2
+        oy = (self.preview_host.height() - pm.height() / dpr) / 2
         pos = e.position()
         return ((pos.x() - ox) / self._view_s,
                 (pos.y() - oy) / self._view_s)

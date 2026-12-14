@@ -1,5 +1,11 @@
 # 鸟迹 BirdTrace for Windows
 
+[![CI](https://github.com/passant2000/birdtrace-win/actions/workflows/ci.yml/badge.svg)](https://github.com/passant2000/birdtrace-win/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/passant2000/birdtrace-win?include_prereleases)](https://github.com/passant2000/birdtrace-win/releases)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+
+简体中文 | [English](README_EN.md)
+
 **本地优先的拍鸟人工作台——识别准、不动原图、数据跟着照片走、一键成片**。
 A local-first workbench for bird photographers: accurate on-device ID,
 originals untouched, data that travels with your photos, one-click
@@ -19,11 +25,11 @@ polished output.
   照片导出与 eBird 兼容 CSV，都是界面里的现成入口。
 
 **BirdTrace for Windows** is a local-first desktop app for bird photographers:
-offline AI bird species identification, culling with star ratings and
+offline AI bird species ID, culling with star ratings and
 keep/pending/reject marks, a life list with a year-in-review, share cards,
 a static website exporter and a printable yearbook PDF. Recognition runs
 100% on your machine — photos never leave it unless you explicitly publish
-them. 中文说明见下。
+them. Full English documentation: [README_EN.md](README_EN.md).
 
 ---
 
@@ -46,35 +52,85 @@ them. 中文说明见下。
 - **选片**：过片模式逐张打标记（星级 1–5、保留/待定/拒绝），批量标记、
   待复核快捷键；星级可**写回照片文件**（XMP/EXIF），也可从照片读入。
 - **观鸟生涯**：时间线按年月浏览（首见角标）、鸟种库图鉴（11171 种，
-  中文名/拼音/学名/英文搜索，IUCN 保护等级）、统计图表、年度回顾
-  （逐月柱图 / 今年新种 / 年度十八图 / 足迹地图）、鸟点地图。
+  中文名/拼音/学名/英文搜索）、统计图表、年度回顾（逐月柱图 /
+  今年新种 / 年度十八图 / 足迹地图）、鸟点地图。
 - **分享**：单张/批量分享卡（「个人第 N 种鸟」、署名、浅深主题，
   复制或存 PNG）；eBird 兼容的观鸟记录 CSV 导出；视频播放与抽帧。
 - **静态网站**：一键生成双语展示站（本地输出，或用你自己的 Cloudflare
   凭据「同步到云端」发布）。
 - **年度年鉴**：A4 PDF 导出（浅/深主题、两种封面样式），带进度可取消。
 
+> 关于 **IUCN 保护等级**：公开发布包不含 IUCN 数据（IUCN 条款要求
+> 再分发须事先书面许可，见 [NOTICE.md](NOTICE.md)），图鉴因此不显示
+> 保护等级；从源码构建并自备 `assets/data/iucn_status.json` 后即可显示。
+
 ## 截图
 
-> 截图待补充。计划放置（尚未入库）：
-> `docs/images/home.png`（首页）· `timeline.png`（时间线）·
-> `viewer.png`（大图查看器）· `yearbook.png`（年度年鉴）。
+**首页**：最近导入、快速开始与档案统计
+
+![首页：最近导入、快速开始与档案统计](docs/images/08-home.webp)
+
+**时间线**：按年月归档，缩略图带星级与「首见」角标，鸟种名来自 AI 识别
+
+![时间线：按年月归档，缩略图带星级与首见角标](docs/images/01-timeline.webp)
+
+**查看器**：右侧信息栏是识别结果与把握度、星级与选片标记
+
+![查看器：识别结果与把握度、星级与选片标记](docs/images/02-viewer.webp)
+
+**过片模式**：星标与保留/待定/拒绝一把过
+
+![过片模式：星标与保留/待定/拒绝一把过](docs/images/05-cull.webp)
+
+**单张分享卡**：鸟种名、日期与拍摄参数一键成卡
+
+![单张分享卡：鸟种名、日期与拍摄参数一键成卡](docs/images/03-share-card.webp)
+
+**今日收获卡**：把一天的记录拼成一张卡
+
+![今日收获卡：把一天的记录拼成一张卡](docs/images/04-day-card.webp)
+
+**静态展示网站**：一键生成可部署的双语作品站
+
+![静态展示网站：一键生成可部署的双语作品站](docs/images/06-site-desktop.webp)
+
+> 截图均使用作者本人的照片、仅作功能演示（版权归作者，不得单独转载，
+> 见 [NOTICE.md](NOTICE.md)）；演示照片无 EXIF 拍摄日期，
+> 卡上日期为导入日期。
 
 ## 下载与快速开始
 
 1. 到 [Releases](https://github.com/passant2000/birdtrace-win/releases)
-   下载 **portable zip**，解压即用——没有安装器，不写注册表。
-2. 第一次启动时 Windows Defender / SmartScreen 会对新 exe 完整扫描一遍，
-   **首次打开会慢几十秒**，属正常，之后就是秒开。
-3. 双击 `鸟迹BirdTrace.exe`。照片库默认建在 `文档\BirdTraceWin`
-   （数据库 + 缩略图 + 自动备份），导入时选"引用原位置"则原始照片
-   一律不动。
-4. 默认地图是免 Key 的高德栅格瓦片，切到高德 JS 引擎或用地名搜索才需要
+   下载 **portable zip**（预发布同样出现在列表里，带 Pre-release 标签，
+   认准最新的即可），解压即用——没有安装器，不写注册表。
+2. 系统要求：**Windows 10 / 11，x64**。
+3. 解压到任意**可写**文件夹（例如 `D:\BirdTrace`），别放在 Program Files
+   这类需要管理员权限的目录；双击 `鸟迹BirdTrace.exe` 启动。
+4. 第一次启动时 Windows Defender / SmartScreen 会对新 exe 完整扫描一遍，
+   **首次打开会慢几十秒**，属正常，之后就是秒开；启动后还会后台补算
+   缩略图与 AI 美学分，不影响使用。
+5. 照片库默认建在 `文档\BirdTraceWin`（数据库 + 缩略图 + 自动备份），
+   可用启动参数 `--library <照片库目录>` 换位置；导入时选"引用原位置"
+   则原始照片一律不动。
+6. 默认地图是免 Key 的高德栅格瓦片，切到高德 JS 引擎或用地名搜索才需要
    在设置页自填高德 Key（源码与公开构建不内置任何 Key）；网站"同步到云端"
-   需自填 Cloudflare 凭据；迁徙地图不用填任何凭据：数据来自作者自架的
+   需自填 Cloudflare 凭据；迁徙地图不用填任何凭据：数据来自
    `migration.birdtrace.org`（服务端不在本仓库），打开某个鸟种的迁徙图时
    按鸟种代码下载（无账号、无鉴权），该服务不可用时只影响迁徙图层。
    不填也不影响识别等本地功能。
+
+## 检查更新
+
+- **软件本体不自动更新**：有新版本时到
+  [Releases](https://github.com/passant2000/birdtrace-win/releases)
+  下载新的 portable zip 即可，你的图库与标注不受影响。
+- **数据包「检查更新」**：设置 → 数据与更新 里可手动点「检查更新」，
+  也可开启「自动检查更新」（默认关闭，开着时启动后后台查一次）。内置
+  更新地址指向本仓库 GitHub Releases 的专用 `data-latest` 标签
+  （`https://github.com/passant2000/birdtrace-win/releases/download/data-latest/`，
+  与软件版本发布解耦，软件发新版不影响数据包检查）；首个数据包发布
+  之前，点了会提示当前没有可更新的数据包（HTTP 404），属正常；也可在
+  设置页自填更新地址。
 
 ## 从源码构建
 
@@ -91,17 +147,20 @@ python -m venv .venv
   onnx）与大部分 `assets/data/**` 被 gitignore，需要用
   `python tools/extract_assets.py <birdtrace.apk路径>` 从 **BirdTrace
   Android 版的 apk** 里提取到 `assets/`；地区名录
-  `assets/data/sp_regions.json` 与静态站模板在仓库内。没有模型时界面与
-  大部分功能可跑，识别不可用。
-- 打便携包（**个人包**，仅限自己的构建机）：
-  `.venv/Scripts/python.exe -X utf8 packaging/make_release.py`——会内置
-  本机凭据（见下），只能自用，**不得公开**；产物在
+  `assets/data/sp_regions.json` 与静态站模板在仓库内，仓库里也已有
+  `assets/data/help_guide*.txt`（内置说明书）与
+  `assets/data/data_manifest.json`（数据包内置清单）。发布包已含模型，
+  只有从源码构建才需要自己从 APK 提取；没有模型时界面与大部分功能
+  可跑，识别不可用。
+- 打便携包（**个人构建**，仅限自己的构建机）：
+  `.venv/Scripts/python.exe -X utf8 packaging/make_release.py`——会把
+  构建机本地的凭据模块打进包里（见下），只能自用，**不得公开**；产物在
   `packaging/dist/birdtrace/`（PyInstaller onedir，模型资产外置于
   旁侧 `assets/`）。
 - 打**公开包**（发布用）：`.venv/Scripts/python.exe -X utf8
-  packaging/make_release.py --public`（排除两个本机凭据模块，包内不含
+  packaging/make_release.py --public`（排除本机凭据模块，包内不含
   任何 Key），发布前必须再跑 `.venv/Scripts/python.exe -X utf8
-  tools/assert_pkg_100.py --public`；两种包输出目录相同，换打另一种前
+  tools/assert_pkg_100.py --public`；两种构建输出目录相同，换打另一种前
   先删掉 `packaging/dist`。
 - **公开构建不得内嵌凭据**：个人凭据只放在构建机本地的
   `app/core/credentials_local.py`（已 gitignore，不入仓库）；fresh clone
@@ -122,12 +181,14 @@ python -m venv .venv
 
 ## 许可证与致谢
 
-- 本项目源码拟以 **AGPL-3.0** 许可（识别管线移植自 AGPL-3.0 的
-  SuperPicky，许可证待所有者最终确认），全文见 [LICENSE](LICENSE)。
+- 本项目以 **AGPL-3.0** 许可发布（识别管线移植自同为 AGPL-3.0 的
+  SuperPicky），全文见 [LICENSE](LICENSE)；发布包根同带 `LICENSE.txt`。
+- 识别 / 检测模型与名录数据来自 BirdTrace 安卓版，经其作者同意随本
+  软件公开分发。
 - 第三方组件与数据来源（SuperPicky、BirdTrace 模型、eBird 分类体系与
   Status & Trends、《中国观鸟年报》中文名、IUCN、高德、MapLibre、
   PySide6/Qt、onnxruntime 等）的许可与署名要求逐项列在
-  [NOTICE.md](NOTICE.md)。
+  [NOTICE.md](NOTICE.md)；发布包根同带 `NOTICE.md`。
 
 ## 反馈渠道
 

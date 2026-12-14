@@ -18,6 +18,11 @@
 [8] (M4) 待定/1★/2★片不进任何站点数据也无图片文件, 未评星未标记照常
     上站; 每张上站照片都有1920大图且灯箱取1920; build_site 的文件总数/
     每张平均文件数正确; 将超部署上限95%时 site_sync 预检先拦下。
+[9] (2026-12-14) 5★无美学分不再被 aesthetic IS NOT NULL 整张排除:
+    十八图/分享卡/网站best与照片墙/hero/生涯冠军/「★最美」角标 都归它;
+    1★/2★+保留 仍按星级档; 鸟种库/时间线/年鉴页 数据签名对 评星与选片
+    变化立即失效; 组内对比 5★帧压无星高美学帧; 每日一鸟代表照=星级最高
+    的非拒绝片。
 
 自包含: 临时库与合成照片放 data/_marks_value/, 结束整个删除。
 照 verify_culling_fix.py 写法: 真实窗口平台跑(不设 QT_QPA_PLATFORM),
@@ -242,6 +247,24 @@ def run(app):
           == (7, 6, 5, 4, 3, 2, 1, 0), "mark_tier 档位数值")
     check("'keep'" in mark_tier_sql("p") and "rating" in mark_tier_sql("p"),
           "mark_tier_sql 返回含 pick/rating 的SQL表达式")
+    # 2026-12-14修复: 1★/2★+保留 仍按星级档(1/2), 只有未评星(≤0)+保留=4
+    from app.core.burst import _mark_tier as burst_tier
+    check((mark_tier(1, "keep"), mark_tier(2, "keep"),
+           mark_tier(0, "keep"), mark_tier(-1, "keep"),
+           mark_tier(None, "keep")) == (1, 2, 4, 4, 4),
+          "mark_tier: 1★/2★+保留=星级档, 未评星(≤0)+保留=4")
+    check((burst_tier({"rating": 1, "pick": "keep"}),
+           burst_tier({"rating": 2, "pick": "keep"}),
+           burst_tier({"rating": 0, "pick": "keep"}),
+           burst_tier({"aesthetic": 1.0})) == (1, 2, 4, 3),
+          "burst._mark_tier: 同一套档位数值(1★+保留=1, 未评星+保留=4)")
+    lib.set_rating([lo], 1)
+    lib.set_pick([lo], "keep", "")
+    sql_tier = one(f"SELECT {mark_tier_sql('p')} t FROM photos p WHERE id=?",
+                   lo)["t"]
+    check(sql_tier == 1, "mark_tier_sql: 1★+保留=档位1(SQL与Python同值)")
+    lib.set_rating([lo], 0)
+    lib.set_pick([lo], "", "")
     p5 = add(1.00, day=12)
     p4 = add(1.10, day=12)
     p3 = add(1.20, day=12)
@@ -556,6 +579,120 @@ def run(app):
     mf, mfiles = ss.build_manifest(dest)
     check(len(mf) == real_files and len(mfiles) == real_files,
           f"正常上限内预检通过、清单齐 ({len(mf)})")
+
+    # ---------- [9] 5★无美学分不再被 aesthetic IS NOT NULL 整张排除 ----------
+    print("[9] 5★无美学分: 十八图/分享卡/网站best与墙/hero/冠军/★最美/"
+          "数据签名/对比/每日一鸟")
+    n5 = add(None, day=19)               # 5★ 但 aesthetic IS NULL
+    lib.set_rating([n5], 5)
+    lib.set_rating([p5], 4)              # 让 n5 成为全库唯一 5★
+    hi_ae = add(8.88, day=19)            # 无星高美学: 档位低于5★只能排后
+    best18 = [b["photo_id"] for b in lib.best_of_year("2026")]
+    check(best18[:1] == [n5],
+          f"十八图第一位=5★无美学分那张 (头两张={best18[:2]})")
+    cards = lib.best_share_cards("2026-01-01", "2026-12-31", per_species=20)
+    check(bool(cards) and cards[0]["photo_id"] == n5,
+          "分享卡候选第一=5★无美学分那张(不再被 aesthetic IS NOT NULL 排除)")
+    sd = lib.site_data()
+    sp = next(x for x in sd["species"] if x["code"] == kcode)
+    check(sp["best"] == fh(n5), "网站每种鸟 best=5★无美学分那张")
+    check(bool(sp["photos"]) and sp["photos"][0]["h"] == fh(n5),
+          "网站鸟种照片墙第一=5★无美学分那张(按档位排, 不再按入库序)")
+    hero = (sd["meta"].get("hero") or {})
+    check(hero.get("h") == fh(n5), "网站首页大图=5★无美学分那张")
+    check(champ_hash() == fh(n5),
+          "生涯美学冠军=5★无美学分那张(无美学分也能当冠军, 提示不崩)")
+    # 鸟种详情页「★最美」角标: 落在排序首位(=5★无美学分)那张
+    from app.theme.widgets import PhotoGridItem
+    spage2 = SpeciesPage(lib, _Win())
+    spage2.resize(1200, 800)
+    spage2._open_detail(kcode)
+    corners = [w.corner for w in spage2.findChildren(PhotoGridItem)]
+    check(bool(corners) and corners[0] == "★最美"
+          and corners.count("★最美") == 1,
+          f"「★最美」角标=排序首位那张5★无美学分 (corners[:2]={corners[:2]})")
+    # 数据签名: 改评星/选片必须立即失效(鸟种库详情+列表)
+    sig0 = spage2._data_sig()
+    lib.set_rating([hi_ae], 5)
+    sig1 = spage2._data_sig()
+    check(sig0 != sig1, "鸟种库数据签名: 改评星立即失效")
+    lib.set_pick([hi_ae], "keep", "")
+    sig2 = spage2._data_sig()
+    check(sig1 != sig2, "鸟种库数据签名: 改选片立即失效")
+    lib.set_rating([hi_ae], 0)
+    lib.set_pick([hi_ae], "", "")
+    # 时间线数据签名同口径(星级角标/折叠连拍封面跟手刷新)
+    from PySide6.QtWidgets import QWidget as _QW
+    twin = _QW()
+    twin.pages = {}
+    twin.assets = None
+    from app.ui.timeline import TimelinePage
+    tl = TimelinePage(lib, twin)
+    t0 = tl._data_sig()
+    lib.set_rating([hi_ae], 5)
+    t1 = tl._data_sig()
+    check(t0 != t1, "时间线数据签名: 改评星立即失效")
+    lib.set_pick([hi_ae], "reject", "")
+    t2 = tl._data_sig()
+    check(t1 != t2, "时间线数据签名: 改选片立即失效")
+    lib.set_rating([hi_ae], 0)
+    lib.set_pick([hi_ae], "", "")
+    # 年鉴页签名: 十八图内照片改星 → 签名变化(星级角标跟手, 不吞刷新)
+    from app.ui.year_review_page import YearReviewPage
+    pg = YearReviewPage(lib, twin)
+    pg.refresh()
+    sig_a = pg._sig
+    check(sig_a is not None, "年鉴页已生成数据签名")
+    lib.set_rating([n5], 4)
+    pg.refresh()
+    check(pg._sig != sig_a,
+          "年鉴页签名: 十八图照片改星立即失效(刷新不再被旧签名吞掉)")
+    lib.set_rating([n5], 5)
+    # 组内对比: 5★帧排无星高美学帧之前(美学×把握只作同档排序)
+    from app.ui.compare_dialog import CompareDialog
+    c5 = add(1.00, day=21)
+    cu = add(6.00, day=21)
+    lib.set_rating([c5], 5)
+    lib.conn.execute("UPDATE photos SET group_id='gcmp' WHERE id IN (?,?)",
+                     (c5, cu))
+    lib.conn.commit()
+    cd = CompareDialog(lib, _Win(), c5)
+    check(len(cd.frames) == 2 and cd.ranked[0]["id"] == c5,
+          "组内对比: 5★帧排无星高美学帧之前")
+    cd.close()
+    lib.set_rating([c5], 0)              # 还原, 供下面每日一鸟场景唯一5★老片
+    # 每日一鸟代表照: 档位最高且非拒绝(原来=最早一张)
+    import app.core.culture as culture_mod
+    import app.ui.home_page as HP
+    d5 = add(0.10, day=2)                # 5★ 低美学 老片
+    drj = add(9.99, day=3)               # 无星高美学 但拒绝
+    lib.set_rating([d5], 5)
+    lib.set_pick([drj], "reject", "糊了")
+
+    class _StubCulture:
+        def daily_pool(self):
+            return [kcode]
+
+        def stories_for(self, _c):
+            return []
+
+    orig_gc = culture_mod.get_culture
+    culture_mod.get_culture = lambda: _StubCulture()
+    orig_ensure_hp = HP.ensure_thumbnail
+    seen_hp: dict = {}
+
+    def _rec_ensure_hp(root, path, fh_, size, *a, **k):
+        seen_hp["h"] = fh_
+        return None
+
+    HP.ensure_thumbnail = _rec_ensure_hp
+    try:
+        HP.daily_bird_card(lib, _Win())
+    finally:
+        HP.ensure_thumbnail = orig_ensure_hp
+        culture_mod.get_culture = orig_gc
+    check(seen_hp.get("h") == fh(d5),
+          "每日一鸟代表照=星级最高的非拒绝片(5★低美学压过无星高美学/拒绝)")
 
     lib.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     lib.conn.close()

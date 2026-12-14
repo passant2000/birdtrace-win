@@ -1,10 +1,10 @@
 # NOTICE — 第三方组件与数据来源
 
-本项目（鸟迹 BirdTrace for Windows）的**源码**拟以 **AGPL-3.0**（见 [LICENSE](LICENSE)）许可。
+本项目（鸟迹 BirdTrace for Windows）的**源码**以 **AGPL-3.0**（见 [LICENSE](LICENSE)）许可。
+识别管线移植自同为 AGPL-3.0 的 SuperPicky，因此本项目选择兼容的 copyleft 许可。
 
-> **注意：开源许可证（AGPL-3.0）尚待项目所有者最终确认**，确认前本文件与
-> LICENSE 的许可选择都可能调整。下方各条目中标注「待确认」的许可/条款，
-> 在写明核实结果之前，请勿当作定论引用，也不要自行编造。
+软件免费、开源、非商业；本文件各条目均核对过官方条款（2026-12-13），未能核实的
+已如实标注，条目后附来源链接。
 
 软件是便携版整体分发的：第三方**代码库**随包分发（下表标"随包分发"）；
 **模型与数据**在发布包里外置于 `assets/`（本源码仓库不含，见
@@ -16,16 +16,20 @@
 - **用到的部分**：识别管线的移植来源——检测→方形裁剪→分类→关键点→地区先验
   重排各环节做法、连拍分组（burst grouping）思路；`assets/models/cub200_keypoint.onnx`
   关键点模型来自 SuperPicky 作者（`app/ai/keypoints.py`）。
-- **许可**：AGPL-3.0。本项目对其衍生（管线移植部分）因此必须选择兼容的
-  copyleft 许可，这是本项目拟选 AGPL-3.0 的直接原因。
+- **许可**：AGPL-3.0（仓库 LICENSE 原文，GitHub 已归档，归档不影响许可效力）。
+  本项目对其衍生（管线移植部分）因此以 AGPL-3.0 发布；分发须保留许可与来源声明。
+- **落实方式**：本文件与「关于」对话框署名；随包的 `cub200_keypoint.onnx` 在其来源处
+  注明出处与许可。
+- 来源： https://github.com/superpickyapp/SuperPicky （LICENSE：AGPL-3.0）
 
 ### BirdTrace（Android 版，by WarDen）
 - **用到的部分**：`birdtrace.apk` 内的识别主模型 FastViT-MA36（10480 类）、
   鸟体检测 YOLO 模型，以及 `labels.json`、`species_catalog.json`、
   `geo_prior.sqlite`、`regions.json`、`model_manifest.properties` 等数据，
   经 `tools/extract_assets.py` 从 APK 提取（仓库不含这些文件）。
-- **许可**：**待确认** —— 需向 BirdTrace（WarDen）作者确认模型与数据的
-  再分发许可及署名要求后，方可公开发布包含它们的包。
+- **许可**：经 BirdTrace（WarDen）作者**同意**，上述模型与数据随本 Windows 版
+  公开再分发，无附加条件。
+- 来源： BirdTrace（Android 版，by WarDen）
 
 ## 数据来源
 
@@ -33,58 +37,142 @@
 - **用到的部分**：鸟种分类体系（eBird/Clements v2025，随包的
   `species_catalog.json` 等）；503 个可选拍摄地区的鸟种清单
   （`assets/data/sp_regions.json`，仓库内，由 `tools/export_sp_regions.py`
-  从 eBird 地区清单生成）。
-- **许可/条款**：须遵守 eBird 数据使用条款（eBird Terms of Use，
-  https://birds.cornell.edu/data/use ），注明数据来源 Cornell Lab of
-  Ornithology eBird；**再分发与署名的具体格式：待确认**。
+  经 eBird API 的地区物种清单端点 `api.ebird.org/v2/product/spplist` 抓取生成）。
+- **许可/条款**：eBird Data Access Terms of Use 与 eBird API Terms of Use——
+  数据免费供**非商业**用途；随包的派生清单按条款要求附带与本条相同的条款说明；
+  使用时须署名 eBird.org 并尽可能回链。本项目免费、非商业，按上述条件使用。
+- **引用/署名**： Cornell Lab of Ornithology eBird（ https://ebird.org ）；
+  分类体系引用格式（以对应版本页为准）：
+  Clements, J. F., et al. The eBird/Clements checklist of Birds of the World:
+  v2025. Downloaded from https://www.birds.cornell.edu/clementschecklist/download/
+- 来源： https://www.birds.cornell.edu/home/ebird-data-access-terms-of-use/ 、
+  https://www.birds.cornell.edu/home/ebird-api-terms-of-use/ 、
+  https://www.birds.cornell.edu/clementschecklist/introduction/updateindex/october-2025/2026-citation-checklist-downloads/
 
 ### eBird Status & Trends（迁徙地图数据）
 - **用到的部分**：鸟种迁徙热力图（2023 按周数据）。数据不进发布包，
-  由作者服务器 migration.birdtrace.org 按需提供（瘦客户端，见
-  `app/core/migration.py`），本端不做再分发。
-- **许可/条款**：**待确认** —— 需确认经自有服务器转供 S&T 派生视图
-  是否满足 eBird S&T 的使用条款。
+  由 migration.birdtrace.org 按需提供（瘦客户端，见
+  `app/core/migration.py`；服务端不在本仓库），本端只下载、不再分发。
+- **许可/条款**：eBird S&T Products Terms of Use——非商业用途可用；
+  数据产品的再分发须经 Cornell Lab 书面许可；展示其数据须带来源声明。
+  本端只下载到本地使用、不再分发，不触发其再分发限制；向本端转供数据的
+  服务器侧授权安排属于该服务（migration.birdtrace.org）的运营者。
+- **引用/署名**：迁徙图界面显示来源声明
+  "This material uses data from the eBird Status and Trends Project at the
+  Cornell Lab of Ornithology, eBird.org."；数据引用
+  Fink, D., et al. 2024. eBird Status and Trends, Data Version: 2023;
+  Released: 2025. Cornell Lab of Ornithology, Ithaca, New York.
+  https://doi.org/10.2173/WZTW8903 （完整作者名单见官方引用页）。
+- 来源： https://science.ebird.org/status-and-trends/products-access-terms-of-use 、
+  https://science.ebird.org/status-and-trends/recommended-citation
 
 ### 《中国观鸟年报》中文名
 - **用到的部分**：鸟种中文俗名对照（`cn_name_overrides.json` 等）。
-- **许可/条款**：**待确认** —— 需确认署名方式与再分发条款；署名
-  《中国观鸟年报》（中国观鸟记录中心）必须保留。
+- **许可/条款**：版权归《中国观鸟年报》（中国观鸟记录中心）；记录中心服务协议
+  要求非商业使用、转载署名（用户贡献数据以 CC BY-NC-SA 4.0 授权）。本项目
+  免费、非商业、署名随本文件与「关于」对话框保留，符合其非商业使用框架。
+  现行年报版本的正式再分发条款未能核实到官方文本，特此如实说明。
+- **署名**：《中国观鸟年报》（中国观鸟记录中心， https://www.birdreport.cn ）
+- 来源： https://www.birdreport.cn/home/terms/page.html （服务协议第 6 条知识产权）、
+  https://www.chinabirdnet.org/document/china_bird_list_v3.0.pdf （年报版权声明示例）、
+  https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.zh-Hans
 
 ### IUCN 红色名录保护等级
-- **用到的部分**：鸟种受威胁等级（`iucn_status.json`，随包分发）。
-- **许可/条款**：须注明来源 IUCN Red List of Threatened Species；
-  **再分发条款：待确认**。
+- **用到的部分**：鸟种受威胁等级（`iucn_status.json`）。
+- **现状**：**公开发布包不随包分发该文件**，公开包中因此不显示 IUCN 保护等级；
+  程序缺该文件时照常运行，只是不显示这一项。
+- **许可/条款**：IUCN Red List Terms and Conditions of Use——数据仅限保护/教育/
+  科研等非商业用途；**任何形式的再分发须经 IUCN 事先书面许可**（免费非商业
+  不构成例外）；使用须完整致谢并注明所用的 Red List 版本。项目所有者将向
+  IUCN 申请再分发书面许可，取得后再随数据包提供该文件；自行构建的包若带
+  该文件，许可合规由构建者自行负责。署名格式： IUCN Red List of Threatened
+  Species（注明版本年份， https://www.iucnredlist.org ）。
+- 来源： https://www.iucnredlist.org/terms/terms-of-use
 
 ### 高德开放平台（AMap，在线服务，不随包分发）
-- **用到的部分**：地图底图栅格瓦片（webst01–04.is.autonavi.com）、
-  高德 JS API（webapi.amap.com，用户切换地图引擎时）、地名搜索
-  （restapi.amap.com，用户搜索地名时）。Key 由用户自备（设置页填写）。
-- **许可/条款**：遵守《高德开放平台服务条款》，按其要求在地图上
-  保留高德署名；**面向开源分发时的条款适用：待确认**。
+- **用到的部分**：地图底图栅格瓦片（webst01–04.is.autonavi.com，程序默认
+  直接加载且不带 Key）、高德 JS API（webapi.amap.com，用户切换地图引擎时）、
+  地名搜索（restapi.amap.com，用户搜索地名时）。Key 由用户自备（设置页填写）。
+- **许可/条款**：《高德开放平台服务条款》。经逐条核对：**(a) 免 Key 直连
+  autonavi 瓦片**——条款中未找到任何允许该用法的明文条款，且第 3.5 条
+  （不得直接存储、缓存或技术手段抓取、使用本服务内部数据、图片等相关内容）、
+  第 7.3 条（禁止爬取、存储、缓存、下载、镜像、复制、二次包装等）、
+  第 4.12.2 条（禁止以非经授权的工具或服务接入）、第 4.12.9 条（禁止开发
+  重现或复制高德地图服务的产品）按文义覆盖该用法；条款也没有针对开源
+  软件分发的专门豁免。**本项目保留该默认底图并在此如实披露其条款状态**；
+  如需完全按条款使用，可在设置页把地图引擎切换到高德官方 JS 引擎
+  （Key 需自行申请）。**(b)(c) 用户自备 Key 使用 JS API / Web 服务 API**——
+  由用户与高德成立各自授权，本项目不内置任何 Key，符合第 4.5 条
+  （一 Key 一应用）要求；地图页面按第 7.7 条保留署名
+  「本服务来源于'高德地图'」。
+- 来源： https://lbs.amap.com/home/terms/
 
 ### 阿里 DataV 开放数据（中国省市边界 GeoJSON）
 - **用到的部分**：省界数据 `assets/map/china_provinces.json`（发布包内置，
   仓库不含；来源 https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json ）。
-- **许可/条款**：**待确认** —— DataV 开放数据的再分发条款需核实。
+- **许可/条款**：阿里云官方文档明文「DataV.GeoAtlas 工具中的数据来自高德
+  开放平台，仅供学习和交流使用」「如有版权相关问题，请前往高德开放平台进行
+  确认」——版权在高德，**未见允许随软件再分发的官方条款**。**本项目保留该
+  文件并在此如实披露其条款状态**；该文件可由构建者自行更换为其它边界数据源。
+- 来源： https://help.aliyun.com/zh/datav/datav-7-0/user-guide/datav-geoatlas-widgets
+
+## 在线服务
+
+### GitHub Releases（数据包更新，本仓库 data-latest 标签）
+- **用到的部分**：数据包「检查更新」的内置服务地址（`app/core/data_pack.py`
+  的 `DEFAULT_DATA_URL`）：本仓库
+  https://github.com/passant2000/birdtrace-win/releases/download/data-latest/
+  发布下的 `datapack-manifest.json` 清单与数据包 zip。请求自带
+  `User-Agent: BirdTrace-Win/<版本>`，只下载清单与数据包文件，不上传
+  任何本机数据。
+- **现状**：数据包发布走该仓库专用的 `data-latest` Release 标签，与软件
+  版本发布解耦（软件发新版不影响数据包检查）。首个数据包发布之前，
+  用户点「检查更新」，或开启设置里默认关闭的「自动检查更新」（开着时
+  启动后后台查一次），会提示当前没有可更新的数据包（远端清单 HTTP 404），
+  属正常；发布后不用换版本即可使用；也可在设置页自填镜像地址。
+- 来源： https://github.com/passant2000/birdtrace-win/releases/download/data-latest/
+
+### Cloudflare Pages（网站「同步到云端」，用户自己的账号）
+- **用到的部分**：用户把生成的静态网站发布到自己的 Cloudflare Pages 项目时，
+  程序用**用户在设置页自填**的凭据访问 `api.cloudflare.com`；本项目不内置
+  任何 Cloudflare 凭据。
+- **说明**：设置页「我的站点网址」里的 `https://birdtrace.pages.dev`
+  只是默认示例地址，程序不会访问它。
+- 来源： https://developers.cloudflare.com/pages/ 、 https://api.cloudflare.com
 
 ## 随包分发的代码库
 
 | 组件 | 版本（开发环境实测） | 许可 | 出处 |
 |---|---|---|---|
-| PySide6 + Shiboken6（Qt 6） | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only（另有 Qt 商业许可；本项目按 LGPLv3 动态链接使用） | requirements.txt |
+| PySide6 + Shiboken6（Qt 6） | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only（另有 Qt 商业许可；本项目按 LGPLv3 动态链接使用，义务见下） | requirements.txt |
 | ONNX Runtime（DirectML） | 1.24.4 | MIT | requirements.txt |
 | numpy | 2.5.4 | BSD-3-Clause（捆绑表达式另含 0BSD/MIT/Zlib/CC0-1.0 组件） | requirements.txt |
 | Pillow | 13.0.0 | MIT-CMU | requirements.txt |
 | pillow-heif | 1.8.1 | BSD-3-Clause | requirements.txt |
 | pypinyin | 0.55.0 | MIT | requirements.txt |
 | Babel | 2.18.0 | BSD-3-Clause | requirements.txt |
-| rawpy | 0.27.1 | MIT（其捆绑的底层 LibRaw 许可：**待确认**，按 rawpy 发布物条款随包传递） | requirements.txt |
+| rawpy | 0.27.1 | MIT（© 2014 Maik Riechert）；其捆绑的底层 LibRaw 为 LGPL-2.1 / CDDL-1.0 双许可（官方仓库 LICENSE.LGPL / LICENSE.CDDL；wheel 默认不含 GPL demosaic pack 代码），包内 `licenses/rawpy-*/` 随包保留 rawpy 许可与 `LICENSE.LibRaw`、LibRaw 源码可自官方获取 | requirements.txt |
 | blake3 | 1.0.11 | CC0-1.0 OR Apache-2.0 | requirements.txt |
-| MapLibre GL JS | 5.9.0 | BSD 3-Clause（`assets/map/maplibre-gl.js`，文件头带许可声明，随包分发） | 随包资产 |
-| PyInstaller | 6.22.3 | GPLv2-or-later，带特殊例外（允许用 PyInstaller 构建并分发非自由程序；**打出的成品不因此受 GPL 约束**）。仅构建工具，不随成品分发 | 打包用 |
+| MapLibre GL JS | 5.9.0 | BSD 3-Clause（Copyright (c) 2023, MapLibre contributors；`assets/map/maplibre-gl.js`，文件头带许可声明，随包分发时保留） | 随包资产 |
+| PyInstaller | 6.22.3 | GPLv2-or-later + 引导程序例外（允许把引导程序嵌入任意程序并无限制分发该组合，成品不因此受 GPL 约束）；运行时钩子与附加运行时模块为 Apache-2.0。引导程序与运行时钩子会嵌入成品，声明随本文件保留 | 打包用 |
 
-上表 pip 依赖的许可字段取自开发机 `.venv` 内各包 `dist-info/METADATA`，
-版本为开发环境当前锁定值；新版本请以对应 PyPI 页面的许可声明为准。
+**PySide6 的 LGPLv3 义务**（Qt 官方说明，本项目以动态链接满足）：应用可不以 LGPL
+开源（"work that uses the library"）；用户可替换/重链包内 Qt 库；发布包内
+`licenses/` 目录随包附 `LGPL-3.0.txt` 与 `GPL-3.0.txt` 全文（以及各第三方依赖的
+许可文本，索引见 `licenses/README.txt`），并在关于对话框显著声明使用 Qt for Python；
+指明库源码获取途径（ https://pypi.org/project/PySide6/ 、
+https://doc.qt.io/qtforpython-6/ ）。
+来源： https://www.qt.io/development/open-source-lgpl-obligations 、
+https://pypi.org/project/PySide6/ 。
+
+上表 pip 依赖的许可字段取自开发机 `.venv` 内各包 `dist-info/METADATA`
+（rawpy / MapLibre / PyInstaller 另经官方仓库原文核实）；版本为开发环境当前
+锁定值；新版本请以对应 PyPI 页面的许可声明为准。
+
+## 示例库与截图中的照片
+
+示例库与 README 等文档截图里出现的照片，版权归本项目作者所有，仅随本
+软件用于功能演示，不得单独转载或另作他用。
 
 ## 系统字体与图标（不随包分发）
 
@@ -99,6 +187,9 @@
 
 - `assets/models/**` 与大部分 `assets/data/**`、`assets/map/china_provinces.json`：
   由构建者自备（见 README「从源码构建」），发布包外置于 `assets/`。
+  其中 `assets/data/iucn_status.json`（IUCN 等级）的条款见上文——**公开包
+  不随包分发该文件**，取得 IUCN 书面许可后可经数据包更新提供；
+  `china_provinces.json`（DataV/高德边界数据）随包分发、条款状态已如实披露。
 - `app/core/credentials_local.py`（高德 / Cloudflare 等个人凭据）：
   gitignore 排除，只存在于构建者本机；**公开构建一律不带内置凭据**
   （见 [SECURITY.md](SECURITY.md)）。

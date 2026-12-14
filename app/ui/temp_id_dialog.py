@@ -11,15 +11,13 @@ import json
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QProcess
+from PySide6.QtCore import Qt, QProcess, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..i18n import t, sname
-
-_PREVIEW_H = 400
 
 # 相机RAW格式(rawpy/LibRaw解码): 索尼/佳能/尼康/富士/奥巴/松下/宾得/三星/DNG
 _RAW_EXTS = (".arw", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2",
@@ -38,10 +36,13 @@ class TempIdDialog(QDialog):
         self._buf = ""
         self._pid = 0
         self._pending_pix: QPixmap | None = None
+        self._annotated_pix: QPixmap | None = None
         self._pending_line: bytes | None = None
         self._tmp_dir = Path(tempfile.gettempdir()) / "birdtrace_tmpid"
         self._tmp_dir.mkdir(exist_ok=True)
 
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMinimizeButtonHint
+                            | Qt.WindowMaximizeButtonHint)
         self.setWindowTitle(t("临时识别", "Quick ID"))
         self.resize(860, 640)
         v = QVBoxLayout(self)
@@ -78,7 +79,8 @@ class TempIdDialog(QDialog):
 
         self.preview = QLabel(t("（还没有图片）", "(no image yet)"))
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumHeight(_PREVIEW_H)
+        self.preview.setMinimumSize(200, 240)
+        self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.preview.setStyleSheet(
             f"background:{theme.CHIP_BG};border-radius:10px;color:{theme.LABEL_3};")
         v.addWidget(self.preview, 1)
@@ -357,6 +359,7 @@ class TempIdDialog(QDialog):
         self.results.setText("\n".join(lines))
         self.status.setText(t("完成（未保存到照片库）",
                               "Done (not saved to the library)"))
+        QTimer.singleShot(0, self._render_preview)
 
     # ---- 预览(带检测框) ----
     def _show_preview(self, recs: list):
@@ -373,9 +376,24 @@ class TempIdDialog(QDialog):
                     p.drawRect(int(box[0]), int(box[1]),
                                int(box[2] - box[0]), int(box[3] - box[1]))
             p.end()
-        scaled = pm.scaled(self.preview.width() - 16, _PREVIEW_H - 12,
+        self._annotated_pix = pm
+        self._render_preview()
+
+    def _render_preview(self):
+        pm = self._annotated_pix
+        if pm is None or pm.isNull():
+            return
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        vw = max(200, self.preview.width() - 16)
+        vh = max(180, self.preview.height() - 12)
+        scaled = pm.scaled(round(vw * dpr), round(vh * dpr),
                            Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        scaled.setDevicePixelRatio(dpr)
         self.preview.setPixmap(scaled)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._render_preview()
 
     def closeEvent(self, ev):
         if self._proc is not None:

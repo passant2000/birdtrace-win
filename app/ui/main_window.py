@@ -294,12 +294,12 @@ class MainWindow(QMainWindow):
         side.setObjectName("Sidebar")
         side.setFixedWidth(190)
         lay = QVBoxLayout(side)
-        lay.setContentsMargins(14, 22, 14, 16)
+        lay.setContentsMargins(14, 14, 14, 12)
         lay.setSpacing(4)
 
         logo = QLabel()
         lp = str(self.assets / "brand" / "logo.png")
-        pm = QIcon(lp).pixmap(72, 72)
+        pm = QIcon(lp).pixmap(60, 60)
         if not pm.isNull():
             logo.setPixmap(pm)
             logo.setAlignment(Qt.AlignHCenter)
@@ -317,7 +317,7 @@ class MainWindow(QMainWindow):
         sub.setAlignment(Qt.AlignHCenter)
         lay.addWidget(title)
         lay.addWidget(sub)
-        lay.addSpacing(18)
+        lay.addSpacing(10)
 
         # 导航区可滚动(2026-11-30审视): 11个导航项+组标题自然高约761px, 而
         # 窗口最小高540——窗口不够高时按钮被压扁、文字切成一条条(1366×768
@@ -334,7 +334,7 @@ class MainWindow(QMainWindow):
         nav_host.setObjectName("SidebarNav")
         self._nav_lay = QVBoxLayout(nav_host)
         self._nav_lay.setContentsMargins(0, 0, 0, 0)
-        self._nav_lay.setSpacing(4)
+        self._nav_lay.setSpacing(2)
         self.nav_scroll.setWidget(nav_host)
         lay.addWidget(self.nav_scroll, 1)
 
@@ -362,7 +362,7 @@ class MainWindow(QMainWindow):
         nlay = self._nav_lay
         for gi, (g, members) in enumerate(groups):
             if gi:
-                nlay.addSpacing(8)
+                nlay.addSpacing(4)
             glab_text = _nav_group_label(g) if g else ""
             if g == "":
                 pass   # 首页(c7): 置顶无分组, 不渲染标题/分隔线
@@ -381,7 +381,7 @@ class MainWindow(QMainWindow):
                 b.setObjectName("NavItem")
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
-                b.setMinimumHeight(38)      # 不许被布局压到比一行文字还矮
+                b.setMinimumHeight(34)      # 不许被布局压到比一行文字还矮
                 b.clicked.connect(lambda _=False, k=key: self._nav_click(k))
                 nlay.addWidget(b)
                 self._nav_buttons[key] = b

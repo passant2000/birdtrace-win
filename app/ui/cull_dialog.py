@@ -1,26 +1,29 @@
 # -*- coding: utf-8 -*-
-"""过片模式(TL3, 2026-12-13): 逐张看大图、打星级/标记后按开关自动前进。
-左边大图(复用查看器的缩放视图 ZoomableView, 不能看时等比适配); 顶部
-「第 i / n」+ 鸟种名 + 识别把握; 底部星级按钮行、三态按钮行(照查看器
-「选片」区的写法)、快捷键提示行与「已处理 m · 保留 a · 待定 b · 拒绝 c」
-计数行(本次会话内的改动)。开关: 「打标记后自动前进」「跳过已处理」;
+"""过片模式(TL3, 2026-12-14): 逐张看大图、打星级/标记后按开关自动前进。
+左边大图(复用查看器的缩放视图 ZoomableView, 不能看时等比适配, 窗口
+拉伸/最大化都会重新适配); 顶部「第 i / n」+ 鸟种名 + 识别把握; 底部一条
+紧凑动作行(星级 | 三态, 照查看器「选片」区的写法; 右侧「已处理 m · 保留
+a · 待定 b · 拒绝 c」计数=本次会话内的改动)+ 快捷键提示行。打星(1~5/0)
+留在当前张, 方便继续打保留/待定/拒绝; K/P/X 打上三态后按开关自动前进;
+U 清除标记留在当前张。开关: 「保留/待定/拒绝后自动前进」「跳过已处理」;
 范围下拉: 全部 / 未处理(未评星且未标记) / 待定, 切换后回到第一张。
-快捷键: 1~5、0、K、P、X、U(作用后按开关自动前进)、←/→、空格=前进
-一张不改、Ctrl+Z 撤销、Esc=结束。写入一律先 MarkUndo 入栈; 星级走
+快捷键: 1~5、0、K、P、X、U、←/→、空格/回车(主键盘与小键盘)=切一张
+不改、Ctrl+Z 撤销、Esc=结束。写入一律先 MarkUndo 入栈; 星级走
 rating_sync.set_rating(开关打开时写回文件)。结束时若本次有改动, 在
 大图位置换成小结: 「本次：保留 a · 待定 b · 拒绝 c · 打星 d」+ 分享卡/
 加入作品集/导出/关闭(handlers 传入时按钮交给调用方的函数, 没有对应
 handler 时分享卡与导出走独立路径, 「加入作品集…」没有独立路径就隐藏);
-没有改动时直接关闭。窗口大小用 prefs 记忆(键 cull_dialog)。
+没有改动时直接关闭。窗口带最小化/最大化按钮, 尺寸与最大化状态用 prefs
+记忆(键 cull_dialog), 首次打开(无存档)约 90% 可用桌面并直接最大化。
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGridLayout,
-                               QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import theme
@@ -52,10 +55,21 @@ class CullDialog(QDialog):
         self._build_ui()
         self._install_keys()
         self._rebuild_scope()
-        # 窗口大小接着上次(prefs.remember/recall, 键 cull_dialog)
+        # 窗口大小/最大化接着上次(prefs.remember/recall, 键 cull_dialog);
+        # 首次打开(没存过尺寸)用约 90% 可用桌面, 并直接最大化
         m = prefs.recall(lib, "cull_dialog")
-        w, h = int(m.get("w") or 0), int(m.get("h") or 0)
-        self.resize(w if w >= 640 else 1080, h if h >= 440 else 700)
+        if m.get("w") and m.get("h"):
+            w = int(m["w"]) if int(m["w"]) >= 640 else 1200
+            h = int(m["h"]) if int(m["h"]) >= 440 else 780
+            self.resize(w, h)
+            if m.get("max"):
+                self.setWindowState(self.windowState() | Qt.WindowMaximized)
+        else:
+            scr = QGuiApplication.primaryScreen().availableGeometry()
+            self.resize(min(1440, scr.width() - 80),
+                        min(920, scr.height() - 80))
+            self.setWindowState(self.windowState() | Qt.WindowMaximized)
+        self._normal_w, self._normal_h = self.width(), self.height()
         self._status_timer = QTimer(self)   # 状态行「已撤销」2 秒后清掉
         self._status_timer.setSingleShot(True)
         self._status_timer.timeout.connect(self._clear_status)
@@ -63,6 +77,10 @@ class CullDialog(QDialog):
     # ---------- UI ----------
     def _build_ui(self):
         self.setWindowTitle(t("过片", "Cull"))
+        # 带最小化/最大化按钮(照查看器/对比对话框): 大图过片习惯先最大化
+        self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
+                            Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
+        self.setMinimumSize(760, 520)
         self.setModal(True)
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
@@ -89,8 +107,14 @@ class CullDialog(QDialog):
         # 开关与范围
         ctl = QHBoxLayout()
         ctl.setSpacing(14)
-        self.chk_auto = QCheckBox(t("打标记后自动前进", "Auto-advance after marking"))
+        self.chk_auto = QCheckBox(t("保留/待定/拒绝后自动前进",
+                                    "Auto-advance after keep/pending/reject"))
         self.chk_auto.setChecked(True)
+        self.chk_auto.setToolTip(t(
+            "打星(1~5)留在当前张，方便继续打保留/待定/拒绝；"
+            "按 K/P/X 后自动跳下一张",
+            "Rating (1–5) stays on the current photo so you can also set "
+            "keep/pending/reject; K/P/X advances automatically"))
         self.chk_auto.toggled.connect(self._auto_toggled)
         ctl.addWidget(self.chk_auto)
         self.chk_skip = QCheckBox(t("跳过已处理", "Skip processed"))
@@ -124,9 +148,12 @@ class CullDialog(QDialog):
         self.stack.addWidget(self._build_summary())
         root.addWidget(self.stack, 1)
 
-        # 底部: 星级按钮行(照查看器「选片」区)
-        star_row = QHBoxLayout()
-        star_row.setSpacing(4)
+        # 底部动作行(紧凑一行, 给大图留更多空间): 星级 | 三态, 右端计数。
+        # 「清除 (U)」不做选中态(永不蓝色高亮), 只有 保留/待定/拒绝 会亮。
+        self.counter_lab = QLabel("")       # 已处理 m · 保留 a · 待定 b · 拒绝 c
+        self.counter_lab.setObjectName("Hint")
+        act_row = QHBoxLayout()
+        act_row.setSpacing(4)
         self.star_btns = []
         for n in range(1, 6):
             b = QPushButton("★")
@@ -139,7 +166,7 @@ class CullDialog(QDialog):
             b.setToolTip(t(f"{n} 星（快捷键 {n}）", f"{n} star (shortcut {n})"))
             b.clicked.connect(lambda _=False, _n=n: self._set_rating(_n))
             self.star_btns.append(b)
-            star_row.addWidget(b)
+            act_row.addWidget(b)
         self.star_clear = QPushButton(t("清星", "Clear"))
         self.star_clear.setAutoDefault(False)
         self.star_clear.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -147,47 +174,45 @@ class CullDialog(QDialog):
         self.star_clear.setToolTip(t("清除星级（快捷键 0）",
                                      "Clear rating (shortcut 0)"))
         self.star_clear.clicked.connect(lambda: self._set_rating(0))
-        star_row.addWidget(self.star_clear)
-        star_row.addStretch(1)
-        root.addLayout(star_row)
+        act_row.addWidget(self.star_clear)
 
-        # 三态按钮行
-        pick_row = QHBoxLayout()
-        pick_row.setSpacing(4)
+        sep = QFrame()                      # 星级 | 三态 的细分隔线
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setStyleSheet(f"color:{theme.SEP};background:{theme.SEP};"
+                          "max-width:1px;border:none;")
+        act_row.addWidget(sep)
+        act_row.addSpacing(10)
+
         self.pick_btns = {}
         for k, lab in [("keep", t("保留 (K)", "Keep (K)")),
                        ("pending", t("待定 (P)", "Pending (P)")),
                        ("reject", t("拒绝 (X)", "Reject (X)")),
                        ("", t("清除 (U)", "Clear (U)"))]:
             b = QPushButton(lab)
-            b.setCheckable(True)
+            b.setCheckable(bool(k))   # 「清除 (U)」不选中: 不卡蓝色高亮
             b.setAutoDefault(False)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, _k=k: self._set_pick(_k))
             self.pick_btns[k] = b
-            pick_row.addWidget(b)
-        pick_row.addStretch(1)
-        root.addLayout(pick_row)
+            act_row.addWidget(b)
+        act_row.addStretch(1)
+        act_row.addWidget(self.counter_lab)
+        root.addLayout(act_row)
 
         # 快捷键提示行 + 状态行(Ctrl+Z 后写「已撤销」)
         hint_row = QHBoxLayout()
         self.hint_lab = QLabel(t(
-            "1~5 星 · 0 清星 · K 保留 · P 待定 · X 拒绝 · U 清除 · "
-            "←→/空格 前进 · Ctrl+Z 撤销 · Esc 结束",
-            "1–5 rate · 0 clear · K keep · P pending · X reject · U clear · "
-            "←→/Space next · Ctrl+Z undo · Esc finish"))
+            "1~5 打星(不跳) · 0 清星 · K 保留 · P 待定 · X 拒绝 · U 清除 · "
+            "←→/回车/空格 切图 · Ctrl+Z 撤销 · Esc 结束",
+            "1–5 rate (stays) · 0 clear · K keep · P pending · X reject · "
+            "U clear · ←→/Enter/Space nav · Ctrl+Z undo · Esc finish"))
         self.hint_lab.setObjectName("Hint")
         hint_row.addWidget(self.hint_lab, 1)
         self.status_lab = QLabel("")
         self.status_lab.setObjectName("Hint")
         hint_row.addWidget(self.status_lab)
         root.addLayout(hint_row)
-
-        # 计数行(本次会话内的改动)
-        self.counter_lab = QLabel("")
-        self.counter_lab.setObjectName("Hint")
-        root.addWidget(self.counter_lab)
 
     def _build_summary(self) -> QWidget:
         """小结页: 本次改动统计 + 后续功能入口(替换大图位置)。"""
@@ -225,8 +250,11 @@ class CullDialog(QDialog):
         return w
 
     def _install_keys(self):
-        """快捷键(与查看器「选片」区同一套习惯): 打星/标记作用后按开关
-        自动前进; 空格=前进一张不改; Esc=结束(小结页上=关闭)。"""
+        """快捷键(与查看器「选片」区同一套习惯): 打星(1~5/0)与清除标记(U)
+        作用后留在当前张; K/P/X 打三态后按「自动前进」开关跳下一张;
+        空格/回车(主键盘 Return 与小键盘 Enter)=切一张不改; Ctrl+Z 撤销;
+        Esc=结束(小结页上=关闭)。按钮一律 setAutoDefault(False)+NoFocus,
+        回车/空格不会被按钮吃掉; 小结页上 _ended 时 _step 直接返回。"""
         for k, fn in [("1", lambda: self._set_rating(1)),
                       ("2", lambda: self._set_rating(2)),
                       ("3", lambda: self._set_rating(3)),
@@ -241,6 +269,8 @@ class CullDialog(QDialog):
         QShortcut(QKeySequence(Qt.Key_Left), self, lambda: self._step(-1))
         QShortcut(QKeySequence(Qt.Key_Right), self, lambda: self._step(1))
         QShortcut(QKeySequence(Qt.Key_Space), self, lambda: self._step(1))
+        QShortcut(QKeySequence(Qt.Key_Return), self, lambda: self._step(1))
+        QShortcut(QKeySequence(Qt.Key_Enter), self, lambda: self._step(1))
         QShortcut(QKeySequence("Ctrl+Z"), self, self._undo)
         QShortcut(QKeySequence(Qt.Key_Escape), self, self._esc)
 
@@ -330,6 +360,13 @@ class CullDialog(QDialog):
             b.blockSignals(True)
             b.setChecked(k == pick)
             b.blockSignals(False)
+            if not b.isCheckable():
+                # 「清除 (U)」: 永远中性描边, 不做选中高亮(不会卡蓝色)
+                b.setStyleSheet(
+                    "QPushButton{background:transparent;"
+                    "border:1px solid %s;border-radius:8px;"
+                    "padding:3px 8px;}" % theme.SEP)
+                continue
             on = getattr(theme, PICK_ON.get(k, "BLUE"))
             b.setStyleSheet(
                 "QPushButton{background:transparent;border:1px solid %s;"
@@ -339,6 +376,8 @@ class CullDialog(QDialog):
 
     # ---------- 写入(一律先 MarkUndo 入栈) ----------
     def _set_rating(self, n: int):
+        """打星(1~5)或清星(0): 只写库与刷新, 不自动前进——留在当前张,
+        方便继续打保留/待定/拒绝(按 K/P/X 或回车/空格再走)。"""
         if self._ended or self._cur_photo is None:
             return
         pid = self._cur_id()
@@ -347,9 +386,11 @@ class CullDialog(QDialog):
         rating_sync.set_rating(self.lib, [pid], n)
         self._rating_ops.setdefault(pid, []).append(n)
         self._cur_photo["rating"] = n
-        self._after_mark()
+        self._after_mark(advance=False)
 
     def _set_pick(self, pick: str):
+        """打三态(keep/pending/reject)或清除("")。打上三态后按「自动前进」
+        开关跳下一张; 清除(U)留在当前张, 方便重新标记。"""
         if self._ended or self._cur_photo is None:
             return
         pid = self._cur_id()
@@ -357,12 +398,13 @@ class CullDialog(QDialog):
         self.lib.set_pick([pid], pick)   # 不传备注: 批量打三态不清已有备注
         self._pick_ops.setdefault(pid, []).append(pick)
         self._cur_photo["pick"] = pick
-        self._after_mark()
+        self._after_mark(advance=bool(pick))
 
-    def _after_mark(self):
+    def _after_mark(self, advance: bool):
+        """刷新按钮态与计数; advance 为真且「自动前进」开着才跳下一张。"""
         self._sync_mark_ui()
         self._sync_counter()
-        if self.chk_auto.isChecked():
+        if advance and self.chk_auto.isChecked():
             self._advance()
 
     # ---------- 前进/后退 ----------
@@ -386,7 +428,8 @@ class CullDialog(QDialog):
         self._reload()
 
     def _step(self, delta: int):
-        """←/→/空格: 前进或后退一张(不改库); 退到头不动, 走过末尾=结束。"""
+        """←/→/空格/回车: 前进或后退一张(不改库); 退到头不动,
+        走过末尾=结束。"""
         if self._ended:
             return
         j = self._idx + delta
@@ -525,9 +568,18 @@ class CullDialog(QDialog):
 
     # ---------- 收尾 ----------
     def done(self, r):
+        """记住常规尺寸与是否最大化(prefs, 键 cull_dialog): 最大化时存
+        normalGeometry(还原后的尺寸), 存不到就用打开时的常规尺寸兜底。"""
         try:
+            g = self.normalGeometry() if self.isMaximized() else self.geometry()
+            w, h = g.width(), g.height()
+            if w < 640 or h < 440:
+                w, h = self._normal_w, self._normal_h   # 打开时的常规尺寸
+            if w < 640 or h < 440:
+                w, h = self.width(), self.height()
             prefs.remember(self.lib, "cull_dialog",
-                           {"w": self.width(), "h": self.height()})
+                           {"w": int(w), "h": int(h),
+                            "max": bool(self.isMaximized())})
         except Exception:
             pass                # 设置表异常不拦关闭
         super().done(r)

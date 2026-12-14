@@ -34,7 +34,7 @@ def _mark_tier(m: dict) -> int:
         return 6
     if r == 3:
         return 5
-    if k == "keep":
+    if r <= 0 and k == "keep":
         return 4
     if r <= 0:
         return 3

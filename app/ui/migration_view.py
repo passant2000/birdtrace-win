@@ -560,6 +560,20 @@ class MigrationMapDialog(QDialog):
         hint.setAlignment(Qt.AlignCenter)
         v.addWidget(hint)
 
+        # eBird S&T 条款要求的来源声明(原句保留, 不翻译)
+        attrib = QLabel(t("本材料使用来自康奈尔鸟类学实验室 eBird Status and "
+                          "Trends 项目（eBird.org）的数据。This material uses "
+                          "data from the eBird Status and Trends Project at "
+                          "the Cornell Lab of Ornithology, eBird.org.",
+                          "This material uses data from the eBird Status and "
+                          "Trends Project at the Cornell Lab of Ornithology, "
+                          "eBird.org."))
+        attrib.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;"
+                             "background:transparent;")
+        attrib.setAlignment(Qt.AlignCenter)
+        attrib.setWordWrap(True)
+        v.addWidget(attrib)
+
         self._write_html_and_load()
         self._start_download()
 

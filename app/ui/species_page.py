@@ -379,7 +379,13 @@ class SpeciesPage(QWidget):
         r = c.execute("SELECT COUNT(*), IFNULL(MAX(id),0), "
                       "CAST(IFNULL(SUM(CAST(confidence*1000 AS INT)),0) AS INT), "
                       "COUNT(DISTINCT species_code) FROM records").fetchone()
-        return (n_ph, n_sp, r[0], r[1], r[2], r[3])
+        # 星级/三态校验和: 查看器/选片里改评星或保留/拒绝后, 鸟种详情的
+        # 星级角标与「★最美」封面要立即重建, 不能被旧签名吞掉
+        m = c.execute(
+            "SELECT IFNULL(SUM(id * (IFNULL(rating,0) + 1)),0), "
+            "IFNULL(SUM(id * CASE pick WHEN 'keep' THEN 1 WHEN 'pending' "
+            "THEN 2 WHEN 'reject' THEN 3 ELSE 0 END),0) FROM photos").fetchone()
+        return (n_ph, n_sp, r[0], r[1], r[2], r[3], m[0], m[1])
 
     def refresh(self):
         if self.current_code:
@@ -1072,7 +1078,15 @@ class SpeciesPage(QWidget):
         gen = self._thumb_gen
         stop = self._thumb_stop = {}     # 新任务的新中断标记
         pending = []                     # 缓存缺失, 交后台补齐
-        best_pid = scored[0]["photo_id"] if scored else None
+        # 「★最美」= 排序后的第一张, 但必须是 已评星/保留/有美学分 的照片
+        # (2026-12-14: photos 已按 mark_tier DESC, aesthetic DESC 排好,
+        # 5★ 无美学分的照片也该拿徽章, 不能只看有美学分的 scored[0])
+        lead = photos[0] if photos else None
+        best_pid = (lead["photo_id"]
+                    if lead and ((lead.get("rating") or 0) > 0
+                                 or lead.get("pick") == "keep"
+                                 or lead.get("aesthetic") is not None)
+                    else None)
         for i, ph in enumerate(photos):
             row = self.lib.conn.execute(
                 "SELECT path, file_hash FROM photos WHERE id=?",

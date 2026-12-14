@@ -242,13 +242,13 @@ def run(app):
     dxd = day_card_data(lib, dx)
     check(dxd["n_species"] == 15,
           f"长名日15种→5列网格 (得{dxd['n_species']})")
-    CW5 = (1600 - 2 * 112 - 24 * 4) / 5          # 5列格宽(设计px)=256
-    BASE5 = int(min(48, max(30, CW5 * 0.17)))    # 基准字号(与渲染同式)=43
+    CW5 = (1600 - 2 * 112 - 24 * 4) / 5          # 代表性格宽(设计px)=256
+    BASE5 = int(min(46, max(28, CW5 * 0.14)))    # 基准字号(与渲染同式)=35
     FLOOR5 = max(26, int(BASE5 * 0.6))
     from PySide6.QtGui import QFontMetrics
     from app.core.sharecard import _font, day_name_font
-    check(CW5 == 256 and BASE5 == 43 and FLOOR5 == 26,
-          f"5列格宽/基准字号/地板={CW5:.0f}/{BASE5}/{FLOOR5} (公式与渲染一致)")
+    check(CW5 == 256 and BASE5 == 35 and FLOOR5 == 26,
+          f"格宽/基准字号/地板={CW5:.0f}/{BASE5}/{FLOOR5} (公式与渲染一致)")
     for cn, want_elide, tag in ((n6, False, "6字名"),
                                 (n8, False, "8字名"),
                                 (n11, True, "11+字名")):
@@ -414,6 +414,254 @@ def run(app):
     lib.conn.execute("DELETE FROM settings WHERE key='dlg:day_card'")
     lib.set_setting("copyright_defaults", "{}")
     lib.conn.commit()
+    app.processEvents()
+
+    # ---------- [9] 2026-12-14重做v3: justified布局/高清加载/对话框UI ----------
+    print("[9] 重做v3: justified布局/高清加载/裁剪锚/对话框UI")
+    import math
+    from PySide6.QtCore import QPoint, Qt
+    from app.core.sharecard import (_day_focus, _day_photo_image,
+                                    day_justified_layout)
+    from app.i18n import t as _t
+    AW, AH, GAP = 1376.0, 2085.0, 24.0    # 3:5@2000 卡的网格可用区(设计px)
+
+    def _bounds_ok(tiles, aw=AW, ah=AH) -> bool:
+        return all(0 <= tl["x"] and tl["x"] + tl["w"] <= aw + 0.5
+                   and 0 <= tl["y"]
+                   and tl["y"] + tl["h"] + 58.0 <= ah + 0.5
+                   for tl in tiles)
+
+    def _rows_of(tiles) -> list[list[dict]]:
+        rows: dict[int, list[dict]] = {}
+        for tl in tiles:
+            rows.setdefault(tl["row"], []).append(tl)
+        return [rows[r] for r in sorted(rows)]
+
+    def _full_row(ws) -> bool:
+        """整行左右贴边(x0≤0.5 且 末格右沿≥avail_w−0.5)。"""
+        return ws[0]["x"] <= 0.5 \
+            and abs(ws[-1]["x"] + ws[-1]["w"] - AW) <= 0.5
+
+    def _no_sparse_nonlast(rows) -> bool:
+        return all(_full_row(r) for r in rows[:-1])
+
+    def _crop_ok(tiles, ratios_in) -> bool:
+        """每格 cover 裁剪率 ≤12%: max(h, w/ar)/min(h, w/ar) ≤ 1.12
+        (w/ar=该格宽度对应的行自然高=返回的 nat_h)。"""
+        return all(max(tl["h"], tl["w"] / rr)
+                   / min(tl["h"], tl["w"] / rr) <= 1.12 + 1e-6
+                   for tl, rr in zip(tiles, ratios_in))
+
+    # 9a 纯竖图8@3:5: 行=3+3+2, 前两行整行铺满且行高一致, 末行唯一居中
+    port8 = [0.75] * 5 + [2 / 3, 0.75, 2 / 3]
+    tiles = day_justified_layout(port8, AW, AH)
+    rows = _rows_of(tiles)
+    check([len(r) for r in rows] == [3, 3, 2],
+          f"纯竖8: 行分配=3+3+2 (得{[len(r) for r in rows]})")
+    check(_no_sparse_nonlast(rows),
+          "纯竖8: 非末行全部整行铺满(无中段/顶部稀疏行)")
+    lx = rows[2][0]["x"]
+    rx = AW - (rows[2][-1]["x"] + rows[2][-1]["w"])
+    check(abs(lx - rx) <= 0.5,
+          f"纯竖8: 末行居中 (左边距{lx:.1f} vs 右边距{rx:.1f})")
+    h0, h1 = rows[0][0]["h"], rows[1][0]["h"]
+    check(abs(h0 - h1) <= 0.5,
+          f"纯竖8: 前两行行高齐平一致 (得{h0:.1f} vs {h1:.1f})")
+    check(_bounds_ok(tiles) and _crop_ok(tiles, port8),
+          "纯竖8: 全部格在界内且裁剪率≤12%")
+    # 9a2 纯竖图8@3:4: 行=4+4, 两行整行铺满且行高一致(修 447→434.7 窄行)
+    tiles = day_justified_layout([0.75] * 8, 1376.0, 1551.0)
+    rows = _rows_of(tiles)
+    check([len(r) for r in rows] == [4, 4],
+          f"纯竖8@3:4: 行分配=4+4 (得{[len(r) for r in rows]})")
+    check(all(_full_row(r) for r in rows),
+          "纯竖8@3:4: 两行全部整行铺满(末行不再因齐平被缩窄居中)")
+    h0, h1 = rows[0][0]["h"], rows[1][0]["h"]
+    check(abs(h0 - h1) <= 0.5,
+          f"纯竖8@3:4: 两行行高一致 (得{h0:.1f} vs {h1:.1f})")
+    check(_bounds_ok(tiles, 1376.0, 1551.0)
+          and _crop_ok(tiles, [0.75] * 8),
+          "纯竖8@3:4: 界内且裁剪率≤12%")
+    # 9b 混合8(横竖交替): 行=3+3+2, 非末行铺满; 行间差28%>12% 不齐平
+    mixed = [1.5, 0.75, 1.5, 2 / 3, 1.5, 0.75, 1.5, 2 / 3]
+    tiles = day_justified_layout(mixed, AW, AH)
+    rows = _rows_of(tiles)
+    check([len(r) for r in rows] == [3, 3, 2],
+          f"混合8: 行分配=3+3+2 (得{[len(r) for r in rows]})")
+    check(_no_sparse_nonlast(rows) and _bounds_ok(tiles),
+          "混合8: 非末行整行铺满且全部界内")
+    h0, h1 = rows[0][0]["h"], rows[1][0]["h"]
+    check(abs(h0 - h1) > 20,
+          f"混合8: 行间差28%>12% 不齐平, 各保持自然高 ({h0:.1f} vs {h1:.1f})")
+    lx = rows[2][0]["x"]
+    rx = AW - (rows[2][-1]["x"] + rows[2][-1]["w"])
+    check(abs(lx - rx) <= 0.5,
+          f"混合8: 末行居中 (左{lx:.1f} vs 右{rx:.1f})")
+    cr8 = [tl["w"] / tl["h"] for tl in tiles]
+    check(all(c < 1.05 for c, r0 in zip(cr8, mixed) if r0 < 1)
+          and all(c > 1.15 for c, r0 in zip(cr8, mixed) if r0 > 1),
+          f"混合8: 竖格比<1.05 横格比>1.15 (比={['%.2f' % c for c in cr8]})")
+    # 9c 纯横图6: 行=2+2+2 全部整行铺满, 行高一致
+    tiles = day_justified_layout([1.5] * 6, AW, AH)
+    rows = _rows_of(tiles)
+    check([len(r) for r in rows] == [2, 2, 2],
+          f"纯横6: 行分配=2+2+2 (得{[len(r) for r in rows]})")
+    check(all(_full_row(r) for r in rows),
+          "纯横6: 三行全部整行铺满(末行自然高=齐平高不缩)")
+    hs6 = [r[0]["h"] for r in rows]
+    check(max(hs6) - min(hs6) <= 0.5,
+          f"纯横6: 行高一致 (得{['%.1f' % v for v in hs6]})")
+    check(_bounds_ok(tiles), "纯横6: 全部格在界内")
+    # 9d 竖图3: 行=2+1, 末行单格居中
+    tiles = day_justified_layout([0.75] * 3, AW, AH)
+    rows = _rows_of(tiles)
+    check([len(r) for r in rows] == [2, 1],
+          f"竖3: 行分配=2+1 (得{[len(r) for r in rows]})")
+    lx = rows[1][0]["x"]
+    rx = AW - (rows[1][0]["x"] + rows[1][0]["w"])
+    check(abs(lx - rx) <= 0.5,
+          f"竖3: 末行单格居中 (左{lx:.1f} vs 右{rx:.1f})")
+    check(_no_sparse_nonlast(rows) and _bounds_ok(tiles),
+          "竖3: 首行铺满且界内")
+    # 9e 竖图24: 两种版式可用区都装得下, 非末行全部铺满
+    for aw9, ah9, tag in ((1376.0, 2085.0, "3:5"), (1376.0, 1551.0, "3:4")):
+        tiles = day_justified_layout([0.75] * 24, aw9, ah9)
+        rows = _rows_of(tiles)
+        check(_bounds_ok(tiles, aw9, ah9) and _no_sparse_nonlast(rows),
+              f"竖24@{tag}: 装入 avail 且非末行全铺满 "
+              f"(行={'+'.join(str(len(r)) for r in rows)}, "
+              f"末行下沿={rows[-1][0]['y'] + rows[-1][0]['h'] + 58:.0f}≤{ah9:.0f})")
+    # 9f max_hs 限高: 限高格所在行自然高必 ≤ 限高(不放大小原图)
+    tiles = day_justified_layout([0.75] * 8, AW, AH,
+                                 max_hs=[math.inf, 280.0] + [math.inf] * 6)
+    rows = _rows_of(tiles)
+    lim_row = next(r for r in rows if any(t is tiles[1] for t in r))
+    check(lim_row[0]["h"] <= 280.5,
+          f"max_hs=280: 限高格所在行高={lim_row[0]['h']:.1f} ≤ 280 (不放大)")
+    check(_no_sparse_nonlast(rows) and _bounds_ok(tiles),
+          f"max_hs: 非末行铺满且界内 (行={'+'.join(str(len(r)) for r in rows)})")
+    # 9f2 单格(当天只拍到一种): 无限高=整行铺满; 原图小时封顶=源高×1.15、
+    # 等比居中(不把小原图硬拉成整幅糊图); 只差一点(自然高≤源高×1.15)仍铺满
+    one = day_justified_layout([0.75], AW, AH)
+    check(len(one) == 1 and abs(one[0]["x"]) <= 0.5
+          and abs(one[0]["x"] + one[0]["w"] - AW) <= 0.5
+          and one[0]["h"] + 58 <= AH + 0.5,
+          f"单格无限高: 整行铺满 (高={one[0]['h']:.1f})")
+    small = day_justified_layout([0.75], AW, AH, max_hs=[1080.0])
+    check(len(small) == 1 and abs(small[0]["h"] - 1080.0 * 1.15) <= 0.5
+          and abs(small[0]["w"] - small[0]["h"] * 0.75) <= 0.5
+          and abs(small[0]["x"] - (AW - small[0]["x"] - small[0]["w"])) <= 0.5,
+          f"单格原图小(源高1080): 高封顶=源高×1.15、等比、水平居中 "
+          f"(高={small[0]['h']:.1f}, 左{small[0]['x']:.1f})")
+    near = day_justified_layout([0.75], AW, AH, max_hs=[1620.0])
+    check(len(near) == 1 and abs(near[0]["x"]) <= 0.5
+          and near[0]["h"] <= 1620.0 * 1.15 + 0.5,
+          "单格原图只差一点(自然高1835 ≤ 源高1620×1.15): 仍整行铺满, 放大≤15%")
+    # 9f3 竖图3 + 源高够两行(限高960=默认档解码的典型值): 仍是 2+1——末行
+    # 居中格画高被压到与上一行同高, 限高要按画高复核, 不能按它压之前的
+    # 自然高(1835)误判成不可行(2026-12-14 README 截图实测: 曾退化成一行三张)
+    tiles = day_justified_layout([0.75] * 3, AW, AH, max_hs=[960.0] * 3)
+    rows = _rows_of(tiles)
+    check([len(r) for r in rows] == [2, 1],
+          f"竖3+限高960: 行分配=2+1 (得{[len(r) for r in rows]})")
+    check(all(tl["h"] <= 960.0 * 1.15 + 0.5 for tl in tiles)
+          and _no_sparse_nonlast(rows) and _bounds_ok(tiles),
+          "竖3+限高960: 每格画高≤源高×1.15、首行铺满、界内")
+
+    # 9g 高清加载: 1200x1600 竖图原图直读(≥720, 不再放大256px缩略图)
+    from PIL import Image as PILImage
+    from PIL import ImageDraw as PILDraw
+    hi = LIB_DIR / "hi_res.jpg"
+    him = PILImage.new("RGB", (1200, 1600), (10, 120, 30))
+    hd = PILDraw.Draw(him)
+    for y in range(0, 1600, 4):            # 细密横纹=高清采样可辨的纹理
+        hd.line([(0, y), (1200, y)],
+                fill=(240, 220, 40) if y % 8 else (30, 60, 200))
+    him.save(hi, "JPEG", quality=92)
+    hi_day = "2026-05-17"
+    hi_pid = lib.add_photo(str(hi), media.file_hash(hi), hi.stat().st_size,
+                           hi.stat().st_mtime, 1200, 1600, bid)
+    lib.conn.execute("INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+                     (hi_pid, f"{hi_day} 07:00:00"))
+    lib.conn.commit()
+    lib.add_records(hi_pid, [{"species_code": codes[49], "confidence": 0.9}])
+    hi_sp = day_card_data(lib, hi_day)["species"][0]
+    check(hi_sp["photo_id"] == hi_pid and hi_sp["width"] == 1200,
+          "day_card_data 每行带出 width/height/box_json/eye_json 列")
+    img_hi = _day_photo_image(lib, hi_sp, 800)
+    check(img_hi is not None and not img_hi.isNull()
+          and max(img_hi.width(), img_hi.height()) >= 720,
+          f"高清直读原图: 最大边={max(img_hi.width(), img_hi.height())} (非256糊图)")
+    media.ensure_thumbnail(lib.root, str(hi), hi_sp["hash"], 512)
+    hi.unlink()
+    img_fb = _day_photo_image(lib, hi_sp, 800, cache={})
+    check(img_fb is not None and not img_fb.isNull(),
+          "原图缺失(离线): 回退缩略缓存非空不崩")
+
+    # 9h 裁剪锚: 眼点优先→框心→正中; EXIF方向颠倒保护
+    fx, fy = _day_focus({"width": 1200, "height": 1600,
+                         "box_json": "[100,200,500,600]", "eye_json": None})
+    check(abs(fx - 0.25) < 1e-6 and abs(fy - 0.25) < 1e-6,
+          f"框心锚=box中心归一化 (得{fx:.2f},{fy:.2f})")
+    fx, fy = _day_focus({"width": 1200, "height": 1600,
+                         "box_json": "[100,200,500,600]",
+                         "eye_json": "[0.3, 0.7]"})
+    check(abs(fx - 0.3) < 1e-6 and abs(fy - 0.7) < 1e-6,
+          "眼点锚优先于框心")
+    check(_day_focus({"width": 1200, "height": 1600,
+                      "box_json": "[100,200,500,600]"},
+                     img_w=1600, img_h=1200) == (0.5, 0.5),
+          "EXIF方向与存库宽高颠倒 → 回正中(锚不可信)")
+
+    # 9i 对话框UI: 最大化钮/开窗大预览/高DPI/同列对齐/按钮不截断/缩放控件
+    dlg9 = DayCardDialog(lib, win, date=d0)
+    dlg9.show()
+    app.processEvents()
+    check(bool(dlg9.windowFlags() & Qt.WindowMaximizeButtonHint),
+          "对话框带最大化按钮")
+    pm = dlg9.preview.pixmap()
+    dpr = dlg9.devicePixelRatioF()
+    check(pm is not None and not pm.isNull()
+          and abs(pm.devicePixelRatio() - dpr) < 0.01,
+          f"预览按设备像素比渲染 (pm.dpr={pm.devicePixelRatio() if pm else None}, "
+          f"dlg.dpr={dpr})")
+    vw = dlg9.scroll.viewport().width()
+    vh = dlg9.scroll.viewport().height()
+    lw9, lh9 = pm.width() / dpr, pm.height() / dpr
+    check(lw9 >= 0.75 * vw - 2 or lh9 >= 0.75 * vh - 2,
+          f"开窗即大预览: {lw9:.0f}x{lh9:.0f} 占视口 {vw}x{vh} (非275x460邮票图)")
+    xs = [getattr(dlg9, wn).mapTo(dlg9, QPoint(0, 0)).x() for wn in
+          ("date_combo", "spot_combo", "lay_seg", "res_seg", "theme_seg",
+           "name_edit")]
+    check(max(xs) - min(xs) <= 1,
+          f"右栏输入控件同列对齐 (X={xs})")
+    sh = getattr(dlg9, "size_hint", None)
+    check(sh is not None and "2000" in sh.text(),
+          f"导出尺寸提示含卡宽 (text={sh.text() if sh else None!r})")
+    dlg9.res_seg.buttons[1].click()
+    app.processEvents()
+    check(sh is not None and "3000" in sh.text(),
+          f"切高清3000后提示刷新 (text={sh.text() if sh else None!r})")
+    check(dlg9.b_copy.width() >= dlg9.b_copy.sizeHint().width()
+          and dlg9.b_save.width() >= dlg9.b_save.sizeHint().width(),
+          f"动作钮不截断 (copy {dlg9.b_copy.width()}≥{dlg9.b_copy.sizeHint().width()}, "
+          f"save {dlg9.b_save.width()}≥{dlg9.b_save.sizeHint().width()})")
+    dlg9.vz_100.click()
+    app.processEvents()
+    pm100 = dlg9.preview.pixmap()
+    check(dlg9.vz_pct.text() == "100%"
+          and abs(pm100.width() / dpr - dlg9._img.width()) <= 2,
+          f"100%档: 标签与逻辑尺寸 (text={dlg9.vz_pct.text()}, "
+          f"{pm100.width() / dpr:.0f} vs {dlg9._img.width()})")
+    dlg9.vz_fit.click()
+    app.processEvents()
+    pmf = dlg9.preview.pixmap()
+    check(dlg9.vz_pct.text() == _t("适应", "Fit")
+          and pmf.width() / dpr <= vw + 2 and pmf.height() / dpr <= vh + 2,
+          f"适应窗口档: 回到视口内 (text={dlg9.vz_pct.text()}, "
+          f"{pmf.width() / dpr:.0f}x{pmf.height() / dpr:.0f})")
+    dlg9.close()
+    dlg9.deleteLater()
     app.processEvents()
 
     lib.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")

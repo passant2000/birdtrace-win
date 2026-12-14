@@ -17,6 +17,10 @@
 """
 from __future__ import annotations
 
+import json
+import math
+from pathlib import Path
+
 from PySide6.QtCore import QBuffer, QPointF, QRectF, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage, QPainter,
                            QPainterPath, QPen, QPixmap)
@@ -697,7 +701,9 @@ def pixmap_to_png_bytes(pm: QPixmap) -> bytes:
 # 字体/品牌角标沿用上面的现有常量; 数据口径见 day_card_data。
 
 DAY_CARD_MAX_CELLS = 24    # 鸟种网格最多24格, 超出补一格「+k 种」(任务书口径)
-DAY_CARD_THUMB = 256       # 每格缩略图档位(磁盘缓存, 与站点全量档同尺寸)
+DAY_CARD_THUMB = 256       # 缩略缓存最低档(原图缺失离线兜底时用)
+DAY_GAP = 24.0             # 网格间距(设计px, justified布局)
+DAY_LABEL_H = 58.0         # 格内名字行总高(8 间距 + 46 行高, 设计px)
 
 
 def day_grid_cells(species: list, max_cells: int = DAY_CARD_MAX_CELLS
@@ -750,13 +756,18 @@ def day_card_data(lib, date: str, spot_id: int | None = None) -> dict:
     当天全部鸟点。
 
     返回: {date, n_species, n_photos, species:[{code,cn,en,photo_id,path,
-    hash}...](最美在前), province, spot_short|None, has_spot, region_id}。
+    hash,width,height,box_json,eye_json}...](最美在前), province,
+    spot_short|None, has_spot, region_id}。width/height=原图存库宽高
+    (未转EXIF), box_json/eye_json=代表照主鸟记录的检测框(原图像素坐标
+    [x1,y1,x2,y2])与眼睛点(整图归一化[fx,fy])——收获卡裁剪锚用。
     """
     sql = (
         "SELECT v.photo_id, v.eff_code, v.path, p.file_hash AS hash, "
         "  COALESCE(s.cn, s.en, v.eff_code) AS cn, s.en AS en_name, "
         "  b.region_id AS region_id, st.id AS spot_id, "
-        "  st.short_name AS spot_short, st.name AS spot_name "
+        "  st.short_name AS spot_short, st.name AS spot_name, "
+        "  p.width AS width, p.height AS height, "
+        "  v.box_json AS box_json, v.eye_json AS eye_json "
         "FROM v_records v JOIN photos p ON p.id=v.photo_id "
         "LEFT JOIN species s ON s.code=v.eff_code "
         "LEFT JOIN batches b ON b.id=p.batch_id "
@@ -802,28 +813,333 @@ def day_card_data(lib, date: str, spot_id: int | None = None) -> dict:
             "has_spot": bool(spots), "region_id": rid}
 
 
-def _day_thumb(lib, sp: dict) -> QPixmap:
-    """收获卡格内缩略图(256档磁盘缓存, 照static_site用法); 原图兜底。"""
-    from ..media import cached_thumbnail, ensure_thumbnail
-    tp = (cached_thumbnail(lib.root, sp["hash"], DAY_CARD_THUMB)
-          if sp.get("hash") else None)
-    if tp is None and sp.get("hash") and sp.get("path"):
-        tp = ensure_thumbnail(lib.root, sp["path"], sp["hash"],
-                              DAY_CARD_THUMB)
-    pm = QPixmap(str(tp)) if tp is not None else QPixmap()
-    if pm.isNull() and sp.get("path"):
-        pm = QPixmap(sp["path"])
-    return pm
+def _day_photo_image(lib, sp: dict, need_px: int,
+                     cache: dict | None = None) -> QImage:
+    """收获卡格内照片(高清直读原图, 2026-12-14重做): 旧版每格都吃256px
+    缩略图, 大卡上放大一倍全是糊图——这里按目标物理尺寸直接解码原图
+    (EXIF已转正), 只缩不放; 档位分桶(720/1200/2000)让对话框里改主题/
+    署名等小改动直接命中缓存, 不必反复解40MP原图。原图不在(移动盘没插)
+    才退磁盘缩略缓存。cache=调用方持有的 {(path,hash,bucket): QImage}。"""
+    # 档位分桶(720/1200/2000); 需求超过2000时顶档跟着需求走(上限4000):
+    # 当天只有一两种时单格很大, 卡死2000会把大原图放大出糊图
+    bucket = (min(4000, int(need_px)) if need_px > 2000
+              else 2000 if need_px > 1200
+              else (1200 if need_px > 640 else 720))
+    key = (sp.get("path") or "", sp.get("hash") or "", bucket)
+    if cache is not None and key in cache:
+        return cache[key]
+    img = QImage()
+    path = sp.get("path") or ""
+    if path and Path(path).exists():
+        try:
+            from PIL import Image, ImageOps
+            with Image.open(path) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                if max(im.size) > bucket:
+                    im.thumbnail((bucket, bucket), Image.LANCZOS)
+                w, h = im.size
+                data = im.tobytes()
+                img = QImage(data, w, h, w * 3,
+                             QImage.Format.Format_RGB888).copy()
+        except Exception:
+            img = QImage(path)          # Pillow不认的格式交给Qt解码
+    if img.isNull():
+        from ..media import cached_thumbnail, ensure_thumbnail
+        hsh = sp.get("hash") or ""
+        tp = None
+        if hsh:
+            for sz in (1024, 512, DAY_CARD_THUMB):
+                tp = cached_thumbnail(lib.root, hsh, sz)
+                if tp is not None:
+                    break
+            if tp is None and path:
+                tp = ensure_thumbnail(lib.root, path, hsh, 512)
+        if tp is not None:
+            img = QImage(str(tp))
+    if cache is not None:
+        cache[key] = img
+    return img
+
+
+def _day_focus(sp: dict, img_w: int | None = None,
+               img_h: int | None = None) -> tuple[float, float]:
+    """收获卡格内裁剪锚(归一化[0,1]): 眼点优先(eye_json=整图归一化),
+    没有退检测框中心(box_json=原图像素坐标), 都没有=正中。
+
+    img_w/img_h=实际载入的图宽高(EXIF转正后): 若与库存width/height
+    方向相反(EXIF旋转与存库宽高颠倒), 归一化坐标整体错位, 任何锚都
+    不可信——直接回正中(宁枉勿纵, 头不会被裁出格)。"""
+    w = int(sp.get("width") or 0)
+    h = int(sp.get("height") or 0)
+    if img_w and img_h and w > 0 and h > 0 \
+            and (img_w > img_h) != (w > h):
+        return (0.5, 0.5)
+
+    def _norm(v) -> tuple[float, float] | None:
+        try:
+            fx, fy = float(v[0]), float(v[1])
+        except (TypeError, ValueError, IndexError):
+            return None
+        if not (0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0):
+            return None
+        return (min(1.0, max(0.0, fx)), min(1.0, max(0.0, fy)))
+
+    eye = sp.get("eye_json")
+    if eye:
+        try:
+            v = json.loads(eye) if isinstance(eye, str) else eye
+        except Exception:
+            v = None
+        pt = _norm(v) if isinstance(v, (list, tuple)) else None
+        if pt is not None:
+            return pt
+    box = sp.get("box_json")
+    if box and w > 0 and h > 0:
+        try:
+            b = json.loads(box) if isinstance(box, str) else box
+            fx = (float(b[0]) + float(b[2])) / 2 / w
+            fy = (float(b[1]) + float(b[3])) / 2 / h
+        except Exception:
+            return (0.5, 0.5)
+        if not (0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0):
+            return (0.5, 0.5)
+        return (fx, fy)
+    return (0.5, 0.5)
+
+
+def _day_row_partition(ar: list[float], R: int, avg: float, avail_w: float,
+                       gap: float, limits: list[float] | None
+                       ) -> list[tuple[int, int]] | None:
+    """DP 分行(硬约束, 2026-12-14 v2): 把 ar 按原顺序精确切成 R 个非空
+    连续行, 最小化 Σ(行宽和−均值)², 约束:
+    · 非末行(r<R)行宽和 ≥ 0.80×均值——中段/顶部出稀疏行(左右参差、
+      上窄下宽)的根源, 直接禁掉; 末行不设限(居中收尾是唯一允许的稀疏行);
+    · 每行 ≤6 格, 除非 N>6·R 连这点都做不到(该档整体放宽上限);
+    · max_hs 限高: 非末行的行自然高 > 行内最小 max_hs 的 1.15 倍 = 要把小
+      原图放大出糊格, 该划分不可行(limits=None 表示不限; 放大 ≤15% 看不出,
+      放行); 末行会被压到与上一行同高再居中, 这里不卡, 由调用方按画高复核。
+    无可行划分返回 None(该 R 整档跳过)。返回 [(起,止)...] R 段。"""
+    n = len(ar)
+    pre = [0.0]
+    for v in ar:
+        pre.append(pre[-1] + v)
+    INF = float("inf")
+    dp = [[INF] * (n + 1) for _ in range(R + 1)]
+    par = [[-1] * (n + 1) for _ in range(R + 1)]
+    dp[0][0] = 0.0
+    sparse_min = 0.8 * avg
+    for j in range(1, R + 1):
+        for i in range(j, n - (R - j) + 1):
+            best = INF
+            bx = -1
+            for x in range(j - 1, i):
+                if dp[j - 1][x] == INF:
+                    continue
+                k = i - x
+                if k > 6 and n <= 6 * R:
+                    continue
+                s = pre[i] - pre[x]
+                if j < R and s < sparse_min - 1e-6:
+                    continue
+                # 限高只卡非末行: 末行会被压到与上一行同高再居中, 画高要等
+                # 行高齐平后才知道, 由调用方按画高复核(见 _day_pick_candidate)
+                if limits is not None and j < R:
+                    # 放大≤15%看不出, 放行
+                    hnat = (avail_w - gap * (k - 1)) / s
+                    if hnat > 1.15 * min(limits[x:i]) + 1e-6:
+                        continue
+                cost = dp[j - 1][x] + (s - avg) ** 2
+                if cost < best:
+                    best = cost
+                    bx = x
+            dp[j][i] = best
+            par[j][i] = bx
+    if dp[R][n] == INF:
+        return None
+    bounds: list[tuple[int, int]] = []
+    i = n
+    for j in range(R, 0, -1):
+        x = par[j][i]
+        bounds.append((x, i))
+        i = x
+    bounds.reverse()
+    return bounds
+
+
+def _day_pick_candidate(ar: list[float], avail_w: float, avail_h: float,
+                        gap: float, label_h: float,
+                        limits: list[float] | None
+                        ) -> tuple[int, list, list[float], list, list[float]] \
+        | None:
+    """行数候选 R=1..min(N,8) 逐档: DP 分行 → 行高齐平(v3) → 放不下才
+    全体等比压高(f<0.6 弃) → 择优: 先零压缩(f=1), 其中取照片总面积
+    最大; 全压缩则取 f 最大、再比面积。无可行档返回 None。
+
+    行高齐平(2026-12-14 验收③): H=非末行最小自然高(R=1=该行终高);
+    自然高与 H 相差 ≤12% 的行(含末行)一律画到同一高度 H, 格宽仍按
+    自然高算(Σw+gap=avail_w → 整行铺满)——照片最多纵向裁 ~10.7%,
+    3% 的行高差不再产生看得见的窄行; 差 >12% 的行保持自然高(非末行
+    照常铺满; 末行=唯一稀疏居中行, 等比不裁)。"""
+    n = len(ar)
+    s_tot = sum(ar)
+    inf = float("inf")
+    cands: list[tuple[float, float, int, list, list[float], list,
+                      list[float]]] = []
+    for R in range(1, min(n, 8) + 1):
+        avg = s_tot / R
+        bounds = _day_row_partition(ar, R, avg, avail_w, gap, limits)
+        if bounds is None:
+            continue
+        ks = [b - a for a, b in bounds]
+        h_nat = [(avail_w - gap * (kk - 1)) / sum(ar[a:b])
+                 for (a, b), kk in zip(bounds, ks)]
+        if R == 1:
+            # 单行: 自然高不超源高1.15倍=整行铺满(放大≤15%看不出); 超了就
+            # 压到源高1.15倍、等比居中——不把小原图硬拉成整幅糊图
+            lim = min(limits[0:ks[0]]) if limits is not None else inf
+            H = min(h_nat[0], avail_h - label_h, 1.15 * lim)
+            if H <= 0:
+                continue
+        else:
+            H = min(h_nat[:R - 1])
+        hs: list[float] = []              # 各行画高(齐平后)
+        nats: list[float] = []            # 各行格宽所依据的自然高(=w/ar)
+        flush: list[bool] = []            # 铺满行=True; 唯一稀疏末行=False
+        for r, (a, b) in enumerate(bounds):
+            nat = h_nat[r]
+            if H / 1.12 <= nat <= 1.12 * H:
+                hs.append(H)              # 齐平行: 高=H, 宽=自然高×比(铺满)
+                nats.append(nat)
+                flush.append(True)
+            elif r == R - 1:
+                hh_r = min(nat, H)        # 唯一稀疏末行: 等比不裁, 居中
+                hs.append(hh_r)
+                nats.append(hh_r)
+                flush.append(False)
+            else:
+                hs.append(nat)            # 差>12%: 保持自然高, 照常铺满
+                nats.append(nat)
+                flush.append(True)
+        if limits is not None and any(
+                hv > 1.15 * min(limits[a:b]) + 1e-6
+                for hv, (a, b) in zip(hs, bounds)):
+            continue        # 画高(齐平/压高后)仍超源高1.15倍=要放大出糊格
+        total = sum(hs) + R * label_h + gap * (R - 1)
+        if total <= avail_h:                      # 零压缩优先
+            f = 1.0
+            hh = hs
+        else:                                     # 整体等比压高
+            den = avail_h - R * label_h - gap * (R - 1)
+            if den <= 0:
+                continue
+            f = den / sum(hs)
+            if f < 0.6:
+                continue
+            hh = [x * f for x in hs]
+        # 宽度: 铺满行恒整行铺满(压缩时宽度不动, 只纵向多裁);
+        # 稀疏末行等比(画多高宽就多宽)水平居中
+        w_rows = [[(nats[ri] if flush[ri] else hh[ri]) * ar[i]
+                   for i in range(a, b)]
+                  for ri, (a, b) in enumerate(bounds)]
+        area = sum(sum(ws) * hv for ws, hv in zip(w_rows, hh))
+        cands.append((f, area, R, bounds, hh, w_rows, nats))
+    if not cands:
+        return None
+    free = [c for c in cands if c[0] >= 1.0]
+    if free:
+        _, _, R, bounds, hh, w_rows, nats = max(free, key=lambda c: c[1])
+    else:
+        _, _, R, bounds, hh, w_rows, nats = max(
+            cands, key=lambda c: (c[0], c[1]))
+    return R, bounds, hh, w_rows, nats
+
+
+def day_justified_layout(ratios: list[float], avail_w: float, avail_h: float,
+                         gap: float = 24.0, label_h: float = 58.0,
+                         max_hs: list[float] | None = None) -> list[dict]:
+    """收获卡 justified 自适应网格(纯函数, 渲染与验证共用; 2026-12-14 v3)。
+
+    输入 ratios=每格自然宽高比 w/h(「+k 种」格传 1.0); max_hs=每格照片
+    最大可用高(设计px, =min(src_h, src_w/ar)/k, None/inf=不限, 防小原图
+    被放大出糊格)。输出每格 {x,y,w,h,row,nat_h}(相对网格框原点;
+    nat_h=该格宽度所依据的行自然高=w/ar, 供验证算裁剪率)。
+    规则(稀疏行只许末行、同行等高、行行铺满、余量摊进间距):
+    · 有效比软夹到 [0.62, 1.65]——竖图出竖格、横图出横格, 零形变;
+    · 行数 R=1..min(N,8), DP 最小化 Σ(行宽和−均值)², 硬约束: 非末行
+      行宽和 ≥ 0.80×均值(稀疏行只许末行)、每行 ≤6 格(N>6R 除外)、
+      行自然高 ≤ 行内最小 max_hs 的 1.15 倍(单行按原图像素封顶居中);
+    · 行高齐平: 与最小行高差 ≤12% 的行(含末行)画到同一高度, 宽仍按
+      各自自然高算 → 每行都整行铺满, 照片纵向最多裁 ~10.7%;
+    · 差 >12% 的行保持自然高(非末行照常铺满; 末行=唯一稀疏行, 等比
+      居中不裁);
+    · 放不下全体等比压高(f<0.6 弃该档), 铺满行宽度不动只多纵向裁;
+    · 择优: 零压缩档里取照片总面积最大; 全压缩取 f 最大再比面积;
+    · 富余高度摊进行间距(s=min(60, 余量/2/(R+1)))与上下等距外边距。
+    不变量: 每格 0≤x, x+w≤avail_w+0.5, 0≤y, y+h+label_h≤avail_h+0.5。
+    """
+    n = len(ratios)
+    if n == 0:
+        return []
+    ar = [min(1.65, max(0.62, float(r))) for r in ratios]
+    inf = float("inf")
+    limits: list[float] | None = None
+    if max_hs is not None:
+        limits = []
+        for i in range(n):
+            v = max_hs[i] if i < len(max_hs) else None
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = inf
+            limits.append(v if v == v and 0 < v < inf else inf)
+    picked = _day_pick_candidate(ar, avail_w, avail_h, gap, label_h, limits)
+    if picked is None and limits is not None:
+        # max_hs 让所有档都不可行(图源普遍过小): 放开限高保出图
+        picked = _day_pick_candidate(ar, avail_w, avail_h, gap, label_h, None)
+    if picked is None:
+        # 极端小画布兜底(防御): 单行整行铺满, 高夹到能给的
+        s_tot = sum(ar)
+        h = min((avail_w - gap * (n - 1)) / s_tot,
+                max(40.0, avail_h - label_h))
+        R, bounds = 1, [(0, n)]
+        hh = [max(1.0, h)]
+        w_rows = [[hh[0] * v for v in ar]]
+        nats = [hh[0]]
+    else:
+        R, bounds, hh, w_rows, nats = picked
+
+    # 富余高度摊进行距+上下外边距(不再两大块空白)
+    total = sum(hh) + R * label_h + gap * (R - 1)
+    leftover = max(0.0, avail_h - total)
+    s = min(60.0, leftover * 0.5 / (R + 1))
+    y = max(0.0, (leftover - s * (R - 1)) / 2.0)
+    row_gap = gap + s
+    out: list[dict] = []
+    for ri, ((a, b), ws) in enumerate(zip(bounds, w_rows)):
+        row_w = sum(ws) + gap * (len(ws) - 1)
+        # 齐平行/自然行=左右对齐铺满; 唯有稀疏末行按自身宽居中
+        x = 0.0 if row_w >= avail_w - 0.5 else max(0.0, (avail_w - row_w) / 2)
+        for i in range(a, b):
+            out.append({"x": x, "y": y, "w": ws[i - a], "h": hh[ri],
+                        "row": ri, "nat_h": nats[ri]})
+            x += ws[i - a] + gap
+        y += hh[ri] + label_h + row_gap
+    return out
 
 
 def build_day_card(lib, date: str, spot_id: int | None, *, layout: str,
                    theme: str, show_spot: bool, photographer: str,
-                   out_size: int) -> QImage:
+                   out_size: int, _cache: dict | None = None) -> QImage:
     """渲染今日收获卡(WP-CARD)。像素尺寸与现有分享卡同法: 卡宽=out_size
     (标准2000/高清3000), 整卡按比例渲染——设计坐标DESIGN_W×版式总高
     (3:5=2667 / 3:4=2133)经画笔等比放大, 故 2000 档 3:5 实际
     2000×3334、3:4 为 2000×2666; 3000 档分别为 3000×5001 / 3000×3999。
-    圆角沿用库设置card_rounded(与单卡/批量卡同一开关)。"""
+    圆角沿用库设置card_rounded(与单卡/批量卡同一开关)。
+
+    _cache=可选的高清解码缓存({(path,hash,bucket): QImage}, 对话框跨
+    选项改动复用); 2026-12-14重做: 网格改 justified 自适应布局
+    (day_justified_layout), 照片按原始方向出格+眼点/框心聚焦裁剪
+    (_day_photo_image 高清直读原图, 不再放大256px缩略图)。"""
     key = layout if layout in XHS_LAYOUTS else "3:5"     # 只认两档, 兜底竖版
     tc = THEMES.get(theme, THEMES["light"])
     k = (int(out_size) or CARD_W) / DESIGN_W
@@ -848,76 +1164,116 @@ def build_day_card(lib, date: str, spot_id: int | None, *, layout: str,
     p.setClipPath(_card_path(W, H, RADIUS if rounded else 0))
     p.fillRect(0, 0, W, H, QColor(tc["bg"]))
 
-    # ---- 头部: 标题 / 日期 / 地点 ----
+    # ---- 头部: 标题 / 日期 / 地点(行距收紧, 给照片网格让位) ----
     p.setPen(QColor(tc["title"]))
     p.setFont(_font(96, 900))
-    p.drawText(QRectF(PAD, 78, W - PAD * 2, 130),
+    p.drawText(QRectF(PAD, 68, W - PAD * 2, 130),
                Qt.AlignLeft | Qt.AlignVCenter, t("今日收获", "Day's haul"))
     bits = (date or "").split("-")
     date_txt = " · ".join(bits) if len(bits) == 3 else (date or "")
     p.setFont(_font(48, 600))
-    p.drawText(QRectF(PAD, 218, W - PAD * 2, 66),
+    p.drawText(QRectF(PAD, 198, W - PAD * 2, 66),
                Qt.AlignLeft | Qt.AlignVCenter, date_txt)
     if place:
         p.setPen(QColor(tc["meta"]))
         p.setFont(_font(44, 500))
         fm = p.fontMetrics()
-        p.drawText(QRectF(PAD, 286, W - PAD * 2, 60),
+        p.drawText(QRectF(PAD, 260, W - PAD * 2, 60),
                    Qt.AlignLeft | Qt.AlignVCenter,
                    _fit(fm, place, Qt.ElideRight, W - PAD * 2))
 
-    # ---- 鸟种网格(垂直居中于剩余空间) ----
+    # ---- 鸟种网格: justified 自适应行(竖图竖格/横图横格, 垂直居中) ----
     cells, overflow = day_grid_cells(data["species"])
     total = len(cells) + (1 if overflow else 0)
     footer_h = 110                                       # 底行logo高
-    gy0, gy1 = 366, H - PAD - footer_h - 30              # 网格可用区
-    gap = 24
-    cols = (1 if total <= 1 else 2 if total <= 4 else
-            3 if total <= 9 else 4 if total <= 14 else 5)
-    rows = -(-total // cols)
+    gy0 = 336 if place else 284                          # 网格可用区
+    gy1 = H - PAD - footer_h - 24
     avail_w = W - PAD * 2
-    cw = (avail_w - gap * (cols - 1)) / cols             # 格宽(≈缩略图256)
-    ih = max(96.0, min(cw * 0.75, (gy1 - gy0 - (rows - 1) * gap)
-                       / max(1, rows) - 64))             # 格内图高(留名字行)
-    pitch = ih + 64 + gap
-    grid_h = rows * pitch - gap
-    y0 = gy0 + max(0.0, (gy1 - gy0 - grid_h) / 2)        # 不足5行时垂直居中
-    name_size = int(min(48, max(30, cw * 0.17)))
-    for i in range(total):
-        cx = PAD + (i % cols) * (cw + gap)
-        cy = y0 + (i // cols) * pitch
+    avail_h = gy1 - gy0
+    # 每格需要的物理像素(决定解码档位): 鸟种越少单格越大——1~2 种时单格
+    # 可占大半张卡; 3~6 种时一行两三张; 7 种以上一行四张起
+    need_px = max(720, int(out_size * (1.15 if total <= 2
+                                      else 0.6 if total <= 6 else 0.4)))
+    ratios: list[float] = []
+    ims: list[QImage] = []
+    for sp in cells:
+        im = _day_photo_image(lib, sp, need_px, _cache)
+        ims.append(im)
+        if im is not None and not im.isNull():
+            ratios.append(im.width() / max(1, im.height()))
+        else:
+            w0, h0 = int(sp.get("width") or 0), int(sp.get("height") or 0)
+            ratios.append(w0 / h0 if w0 > 0 and h0 > 0 else 4 / 3)
+    if overflow:
+        ratios.append(1.0)
+    # max_hs=每格照片最大可用高(设计px): 行自然高超过它=小原图要放大出
+    # 糊格, 该行不可行(源像素取载入图=解码缓存实有的清晰度, 原图缺失走
+    # 缩略缓存时同样生效); 「+k 种」格无照片不限
+    max_hs: list[float] = []
+    for i, sp in enumerate(cells):
+        im = ims[i]
+        if im is not None and not im.isNull():
+            src_w, src_h = im.width(), im.height()
+        else:
+            src_w = int(sp.get("width") or 0)
+            src_h = int(sp.get("height") or 0)
+        ar_eff = min(1.65, max(0.62, ratios[i]))
+        max_hs.append(min(src_h, src_w / ar_eff) / k
+                      if src_w > 0 and src_h > 0 else math.inf)
+    if overflow:
+        max_hs.append(math.inf)
+    tiles = day_justified_layout(ratios, avail_w, avail_h,
+                                 gap=DAY_GAP, label_h=DAY_LABEL_H,
+                                 max_hs=max_hs)
+    # 全卡一个名字字号: 窄格不再单独缩号参差不齐(2026-12-14验收)
+    name_sizes = []
+    for i, tl in enumerate(tiles):
+        if overflow and i == total - 1:
+            continue
+        nm = cells[i]["cn"] or ""
+        if nm:
+            base_size = int(min(46, max(28, tl["w"] * 0.14)))
+            name_sizes.append(day_name_font(nm, tl["w"], base_size)[0])
+    name_size = min(name_sizes) if name_sizes else 40
+    for i, tl in enumerate(tiles):
+        cx = PAD + tl["x"]
+        cy = gy0 + tl["y"]
+        cw, ch = tl["w"], tl["h"]
         is_more = overflow and i == total - 1
         p.save()
         cell_path = QPainterPath()
-        cell_path.addRoundedRect(QRectF(cx, cy, cw, ih),
+        cell_path.addRoundedRect(QRectF(cx, cy, cw, ch),
                                  18 if rounded else 0, 18 if rounded else 0)
         p.setClipPath(cell_path)
         if is_more:
-            p.fillRect(QRectF(cx, cy, cw, ih), QColor(tc["line"]))
+            p.fillRect(QRectF(cx, cy, cw, ch), QColor(tc["line"]))
             p.setPen(QColor(tc["pill_bg"]))
-            p.setFont(_font(int(max(40, min(72, cw * 0.28))), 800))
-            p.drawText(QRectF(cx, cy, cw, ih), Qt.AlignCenter,
+            p.setFont(_font(int(max(36, min(72, cw * 0.24))), 800))
+            p.drawText(QRectF(cx, cy, cw, ch), Qt.AlignCenter,
                        t(f"+{overflow} 种", f"+{overflow} more"))
         else:
-            pm = _day_thumb(lib, cells[i])
-            if pm.isNull():
-                p.fillRect(QRectF(cx, cy, cw, ih), QColor("#D8D8DE"))
+            im = ims[i]
+            tw, th = round(cw * k), round(ch * k)
+            if im is None or im.isNull() or tw <= 0 or th <= 0:
+                p.fillRect(QRectF(cx, cy, cw, ch), QColor("#D8D8DE"))
             else:
-                scaled = pm.scaled(round(cw * k), round(ih * k),
-                                   Qt.KeepAspectRatioByExpanding,
+                scaled = im.scaled(tw, th, Qt.KeepAspectRatioByExpanding,
                                    Qt.SmoothTransformation)
-                sx = (scaled.width() - cw * k) / 2
-                sy = (scaled.height() - ih * k) / 2
-                p.drawPixmap(QRectF(cx, cy, cw, ih), scaled,
-                             QRectF(sx, sy, cw * k, ih * k))
+                fx, fy = _day_focus(cells[i], im.width(), im.height())
+                sx = round((scaled.width() - tw)
+                           * min(1.0, max(0.0, fx)))
+                sy = round((scaled.height() - th)
+                           * min(1.0, max(0.0, fy)))
+                # 源矩形=目标物理像素: 1:1 贴图, 不再重采样
+                p.drawImage(QRectF(cx, cy, cw, ch), scaled,
+                            QRectF(float(sx), float(sy), tw, th))
         p.restore()
         if not is_more:
             nm = cells[i]["cn"] or ""
-            fs, _el = day_name_font(nm, cw, name_size)
             p.setPen(QColor(tc["title"]))
-            p.setFont(_font(fs, 700))
+            p.setFont(_font(name_size, 700))
             fm = p.fontMetrics()
-            p.drawText(QRectF(cx, cy + ih + 8, cw, 52),
+            p.drawText(QRectF(cx, cy + ch + 8, cw, 46),
                        Qt.AlignCenter,
                        _fit(fm, nm, Qt.ElideRight, cw))
 

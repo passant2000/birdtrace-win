@@ -469,20 +469,20 @@ class SettingsPage(QWidget):
         drow2.addWidget(self.data_auto_toggle)
         form_d.addLayout(drow2)
         self.data_auto_toggle.toggled.connect(self._toggle_data_auto)
-        # 更新地址(留空用内置 DEFAULT_DATA_URL; 服务没架好前查更新会提示连不上)
+        # 更新地址(留空用内置 DEFAULT_DATA_URL, 即 GitHub Releases 的
+        # data-latest 标签; 清单未发布前查更新会提示暂无可更新的数据包)
         drow3 = QHBoxLayout()
         dlab3 = QLabel(t("更新地址", "Update URL"))
         dlab3.setObjectName("RowLabel")
         self.data_url_edit = QLineEdit(
             self.lib.get_setting("data_update_url", ""))
-        self.data_url_edit.setFixedWidth(520)
+        self.data_url_edit.setMinimumWidth(420)
         self.data_url_edit.setPlaceholderText(
             t(f"留空用内置地址（{data_pack.DEFAULT_DATA_URL}）",
               f"Leave blank for the built-in URL ({data_pack.DEFAULT_DATA_URL})"))
         self.data_url_edit.editingFinished.connect(self._save_data_url)
         drow3.addWidget(dlab3)
-        drow3.addWidget(self.data_url_edit)
-        drow3.addStretch(1)
+        drow3.addWidget(self.data_url_edit, 1)   # 撑满卡片宽, 占位文案不截断
         form_d.addLayout(drow3)
         # 恢复内置数据: 有备份才可用(更新数据前会自动备份), 点了先确认
         drow4 = QHBoxLayout()
@@ -700,15 +700,19 @@ class SettingsPage(QWidget):
         lay.addWidget(card_s)
 
         card4, form4 = make_card(t("关于", "About"))
+        from ..db import load_iucn_status
         from ..version import VERSION
+        # IUCN 数据是可选资产(公开构建不带): 没有数据时这一项不出现
+        iucn_item = (t(" · 保护等级: IUCN 2026-1", " · Red list: IUCN 2026-1")
+                     if load_iucn_status() else "")
         about = QLabel(
             f"BirdTrace for Windows {VERSION}\n"
             + t("识别模型: BirdTrace FastViT-MA36 (10480类) · 检测: YOLO11n\n"
-                "分类体系: eBird v2025 · 地理先验: eBird Status & Trends · "
-                "保护等级: IUCN 2026-1",
+                "分类体系: eBird v2025 · 地理先验: eBird Status & Trends"
+                + iucn_item,
                 "Recognition: BirdTrace FastViT-MA36 (10,480 species) · "
                 "Detector: YOLO11n\nTaxonomy: eBird v2025 · Geo prior: eBird "
-                "Status & Trends · Red list: IUCN 2026-1"))
+                "Status & Trends" + iucn_item))
         about.setObjectName("Hint")
         about.setWordWrap(True)
         form4.addWidget(about)

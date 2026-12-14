@@ -64,7 +64,9 @@ import urllib.request
 from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
-SP = Path(r"D:/tmp2/study/SuperPicky")
+# SuperPicky 参考库目录: --sp-src 参数优先, 其次环境变量 SP_SRC; 都未提供时
+# 打印中文提示并以非零码退出(见 _resolve_sp_src)。本脚本只读外部参考库。
+SP: Path | None = None
 ASSET = PROJ / "assets/data/sp_regions.json"
 LABELS = PROJ / "assets/data/labels.json"
 CATALOG = PROJ / "assets/data/species_catalog.json"   # 报告中文名(可选)
@@ -72,8 +74,8 @@ REGIONS = PROJ / "assets/data/regions.json"           # 可选拍摄地区(isSel
 CACHE_DIR = PROJ / "data/_ebird_cache"
 TOKEN_FILE = PROJ / "data/_site_sync/ebird_api_token"
 REPORT_FILE = PROJ / "data/_sp_regions_report.txt"
-IOC_DB = SP / "birdid/data/bird_reference.sqlite"     # bird_ioc 表
-OVERRIDES = SP / "scripts_dev/ebird_overrides.json"   # SP人工对照表
+IOC_DB: Path | None = None    # bird_ioc 表(_resolve_sp_src 解析后有效)
+OVERRIDES: Path | None = None   # SP人工对照表(_resolve_sp_src 解析后有效)
 
 EBIRD_TAX_URL = "https://api.ebird.org/v2/ref/taxonomy/ebird?fmt=json"
 EBIRD_SPPLIST_URL = "https://api.ebird.org/v2/product/spplist/{region}"
@@ -521,6 +523,7 @@ def load_build_deps():
     """构建三依赖(第八节): 分类表缓存(缺则不带Key兜底抓一次公开接口,
     仍失败→None)、IOC参考库、SP人工对照表。任一缺失打印明确提示并
     返回 None(调用方退出2), 不静默降级——缺了拆分关系会误删。"""
+    _resolve_sp_src(None)
     tax = load_cache_list(CACHE_DIR / "taxonomy.json")
     if tax is None:
         try:
@@ -797,6 +800,7 @@ def sp_redo_lists() -> dict[str, list[str]]:
     """--from-sp: 从 SuperPicky 参考库重出名录(原一次性导出逻辑的主体)。
     区域id映射不在此重算——id_map 一律沿用磁盘资产, 这里只出名录。
     返回 {eBird区域码: [我们的code,...]}; 参考库缺失抛 OSError。"""
+    _resolve_sp_src(None)
     db = SP / "birdid/data/ebird_regions.db"
     ref_db = SP / "birdid/data/bird_reference.sqlite"
     if not db.exists() or not ref_db.exists():
@@ -984,6 +988,23 @@ def make_report(out, old, labels, info, cn_names) -> str:
     return "\n".join(lines)
 
 
+def _resolve_sp_src(cli_val: str | None) -> Path:
+    """解析 SuperPicky 参考库目录: --sp-src 参数优先, 其次环境变量 SP_SRC;
+    都未提供时打印中文提示并以非零码退出。可重复调用(已解析则直接返回)。"""
+    global SP, IOC_DB, OVERRIDES
+    if SP is not None:
+        return SP
+    src = cli_val or os.environ.get("SP_SRC")
+    if not src:
+        print("未提供 SuperPicky 参考库目录: 请加参数 --sp-src <目录>, "
+              "或设置环境变量 SP_SRC(目录下应有 birdid/data 参考库)。")
+        sys.exit(2)
+    SP = Path(src)
+    IOC_DB = SP / "birdid/data/bird_reference.sqlite"     # bird_ioc 表
+    OVERRIDES = SP / "scripts_dev/ebird_overrides.json"   # SP人工对照表
+    return SP
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="sp_regions 名录构建(eBird现行清单为准, 剔除归错条目)")
@@ -991,6 +1012,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="联网抓取缺失的 eBird 数据进缓存(需Key)后再构建")
     ap.add_argument("--from-sp", action="store_true",
                     help="额外并入从 SuperPicky 参考库重新导出的名录(仅缓存地区)")
+    ap.add_argument("--sp-src", default=None,
+                    help="SuperPicky 参考库目录(优先; 也可用环境变量 SP_SRC)")
     ap.add_argument("--check", action="store_true",
                     help="只在内存构建并与磁盘资产比对, 不写任何文件")
     ap.add_argument("--out", default=str(ASSET),
@@ -998,6 +1021,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--refresh", action="store_true",
                     help="忽略缓存重新抓取(消耗API配额, 慎用)")
     args = ap.parse_args(argv)
+    _resolve_sp_src(args.sp_src)
     asset_path = Path(args.out)
 
     asset = load_asset(asset_path)

@@ -24,6 +24,19 @@ ASSETS = assets_dir()
 # 启动时发现不一致就重刷 species 表(旧库也能吃到中文名等修正)。
 SPECIES_DATA_VERSION = "2026-11-04a"
 
+
+def load_iucn_status() -> dict:
+    """IUCN 保护等级表(鸟种code -> 等级码)。
+
+    该数据文件是可选的: IUCN 条款要求再分发须事先书面许可, 公开
+    构建不带 assets/data/iucn_status.json。文件存在才读, 不存在
+    返回空字典——缺数据时程序照常运行, 只是界面不显示保护等级。"""
+    path = ASSETS / "data" / "iucn_status.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
@@ -121,7 +134,7 @@ def mark_tier_sql(p: str = "p") -> str:
         f" WHEN IFNULL({p}.rating,0)>=5 THEN 7"
         f" WHEN IFNULL({p}.rating,0)=4 THEN 6"
         f" WHEN IFNULL({p}.rating,0)=3 THEN 5"
-        f" WHEN {p}.pick='keep' THEN 4"          # 走到这里=未评星(0/NULL)
+        f" WHEN IFNULL({p}.rating,0)<=0 AND {p}.pick='keep' THEN 4"
         f" WHEN IFNULL({p}.rating,0)<=0 THEN 3"
         f" WHEN IFNULL({p}.rating,0)=2 THEN 2"
         f" ELSE 1 END)"                           # 1★
@@ -140,7 +153,7 @@ def mark_tier(rating, pick: str = "") -> int:
         return 6
     if r == 3:
         return 5
-    if pick == "keep":
+    if r <= 0 and pick == "keep":
         return 4
     if r <= 0:
         return 3
@@ -420,7 +433,7 @@ class Library:
         catalog = json.loads((ASSETS / "data" / "species_catalog.json").read_text(encoding="utf-8"))
         labels = json.loads((ASSETS / "data" / "labels.json").read_text(encoding="utf-8"))
         classifier_codes = {l["code"] for l in labels}
-        iucn = json.loads((ASSETS / "data" / "iucn_status.json").read_text(encoding="utf-8"))
+        iucn = load_iucn_status()
         overrides_path = ASSETS / "data" / "cn_name_overrides.json"
         overrides = {}
         if overrides_path.exists():
@@ -2405,7 +2418,7 @@ class Library:
         return {"exact": exact, "similar": similar, "scanned": n}
 
     def site_data(self, max_species_per_page: int = 100000) -> dict:
-        """静态图库站数据(静态站v2, 规格docs/执行规格-静态站v2 §二):
+        """静态图库站数据(静态站v2):
         按鸟种聚合+时间轴(年月日)+地区+标签/作品集+年度+关于+灯箱索引。
         口径: SITE_OK(非视频非拒绝)+CONF_OK(已确认或置信>=0.5), 全部记录
         都不过门的鸟种整体不上站(meta.excluded_species计数)。
@@ -2451,7 +2464,8 @@ class Library:
             pm[h] = {"h": h, "d": r["d"] or "", "r": r["r"] or 0,
                      "k": 1 if r["pk"] == "keep" else 0,
                      "w": r["w"], "ht": r["ht"], "ex": ex,
-                     "_score": ((r["ae"] or 0) * (r["cf"] or 0)),
+                     "_score": ((r["ae"] if r["ae"] is not None else -1.0)
+                                * (r["cf"] or 1.0)),
                      "_tier": mark_tier(r["r"], r["pk"]),
                      "_ae": r["ae"], "_rid": r["rid"],
                      "_code": r["code"], "_cn": r["cn"] or "",
@@ -2486,10 +2500,9 @@ class Library:
         species = []
         for code, hs in code_photos.items():
             info = sp_info.get(code) or {}
-            best_cand = [pm[h] for h in hs if pm[h]["_ae"] is not None]
-            best_m = (max(best_cand,
-                          key=lambda m: (m["_tier"], m["_score"]))
-                      if best_cand else pm[hs[0]])
+            best_cand = [pm[h] for h in hs]
+            best_m = max(best_cand,
+                         key=lambda m: (m["_tier"], m["_score"]))
             months = [0] * 12
             for h in hs:
                 d = pm[h]["d"]
@@ -2539,10 +2552,12 @@ class Library:
                 "best": best_m["h"],
                 "curated": sum(1 for h in hs
                                if pm[h]["r"] >= 4 or pm[h]["k"] == 1),
-                "photos": [_export(h) for h in hs],
+                "photos": [_export(h) for h in sorted(
+                    hs, key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"], h))],
             }
             species.append(sp)
-        species.sort(key=lambda s: -(pm[s["best"]]["_score"]))
+        species.sort(key=lambda s: (-pm[s["best"]]["_tier"],
+                                    -pm[s["best"]]["_score"]))
         code_best = {s["code"]: s["best"] for s in species}
         code_cn = {s["code"]: s["cn"] for s in species}
 
@@ -2563,7 +2578,8 @@ class Library:
                 by_day.setdefault(m["d"], []).append(h)
         months = []
         for ym in sorted(by_ym):
-            hs = sorted(by_ym[ym], key=lambda h: -pm[h]["_score"])
+            hs = sorted(by_ym[ym],
+                        key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
             wall = [{"h": h, "cn": pm[h]["_cn"], "en": pm[h]["_en"],
                      "code": pm[h]["_code"], "d": pm[h]["d"]}
                     for h in hs[:12]]
@@ -2572,7 +2588,8 @@ class Library:
                            "photos": wall})
         days = []
         for d in sorted(by_day):
-            hs = sorted(by_day[d], key=lambda h: -pm[h]["_score"])
+            hs = sorted(by_day[d],
+                        key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
             sp_count: dict[str, int] = {}
             for h in hs:
                 sp_count[pm[h]["_code"]] = sp_count.get(pm[h]["_code"], 0) + 1
@@ -2677,6 +2694,8 @@ class Library:
                 f"{SITE_OK_SQL} ORDER BY p.id",
                 (r["id"],)).fetchall()
             photos = _grp_photos([x["id"] for x in rows])
+            photos.sort(key=lambda x: (-pm[x["h"]]["_tier"],
+                                       -pm[x["h"]]["_score"], x["h"]))
             if photos:
                 tags.append({"name": r["name"], "n": len(photos),
                              "photos": photos})
@@ -2713,10 +2732,12 @@ class Library:
                 "WHERE v.rank=1 "
                 "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
                 f"AND {SITE_OK_SQL} "
-                "AND p.aesthetic IS NOT NULL AND p.width IS NOT NULL "
+                "AND (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
+                "     OR IFNULL(p.pick,'')='keep') "
+                "AND p.width IS NOT NULL "
                 f"ORDER BY {mark_tier_sql('p')} DESC, "
                 "  (p.width > p.height) DESC, "
-                "  p.aesthetic * v.confidence DESC LIMIT 1").fetchone()
+                "  IFNULL(p.aesthetic, -1) DESC LIMIT 1").fetchone()
         fx = fy = None
         hero = None
         if hero_row and hero_row["h"]:
@@ -2919,18 +2940,22 @@ class Library:
         感知哈希距离≥BEST18_DIFF_MIN(不同构图/姿态, 原图离线算不出哈希则不补)
         且美学分高于已选图的中位数。
         返回顺序同上: 档位 DESC 在前, 同档美学 DESC(年鉴十八图的展示序)。
-        只取rank=1(主鸟)记录; 未评分照片不参与; 标「拒绝」的照片不参与
-        (2026-12-13, 与其它排除拒绝片的查询同口径)。
+        只取rank=1(主鸟)记录; 有美学分、或已评星/保留(2026-12-14: 5★无
+        美学分也曾被 aesthetic IS NOT NULL 整张排除)的照片参与; 标「拒绝」
+        的照片不参与(与其它排除拒绝片的查询同口径)。
         """
         rows = self.conn.execute(
             "SELECT v.photo_id, v.eff_code, v.path, p.file_hash AS hash, "
             "  p.aesthetic, COALESCE(s.cn, s.en, v.eff_code) AS name, "
-            f"  {mark_tier_sql('p')} AS tier, v.taken_at "
+            f"  {mark_tier_sql('p')} AS tier, v.taken_at, "
+            "  IFNULL(p.rating,0) AS rating "
             "FROM v_records v JOIN photos p ON p.id=v.photo_id "
             "LEFT JOIN species s ON s.code=v.eff_code "
-            "WHERE v.yr=? AND v.rank=1 AND p.aesthetic IS NOT NULL "
+            "WHERE v.yr=? AND v.rank=1 "
+            "AND (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
+            "     OR IFNULL(p.pick,'')='keep') "
             "AND (p.pick IS NULL OR p.pick<>'reject') "
-            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC",
+            f"ORDER BY {mark_tier_sql('p')} DESC, IFNULL(p.aesthetic, -1) DESC",
             (year,)).fetchall()
         # 第一遍: 每种最高档/分1张
         picked: list[dict] = []
@@ -2951,10 +2976,17 @@ class Library:
         from .core.phash import BEST18_DIFF_MIN, hamming
         n_per: dict[str, int] = {c: 1 for c in first}
         while len(picked) < want and rest:
-            med = statistics.median(p["aesthetic"] for p in picked)
+            # 中位数只看已选中有美学分的(2026-12-14: 无美学分的入选照
+            # 不再把 median 弄炸); 3★+不受中位数门限制(美学分缺失或低于
+            # 中位都不踢出), 其余照片没有美学分则无法比较, 一并跳过
+            aes = [p["aesthetic"] for p in picked
+                   if p["aesthetic"] is not None]
+            med = statistics.median(aes) if aes else None
             chosen = None
             for r in rest:
-                if r["aesthetic"] <= med:
+                if (r["rating"] or 0) < 3 and (
+                        med is None or r["aesthetic"] is None
+                        or r["aesthetic"] <= med):
                     continue
                 if n_per.get(r["eff_code"], 0) >= 2:
                     continue
@@ -2968,7 +3000,9 @@ class Library:
             n_per[chosen["eff_code"]] = n_per.get(chosen["eff_code"], 0) + 1
             picked.append(chosen)
             rest.remove(chosen)
-        picked.sort(key=lambda p: (p["tier"], p["aesthetic"]), reverse=True)
+        picked.sort(key=lambda p: (p["tier"],
+                                   -1.0 if p["aesthetic"] is None
+                                   else p["aesthetic"]), reverse=True)
         return picked
 
     # ---------- 连拍分组(0.8-③) ----------
@@ -3123,11 +3157,14 @@ class Library:
         "最美" = 标记档位最高, 同档 美学分 × 置信度 取最高(收口与长远
         WP-M M1); 只取 已确认(confirmed_code非空, 含手工标注, 其
         confidence=1.0) 或 原始置信≥0.5 的rank=1记录——待复核里的低置信
-        错名不印进卡。未评分照片不参与; 标「拒绝」的照片不参与
+        错名不印进卡。有美学分、或已评星/保留(2026-12-14: 5★无美学分
+        不再被排除)的照片参与; 标「拒绝」的照片不参与
         (2026-12-13; share_card_rows按用户显式所选出卡不受此限)。
         """
         sql = self._CARD_SELECT + (
-            "WHERE v.rank=1 AND p.aesthetic IS NOT NULL "
+            "WHERE v.rank=1 "
+            "  AND (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
+            "       OR IFNULL(p.pick,'')='keep') "
             "  AND (v.confirmed_code IS NOT NULL OR v.confidence >= 0.5) "
             "  AND (p.pick IS NULL OR p.pick<>'reject') "
             "  AND substr(v.taken_at,1,10) BETWEEN ? AND ? ")
@@ -3136,7 +3173,7 @@ class Library:
             sql += "AND v.eff_code=? "
             args.append(code)
         sql += (f"ORDER BY {mark_tier_sql('p')} DESC, "
-                "p.aesthetic * v.confidence DESC, v.confidence DESC")
+                "IFNULL(p.aesthetic, -1) DESC, v.confidence DESC")
         out: list[dict] = []
         per: dict[str, int] = {}
         for r in self.conn.execute(sql, args).fetchall():

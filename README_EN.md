@@ -1,0 +1,257 @@
+# BirdTrace for Windows
+
+[![CI](https://github.com/passant2000/birdtrace-win/actions/workflows/ci.yml/badge.svg)](https://github.com/passant2000/birdtrace-win/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/passant2000/birdtrace-win?include_prereleases)](https://github.com/passant2000/birdtrace-win/releases)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+
+[简体中文](README.md) | English
+
+**A local-first workbench for bird photographers — accurate on-device ID,
+originals untouched, data that travels with your photos, one-click polished
+output.**
+
+- **Accurate ID**: recognition runs entirely on your machine, offline —
+  detect → crop → classify → region-by-month re-ranking; an 11,171-species
+  field guide with Chinese names; low-confidence hits land in the
+  **review queue**, where you confirm or correct them from the Top-5
+  candidates.
+- **Originals untouched**: the default import mode is "reference in place"
+  (files stay where they are). Only two **off-by-default** write-back
+  switches in Settings (star-rating write-back, XMP species write-back)
+  ever modify photo files — both ask for confirmation the first time you
+  turn them on.
+- **Data travels with your photos**: confirmed species, no-bird marks,
+  star ratings and locations (name + coordinates) live in a hidden
+  `.birdtrace.json` next to your photo folders — copy the folder and the
+  annotations come along (portfolios are curated inside the library and
+  don't travel with this file).
+- **One-click output**: single/batch share cards, a "today's haul" card,
+  an A4 yearbook PDF, a bilingual static showcase site (local output, or
+  publish it to the cloud with your own Cloudflare credentials), photo
+  export and eBird-compatible CSV — all one click away in the UI.
+
+BirdTrace for Windows is a local-first desktop app for bird photographers:
+offline AI bird species ID, culling with star ratings and
+keep/pending/reject marks, a life list with a year in review, share cards,
+a static website exporter and a printable yearbook PDF. Recognition runs
+100% on your machine — photos never leave it unless you explicitly publish
+them. 中文文档：[README.md](README.md)。
+
+---
+
+## What it is · Who it's for
+
+BirdTrace is a Windows desktop app for bird photographers. Drop in a batch
+of bird photos, let the app identify them in the background with **on-device
+AI**, pick your keepers with star ratings and **keep / pending / reject**
+marks, and build up your **birding life list** (first sightings, a year in
+review, a printed yearbook) — then turn it all into **share cards, a
+personal showcase website and a printable yearbook** with one click.
+
+- Photos and annotations stay on your machine: recognition is offline,
+  no account, no telemetry;
+- Chinese-first UI (English available); the 11,171-species field guide
+  supports search by Chinese name, pinyin, scientific name and English name;
+- Portable — unzip and run; your original photos are never moved,
+  modified or deleted.
+
+## Core features
+
+- **On-device identification**: detect → crop → classify → region-by-month
+  prior re-ranking (503 optional regions); multiple birds in one photo
+  become multiple records; low-confidence hits land in the **review
+  queue**, where you confirm or correct them from the Top-5 candidates;
+  AI aesthetic scoring and automatic burst grouping are built in.
+- **Culling**: step through photos one at a time with star ratings (1–5)
+  and keep/pending/reject marks; batch marking and review-queue shortcuts;
+  star ratings can be **written back to the photo files** (XMP/EXIF), or
+  read in from them.
+- **Life list**: browse your timeline by year and month (first-sighting
+  badges), a field guide of 11,171 species (search by Chinese name /
+  pinyin / scientific / English name), charts, a **year in review**
+  (monthly bars / new species this year / top-18 gallery / footprint map),
+  and a location map.
+- **Sharing**: single & batch share cards ("my Nth species", signature,
+  light/dark themes — copy or save as PNG); eBird-compatible bird-record
+  CSV export; video playback and frame grabbing.
+- **Static site**: generate a bilingual showcase site in one click (local
+  output, or publish it via "sync to cloud" with your own Cloudflare
+  credentials).
+- **Yearbook**: A4 PDF export (light/dark themes, two cover styles), with
+  a cancellable progress dialog.
+
+> **About IUCN conservation status**: public release packages ship without
+> IUCN data (the IUCN terms of use require prior written permission for
+> redistribution — see [NOTICE.md](NOTICE.md)), so the field guide does not
+> show conservation status. Build from source with your own
+> `assets/data/iucn_status.json` and it will show up.
+
+## Screenshots
+
+**Home**: recent imports, quick actions and library stats.
+
+![Home: recent imports, quick actions and library stats](docs/images/08-home.webp)
+
+**Timeline**: photos grouped by month; captions, star ratings and lifer
+badges come from AI recognition.
+
+![Timeline: photos grouped by month, with star ratings and lifer badges](docs/images/01-timeline.webp)
+
+**Viewer**: the side panel shows the AI ID with confidence, star ratings
+and pick marks next to the photo.
+
+![Viewer: AI ID with confidence, star ratings and pick marks](docs/images/02-viewer.webp)
+
+**Culling mode**: rate and flag keep/pending/reject in one pass.
+
+![Culling mode: rate and flag keep/pending/reject in one pass](docs/images/05-cull.webp)
+
+**Share card**: species name, date and shooting parameters in one click.
+
+![Share card: species name, date and shooting parameters in one click](docs/images/03-share-card.webp)
+
+**Day's haul card**: one day's sightings laid out as a single card.
+
+![Day's haul card: one day's sightings laid out as a single card](docs/images/04-day-card.webp)
+
+**Static showcase site**: a deployable bilingual gallery site built in one
+click.
+
+![Static showcase site: a deployable bilingual gallery site](docs/images/06-site-desktop.webp)
+
+> All screenshots use the author's own photos, for demonstration with this
+> software only (copyright reserved, do not redistribute separately — see
+> [NOTICE.md](NOTICE.md)). The demo photos carry no EXIF capture date, so
+> dates on the cards are the import date.
+
+## Download & quick start
+
+1. Grab the **portable zip** from
+   [Releases](https://github.com/passant2000/birdtrace-win/releases)
+   (pre-releases show up in the same list with a Pre-release label — just
+   take the latest one). No installer, nothing written to the registry.
+2. Requirements: **Windows 10 / 11, x64**.
+3. Unzip into any **writable** folder (for example `D:\BirdTrace`) — not
+   Program Files or any other admin-protected location — and double-click
+   `鸟迹BirdTrace.exe` (the executable name is the app's Chinese name).
+4. On first launch, Windows Defender / SmartScreen scans the new exe from
+   scratch, so the **first start can take tens of seconds** — that's
+   normal; after that it opens instantly. The app also catches up on
+   thumbnails and AI aesthetic scores in the background; this doesn't get
+   in your way.
+5. Your photo library lives at `Documents\BirdTraceWin` by default
+   (database + thumbnail cache + automatic backups). Pass
+   `--library <folder>` at startup to use a different location. Import
+   with "reference in place" and your originals are never touched.
+6. The default map uses AMap raster tiles **without a key**. You only need
+   your own AMap key (entered in Settings) if you switch to the AMap JS
+   map engine or use place-name search — neither the source code nor
+   public builds embed any keys. Publishing your site via "sync to cloud"
+   needs your own Cloudflare credentials. The migration maps need no
+   credentials at all: the data comes from
+   `migration.birdtrace.org` (that server is not part of this repository),
+   downloaded per species when you open a migration map (no account, no
+   authentication); if the service is unavailable, only the migration
+   layer is affected. None of the above is required for identification and
+   other offline features.
+
+## Checking for updates
+
+- **The app itself never auto-updates**: when a new version is out,
+  download the new portable zip from
+  [Releases](https://github.com/passant2000/birdtrace-win/releases).
+  Your library and annotations are unaffected.
+- **Data-pack "check for updates"**: Settings → Data & updates has a
+  manual "Check for updates" button, plus an optional "automatic check"
+  (off by default; when enabled it checks once in the background after
+  startup). The built-in update address points to this repository's
+  dedicated `data-latest` GitHub Release tag
+  (`https://github.com/passant2000/birdtrace-win/releases/download/data-latest/`),
+  kept separate from app releases so app updates never break data-pack
+  checks; before the first data pack is published, checking reports that
+  no data pack update exists yet (HTTP 404) — that is expected. A custom
+  update URL can be set in Settings.
+
+## Building from source
+
+```bash
+git clone https://github.com/passant2000/birdtrace-win.git
+cd birdtrace-win
+python -m venv .venv
+.venv/Scripts/python.exe -X utf8 -m pip install -r requirements.txt
+.venv/Scripts/python.exe -X utf8 -m app.main        # run (optional --library folder / --no-gpu)
+```
+
+- Requires **Python 3.14**.
+- **Models and most data files are not in the repository**:
+  `assets/models/**` (recognition / detection / aesthetic / keypoint onnx
+  models) and most of `assets/data/**` are gitignored — extract them from
+  a **BirdTrace Android apk** into `assets/` with
+  `python tools/extract_assets.py <path to birdtrace.apk>`. The regional
+  species lists (`assets/data/sp_regions.json`) and the static-site
+  templates are in the repository, as are `assets/data/help_guide*.txt`
+  (the built-in manual) and `assets/data/data_manifest.json` (the built-in
+  data-pack manifest). Release packages already contain the models — you
+  only need the APK extraction when building from source. Without models,
+  the UI and most features still run; identification does not.
+- Build a portable package for **personal use** (your own build machine
+  only): `.venv/Scripts/python.exe -X utf8 packaging/make_release.py` —
+  this embeds the build machine's local credentials module (see below),
+  so it must never be distributed. Output goes to
+  `packaging/dist/birdtrace/` (PyInstaller onedir, model assets
+  externalized in a sibling `assets/` folder).
+- Build a **public package** (for release):
+  `.venv/Scripts/python.exe -X utf8 packaging/make_release.py --public`
+  (excludes the local credentials module; the package contains no keys at
+  all), then verify it with
+  `.venv/Scripts/python.exe -X utf8 tools/assert_pkg_100.py --public`.
+  Both builds share the same output directory — delete `packaging/dist`
+  before switching from one to the other.
+- **Public builds must never embed credentials**: personal credentials
+  live only in the build machine's local `app/core/credentials_local.py`
+  (gitignored, never committed). A fresh clone doesn't have the file —
+  the defaults are empty and the build still succeeds.
+- Before changing code, read [CONTRIBUTING.md](CONTRIBUTING.md): the
+  verify-script conventions, bilingual rules, static checks and the
+  recognition-pipeline freeze are all documented there.
+
+## Privacy & data
+
+Identification and aesthetic scoring run 100% locally, photos are never
+uploaded automatically, and there is no telemetry. Which features reach
+out to which services and when, where your annotations (including
+location coordinates) are stored, and what gets bundled when you share a
+zipped photo folder — all explained in one page:
+[docs/PRIVACY.md](docs/PRIVACY.md).
+
+## Contributing
+
+Issues and PRs are welcome — the workflow, environment, verify-script
+conventions and commit guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License & credits
+
+- BirdTrace for Windows is released under the **AGPL-3.0** (the
+  recognition pipeline is ported from SuperPicky, which is also
+  AGPL-3.0); see [LICENSE](LICENSE). Release packages carry the same text
+  as `LICENSE.txt`.
+- The recognition / detection models and reference data come from
+  BirdTrace for Android and are redistributed with the kind permission of
+  its author.
+- Third-party components and data sources (SuperPicky, the BirdTrace
+  models, the eBird taxonomy and eBird Status and Trends, Chinese names
+  from the China Bird Report, IUCN, AMap, MapLibre, PySide6/Qt,
+  onnxruntime, …) are listed one by one, with their license and
+  attribution requirements, in [NOTICE.md](NOTICE.md); release packages
+  carry the same file as `NOTICE.md`.
+
+## Feedback
+
+- Questions and suggestions:
+  [GitHub Issues](https://github.com/passant2000/birdtrace-win/issues) —
+  templates are available.
+- **Before posting feedback: do not paste any API keys, tokens or other
+  credentials, and do not paste your real photo paths**; redact logs
+  first.
+- Security vulnerabilities: please report them privately following
+  [SECURITY.md](SECURITY.md), not as public issues.

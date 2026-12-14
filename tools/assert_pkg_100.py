@@ -15,7 +15,7 @@ from pathlib import Path
 
 from _pkg_secrets import mt_key, plain_keys  # noqa: E402  打包断言用的 Key 不入库
 
-DIST = Path(r"D:/tmp2/birdtrace-win/packaging/dist/birdtrace")
+DIST = Path(__file__).resolve().parents[1] / "packaging" / "dist" / "birdtrace"
 # 模式(WP-PUB, 2026-12-13): --public=公开包(两个凭据模块必须都不在PYZ,
 # 且全PYZ字符串常量零出现本机Key值); 默认=个人包(源码树里有凭据文件就必须
 # 真进PYZ; 排除凭据模块自身后Key值零出现)。
@@ -160,7 +160,7 @@ def symbols(code):
 # 版本
 v = code_of("app.version")
 syms = symbols(v) if v else set()
-check("版本=1.0.0-test10", "1.0.0-test10" in syms)
+check("版本=1.0.0-test11", "1.0.0-test11" in syms)
 
 # SP引擎
 e = code_of("app.ai.sp_engine")
@@ -840,6 +840,40 @@ check("导入页记忆方式与鸟点(test10)",
       _ip10 is not None
       and {"MODE_SEG_KEYS", "_spot_picked", "_recall_spot"} <= _is10)
 
+# ---- 2026-12-14 test11 守护锚点: 软件更新检查/关于页更新UI、使用指南富文本、
+# 星级写回XMP+EXIF、收获卡排版、选点弹窗分段、数据包GitHub Releases地址 ----
+_au11 = code_of("app.core.app_update")
+_au11s = symbols(_au11) if _au11 else set()
+_ap11 = code_of("app.ui.about_page")
+_ap11s = symbols(_ap11) if _ap11 else set()
+_hd11 = code_of("app.ui.help_dialog")
+_hd11s = symbols(_hd11) if _hd11 else set()
+_xw11 = code_of("app.core.xmp_write")
+_xw11s = symbols(_xw11) if _xw11 else set()
+_sc11 = code_of("app.core.sharecard")
+_sc11s = symbols(_sc11) if _sc11 else set()
+_sp11 = code_of("app.ui.spot_dialog")
+_sp11s = symbols(_sp11) if _sp11 else set()
+_dp11 = code_of("app.core.data_pack")
+_dp11s = symbols(_dp11) if _dp11 else set()
+check("软件更新检查(test11)",
+      _au11 is not None
+      and {"check_app_update", "select_latest_release"} <= _au11s)
+check("关于页检查更新UI(test11)",
+      _ap11 is not None
+      and {"_UpdateResultDialog", "_AppUpdateWorker"} <= _ap11s)
+check("使用指南富文本(test11)",
+      _hd11 is not None and "_render_chapter_html" in _hd11s)
+check("星级写回EXIF(test11)",
+      _xw11 is not None and "_patch_exif_rating" in _xw11s)
+check("收获卡等高行排版(test11)",
+      _sc11 is not None and "day_justified_layout" in _sc11s)
+check("选点弹窗分段代理(test11)",
+      _sp11 is not None and "_SegmentDelegate" in _sp11s)
+check("数据包data-latest地址(test11)",
+      _dp11 is not None
+      and any("data-latest" in x for x in _dp11s if isinstance(x, str)))
+
 # 凭据模式(2026-12-02; 2026-12-13 WP-PUB 改为显式两模式):
 # 个人包(默认)=credentials_local.py / credentials_map_local.py(本机文件,
 # gitignored)必须真打进PYZ——源码树里有却没进包要 FAIL(旧版"不在PYZ也算过"
@@ -978,6 +1012,39 @@ for _s in _ss2:
 check("site_sync无混淆凭据残留(开源树干净)", not _resid, f"({_resid[:2]})")
 check("site_sync无明文cfut_串", not any(
     s.startswith("cfut_") for s in _ss2))
+
+# ---- WP-OSS-1(2026-12-14): 包根许可证文件 + IUCN 可选资产 ----
+_has_root_lic = (DIST / "LICENSE.txt").is_file() and (DIST / "NOTICE.md").is_file()
+check("包根有LICENSE.txt与NOTICE.md", _has_root_lic)
+check("包根许可证文件与仓库根逐字节一致",
+      _has_root_lic
+      and (DIST / "LICENSE.txt").read_bytes() == (PROJ / "LICENSE").read_bytes()
+      and (DIST / "NOTICE.md").read_bytes() == (PROJ / "NOTICE.md").read_bytes())
+if PUBLIC:
+    check("公开包不含IUCN保护等级数据(iucn_status.json不在包内)",
+          not (DIST / "assets/data/iucn_status.json").exists())
+else:
+    check("个人包含IUCN保护等级数据(iucn_status.json在包内)",
+          (DIST / "assets/data/iucn_status.json").exists())
+
+# ---- WP-OSS-1 追加(2026-12-14): 随包第三方许可文本 licenses/ ----
+_lic = DIST / "licenses"
+check("包根licenses目录存在", _lic.is_dir())
+try:
+    _lgpl_ok = ((DIST / "licenses/LGPL-3.0.txt").read_bytes()
+                == (PROJ / "packaging/licenses/LGPL-3.0.txt").read_bytes())
+    _gpl_ok = ((DIST / "licenses/GPL-3.0.txt").read_bytes()
+               == (PROJ / "packaging/licenses/GPL-3.0.txt").read_bytes())
+except OSError:
+    _lgpl_ok = _gpl_ok = False
+check("licenses LGPL/GPL文本与仓库packaging/licenses逐字节一致",
+      _lgpl_ok and _gpl_ok)
+_licdirs = [p for p in _lic.iterdir() if p.is_dir()] if _lic.is_dir() else []
+check("licenses依赖子目录>=8", len(_licdirs) >= 8, f"({len(_licdirs)}个)")
+check("rawpy许可目录含LICENSE.LibRaw",
+      any(any(x.is_file() for x in d.rglob("LICENSE.LibRaw"))
+          for d in _licdirs if "rawpy" in d.name.lower()))
+check("licenses/README.txt存在", (DIST / "licenses/README.txt").is_file())
 
 print(f"\n===== 断言汇总: PASS={ok} FAIL={fail} =====")
 sys.exit(1 if fail else 0)

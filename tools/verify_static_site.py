@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""静态图库站 v2 验证(规格 docs/执行规格-静态站v2 §十.1)。
+"""静态图库站 v2 验证。
 Step 2 版: 数据层全量断言(v2 schema/口径/置信门/破图剔除/隐私/空库)。
 页面/SEO/档位断言随 Step 3/4 实现就位后补齐(标注 STEP3/STEP4)。
 夹具: 3真图鸟种 + 离线原图 + 视频 + reject(高星) + 低置信独种。
@@ -304,7 +304,8 @@ def main():
         if p.is_file() and p.suffix in (".html", ".css", ".js")
     }
     leak = [(fn, pat) for fn, txt in all_site_text.items()
-            for pat in (":\\", "/Users/", "/home/", "tmp2", "zhaohp", "file://")
+            for pat in (":\\", "/Users/", "/home/",
+                      PROJ.parent.name, Path.home().name, "file://")   # 上级目录名与当前用户名动态取, 不写死
             if pat in txt]
     check(not leak, f"全站 html/css/js 无本机路径片段 ({leak[:4]})")
 
@@ -905,7 +906,7 @@ def main():
     print("[18] WP-SITE2 软件介绍与下载地址")
     purl, durl = static_site.PROJECT_URL, static_site.DOWNLOAD_URL
     check(purl.startswith("https://github.com/")
-          and durl == purl + "/releases/latest",
+          and durl == purl + "/releases",
           f"常量 PROJECT_URL/DOWNLOAD_URL ({purl} -> {durl})")
     foot_noop_bad = []
     gen_a18 = f'<a href="{purl}" target="_blank" rel="noopener">BirdTrace</a>'

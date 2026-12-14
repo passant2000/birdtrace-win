@@ -210,8 +210,14 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                       "FROM records").fetchone()
         g = c.execute("SELECT COUNT(DISTINCT group_id) FROM photos "
                       "WHERE group_id IS NOT NULL").fetchone()[0]
+        # 星级/三态校验和: 查看器/对比/选片里改评星或保留/拒绝后, 时间线的
+        # 星级角标与折叠连拍封面要立即重建, 不能被旧签名吞掉
+        m = c.execute(
+            "SELECT IFNULL(SUM(id * (IFNULL(rating,0) + 1)),0), "
+            "IFNULL(SUM(id * CASE pick WHEN 'keep' THEN 1 WHEN 'pending' "
+            "THEN 2 WHEN 'reject' THEN 3 ELSE 0 END),0) FROM photos").fetchone()
         return (p[0], p[1], r[0], r[1], r[2], datetime.date.today(),
-                g, self._collapse_on())
+                g, self._collapse_on(), m[0], m[1])
 
     def _collapse_on(self) -> bool:
         """连拍折叠生效: 开关开 且 不在多选模式(多选必须看到每一张)。"""

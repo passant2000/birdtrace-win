@@ -724,12 +724,16 @@ class LifePage(QWidget):
                 items.append(("diamond", "👑", t("罕见度之王", "Rarity king"),
                               f"{sname(sp['cn'], sp['en'])} · "
                               f"{best_tier} {best_val:.1f}/10"))
-        # 美学冠军(缩略图可点开查看器; 标记档位优先于美学分, WP-M M1)
+        # 美学冠军(缩略图可点开查看器; 标记档位优先于美学分, WP-M M1;
+        # 2026-12-14: 已评星/保留但无美学分的照片也参与, 不再被
+        # aesthetic IS NOT NULL 整张排除)
         from ..db import mark_tier_sql
         arow = self.lib.conn.execute(
             "SELECT p.id, p.path, p.file_hash, p.aesthetic FROM photos p "
-            "WHERE p.aesthetic IS NOT NULL "
-            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC "
+            "WHERE (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
+            "       OR IFNULL(p.pick,'')='keep') "
+            "AND IFNULL(p.pick,'')<>'reject' "
+            f"ORDER BY {mark_tier_sql('p')} DESC, IFNULL(p.aesthetic, -1) DESC "
             "LIMIT 1").fetchone()
         # 最常去鸟点
         srow = self.lib.conn.execute(
@@ -771,8 +775,13 @@ class LifePage(QWidget):
                 pm = QPixmap(str(tp))
                 if not pm.isNull():
                     pic.set_pixmap(pm)
-            tip = t(f"AI 美学冠军 ✨ {float(arow['aesthetic']):.1f}/10（点击查看）",
-                    f"Aesthetic champion ✨ {float(arow['aesthetic']):.1f}/10 (click)")
+            if arow["aesthetic"] is not None:
+                tip = t(f"AI 美学冠军 ✨ {float(arow['aesthetic']):.1f}/10（点击查看）",
+                        f"Aesthetic champion ✨ "
+                        f"{float(arow['aesthetic']):.1f}/10 (click)")
+            else:
+                tip = t("美学冠军 ✨（点击查看）",
+                        "Aesthetic champion ✨ (click)")
             pic.setToolTip(tip)
             pid = arow["id"]
 

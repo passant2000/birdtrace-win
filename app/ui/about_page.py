@@ -2,14 +2,19 @@
 """关于页: 软件介绍(开发者原文案) / 开发者 / 开源生态致谢。"""
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QFrame, QLabel, QPushButton, QScrollArea,
+from PySide6.QtCore import QCoreApplication, QThread, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
+                               QPushButton, QScrollArea, QTextBrowser,
                                QVBoxLayout, QWidget)
 
 from .. import theme
+from ..core import app_update
+from ..core.app_update import RELEASES_PAGE
+from ..db import load_iucn_status
 from ..i18n import t
 from ..version import VERSION
 
@@ -34,13 +39,163 @@ def _body(text: str) -> QLabel:
     return lb
 
 
+class _AppUpdateWorker(QThread):
+    """后台检查更新(不阻塞界面线程); 结果经信号回传界面。"""
+
+    done = Signal(dict)
+    failed = Signal(str, str)            # (kind, msg)
+
+    def run(self):
+        try:
+            self.done.emit(app_update.check_app_update())
+        except app_update.AppUpdateError as e:
+            self.failed.emit(e.kind, e.message)
+        except Exception as e:           # 兜底: 未预期异常也要让界面恢复
+            self.failed.emit("http", str(e))
+
+
+# 运行中的检查线程(模块级强引用): 页面中途销毁(语言/主题切换整窗重建)或
+# 窗口关闭时, 线程对象不会被连带销毁/回收; 跑完由 _watch_worker 收尾。
+# 应用退出(aboutToQuit)再兜底等一手, 不留 "QThread: Destroyed while running"。
+_LIVE_WORKERS: list = []
+
+
+def _watch_worker(w: QThread):
+    """登记运行中的检查线程: finished 后移出列表并 deleteLater 收尾;
+    应用退出(aboutToQuit)时等它跑完(检查自带15s超时)。"""
+    _LIVE_WORKERS.append(w)
+    qapp = QCoreApplication.instance()
+
+    def _wait_on_quit():
+        if w.isRunning():
+            w.wait(15000)
+
+    def _cleanup():
+        if w in _LIVE_WORKERS:
+            _LIVE_WORKERS.remove(w)
+        if qapp is not None:
+            try:
+                qapp.aboutToQuit.disconnect(_wait_on_quit)
+            except (RuntimeError, TypeError):
+                pass
+        w.deleteLater()
+
+    w.finished.connect(_cleanup)
+    if qapp is not None:
+        qapp.aboutToQuit.connect(_wait_on_quit)
+
+
+def _notes_text(body: str) -> str:
+    """发布说明整理: 掐头去尾/压掉连续空行; 空则给占位文案; 超长截断。"""
+    txt = (body or "").replace("\r\n", "\n").strip()
+    while "\n\n\n" in txt:
+        txt = txt.replace("\n\n\n", "\n\n")
+    if not txt:
+        txt = t("这个版本没有填写发布说明。",
+                "No release notes for this version.")
+    if len(txt) > 40000:
+        txt = txt[:40000] + "\n\n" + t("……（说明过长，已截断）",
+                                       "… (notes truncated)")
+    return txt
+
+
+class _UpdateResultDialog(QDialog):
+    """发现新版本弹窗: 版本头(当前→最新) + 便携升级说明 + 发布说明 +
+    「打开下载页」主按钮。560×440 可拉伸, 配色全走主题常量(明暗通用)。"""
+
+    def __init__(self, info: dict, parent=None):
+        super().__init__(parent)
+        self.info = info
+        latest = str(info.get("latest") or "")
+        self.setWindowTitle(
+            t(f"发现新版本 {latest}", f"New version available: {latest}"))
+        self.resize(560, 440)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        title = QLabel(f"{VERSION} → {latest}")
+        title.setStyleSheet(f"font-size:20px;font-weight:800;"
+                            f"color:{theme.LABEL};background:transparent;")
+        head.addWidget(title)
+        if info.get("prerelease"):
+            chip = QLabel(t("预发布版", "Pre-release"))
+            chip.setAlignment(Qt.AlignCenter)
+            chip.setStyleSheet(f"color:{theme.CHIP_FG};"
+                               f"background:{theme.CHIP_BG};"
+                               "border-radius:9px;font-size:12px;"
+                               "font-weight:700;padding:2px 8px;")
+            head.addWidget(chip)
+        head.addStretch(1)
+        v.addLayout(head)
+
+        note = QLabel(t("绿色便携版：下载新压缩包解压后直接运行即可，"
+                        "你的照片库不受影响。",
+                        "Portable app: download and unzip the new build to "
+                        "run it — your photo library stays untouched."))
+        note.setWordWrap(True)
+        note.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+                           "background:transparent;")
+        v.addWidget(note)
+
+        asset_name = str(info.get("asset_name") or "")
+        if asset_name:
+            try:
+                mb = int(info.get("asset_size") or 0) / (1024 * 1024)
+            except (TypeError, ValueError):
+                mb = 0.0
+            asset = QLabel(t(f"下载文件：{asset_name}（{mb:.1f} MB）",
+                             f"Download: {asset_name} ({mb:.1f} MB)"))
+            asset.setWordWrap(True)
+            asset.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+                                "background:transparent;")
+            v.addWidget(asset)
+
+        self.notes = QTextBrowser()
+        self.notes.setReadOnly(True)
+        self.notes.setOpenExternalLinks(True)
+        self.notes.setStyleSheet(
+            f"QTextBrowser {{ background:{theme.CARD}; color:{theme.LABEL}; "
+            f"border:1px solid {theme.CARD_BORDER}; border-radius:10px; "
+            f"font-size:13.5px; }}"
+        )
+        self.notes.document().setDocumentMargin(14)
+        self.notes.setMarkdown(_notes_text(str(info.get("notes") or "")))
+        v.addWidget(self.notes, 1)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(10)
+        btns.addStretch(1)
+        close = QPushButton(t("关闭", "Close"))
+        close.setCursor(Qt.PointingHandCursor)
+        close.clicked.connect(self.reject)
+        btns.addWidget(close)
+        dl = QPushButton(t("打开下载页", "Open download page"))
+        dl.setObjectName("Primary")
+        dl.setCursor(Qt.PointingHandCursor)
+        dl.clicked.connect(self._open_page)
+        btns.addWidget(dl)
+        v.addLayout(btns)
+
+    def _open_page(self):
+        QDesktopServices.openUrl(
+            QUrl(str(self.info.get("html_url") or RELEASES_PAGE)))
+        self.accept()
+
+
 class AboutPage(QWidget):
     def __init__(self, lib, win, assets_dir: Path):
         super().__init__()
         self.lib = lib
         self.win = win
         self.assets = assets_dir
+        self._upd_worker = None          # 检查中禁重复点击; finished 时清引用
         self._build_ui()
+        # 页面销毁(语言/主题切换整窗重建, 或退出)时等后台检查收尾,
+        # 防 "QThread: Destroyed while thread is still running"
+        self.destroyed.connect(lambda *_: self._wait_update_worker())
 
     def _build_ui(self):
         lay = QVBoxLayout(self)
@@ -82,11 +237,29 @@ class AboutPage(QWidget):
         ver.setStyleSheet(f"font-size:13px;color:{theme.BLUE};font-weight:600;"
                           "background:transparent;")
         hv.addWidget(ver)
-        # 使用指南(WP-Q4): 与导航「帮助」/F1 开同一个对话框(主窗口复用)
+        # 使用指南(WP-Q4): 与导航「帮助」/F1 开同一个对话框(主窗口复用);
+        # 检查软件更新: 后台查 GitHub Releases, 结果走 update_status / 弹窗
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addStretch(1)
         guide = QPushButton(t("使用指南", "User guide"))
         guide.setCursor(Qt.PointingHandCursor)
         guide.clicked.connect(self._open_guide)
-        hv.addWidget(guide, 0, Qt.AlignHCenter)
+        row.addWidget(guide)
+        self.btn_check_update = QPushButton(t("检查软件更新", "Check for updates"))
+        self.btn_check_update.setCursor(Qt.PointingHandCursor)
+        self.btn_check_update.clicked.connect(self._check_update)
+        row.addWidget(self.btn_check_update)
+        row.addStretch(1)
+        hv.addLayout(row)
+        # 检查结果/失败提示(默认隐藏, 点「检查软件更新」才出现): 12px 弱化色
+        self.update_status = QLabel("")
+        self.update_status.setAlignment(Qt.AlignHCenter)
+        self.update_status.setWordWrap(True)
+        self.update_status.setStyleSheet(
+            f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
+        self.update_status.hide()
+        hv.addWidget(self.update_status)
         cv.addWidget(head)
 
         # ---- 关于（原文案精简排版）----
@@ -153,11 +326,16 @@ class AboutPage(QWidget):
 
         # ---- 致谢 ----
         c4, v4 = _card(t("致谢 · 开源与数据", "Acknowledgments · Open source & data"))
+        # IUCN 数据是可选资产(公开构建不带): 没有数据时「保护等级」一项不出现
+        iucn_item = (t(" · 保护等级 IUCN Red List<br>",
+                       " · conservation status IUCN Red List<br>")
+                     if load_iucn_status() else "")
         v4.addWidget(_body(
             t("· 鸟类识别模型 BirdTrace FastViT-MA36（10480类）· 鸟体检测模型"
               " —— <b>BirdTrace（by WarDen）</b><br>"
               "· 分类体系 eBird/Clements v2025 · 地理先验 eBird Status &amp; Trends"
-              " · 保护等级 IUCN Red List<br>"
+              + iucn_item +
+              "· 中文名《中国观鸟年报》（中国观鸟记录中心）<br>"
               "· 地图引擎 MapLibre GL JS（开源）· 底图 高德<br>"
               "· 界面 PySide6/Qt · 推理 ONNX Runtime<br><br>"
               "灵感与生态伙伴：BirdTrace（Android）· 慧眼观鸟（iOS）· "
@@ -167,7 +345,9 @@ class AboutPage(QWidget):
               "classes) · bird detection model — <b>BirdTrace (by "
               "WarDen)</b><br>"
               "· Taxonomy eBird/Clements v2025 · geographic prior eBird "
-              "Status &amp; Trends · conservation status IUCN Red List<br>"
+              "Status &amp; Trends"
+              + iucn_item +
+              "· Chinese names: China Bird Annual Report (China Bird Record Center)<br>"
               "· Map engine MapLibre GL JS (open source) · basemap Amap<br>"
               "· UI PySide6/Qt · inference ONNX Runtime<br><br>"
               "Inspiration and fellow apps: BirdTrace (Android) · Huiyan "
@@ -184,6 +364,65 @@ class AboutPage(QWidget):
                            "padding:6px;")
         cv.addWidget(tail)
         cv.addStretch(1)
+
+    # ---- 检查软件更新(GitHub Releases) ----
+    def _check_update(self):
+        """后台线程查 GitHub Releases; 界面只接信号, 全程不阻塞。"""
+        w = self._upd_worker
+        if w is not None and w.isRunning():
+            return                        # 检查进行中: 忽略重复点击
+        self.btn_check_update.setEnabled(False)
+        self.btn_check_update.setText(t("正在检查…", "Checking…"))
+        self.update_status.setTextFormat(Qt.PlainText)
+        self.update_status.setText(t("正在检查更新…", "Checking for updates…"))
+        self.update_status.show()
+        w = _AppUpdateWorker()            # 不设父对象: 页面销毁不连带销毁运行中的线程
+        self._upd_worker = w
+        w.done.connect(self._on_update_done)
+        w.failed.connect(self._on_update_failed)
+        w.finished.connect(self._on_update_finished)
+        _watch_worker(w)                  # 模块级持有 + aboutToQuit 兜底收尾
+        w.start()
+
+    def _on_update_finished(self):
+        # finished 晚于 done/failed 派发; 比对 sender, 防旧线程清掉新引用
+        w = self.sender()
+        if w is not None and self._upd_worker is w:
+            self._upd_worker = None
+
+    def _wait_update_worker(self):
+        w = getattr(self, "_upd_worker", None)
+        if w is not None and w.isRunning():
+            w.wait(8000)                  # 检查自带15s超时, 收尾最多等8秒
+
+    def _reset_update_button(self):
+        self.btn_check_update.setEnabled(True)
+        self.btn_check_update.setText(t("检查软件更新", "Check for updates"))
+
+    def _on_update_done(self, info: dict):
+        self._reset_update_button()
+        latest = str(info.get("latest") or "")
+        if info.get("has_update"):
+            self.update_status.setText(
+                t(f"发现新版本 {latest}", f"New version available: {latest}"))
+            _UpdateResultDialog(info, self).exec()
+        elif latest:
+            self.update_status.setText(
+                t(f"已是最新版本（当前 {VERSION}）",
+                  f"You are up to date ({VERSION})"))
+        else:
+            self.update_status.setText(
+                t(f"当前版本 {VERSION}（暂未发布更新版本）",
+                  f"Current version {VERSION} (no newer release "
+                  "published yet)"))
+
+    def _on_update_failed(self, kind: str, msg: str):
+        self._reset_update_button()
+        # 失败文案做成可点链接: 离线/限流时一键直达 Releases 页兜底
+        self.update_status.setTextFormat(Qt.RichText)
+        self.update_status.setOpenExternalLinks(True)
+        self.update_status.setText(
+            f'<a href="{RELEASES_PAGE}">{html.escape(msg)}</a>')
 
     def _open_guide(self):
         """打开主窗口的使用指南对话框(WP-Q4; 无主窗口引用时静默)。"""

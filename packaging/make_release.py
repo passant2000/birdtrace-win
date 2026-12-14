@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,106 @@ COPY_FILES = [
     "assets/map/maplibre-gl.css",
     "assets/map/china_provinces.json",
 ]
+
+# ---- 随包第三方许可文本(LGPL 合规, WP-OSS-1 追加, 2026-12-14) ----
+# requirements.txt 清单文件(模块级常量, verify 脚本可替换做干跑)
+REQS_FILE = PROJ / "requirements.txt"
+# 依赖 dist-info 里许可文件的文件名匹配(常见布局: dist-info 根目录的
+# LICENSE*/COPYING*/NOTICE*, 或 licenses/ 子目录(含嵌套, 如 numpy/pip);
+# Qt 系列用 LicenseRef- 前缀命名)
+LICENSE_FILE_PATTERNS = ("license*", "licence*", "copying*", "notice*",
+                         "licenseref*")
+# PyInstaller 不在运行时 requirements 里, 但作为构建工具其许可文本一并随包
+EXTRA_DEPS = ("PyInstaller",)
+
+
+def _norm(name: str) -> str:
+    """PEP503 归一化: onnxruntime_directml / onnxruntime-directml 同名。"""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def dependency_names() -> list[str]:
+    """requirements.txt 的依赖名(去注释/版本限定/环境标记) + EXTRA_DEPS。
+
+    requirements 里已列的名字不因 EXTRA_DEPS 重复; 返回顺序即收集顺序。"""
+    names: list[str] = []
+    if REQS_FILE.exists():
+        for raw in REQS_FILE.read_text(encoding="utf-8").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line or line.startswith("-"):
+                continue   # 空行 / --index-url 等选项行
+            name = re.split(r"[<>=!~;\[\s]", line, 1)[0].strip()
+            if name:
+                names.append(name)
+    for extra in EXTRA_DEPS:
+        if not any(_norm(x) == _norm(extra) for x in names):
+            names.append(extra)
+    return names
+
+
+def collect_dependency_licenses(site_packages, out_dir) -> list[str]:
+    """把 site_packages 下各依赖 dist-info 里的许可文件收集到 out_dir。
+
+    对 requirements.txt(+PyInstaller)逐个依赖: 用 importlib.metadata 在
+    site_packages 里找发行版, 把 dist-info 根目录与 licenses/ 子目录(含
+    子目录)中文件名匹配 LICENSE_FILE_PATTERNS 的文件, 拷到
+    out_dir/<发行版名小写>-<版本>/ 并保持相对结构。
+
+    - requirements 列了但 site_packages 里找不到发行版 → 打印提示跳过,
+      绝不让构建失败;
+    - 找到发行版但一个许可文件都没有 → 打印「未找到许可文件」并继续;
+    - out_dir 已有旧文件时直接覆盖(重复调用幂等)。
+    返回成功收集到许可文件的发行版名(小写)列表。
+    本函数可导入调用(导入 make_release 不触发构建),
+    tools/verify_release_licenses.py 靠它做无构建验证。"""
+    import fnmatch
+    import importlib.metadata as md
+
+    site_packages = Path(site_packages)
+    out_dir = Path(out_dir)
+    dists: dict[str, object] = {}
+    if site_packages.is_dir():
+        for d in md.distributions(path=[str(site_packages)]):
+            try:
+                name = d.name
+            except Exception:
+                continue   # METADATA 缺 Name 的残缺发行版, 跳过
+            if name:
+                dists.setdefault(_norm(name), d)
+    collected: list[str] = []
+    for req in dependency_names():
+        d = dists.get(_norm(req))
+        if d is None:
+            print(f"licenses: {req} 不在 site_packages(未安装), 跳过")
+            continue
+        distinfo = getattr(d, "_path", None)
+        if distinfo is None or not Path(distinfo).is_dir():
+            print(f"licenses: {req} 非 wheel 安装(无 dist-info), 跳过")
+            continue
+        distinfo = Path(distinfo)
+        ver = d.version
+        rel_hits: set[Path] = set()
+        # dist-info 根目录这一层 + licenses/ 子树(含子目录)
+        for p in distinfo.iterdir():
+            if p.is_file() and any(fnmatch.fnmatch(p.name.lower(), pat)
+                                   for pat in LICENSE_FILE_PATTERNS):
+                rel_hits.add(p.relative_to(distinfo))
+        for p in (distinfo / "licenses").rglob("*") \
+                if (distinfo / "licenses").is_dir() else []:
+            if p.is_file() and any(fnmatch.fnmatch(p.name.lower(), pat)
+                                   for pat in LICENSE_FILE_PATTERNS):
+                rel_hits.add(p.relative_to(distinfo))
+        if not rel_hits:
+            print(f"licenses: {req} {ver}: 未找到许可文件, 继续")
+            continue
+        dep_dir = out_dir / f"{d.name.lower()}-{ver}"
+        for rel in sorted(rel_hits):
+            dst = dep_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(distinfo / rel, dst)
+        print(f"licenses: {d.name.lower()}-{ver}: {len(rel_hits)} 个许可文件")
+        collected.append(d.name.lower())
+    return collected
 
 
 def prune_dist(d: Path) -> int:
@@ -137,6 +238,8 @@ def main():
                      DIST / "assets" / "models" / m)
         print("copy", m)
     for rel in COPY_FILES:
+        if public and rel == "assets/data/iucn_status.json":
+            continue  # IUCN 条款要求再分发须事先书面许可, 公开包不带
         dst = DIST / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(PROJ / rel, dst)
@@ -148,6 +251,14 @@ def main():
         if src.exists():
             shutil.copy2(src, DIST / doc)
             print("copy", f"packaging/{doc}", "->", doc)
+    # 包根许可证文件(WP-OSS-1, AGPL 分发合规): 仓库根 LICENSE -> 包根
+    # LICENSE.txt、NOTICE.md -> 包根 NOTICE.md(存在才拷)
+    for src_name, dst_name in (("LICENSE", "LICENSE.txt"),
+                               ("NOTICE.md", "NOTICE.md")):
+        src = PROJ / src_name
+        if src.exists():
+            shutil.copy2(src, DIST / dst_name)
+            print("copy", src_name, "->", dst_name)
     # 静态站模板目录(多页: index/gallery/species/timeline/regions + css/js)
     tpl_src = PROJ / "assets" / "templates" / "site"
     tpl_dst = DIST / "assets" / "templates" / "site"
@@ -161,12 +272,40 @@ def main():
     if sample_src.is_dir():
         shutil.copytree(sample_src, DIST / "示例库", dirs_exist_ok=True)
         print("copy", sample_src.relative_to(PROJ), "->", "示例库/")
+    # 随包第三方许可文本(WP-OSS-1 追加, 2026-12-14; 个人包/公开包都做):
+    # packaging/licenses 的 Qt 自发布文本 + requirements.txt 依赖(含构建
+    # 工具 PyInstaller)的 dist-info 许可文件 → <dist>/licenses/。
+    # 必须在 prune_dist 之前(prune 只清 _internal/PySide6, 不碰包根,
+    # 此处顺序仅为"先齐料后瘦身"的常规流程)
+    lic_dir = DIST / "licenses"
+    lic_dir.mkdir(parents=True, exist_ok=True)
+    for f in sorted((PROJ / "packaging" / "licenses").glob("*.txt")):
+        shutil.copy2(f, lic_dir / f.name)
+        print("copy", f"packaging/licenses/{f.name}", "->", f"licenses/{f.name}")
+    import sysconfig
+    site_packages = sysconfig.get_paths()["purelib"]
+    collect_dependency_licenses(site_packages, lic_dir)
+    (lic_dir / "README.txt").write_text(
+        "这个目录收录随包分发的第三方组件的许可文本。\r\n"
+        "\r\n"
+        "其中 LGPL-3.0.txt 与 GPL-3.0.txt 是 Qt 官方随其开源版本发布的\r\n"
+        "许可文本（LGPL/GPL 要求随二进制附带你收到的这份许可全文）；\r\n"
+        "其余组件的许可文本按 <组件名-版本>/ 子目录存放，保持其原始\r\n"
+        "相对结构。\r\n"
+        "\r\n"
+        "完整清单与各数据来源的条款说明见包根 NOTICE.md；本软件以\r\n"
+        "AGPL-3.0 许可发布，全文见包根 LICENSE.txt。\r\n",
+        encoding="utf-8")
+    n_dirs = sum(1 for p in lic_dir.iterdir() if p.is_dir())
+    n_files = sum(1 for p in lic_dir.rglob("*") if p.is_file())
+    print(f"licenses/: {n_dirs} 个依赖目录, {n_files} 个许可文件")
     freed = prune_dist(DIST)
     print(f"prune freed {freed // 1048576}MB")
     print("RELEASE READY:", DIST)
     print("=" * 62)
     if public:
-        print("公开包：不含任何凭据；发布前必须跑 tools/assert_pkg_100.py --public")
+        print("公开包：不含任何凭据，不含 IUCN 保护等级数据；"
+              "发布前必须跑 tools/assert_pkg_100.py --public")
     else:
         print("个人包：已内置本机凭据，只能自用，不得公开")
     print("=" * 62)

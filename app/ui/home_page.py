@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
 from .. import theme
+from ..db import mark_tier_sql
 from ..i18n import t, sname
 from ..media import cached_thumbnail, ensure_thumbnail
 from ..theme import icons
@@ -179,10 +180,15 @@ def daily_bird_card(lib, win) -> QFrame | None:
     h = QHBoxLayout(card)
     h.setContentsMargins(14, 12, 14, 12)
     h.setSpacing(14)
+    # 代表照: 档位最高(5★→…→1★>未评星保留>未评星), 同档美学分高在前,
+    # 再按拍摄时间新在前; 拒绝片不当代表照(2026-12-14, 原来=最早一张)
     cov_row = lib.conn.execute(
-        """SELECT p.path, p.file_hash FROM photos p
-           WHERE p.id = (SELECT v2.photo_id FROM v_records v2
-                          WHERE v2.eff_code=? ORDER BY v2.taken_at ASC LIMIT 1)""",
+        "SELECT p.path, p.file_hash FROM photos p WHERE p.id=("
+        "  SELECT v2.photo_id FROM v_records v2"
+        "  JOIN photos p2 ON p2.id=v2.photo_id"
+        "  WHERE v2.eff_code=? AND IFNULL(p2.pick,'')<>'reject'"
+        f"  ORDER BY {mark_tier_sql('p2')} DESC,"
+        "  IFNULL(p2.aesthetic, -1) DESC, v2.taken_at DESC LIMIT 1)",
         (code,)).fetchone()
     cover: QWidget
     if cov_row:

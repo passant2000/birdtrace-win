@@ -285,7 +285,7 @@ class YearReviewPage(QWidget):
         self.lib = lib
         self.win = win
         self._year = None
-        self._sig = None              # (year, photos, 鸟种数, 新种, 十八图)
+        self._sig = None              # (year, photos, 鸟种数, 新种, 十八图,…)
         self._stat_labels: list[QLabel] = []   # 四张统计卡的大数字标签
         self._new_rows: list[QWidget] = []     # 今年新种列表行
         self._month_bars: _MonthBars | None = None
@@ -383,9 +383,14 @@ class YearReviewPage(QWidget):
             return
         rep = self.lib.yearly_report(self._year)
         species = self.lib.year_species(self._year)
-        # 便宜刷新: 年份与数据签名都没变就直接返回(不重建控件)
+        # 便宜刷新: 年份与数据签名都没变就直接返回(不重建控件)。
+        # 十八图带 id+星级、鸟种带代表照hash: 改评星/选片后十八图与封面
+        # 立即刷新, 不被旧签名吞掉(2026-12-14)
         sig = (self._year, rep["photos"], len(species), rep["new"],
-               len(rep["best18"]))
+               len(rep["best18"]),
+               tuple((x["photo_id"], x.get("rating"))
+                     for x in rep["best18"]),
+               tuple((s["code"], s.get("hash")) for s in species))
         if sig == self._sig:
             return
         self._sig = sig

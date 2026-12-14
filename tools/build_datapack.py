@@ -100,7 +100,12 @@ def pack(version: str, notes: str, url: str, src: Path,
     if not files:
         print("白名单文件与内置清单完全一致, 打一个空包(仅清单)")
     out_dir.mkdir(parents=True, exist_ok=True)
-    zpath = out_dir / f"birdtrace-data-{version}.zip"
+    zip_name = f"birdtrace-data-{version}.zip"
+    zpath = out_dir / zip_name
+    if url.endswith("/"):
+        # 目录式地址(含默认 DEFAULT_DATA_URL): 自动拼上 zip 文件名,
+        # 清单里的 url 才是可直接下载的完整地址
+        url = url.rstrip("/") + "/" + zip_name
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for f in files:
             z.write(src / f["path"], f["path"])   # 顶层平铺条目, 同名替换

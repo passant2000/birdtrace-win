@@ -174,6 +174,8 @@ class DistributionMapDialog(QDialog):
             sp = lib.species_info(code)
             name = sname(sp["cn"], sp["en"])
             self.setWindowTitle(t(f"{name} · 分布地图", f"{name} · Distribution map"))
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMinimizeButtonHint
+                            | Qt.WindowMaximizeButtonHint)
         self.resize(1060, 720)
 
         v = QVBoxLayout(self)

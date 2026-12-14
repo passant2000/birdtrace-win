@@ -6,12 +6,16 @@
 资产缺失保护)。
 
 用法: .venv/Scripts/python.exe -X utf8 tools/verify_sp_regions.py
+      [--sp-src <SuperPicky参考库目录>](也可用环境变量 SP_SRC)
 纯标准库: 不联网、不用Qt、不改任何真实文件; 临时数据只放
 data/_export_test/(跑完整目录删除); data/_ebird_cache 缺失时依赖检查
 会走兜底逻辑, 本脚本只用假数据单测, 不触发联网。
+--sp-src / SP_SRC 都未提供时: 依赖 SuperPicky 参考库的 [5]/[6f] 打印
+[SKIP] 行并跳过, 其余部分照常, 末行 ALL PASS 并注明跳过数。
 """
 from __future__ import annotations
 
+import argparse
 import http.client
 import io
 import json
@@ -570,7 +574,18 @@ def part6f_wiring():
           f"资产缺失且无--from-sp→main返回2且不写文件 (rc={rc})")
 
 
-def main():
+def main(argv: list[str] | None = None):
+    ap = argparse.ArgumentParser(description="sp_regions 名录资产与导出脚本验证")
+    ap.add_argument("--sp-src", default=None,
+                    help="SuperPicky 参考库目录(也可用环境变量 SP_SRC); "
+                         "未提供时跳过依赖参考库的 [5]/[6f]")
+    args = ap.parse_args(argv)
+    sp_src = args.sp_src or os.environ.get("SP_SRC")
+    if sp_src:
+        ex._resolve_sp_src(sp_src)   # 提供了才解析; 路径坏由 [5] 判 FAIL
+    sp_ready = ex.SP is not None
+    skipped: list[str] = []
+
     shutil.rmtree(TEST, ignore_errors=True)
     TEST.mkdir(parents=True, exist_ok=True)
     labels = json.loads(ex.LABELS.read_text(encoding="utf-8"))
@@ -579,14 +594,24 @@ def main():
     part2_codes_valid(asset, label_codes)
     part3_id_map(asset)
     part4_anchors(asset)
-    part5_build_and_invariants()
+    if sp_ready:
+        part5_build_and_invariants()
+    else:
+        skipped.append("[5] 离线构建幂等+全地区不变量")
+        print("\n[5] 离线构建幂等 + [4b] 全地区不变量(EB⊆列表/无应删残留)")
+        print("  [SKIP] 未提供 --sp-src / SP_SRC(依赖 SuperPicky 参考库), 跳过本部分")
     part5b_wiring()
     part6a_to_our_label()
     part6b_entries()
     part6c_kins()
-    part6d_build()
+    part6d_build()   # 假deps单测, 不依赖参考库, 无 SP 时照常跑
     part6e_net_io()
-    part6f_wiring()
+    if sp_ready:
+        part6f_wiring()
+    else:
+        skipped.append("[6f] main装配与资产缺失保护")
+        print("\n[6f] main装配: 分类表请求不带Key / 资产缺失保护")
+        print("  [SKIP] 未提供 --sp-src / SP_SRC(ex.main 需先解析参考库), 跳过本部分")
 
     # ---- 清理临时目录 ----
     shutil.rmtree(TEST, ignore_errors=True)
@@ -595,7 +620,8 @@ def main():
     if FAILED["v"]:
         print("FAILED")
         sys.exit(1)
-    print("ALL PASS")
+    print("ALL PASS" if not skipped else
+          f"ALL PASS (跳过 {len(skipped)} 部分: {'; '.join(skipped)})")
 
 
 if __name__ == "__main__":

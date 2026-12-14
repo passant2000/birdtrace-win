@@ -23,6 +23,7 @@ import re
 import shutil
 import sqlite3
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -31,9 +32,15 @@ from ..i18n import t
 from ..paths import assets_dir
 from ..version import VERSION
 
-# 更新服务地址(占位: 用户尚未架好, 地址也未最终确认; 设置键
-# data_update_url 留空时用它。没架好之前「检查更新」会提示连不上)
-DEFAULT_DATA_URL = "https://data.birdtrace.org/"
+# 更新服务地址(数据包更新走本仓库 GitHub Releases 的专用
+# data-latest 标签, 与软件版本发布解耦——软件发新版不影响数据包
+# 更新检查; 设置键 data_update_url 留空时用它。data-latest 还没
+# 发布清单前「检查更新」会提示当前没有可更新的数据包(HTTP 404),
+# 属正常)
+DEFAULT_DATA_URL = (
+    "https://github.com/passant2000/birdtrace-win/releases/download/"
+    "data-latest/"
+)
 REMOTE_MANIFEST = "datapack-manifest.json"   # 远端清单(比内置多 url/sha256/size)
 BUILTIN_MANIFEST = "data_manifest.json"      # 内置清单(程序目录 assets/data/ 下)
 PACK_FORMAT = "birdtrace-data"
@@ -94,13 +101,23 @@ def builtin_manifest(assets_data=None) -> dict:
     return {"data_version": "未知", "files": []}  # i18n:ok
 
 
-def fetch_remote_manifest(base_url: str, timeout: float = 5.0) -> dict:
-    """拉远端清单(User-Agent: BirdTrace-Win/<版本>)。
+def fetch_remote_manifest(base_url: str, timeout: float = 15.0) -> dict:
+    """拉远端清单(User-Agent: BirdTrace-Win/<版本>)。默认超时 15 秒
+    (GitHub Releases 下载地址带 302 跳转, 得留够余量)。
 
-    超时/连不上/非 200/JSON 损坏/format 不对 → DataPackError(中文原因)。"""
+    超时/连不上/HTTP 错(404=清单尚未发布)/JSON 损坏/format 不对 →
+    DataPackError(中文原因)。"""
     url = base_url.rstrip("/") + "/" + REMOTE_MANIFEST
     try:
         resp = _ua_get(url, timeout)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise DataPackError("http", t(
+                "当前没有可更新的数据包（远端清单未发布，HTTP 404）",
+                "No data pack update is published yet (HTTP 404)")) from e
+        raise DataPackError("http", t(
+            f"更新服务返回 HTTP {e.code}",
+            f"Update service returned HTTP {e.code}")) from e
     except Exception as e:
         raise DataPackError("offline", t(
             f"连不上更新服务（{url}），请检查网络或稍后再试",
