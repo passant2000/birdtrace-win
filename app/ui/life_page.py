@@ -708,22 +708,42 @@ class LifePage(QWidget):
             txt = "  ·  ".join(
                 f"{sname(r['cn'], r['en'])}×{r['c']}" for r in rows)
             items.append(("camera", "📸", t("拍摄最多", "Most photographed"), txt))
-        # 罕见度之王(rarity_score 最高; 地区=当前默认地区)
+        # 罕见度之王(rarity_score 最高; 地区=每张照片实拍批次
+        # batches.region_id, 与分享卡同口径; 照片没带地区时回落当前默认地区)
         region = self.lib.get_setting("default_region", "GLOBAL")
-        if region and region != "GLOBAL":
+        default_region = region if region and region != "GLOBAL" else ""
+        if default_region:
             from ..core.prior_hint import get_hint, tier_display
             hint = get_hint()
-            best_code, best_val, best_tier = None, -1.0, ""
-            for li in self.lib.lifers():
-                sc = hint.rarity_score(li["code"], region)
+            best_code, best_rid, best_val, best_tier = None, "", -1.0, ""
+            # 实拍地区口径: 未拒绝照片的主鸟记录(rank=1)按(鸟种, 批次地区)
+            # 去重逐一评分, 谁高谁王(平分保留先见到的, 结果确定)
+            pairs = self.lib.conn.execute(
+                "SELECT DISTINCT v.eff_code AS code, "
+                "COALESCE(b.region_id, '') AS region_id "
+                "FROM v_records v JOIN photos p ON p.id = v.photo_id "
+                "LEFT JOIN batches b ON b.id = p.batch_id "
+                "WHERE v.rank = 1 AND IFNULL(p.pick, '') <> 'reject'").fetchall()
+            for pr in pairs:
+                rid = pr["region_id"]
+                eff_rid = rid if rid and rid != "GLOBAL" else default_region
+                if not eff_rid or eff_rid == "GLOBAL":
+                    continue
+                sc = hint.rarity_score(pr["code"], eff_rid)
                 if sc is not None and sc > best_val:
-                    best_val, best_code = sc, li["code"]
-                    best_tier = tier_display(hint.rarity_tier(li["code"], region) or "")
+                    best_val, best_code, best_rid = sc, pr["code"], eff_rid
+                    best_tier = tier_display(
+                        hint.rarity_tier(pr["code"], eff_rid) or "")
             if best_code is not None:
+                from ..core import regions
                 sp = self.lib.species_info(best_code)
+                val = (f"{sname(sp['cn'], sp['en'])} · "
+                       f"{best_tier} {best_val:.1f}/10")
+                rname = regions.region_display(best_rid)
+                if rname:
+                    val += f" · {rname}"   # 王是在哪个地区评出来的, 一眼看到
                 items.append(("diamond", "👑", t("罕见度之王", "Rarity king"),
-                              f"{sname(sp['cn'], sp['en'])} · "
-                              f"{best_tier} {best_val:.1f}/10"))
+                              val))
         # 美学冠军(缩略图可点开查看器; 标记档位优先于美学分, WP-M M1;
         # 2026-12-14: 已评星/保留但无美学分的照片也参与, 不再被
         # aesthetic IS NOT NULL 整张排除)
@@ -1623,6 +1643,7 @@ class LifePage(QWidget):
                                     t("还没有收录鸟种。", "No species recorded yet."))
             return
         region = self.lib.get_setting("default_region", "GLOBAL")
+        default_region = region if region and region != "GLOBAL" else ""
         default = (t("生涯清单-", "Life list-")
                    + f"{self._today().strftime('%Y%m%d')}.csv")
         path, _ = QFileDialog.getSaveFileName(
@@ -1632,14 +1653,26 @@ class LifePage(QWidget):
             return
         from ..core.prior_hint import get_hint, tier_display
         hint = get_hint()
+        # 罕见度按首见照片实拍批次地区(与罕见度之王/分享卡同口径),
+        # 首见照片没带地区时回落当前默认地区
+        rid_by_pid: dict[int, str] = {}
+        pids = [li["photo_id"] for li in feed if li["photo_id"]]
+        if pids:
+            marks = ",".join("?" * len(pids))
+            for r in self.lib.conn.execute(
+                    f"SELECT p.id AS pid, COALESCE(b.region_id,'') AS rid "
+                    f"FROM photos p LEFT JOIN batches b ON b.id=p.batch_id "
+                    f"WHERE p.id IN ({marks})", pids).fetchall():
+                rid_by_pid[r["pid"]] = r["rid"]
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f)
             w.writerow([t("编号", "No"), t("中文名", "Chinese"), t("学名", "Scientific"),
                         t("英文名", "English"), t("首见日期", "First seen"),
                         t("地点", "Spot"), t("罕见度", "Rarity")])
             for li in feed:
-                rt = hint.rarity_tier(li["code"], region) if \
-                    region and region != "GLOBAL" else None
+                rid = rid_by_pid.get(li["photo_id"], "") or default_region
+                rt = hint.rarity_tier(li["code"], rid) if \
+                    rid and rid != "GLOBAL" else None
                 w.writerow([li["no"], li["cn"], li["sci"], li["en"],
                             (li["first_at"] or "")[:10],
                             li["spot_name"] or li["region"],

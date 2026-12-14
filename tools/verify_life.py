@@ -247,6 +247,76 @@ def main():
     check(content.count("\n") == 4, f"CSV 3种+表头 ({content.count(chr(10))})")
     check("奥森南园" in content, "CSV 地点列")
 
+    # ---------- [4] 罕见度之王/清单罕见度=实拍地区(batches.region_id) ----------
+    print("[4] 罕见度之王: 按每张照片实拍批次地区(与分享卡同口径)")
+    r_rp = lib.conn.execute(
+        "SELECT code FROM species WHERE code='rocpig'").fetchone()
+    r_rc = lib.conn.execute(
+        "SELECT code FROM species WHERE code='redcro'").fetchone()
+    check(bool(r_rp and r_rc), "测试鸟种在库(rocpig/redcro)")
+    if r_rp and r_rc:
+        # 上海批次: 原鸽(上海常见0.9分——若误按默认地区北京评=罕见10.0会
+        # 错误称王) + 红交嘴雀(上海罕见10.0分=真王)
+        lib.conn.execute(
+            "INSERT INTO batches(mode, dest, region_id, count) "
+            "VALUES('copy',?, 'CN-SH', 2)", (str(D / "src_sh"),))
+        bsh = lib.conn.execute(
+            "SELECT id FROM batches WHERE region_id='CN-SH'").fetchone()["id"]
+        sh_pids = []
+        for i, src_img in enumerate(("Upupa_epops.jpg",
+                                     "Cyanistes_caeruleus.jpg")):
+            p = D / f"sh{i}.jpg"
+            shutil.copy(PROJ / "data/test_images" / src_img, p)
+            pid = lib.add_photo(str(p), media.file_hash(p),
+                                p.stat().st_size, p.stat().st_mtime,
+                                0, 0, bsh)
+            lib.conn.execute(
+                "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+                (pid, f"2026-07-{i + 1:02d} 09:00:00"))
+            sh_pids.append(pid)
+        for pid, code in ((sh_pids[0], "rocpig"), (sh_pids[1], "redcro")):
+            lib.conn.execute(
+                "INSERT INTO records(photo_id,species_code,rank,confidence,"
+                "source) VALUES(?,?,1,0.9,'detect')", (pid, code))
+        lib.conn.commit()
+        hint2 = get_hint()
+        check(hint2.rarity_score("rocpig", "CN-SH") == 0.9
+              and hint2.rarity_score("rocpig", "CN-BJ") == 10.0,
+              f"先验前提: 原鸽沪{hint2.rarity_score('rocpig', 'CN-SH')}分/"
+              f"京{hint2.rarity_score('rocpig', 'CN-BJ')}分")
+        lib.set_setting("default_region", "CN-BJ")
+        page._tab_changed(0)
+        for _ in range(5):
+            app.processEvents()
+        texts = " ".join(w.text() for w in
+                         page.tabs[0].widget().findChildren(QLabel))
+        check("罕见度之王" in texts, "罕见度之王卡渲染(默认地区=CN-BJ)")
+        check("红交嘴雀" in texts and "中国·上海" in texts,
+              "王=上海实拍的红交嘴雀(10.0/10)且标注实拍地区")
+        king = next((w.text() for w in
+                     page.tabs[0].widget().findChildren(QLabel)
+                     if "罕见度之王" in w.text()), "")
+        check("原鸽" not in king and "10.0/10" in king,
+              f"原鸽未按北京误称王, 王值带地区 ({king[:110]})")
+        # 生涯清单CSV罕见度同口径: 按首见照片实拍地区, 原鸽行按上海=常见
+        feed = lib.lifer_feed()
+        rid_by_pid = {}
+        pid_list = [li["photo_id"] for li in feed if li["photo_id"]]
+        if pid_list:
+            marks = ",".join("?" * len(pid_list))
+            for r in lib.conn.execute(
+                    f"SELECT p.id pid, COALESCE(b.region_id,'') rid "
+                    f"FROM photos p LEFT JOIN batches b ON b.id=p.batch_id "
+                    f"WHERE p.id IN ({marks})", pid_list).fetchall():
+                rid_by_pid[r["pid"]] = r["rid"]
+        row_rp = next(li for li in feed if li["code"] == "rocpig")
+        rid_rp = rid_by_pid.get(row_rp["photo_id"], "") or "CN-BJ"
+        rt_rp = hint2.rarity_tier("rocpig", rid_rp)
+        check(rid_rp == "CN-SH" and rt_rp == "常见",
+              f"清单口径: 原鸽首见照片地区={rid_rp}→罕见度={rt_rp}")
+        check(hint2.rarity_tier("rocpig", "CN-BJ") == "罕见",
+              "对照: 旧口径一律按CN-BJ会把原鸽评成罕见(本次已修复)")
+
     win.close()
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

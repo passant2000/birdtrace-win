@@ -5,6 +5,10 @@
   [1] 鸟种≥18: 十八图全为不同鸟种(全局美学Top18)。
   [2] 鸟种<18: 第2张补位——与该种第1张同构图(汉距0)不补; 构图不同且
       高于已选中位数才补; ≤中位数停补。
+  [2b] 连拍组门(2026-12-14用户: 连拍都给了五星会重复): 与该种已选照片
+      同一连拍组(group_id相同)的帧不补——同组拷贝(汉距0)不补, 同组但
+      构图不同(汉距≥12, 汉距门拦不住)也由组门拦下; 无异组备选时该种
+      少出一张, 绝不出近重复。
   [3] 返回按美学降序; 每种≤2张不变。
 
 用法: .venv/Scripts/python.exe tools/verify_best18.py  (离线, 合成图)
@@ -51,6 +55,8 @@ def main():
         shutil.rmtree(LIB_DIR)
     if (PROJ / "data/best18_check2").exists():
         shutil.rmtree(PROJ / "data/best18_check2")
+    if (PROJ / "data/best18_check3").exists():
+        shutil.rmtree(PROJ / "data/best18_check3")
     LIB_DIR.mkdir(parents=True)
 
     from app.db import Library
@@ -118,6 +124,52 @@ def main():
     for b in best2:
         per[b["eff_code"]] = per.get(b["eff_code"], 0) + 1
     check(max(per.values()) <= 2, "每种≤2张")
+
+    print("\n[2b] 连拍组门: 与该种已选照片同组(group_id相同)的帧不补")
+    # 独立库: 两个鸟种, 各自的候选帧挂同一连拍组(gE/gF), 全部5★:
+    #  种E: 榜首两张=同组拷贝(E2榜首, E1同内容→汉距0), E3异组异构图
+    #  种F: F1(条纹)与F2(棋盘)同组但构图不同(汉距≥12)——汉距门放行,
+    #       只有组门能拦; 验证"同组帧绝不出第二张"
+    lib3 = Library(PROJ / "data/best18_check3")
+    lib3.fill_species()
+    L3 = PROJ / "data/best18_check3"
+    f1 = add_(lib3, L3, codes[5], "stripes", 0.96, "F1")   # 种F榜首
+    lib3.conn.execute(
+        "UPDATE photos SET rating=5, group_id='gF' WHERE id=?", (f1,))
+    e2 = add_(lib3, L3, codes[4], "stripes", 0.95, "E2")   # 种E榜首
+    lib3.conn.execute(
+        "UPDATE photos SET rating=5, group_id='gE' WHERE id=?", (e2,))
+    e1 = add_same_content(lib3, L3, e2, codes[4], 0.94, "E1")  # 同组拷贝
+    lib3.conn.execute(
+        "UPDATE photos SET rating=5, group_id='gE' WHERE id=?", (e1,))
+    e3 = add_(lib3, L3, codes[4], "checker", 0.93, "E3")   # 异组异构图
+    lib3.conn.execute("UPDATE photos SET rating=5 WHERE id=?", (e3,))
+    f2 = add_(lib3, L3, codes[5], "checker", 0.92, "F2")   # 同组异构图
+    lib3.conn.execute(
+        "UPDATE photos SET rating=5, group_id='gF' WHERE id=?", (f2,))
+    lib3.conn.commit()
+    from app.core.phash import hamming as _ham
+    check(_ham(lib3.phash_of(e1), lib3.phash_of(e2)) == 0,
+          "夹具: E1与E2同内容(汉距0)")
+    d_f = _ham(lib3.phash_of(f2), lib3.phash_of(f1))
+    check(d_f is not None and d_f >= 12,
+          f"夹具: F2与F1构图不同(汉距{d_f}≥12, 汉距门拦不住)")
+    best3 = lib3.best_of_year("2026")
+    ids3 = [b["photo_id"] for b in best3]
+    # pass1: F1(.96,种F) E2(.95,种E) → median .955
+    # 第二遍: E1(.94, 5★豁免中位门)与E2同组→组门跳过(汉距0同样过不了);
+    #         E3(.93, 5★)异组且与E2汉距≥12 → 补入; F2(.92, 5★)与F1同组
+    #         →组门跳过(旧口径汉距≥12会补出近重复的连拍帧)
+    check(e1 not in ids3, "E1(同组拷贝, 汉距0)不补入")
+    check(e3 in ids3, "E3(组外异构图)正常补入")
+    check(f2 not in ids3,
+          "F2(同组但汉距≥12)被组门拦下——连拍帧不再以『构图不同』混入")
+    check(ids3 == [f1, e2, e3], f"顺序=美学降序 ({ids3})")
+    n_e = sum(1 for b in best3 if b["eff_code"] == codes[4])
+    n_f = sum(1 for b in best3 if b["eff_code"] == codes[5])
+    check(n_e == 2, f"种E=榜首+异组异构图两张 ({n_e})")
+    check(n_f == 1 and f1 in ids3,
+          "种F无异组备选 → 只出同组最前一张(宁少出不出近重复)")
 
     print()
     if FAILED["v"]:

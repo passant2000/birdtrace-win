@@ -7,7 +7,10 @@ Step 2 版: 数据层全量断言(v2 schema/口径/置信门/破图剔除/隐私
 sw.js/图标/注册脚本)断言; 10 页口径。
 [18](2026-12-13, WP-SITE2 16.4): 页脚项目主页/下载链接(noopener) +
 关于页软件介绍卡; 页脚 generatedBy 改为 data-l 双语内嵌 <a>(不再
-data-i18n, 旧整串断言同步改写)。"""
+data-i18n, 旧整串断言同步改写)。
+[19](2026-12-14, 用户: 连拍都给了五星会重复): 连拍组去重墙——鸟种墙
+姊妹帧垫尾不丢片(count/灯箱可达性不变), 月墙/日墙候选表按组去重再
+截断, 12张同组5★不再霸一整面墙。"""
 from __future__ import annotations
 
 import html
@@ -939,6 +942,121 @@ def main():
           f'{LABELS["projectHome"][0]}</a>' in ab_txt,
           "次级链接=项目主页")
     check(not TOKEN_RE.findall(ab_txt), "about.html 占位符零残留")
+
+    # ---------- [19] 连拍去重墙(2026-12-14用户: 连拍都给了五星会重复) ----------
+    # 独立库: 种A=同组3张5★+组外1张4★; 种B=同一连拍组12张5★同月。
+    # 口径: 鸟种墙 photos 是唯一全量清单(灯箱/作品数/离线剔除后count重算
+    # 都靠它) → 不丢片, 姊妹帧垫尾, count 保持总张数; 月墙/日墙是截断墙
+    # → 候选表按组去重再截12/4, n 仍为全量张数。
+    print("[19] 连拍去重: 鸟种墙垫尾不丢片 / 月墙一组一张")
+    D3 = PROJ / "data/_site_check_burst"
+    if D3.exists():
+        shutil.rmtree(D3)
+    D3.mkdir(parents=True)
+    lib3 = Library(D3)
+    lib3.fill_species()
+    lib3.conn.execute(
+        "INSERT INTO batches(mode,dest,region_id,count) "
+        "VALUES('copy',?,'CN-AH',16)", (str(D3 / "src"),))
+    bid3 = lib3.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()["id"]
+    ka = lib3.conn.execute(
+        "SELECT code FROM species WHERE en LIKE '%kingfisher%' LIMIT 1"
+    ).fetchone()["code"]
+    kb = lib3.conn.execute(
+        "SELECT code FROM species WHERE en LIKE '%mallard%' LIMIT 1"
+    ).fetchone()["code"]
+    from PIL import Image as _ImgB
+
+    def add_burst(name: str, code: str, dt: str, aest: float,
+                  rating: int, gid: str, rgb: tuple) -> int:
+        p = D3 / f"{name}.jpg"
+        im = _ImgB.new("RGB", (900 + len(name) * 4, 600 + len(name) * 3),
+                       rgb)
+        im.save(p, quality=90)
+        pid = lib3.add_photo(str(p), media.file_hash(p), p.stat().st_size,
+                             p.stat().st_mtime, im.size[0], im.size[1], bid3)
+        lib3.conn.execute(
+            "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+            (pid, dt))
+        lib3.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,"
+            "source) VALUES(?,?,1,0.9,'detect')", (pid, code))
+        lib3.conn.execute(
+            "UPDATE photos SET rating=?, group_id=? WHERE id=?",
+            (rating, gid, pid))
+        lib3.set_aesthetic(pid, aest)
+        return pid
+
+    b1 = add_burst("A_b1", ka, "2026-03-15 08:00:01", 8.0, 5, "gA",
+                   (10, 60, 30))
+    b2 = add_burst("A_b2", ka, "2026-03-15 08:00:02", 7.9, 5, "gA",
+                   (60, 110, 80))
+    b3 = add_burst("A_b3", ka, "2026-03-15 08:00:03", 7.8, 5, "gA",
+                   (110, 160, 130))
+    sep = add_burst("A_sep", ka, "2026-03-15 09:00:00", 5.0, 4, "gB",
+                    (160, 60, 90))
+    kb_pids = [add_burst(f"K_{i:02d}", kb, f"2026-06-01 09:{i // 60:02d}:"
+                         f"{i % 60:02d}", 6.0 - i * 0.1, 5, "gK",
+                         (20 * i, 90, 200 - i * 10)) for i in range(12)]
+    lib3.conn.commit()
+    h_of = {r["h"]: r["pid"] for r in lib3.conn.execute(
+        "SELECT file_hash h, id pid FROM photos")}
+    hh = {pid: h for h, pid in h_of.items()}      # pid -> file_hash
+    gid_of = {r["h"]: (r["gid"] or "") for r in lib3.conn.execute(
+        "SELECT file_hash h, group_id gid FROM photos")}
+    h_b1, h_b2, h_b3, h_sep = hh[b1], hh[b2], hh[b3], hh[sep]
+    h_k1 = hh[kb_pids[0]]
+    sd3 = lib3.site_data()
+    sp_a = next(s for s in sd3["species"] if s["code"] == ka)
+    heads = [p["h"] for p in sp_a["photos"]]
+    check(sp_a["count"] == 4,
+          f"鸟种张数不变: count=4(总张数, 非去重数) ({sp_a['count']})")
+    check(len(heads) == 4 and len(set(heads)) == 4,
+          "鸟种墙仍4张全可达(唯一全量清单, 不丢片)")
+    check(heads == [h_b1, h_sep, h_b2, h_b3],
+          f"墙序: 组内最前5★+组外4★在前, 2张姊妹帧垫尾 ({heads})")
+    check(sp_a["best"] == h_b1 and heads[0] == sp_a["best"],
+          "封面best=排序最前的连拍帧(5★), 墙头一致")
+    check(sum(sp_a["months"]) == sp_a["count"] == len(sp_a["photos"]),
+          "去重后不变式保持: sum(months)==count==len(photos)")
+    front = heads[:2]
+    check(gid_of[front[0]] != gid_of[front[1]]
+          or "" in (gid_of[front[0]], gid_of[front[1]]),
+          "垫尾之前的墙头无相邻同组条目")
+    sp_b = next(s for s in sd3["species"] if s["code"] == kb)
+    heads_b = [p["h"] for p in sp_b["photos"]]
+    check(sp_b["count"] == 12 and len(heads_b) == 12,
+          f"12张同组连拍: 鸟种墙12张全在 ({sp_b['count']}/{len(heads_b)})")
+    check(heads_b[0] == h_k1 and sp_b["best"] == h_k1,
+          "12张同组: 墙头与封面=组内排序最前一张")
+    m_a = next(m for m in sd3["months"] if m["ym"] == "2026-03")
+    check(m_a["n"] == 4 and len(m_a["photos"]) == 2
+          and [p["h"] for p in m_a["photos"]] == [h_b1, h_sep],
+          f"3月墙: n=4(统计不变), 墙=组内最前+组外 ({m_a['n']}/"
+          f"{len(m_a['photos'])})")
+    m_b = next(m for m in sd3["months"] if m["ym"] == "2026-06")
+    check(m_b["n"] == 12 and len(m_b["photos"]) == 1
+          and m_b["photos"][0]["h"] == h_k1,
+          f"6月墙: 12张同组5★不霸墙——n=12, 墙只出组内最前1张 "
+          f"({m_b['n']}/{len(m_b['photos'])})")
+    d_a = next(d for d in sd3["days"] if d["d"] == "2026-03-15")
+    check(d_a["n"] == 4 and len(d_a["photos"]) == 2,
+          f"日墙同口径: n=4, 墙2张 ({d_a['n']}/{len(d_a['photos'])})")
+    dest3 = D3 / "site"
+    build_site(lib3, dest3)
+    tml3 = (dest3 / "timeline.html").read_text(encoding="utf-8")
+    mwalls3 = re.findall(r'<div class="mwall" data-list>(.*?)</div>',
+                         tml3, re.S)
+    # 月序=年降序+月降序: mwalls3[0]=2026-06(12张同组), [1]=2026-03(3+1)
+    check(len(mwalls3) == 2
+          and re.findall(r'data-h="([^"]+)"', mwalls3[0]) == [h_k1],
+          "构建期时间轴: 6月墙只渲染组内最前1张(不再12张近重复缩略图)")
+    check(re.findall(r'data-h="([^"]+)"', mwalls3[1]) == [h_b1, h_sep],
+          "构建期时间轴: 3月墙=组内最前5★+组外4★两张")
+    life3 = (dest3 / "life.html").read_text(encoding="utf-8")
+    check(f'images/{h_b1}.256.webp' in life3,
+          "生涯清单缩略图引用不受墙序影响")
+    lib3.close()
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

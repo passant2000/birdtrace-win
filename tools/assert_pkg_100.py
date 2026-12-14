@@ -873,6 +873,15 @@ check("选点弹窗分段代理(test11)",
 check("数据包data-latest地址(test11)",
       _dp11 is not None
       and any("data-latest" in x for x in _dp11s if isinstance(x, str)))
+_db11 = code_of("app.db")
+_db11s = symbols(_db11) if _db11 else set()
+_is11 = code_of("app.ui.import_summary")
+_is11s = symbols(_is11) if _is11 else set()
+check("连拍与画面相似自动去重(test11)",
+      _db11 is not None and "pick_diverse" in _db11s)
+check("导入小结过片入口与自动过片开关(test11)",
+      _is11 is not None
+      and {"_open_cull", "auto_cull_after_import"} <= _is11s)
 
 # 凭据模式(2026-12-02; 2026-12-13 WP-PUB 改为显式两模式):
 # 个人包(默认)=credentials_local.py / credentials_map_local.py(本机文件,

@@ -11,6 +11,10 @@ T4 导入小结: stats.new_ids; recognition_finished→ImportSummaryDialog
    数字(导入/鸟种/待复核/没识别出鸟)与生涯新种判定——先导入 A、B 两种
    (连同 D 与一张无鸟), 再导入 C 与一张更早日期的 D: C 是新种, D 让 D 的
    首见提前但不算新种; 每批只弹一次; 全重复跳过不弹。
+[7] 过片打星(2026-12-14): 小结「过片打星…」按钮(主按钮规则/范围兜底)+
+   「导入识别完成后直接进入过片」勾选立即落库且与导入页双向同步;
+   设置=1识别收尾直接进过片(优先时间线, 无时间线就地兜底+发
+   library_changed), =0恢复弹小结。
 
 自包含: 临时库与合成照片放 data/_import_enh/, 结束整个删除。
 照 verify_culling_fix.py 写法: 真实窗口平台(不设 QT_QPA_PLATFORM)、
@@ -503,8 +507,161 @@ def run(app):
         check(dlg3.n_species == 1 and dlg3.n_photos == 1,
               f"数字=1张/1种 (got {dlg3.n_photos}/{dlg3.n_species})")
 
-    # ---------- [7] 静态检查 ----------
-    print("[7] 静态检查")
+    # ---------- [7] 过片打星: 小结按钮/勾选记忆/直接过片路由 ----------
+    print("[7] 过片打星: b_cull/chk_auto_cull/auto_cull_after_import路由")
+    import app.ui.cull_dialog as cull_mod
+
+    class CullStub:
+        """CullDialog替身: 记录构造参数, 不弹模态不真建UI。"""
+        instances = []
+
+        def __init__(self, lib_, win_, photo_ids, parent=None, handlers=None):
+            self.lib, self.win = lib_, win_
+            self.photo_ids = list(photo_ids or [])
+            CullStub.instances.append(self)
+
+        def exec(self):
+            pass
+
+    orig_cull = cull_mod.CullDialog
+    cull_mod.CullDialog = CullStub
+    tl_calls = []
+
+    class TlStub:
+        """时间线替身: 主窗口有 timeline 时小结/导入页优先走它的
+        _open_cull(真实实现会接线分享/收藏/导出并刷新发信号)。"""
+
+        def _open_cull(self, ids):
+            tl_calls.append(list(ids))
+
+    win.timeline = TlStub()
+    lib.set_setting("auto_cull_after_import", "0")
+    ids4 = sorted(r["id"] for r in lib.conn.execute(
+        "SELECT id FROM photos WHERE batch_id=?", (s4["batch_id"],)))
+
+    # 有待复核的小结: 「过片打星…」出现且非主按钮(主按钮仍是「去待复核」),
+    # 勾选「直接进入过片」立即写库
+    dlgp = isum_mod.ImportSummaryDialog(lib, s1["batch_id"], ids1, win=win)
+    check(dlgp.b_cull is not None, "小结出现「过片打星…」按钮")
+    check(dlgp.b_review is not None
+          and dlgp.b_review.objectName() == "Primary"
+          and dlgp.b_cull.objectName() != "Primary",
+          "有待复核→「去待复核」保持主按钮, b_cull普通样式")
+    check(dlgp._cull_ids() == ids1,
+          f"_cull_ids=本批new_ids ({len(ids1)}张)")
+    check(not dlgp.chk_auto_cull.isChecked(), "勾选初值=设置0→未勾")
+    dlgp.chk_auto_cull.setChecked(True)
+    check(lib.get_setting("auto_cull_after_import", "0") == "1",
+          "勾上→设置auto_cull_after_import=1立即落库")
+    dlgp.b_cull.click()
+    app.processEvents()
+    check(bool(tl_calls) and tl_calls[-1] == ids1,
+          "点「过片打星…」→小结关闭并走timeline._open_cull(ids)")
+
+    # 无待复核的小结: 「过片打星…」是主按钮; new_ids没给时按批次兜底
+    dlgn = isum_mod.ImportSummaryDialog(lib, s4["batch_id"], ids4, win=win)
+    check(dlgn.n_pending == 0 and dlgn.b_review is None
+          and dlgn.b_cull is not None
+          and dlgn.b_cull.objectName() == "Primary",
+          "无待复核→「过片打星…」成为主按钮")
+    dlgn2 = isum_mod.ImportSummaryDialog(lib, s4["batch_id"], None, win=win)
+    check(dlgn2._cull_ids() == ids4, "new_ids没给→按batch_id兜底查整批")
+
+    # 导入页: 勾选与设置双向同步(refresh/showEvent)
+    check(hasattr(page, "chk_auto_cull"), "导入页有「直接进入过片」勾选")
+    page.refresh()
+    check(page.chk_auto_cull.isChecked()
+          and lib.get_setting("auto_cull_after_import") == "1",
+          "refresh后导入页勾选态与设置同步(勾上)")
+    lib.set_setting("auto_cull_after_import", "0")
+    page.hide()
+    page.show()
+    app.processEvents()
+    check(not page.chk_auto_cull.isChecked(),
+          "showEvent后勾选态同步(取消)——小结里改过回页面也对上")
+
+    # 设置=1: 识别收尾→直接进过片(时间线路径), 不弹小结, 不就地构造
+    on_changed = {"n": 0}
+
+    def _count_changed():
+        on_changed["n"] += 1
+
+    win.library_changed.connect(_count_changed)
+    page._pending_summary = list(ids4)
+    page._pending_summary_batch = s4["batch_id"]
+    lib.set_setting("auto_cull_after_import", "1")
+    page.refresh()
+    k = len(shown)
+    n_stub0 = len(CullStub.instances)
+    ctl.recognition_finished.emit()
+    app.processEvents()
+    check(len(shown) == k, "设置=1→不弹导入小结")
+    check(bool(tl_calls) and tl_calls[-1] == ids4,
+          "设置=1→识别收尾直接进过片(时间线路径)")
+    check(len(CullStub.instances) == n_stub0,
+          "有时间线→优先走时间线(不就地构造CullDialog)")
+
+    # 主窗口没有timeline: 兜底就地构造CullDialog, 结束后发library_changed
+    del win.timeline
+    page._pending_summary = list(ids4)
+    page._pending_summary_batch = s4["batch_id"]
+    k = len(shown)
+    n0 = on_changed["n"]
+    ctl.recognition_finished.emit()
+    app.processEvents()
+    check(len(shown) == k, "兜底路径同样不弹小结")
+    check(len(CullStub.instances) == n_stub0 + 1
+          and CullStub.instances[-1].photo_ids == ids4,
+          "无timeline→就地构造CullDialog(本批ids)")
+    check(on_changed["n"] == n0 + 1, "兜底结束后发library_changed")
+
+    # 设置=0: 恢复照常弹小结
+    lib.set_setting("auto_cull_after_import", "0")
+    page.refresh()
+    page._pending_summary = list(ids4)
+    page._pending_summary_batch = s4["batch_id"]
+    k = len(shown)
+    ctl.recognition_finished.emit()
+    app.processEvents()
+    check(len(shown) == k + 1, "设置=0→恢复照常弹导入小结")
+
+    win.library_changed.disconnect(_count_changed)
+    cull_mod.CullDialog = orig_cull
+
+    # 中/英 × 有无待复核: 渲染后逐按钮断言文字不被截断(布局分配宽度
+    # ≥按钮sizeHint, 且 ≥显示字宽+边距), 「&&」转义后 EN 显示字面 &
+    from app.i18n import set_lang as _set_lang
+
+    def _buttons_fit(dlg, tag):
+        dlg.layout().activate()
+        for b in dlg.findChildren(QPushButton):
+            # Qt助记符规则: &&→显示字面&, 裸&被吞——先还原真实显示文本
+            shown = b.text().replace("&&", "\x00").replace("&", "") \
+                .replace("\x00", "&")
+            need = b.fontMetrics().horizontalAdvance(shown)
+            check(b.width() >= b.sizeHint().width() - 1
+                  and b.width() >= need + 18,
+                  f"[{tag}] 按钮文字不截断 ({shown}: {b.width()}≥"
+                  f"max({b.sizeHint().width()}, {need}+18))")
+
+    _set_lang("en")
+    d_en0 = isum_mod.ImportSummaryDialog(lib, s4["batch_id"], ids4, win=win)
+    check(d_en0.b_cull.text() == "Cull && rate…",
+          f"EN「过片打星…」用&&转义 (got {d_en0.b_cull.text()!r})")
+    check("&" not in d_en0.chk_auto_cull.text().replace("&&", ""),
+          f"EN勾选文本无未转义裸& ({d_en0.chk_auto_cull.text()!r})")
+    check(d_en0.width() >= 520, f"EN宽度≥起步520 (w={d_en0.width()})")
+    _buttons_fit(d_en0, "EN/无待复核")
+    d_en1 = isum_mod.ImportSummaryDialog(lib, s1["batch_id"], ids1, win=win)
+    check(d_en1.width() >= d_en0.width(),
+          f"EN四按钮行不被固定宽度压紧 (w={d_en1.width()}≥{d_en0.width()})")
+    _buttons_fit(d_en1, "EN/有待复核")
+    _set_lang("zh")
+    d_zh1 = isum_mod.ImportSummaryDialog(lib, s1["batch_id"], ids1, win=win)
+    _buttons_fit(d_zh1, "ZH/有待复核")
+
+    # ---------- [8] 静态检查 ----------
+    print("[8] 静态检查")
     import subprocess
     for script in ("tools/check_i18n_static.py", "tools/check_undef_names.py",
                    "tools/check_dead_code.py"):

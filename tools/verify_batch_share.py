@@ -5,6 +5,9 @@
   "最美" = 美学分×置信度最高, 每鸟种一张;
   只取 已确认(confirmed_code非空, 含手工) 或 原始置信≥0.5 的rank=1记录;
   待复核(0.2~0.5未确认)与未评分照片不印进卡。
+  [7] 连拍去重(2026-12-14用户: 连拍都给了五星会重复): 同一连拍组/
+      同构图(dHash汉距<BURST_SAME_MAX)的姊妹帧每鸟种只出1张, 名额没满
+      按原顺序回补; [8] 三个选取器共用的 Library.pick_diverse 纯函数口径。
 
 用法: .venv/Scripts/python.exe tools/verify_batch_share.py (离线, 合成图)
 """
@@ -296,6 +299,103 @@ def main():
             d_en.close()
         except UnboundLocalError:
             pass
+
+    print("\n[7] 连拍组去重(2026-12-14用户: 连拍都给了五星会重复)")
+    # 种e: 同一连拍组3张5★(phash汉距<10) + 组外2张5★(异组, 汉距≥12)。
+    # 美学递减控制排序: q1(0.80)>q2(0.75)>q3(0.70)>s1(0.65)>s2(0.60)
+    def _mark(pid: int, phash: str, gid: str):
+        lib.set_rating([pid], 5)
+        lib.conn.execute(
+            "UPDATE photos SET phash=?, group_id=? WHERE id=?",
+            (phash, gid, pid))
+    q1 = add_photo(lib, LIB_DIR, "E_burst1", e, 0.9, 0.80)
+    q2 = add_photo(lib, LIB_DIR, "E_burst2", e, 0.9, 0.75)
+    q3 = add_photo(lib, LIB_DIR, "E_burst3", e, 0.9, 0.70)
+    s1 = add_photo(lib, LIB_DIR, "E_sep1", e, 0.9, 0.65)
+    s2 = add_photo(lib, LIB_DIR, "E_sep2", e, 0.9, 0.60)
+    _mark(q1, "0000000000000000", "gE7")
+    _mark(q2, "000000000000000f", "gE7")     # 与q1汉距4 <10: 同构图
+    _mark(q3, "0000000000000033", "gE7")     # 与q1/q2汉距4
+    _mark(s1, "ffffffffffff0000", "gS1")     # 与组内汉距≥48 ≥12: 异构图
+    _mark(s2, "ffffffff00000000", "gS2")     # 与q1汉距32, 与s1汉距16
+    lib.conn.commit()
+    from app.core.phash import hamming as _ham
+    check(_ham("000000000000000f", "0000000000000000") == 4
+          and _ham("ffffffffffff0000", "0000000000000000") == 48
+          and _ham("ffffffff00000000", "0000000000000000") == 32,
+          "夹具汉距: 组内<10 同构图, 组外≥12 异构图")
+    R = ("2000-01-01", "2099-12-31")
+    got3 = lib.best_share_cards(*R, code=e, per_species=3)
+    ids3e = [g["photo_id"] for g in got3]
+    check(ids3e == [q1, s1, s2],
+          f"per=3: 连拍组只出排序最前1张+组外两张 ({ids3e})")
+    check(sum(1 for p in ids3e if p in (q1, q2, q3)) == 1,
+          "同一连拍组最多1张")
+    got1e = lib.best_share_cards(*R, code=e, per_species=1)
+    check([g["photo_id"] for g in got1e] == [q1],
+          "per=1 = 排序最前那张(旧行为不变)")
+    got5 = lib.best_share_cards(*R, code=e, per_species=5)
+    ids5 = [g["photo_id"] for g in got5]
+    check(ids5 == [q1, s1, s2, q2, q3],
+          f"per=5: 3张不同先出, 被跳过的姊妹帧按原顺序回补垫尾 ({ids5})")
+    check(len(ids5) == 5, "名额没满时回补: 宁可重复也不少出")
+
+    print("\n[8] Library.pick_diverse 纯函数口径(三个选取器共用)")
+    def _row(pid: int, code: str) -> dict:
+        return {"photo_id": pid, "eff_code": code}
+    # dedup=False → 旧行为: 每鸟种取前N
+    rows_u = [_row(q1, e), _row(q2, e), _row(s1, e), _row(pa1, a)]
+    got_u = lib.pick_diverse(rows_u, 2, dedup=False)
+    check([r["photo_id"] for r in got_u] == [q1, q2, pa1],
+          "dedup=False: 每鸟种取排序最前2张(旧行为)")
+    # dedup=True 但无组无哈希 → 无从判重, 退化为取前N
+    rows_p = [_row(pa2, a), _row(pa1, a), _row(pb, b)]
+    gp = lib.pick_diverse(rows_p, 2)
+    check([r["photo_id"] for r in gp] == [pa2, pa1, pb],
+          f"无组无哈希: 无从判重 → 取前N ({[r['photo_id'] for r in gp]})")
+    # 有组 → 一组一张; fallback=False 不回补
+    rows_g = [_row(q1, e), _row(q2, e), _row(q3, e), _row(s1, e)]
+    gg0 = lib.pick_diverse(rows_g, 3, fallback=False)
+    check([r["photo_id"] for r in gg0] == [q1, s1],
+          "同组只留排序最前1张(fallback=False 不回补)")
+    gg1 = lib.pick_diverse(rows_g, 3)
+    check([r["photo_id"] for r in gg1] == [q1, s1, q2],
+          "fallback=True: 名额没满按原顺序回补, 垫在该鸟种末尾")
+    # 纯哈希判重(无组): 汉距<10 跳过
+    lib.conn.execute(
+        "UPDATE photos SET phash='0000000000000000' WHERE id IN (?,?)",
+        (pa1, pa2))
+    lib.conn.commit()
+    gh0 = lib.pick_diverse([_row(pa2, a), _row(pa1, a)], 2, fallback=False)
+    check([r["photo_id"] for r in gh0] == [pa2],
+          "无组但汉距0(<10): 同构图第2张跳过")
+    gh1 = lib.pick_diverse([_row(pa2, a), _row(pa1, a)], 2)
+    check([r["photo_id"] for r in gh1] == [pa2, pa1],
+          "哈希跳过+fallback: 回补垫尾, 不少出")
+    # 库中 phash=NULL 的同内容照片: 懒算 phash_of 后照样判重(2026-12-14
+    # 复审: 预取缓存误存 NULL 会把懒算兜底短路——回归: F_burst0/1 是
+    # 同内容拷贝(make_img同图→同file_hash), 库中 phash 均为 NULL)
+    f0, f1 = pids[0], pids[1]
+    fh01 = lib.conn.execute(
+        "SELECT COUNT(DISTINCT file_hash) n, "
+        "SUM(phash IS NOT NULL) ph FROM photos WHERE id IN (?,?)",
+        (f0, f1)).fetchone()
+    check(fh01["n"] == 1 and fh01["ph"] == 0,
+          f"前置: F_burst0/1 同内容(file_hash唯一)且库中phash均为NULL "
+          f"(n={fh01['n']}, ph={fh01['ph']})")
+    lib.set_aesthetic(f0, 0.91)     # 排序确定性(此后无别的选美断言)
+    lib.set_aesthetic(f1, 0.90)
+    gl0 = lib.pick_diverse([_row(f0, a), _row(f1, a)], 2, fallback=False)
+    check([r["photo_id"] for r in gl0] == [f0],
+          f"phash=NULL: 懒算 phash_of 后同内容(汉距0)第2张跳过 "
+          f"({[r['photo_id'] for r in gl0]})")
+    ph01 = {r["id"]: r["phash"] for r in lib.conn.execute(
+        "SELECT id, phash FROM photos WHERE id IN (?,?)", (f0, f1))}
+    check(bool(ph01[f0]) and ph01[f0] == ph01[f1],
+          "懒算结果经 phash_of 落库缓存, 两张同值")
+    gl1 = lib.pick_diverse([_row(f0, a), _row(f1, a)], 2)
+    check([r["photo_id"] for r in gl1] == [f0, f1],
+          "懒算判重+fallback=True: 回补垫尾, 不少出")
 
     print()
     if FAILED["v"]:

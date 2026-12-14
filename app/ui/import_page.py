@@ -11,10 +11,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QMessageBox, QProgressBar, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QMessageBox, QProgressBar,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from ..core import prefs, regions
 from ..core.importer import IMPORT_EXTS, import_files, scan_sources
@@ -299,6 +299,16 @@ class ImportPage(QWidget):
         hint.setObjectName("Hint")
         hint.setWordWrap(True)   # 长说明不换行会把整页撑宽(窄窗口出横向滚动条)
         form2.addWidget(hint)
+        # 导入识别收尾后直接进入过片(2026-12-14): 设置存库, 小结弹窗里的
+        # 同名勾选与本页双向同步(refresh/showEvent 各对一次表)。
+        # 英文文案不带「&」——QCheckBox 同样把裸&当助记符吞掉
+        self.chk_auto_cull = QCheckBox(
+            t("导入识别完成后直接进入过片",
+              "Go straight to culling after import and ID"))
+        self.chk_auto_cull.setChecked(
+            self.lib.get_setting("auto_cull_after_import", "0") == "1")
+        self.chk_auto_cull.toggled.connect(self._auto_cull_toggled)
+        form2.addWidget(self.chk_auto_cull)
         lay.addWidget(card2)
 
 
@@ -657,6 +667,39 @@ class ImportPage(QWidget):
     def refresh(self):
         """库变化后刷新鸟点列表(main_window统一调用)。"""
         self._load_spots()
+        self._sync_auto_cull()
+
+    # ---------- 导入后直接过片(auto_cull_after_import) ----------
+    def _auto_cull_toggled(self, on: bool):
+        self.lib.set_setting("auto_cull_after_import", "1" if on else "0")
+
+    def _sync_auto_cull(self):
+        """勾选态对齐设置: 小结弹窗里的同名勾选改过之后, 回到本页也要
+        对上(blockSignals防回写)。"""
+        self.chk_auto_cull.blockSignals(True)
+        self.chk_auto_cull.setChecked(
+            self.lib.get_setting("auto_cull_after_import", "0") == "1")
+        self.chk_auto_cull.blockSignals(False)
+
+    def showEvent(self, e):
+        """回到导入页时同步一次勾选态(小结弹窗里改过也对上)。"""
+        super().showEvent(e)
+        self._sync_auto_cull()
+
+    def _open_cull_ids(self, ids):
+        """对指定照片直接开过片对话框: 优先走时间线现成能力(自动接线
+        分享/收藏/导出并刷新发信号), 没有主窗口/时间线时就地构造兜底。"""
+        tl = getattr(self.win, "timeline", None) if self.win else None
+        if tl is None and hasattr(self.win, "pages"):
+            tl = self.win.pages.get("timeline")
+        if tl is not None and hasattr(tl, "_open_cull"):
+            tl._open_cull(ids)
+            return
+        from .cull_dialog import CullDialog
+        dlg = CullDialog(self.lib, self.win, ids, parent=self.win)
+        dlg.exec()
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            self.win.library_changed.emit()
 
     # ---------- 地区 ----------
     def _load_regions(self):
@@ -1010,6 +1053,14 @@ class ImportPage(QWidget):
         batch_id = self._pending_summary_batch
         new_ids = self._pending_summary
         self._pending_summary = None   # 先清: 每批只弹一次
+        # 勾了「导入识别完成后直接进入过片」: 不弹小结, 直接对本批过片
+        if self.lib.get_setting("auto_cull_after_import", "0") == "1":
+            ids = list(new_ids) or [r["id"] for r in self.lib.conn.execute(
+                "SELECT id FROM photos WHERE batch_id=? ORDER BY id",
+                (batch_id,)).fetchall()]
+            if ids:
+                self._open_cull_ids(ids)
+                return
         from .import_summary import ImportSummaryDialog
         dlg = ImportSummaryDialog(self.lib, batch_id, new_ids,
                                   win=self.win, parent=self.win)

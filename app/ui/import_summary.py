@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
 
 from ..i18n import sname, t
 from ..media import cached_thumbnail, ensure_thumbnail
@@ -35,7 +35,7 @@ class ImportSummaryDialog(QDialog):
         self.setWindowTitle(t("导入小结", "Import summary"))
         self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
                             Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
-        self.resize(430, 420)
+        self.resize(520, 440)
 
         nums = self._numbers(batch_id)
         self.n_photos = nums["photos"]
@@ -45,6 +45,7 @@ class ImportSummaryDialog(QDialog):
         self.lifers = self._life_species(batch_id)
         self.cheer = None
         self.b_review = None
+        self.b_cull = None
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
@@ -101,8 +102,23 @@ class ImportSummaryDialog(QDialog):
             lay.addWidget(empty)
         lay.addStretch(1)
 
+        # 「导入识别完成后直接进入过片」勾选(写入设置, 导入页同名勾选
+        # 与它双向同步; 勾上后本批识别收尾不再弹小结, 直接进过片)。
+        # 英文文案不带「&」——QCheckBox 同样把裸&当助记符吞掉
+        self.chk_auto_cull = QCheckBox(
+            t("导入识别完成后直接进入过片",
+              "Go straight to culling after import and ID"))
+        self.chk_auto_cull.setChecked(
+            self.lib.get_setting("auto_cull_after_import", "0") == "1")
+        self.chk_auto_cull.toggled.connect(
+            lambda on: self.lib.set_setting(
+                "auto_cull_after_import", "1" if on else "0"))
+        lay.addWidget(self.chk_auto_cull)
+
         # 按钮: 「生成今日收获卡」在最前(WP-CARD, 点了小结不关);
-        # 「去待复核」仅在本批有待复核时出现
+        # 「过片打星…」关小结直接对本批过片(本批没有照片时不出现);
+        # 「去待复核」仅在本批有待复核时出现(有待复核时它保持主按钮,
+        # 没有时主按钮让给「过片打星…」)
         btns = QHBoxLayout()
         btns.addStretch(1)
         self.b_daycard = QPushButton(t("生成今日收获卡",
@@ -110,6 +126,15 @@ class ImportSummaryDialog(QDialog):
         self.b_daycard.setCursor(Qt.PointingHandCursor)
         self.b_daycard.clicked.connect(self._open_day_card)
         btns.addWidget(self.b_daycard)
+        if self._cull_ids():
+            # 英文用「&&」转义: 裸&会被Qt当助记符吞掉(截图实测渲染成
+            # "Cull rate…"), 两个&&才显示一个字面&
+            self.b_cull = QPushButton(t("过片打星…", "Cull && rate…"))
+            self.b_cull.setCursor(Qt.PointingHandCursor)
+            if not self.n_pending:
+                self.b_cull.setObjectName("Primary")
+            self.b_cull.clicked.connect(self._open_cull)
+            btns.addWidget(self.b_cull)
         if self.n_pending:
             self.b_review = QPushButton(t("去待复核", "Go to pending review"))
             self.b_review.setObjectName("Primary")
@@ -121,6 +146,13 @@ class ImportSummaryDialog(QDialog):
         b_ok.clicked.connect(self.accept)
         btns.addWidget(b_ok)
         lay.addLayout(btns)
+        # 尺寸跟着内容走: 520×440 只是起步值, 布局建完按 sizeHint 放大
+        # (EN 四个按钮更宽, 固定 520 会把底排挤紧); 最小宽度兜底保证
+        # 底排按钮在两种语言下都不截断
+        hint = self.layout().sizeHint()
+        self.resize(max(520, hint.width() + 8),
+                    max(440, hint.height() + 8))
+        self.setMinimumWidth(430)
 
     # ---------- 小结查询(SQL写在本文件, 不动 app/db.py) ----------
     def _latest_day(self) -> str | None:
@@ -233,6 +265,35 @@ class ImportSummaryDialog(QDialog):
         self.accept()
         if self.win is not None and hasattr(self.win, "switch_to"):
             self.win.switch_to("review")
+
+    # ---------- 过片打星(2026-12-14): 小结一键进过片 ----------
+    def _cull_ids(self) -> list[int]:
+        """过片范围: 本批新入库的照片; 调用方没给 new_ids(旧调用)就
+        按批次兜底, 再没有就空(按钮不出现)。"""
+        if self.new_ids:
+            return list(self.new_ids)
+        return [r["id"] for r in self.lib.conn.execute(
+            "SELECT id FROM photos WHERE batch_id=? ORDER BY id",
+            (self.batch_id,)).fetchall()]
+
+    def _open_cull(self):
+        """关小结并直接对本批过片: 优先走时间线现成的 _open_cull(自动
+        接线分享/收藏/导出并刷新发信号); 没有主窗口/时间线时就地构造
+        兜底, 结束后发 library_changed 让各页跟上。"""
+        ids = self._cull_ids()
+        self.accept()
+        tl = getattr(self.win, "timeline", None) if self.win else None
+        if tl is None and hasattr(self.win, "pages"):
+            tl = self.win.pages.get("timeline")
+        if tl is not None and hasattr(tl, "_open_cull"):
+            tl._open_cull(ids)
+            return
+        from .cull_dialog import CullDialog
+        dlg = CullDialog(self.lib, self.win, ids,
+                         parent=self.win or self.parent())
+        dlg.exec()
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            self.win.library_changed.emit()
 
     def _open_day_card(self):
         """在本小结之上再开今日收获卡(WP-CARD); 日期=这批最晚拍摄日,

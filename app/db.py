@@ -2436,6 +2436,7 @@ class Library:
         for r in self.conn.execute(
                 "SELECT p.id pid, p.file_hash h, p.width w, p.height ht, "
                 "  p.rating r, p.pick pk, p.aesthetic ae, v.confidence cf, "
+                "  p.group_id gid, "
                 "  v.eff_code code, COALESCE(s.cn, s.en, v.eff_code) cn, "
                 "  s.en en, b.region_id rid, "
                 "  substr(COALESCE(e.dt_original, p.added_at),1,10) d, "
@@ -2468,6 +2469,7 @@ class Library:
                                 * (r["cf"] or 1.0)),
                      "_tier": mark_tier(r["r"], r["pk"]),
                      "_ae": r["ae"], "_rid": r["rid"],
+                     "_gid": r["gid"] or "",
                      "_code": r["code"], "_cn": r["cn"] or "",
                      "_en": r["en"] or ""}
             code_photos.setdefault(r["code"], []).append(h)
@@ -2477,6 +2479,27 @@ class Library:
             m = pm[h]
             return {"h": h, "d": m["d"], "r": m["r"], "k": m["k"],
                     "w": m["w"], "ht": m["ht"], "ex": m["ex"]}
+
+        def _burst_order(seq: list, h_of, drop: bool) -> list:
+            """同一连拍组(非空group_id)只留排序最前一员(2026-12-14用户:
+            连拍全给了五星, 各种墙里一串几乎一样的帧)。
+            drop=True: 姊妹帧直接丢弃——只用于截断墙的候选表, 被跳过的
+            照片仍可从鸟种页照片墙看到, 统计数(n)不变;
+            drop=False: 姊妹帧挪到列表末尾垫后——用于全量清单(鸟种墙/
+            标签), 每张仍可达、长度不变。seq 已是排好的展示序。"""
+            front: list = []
+            tail: list = []
+            seen: set[str] = set()
+            for x in seq:
+                g = pm[h_of(x)]["_gid"]
+                if g and g in seen:
+                    if not drop:
+                        tail.append(x)
+                    continue
+                if g:
+                    seen.add(g)
+                front.append(x)
+            return front + tail
 
         # ---- 鸟种分类字典(一条查询, 避免逐种小查询) ----
         sp_info: dict[str, dict] = {r["code"]: dict(r) for r in
@@ -2529,6 +2552,15 @@ class Library:
                     rs = rarity_hint.rarity_score(code, rid_set)
                 except Exception:
                     rt = rs = None
+            # 照片墙(2026-12-14用户: 连拍全给五星 → 墙头一串几乎一样):
+            # 同一连拍组只在墙头保留排序最前一张, 其余姊妹帧垫到墙尾。
+            # photos 是鸟种页唯一全量清单(app.js 灯箱/作品数都靠它, 站点
+            # 生成器剔除离线片后也按它重算 count), 不能丢片——长度保持
+            # len(hs), 与 count(总张数)一致, 只是姊妹帧排到后面。
+            wall_hs = _burst_order(
+                sorted(hs, key=lambda h: (-pm[h]["_tier"],
+                                          -pm[h]["_score"], h)),
+                lambda h: h, drop=False)
             sp = {
                 "code": code,
                 "cn": pm[hs[0]]["_cn"], "en": pm[hs[0]]["_en"],
@@ -2552,8 +2584,7 @@ class Library:
                 "best": best_m["h"],
                 "curated": sum(1 for h in hs
                                if pm[h]["r"] >= 4 or pm[h]["k"] == 1),
-                "photos": [_export(h) for h in sorted(
-                    hs, key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"], h))],
+                "photos": [_export(h) for h in wall_hs],
             }
             species.append(sp)
         species.sort(key=lambda s: (-pm[s["best"]]["_tier"],
@@ -2580,9 +2611,13 @@ class Library:
         for ym in sorted(by_ym):
             hs = sorted(by_ym[ym],
                         key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
+            # 月墙≤12(2026-12-14用户: 十二张连拍姊妹帧不再霸一整面墙):
+            # 候选表先按组去重再截12; n 仍是该月全量张数, 被跳过的姊妹帧
+            # 在鸟种页照片墙照样可达
+            cand = _burst_order(hs, lambda h: h, drop=True)
             wall = [{"h": h, "cn": pm[h]["_cn"], "en": pm[h]["_en"],
                      "code": pm[h]["_code"], "d": pm[h]["d"]}
-                    for h in hs[:12]]
+                    for h in cand[:12]]
             months.append({"ym": ym, "n": len(hs),
                            "ns": len({pm[h]["_code"] for h in hs}),
                            "photos": wall})
@@ -2596,10 +2631,11 @@ class Library:
             sp_list = [{"code": c, "cn": code_cn.get(c, c)}
                        for c, _n in sorted(sp_count.items(),
                                            key=lambda kv: -kv[1])]
+            cand_d = _burst_order(hs, lambda h: h, drop=True)
             days.append({"d": d, "n": len(hs), "sp": sp_list,
                          "photos": [{"h": h, "cn": pm[h]["_cn"],
                                      "code": pm[h]["_code"]}
-                                    for h in hs[:4]]})
+                                    for h in cand_d[:4]]})
 
         # ---- 年度(yearly_report口径=全部记录, 页面文案用「记录」) ----
         years_site = [r["y"] for r in self.conn.execute(
@@ -2696,6 +2732,10 @@ class Library:
             photos = _grp_photos([x["id"] for x in rows])
             photos.sort(key=lambda x: (-pm[x["h"]]["_tier"],
                                        -pm[x["h"]]["_score"], x["h"]))
+            # 连拍姊妹帧垫后(2026-12-14): 标签清单无截断, 与鸟种墙同一
+            # 处理——同组只留最前一张在前, 其余挪到列表末尾, 长度不变
+            # (标签胶囊张数直接用 photos 长度)
+            photos = _burst_order(photos, lambda x: x["h"], drop=False)
             if photos:
                 tags.append({"name": r["name"], "n": len(photos),
                              "photos": photos})
@@ -2932,6 +2972,105 @@ class Library:
             self.conn.commit()
         return val
 
+    def pick_diverse(self, rows: list, per_species: int = 1, *,
+                     dedup: bool = True, fallback: bool = True) -> list:
+        """从已按「档位 DESC, 美学 DESC, …」排好序的候选里, 每鸟种挑最多
+        per_species 张, 并自动避开「几乎一样」的照片(2026-12-14, 用户:
+        连拍都给了五星会重复):
+          · 同一连拍组(photos.group_id 相同且非空)最多 1 张 —— 组内排在
+            最前的那张(星级→美学)当选;
+          · 与同鸟种已选照片 dHash 汉明距离 < PHASH_SAME_MIN
+            (=BURST_SAME_MAX, 即同一构图/姿态)的跳过;
+          · 排在候选前面的优先; 全部候选都因太像被跳过、而名额没满时,
+            若 fallback=True 就按原顺序回补(宁可重复也不少出), 回补的
+            放在该鸟种末尾。
+        dedup=False 时退化为「取前 per_species 张」(旧行为)。
+        rows 里每条需含 photo_id 与 eff_code; 返回 rows 的子集(保持传入
+        顺序, 同鸟种连续)。"""
+        per = max(1, int(per_species))
+        items = [dict(r) for r in rows]
+        if not dedup:                      # 旧行为: 每鸟种取排序最前 per 张
+            out: list[dict] = []
+            n: dict = {}
+            for r in items:
+                c = r.get("eff_code")
+                if n.get(c, 0) >= per:
+                    continue
+                n[c] = n.get(c, 0) + 1
+                out.append(r)
+            return out
+        from .core.phash import BURST_SAME_MAX, hamming
+        # 连拍组+哈希批量预取(SQLite变量上限, 500一片); phash 只缓存
+        # 非空值——NULL 不进 hcache, 留给 _phash 懒算(phash_of 只碰
+        # 缩略图, 原图离线也能算), 连缩略图都没有时安全返回 None, 不碰
+        # GUI, 名额比较照常放行(证明不了像就不当重复处理)
+        grp: dict[int, str] = {}
+        hcache: dict[int, str | None] = {}
+        ids = list({int(r["photo_id"]) for r in items
+                    if r.get("photo_id") is not None})
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            for r in self.conn.execute(
+                    f"SELECT id, group_id, phash FROM photos "
+                    f"WHERE id IN ({q})", chunk).fetchall():
+                grp[int(r["id"])] = r["group_id"] or ""
+                if r["phash"]:          # NULL 不缓存 → 懒算兜底可达
+                    hcache[int(r["id"])] = r["phash"]
+
+        def _phash(pid) -> str | None:
+            k = int(pid)
+            if k not in hcache:
+                hcache[k] = self.phash_of(k)
+            return hcache[k]
+
+        # 第一遍: 按传入顺序走, 每鸟种最多 per 张; 同组/与已选太像的先进
+        # 该种回补池(组内最前那张自然当选——它最先经过)
+        keep: dict[str, list[dict]] = {}     # eff_code -> 当选(排名序)
+        spare: dict[str, list[dict]] = {}    # eff_code -> 因太像被跳过的
+        n = {}
+        used_gid: set[str] = set()           # 已当选照片的连拍组
+        picked_h: dict[str, list] = {}       # eff_code -> 已选照片的 dHash
+        for r in items:
+            c = r.get("eff_code")
+            if n.get(c, 0) >= per:
+                continue                     # 该种名额已满
+            pid = r.get("photo_id")
+            g = grp.get(int(pid), "") if pid is not None else ""
+            if g and g in used_gid:
+                spare.setdefault(c, []).append(r)
+                continue
+            h = _phash(pid) if pid is not None else None
+            same = False
+            if h:
+                for h2 in picked_h.get(c, ()):
+                    d = hamming(h, h2)
+                    if d is not None and d < BURST_SAME_MAX:
+                        same = True          # 同构图/姿态 → 视作重复
+                        break
+            if same:
+                spare.setdefault(c, []).append(r)
+                continue
+            keep.setdefault(c, []).append(r)
+            n[c] = n.get(c, 0) + 1
+            if g:
+                used_gid.add(g)
+            picked_h.setdefault(c, []).append(h)
+        # 第二遍: 按鸟种首次出现顺序拼输出(同鸟种连续); 名额没满且
+        # fallback=True 时按原顺序回补被跳过的, 垫在该种末尾
+        out = []
+        seen: set = set()
+        for r in items:
+            c = r.get("eff_code")
+            if c in seen:
+                continue
+            seen.add(c)
+            got = keep.get(c, ())
+            out.extend(got)
+            if fallback and len(got) < per:
+                out.extend(spare.get(c, ())[:per - len(got)])
+        return out
+
     def best_of_year(self, year: str, want: int = 18) -> list[dict]:
         """年度最佳(Top-N), 0.8-⑦去重版(用户定):
 
@@ -2974,7 +3113,24 @@ class Library:
         # 档位在前(美学次之), 中位数门只看美学, 不再假设全局美学降序
         import statistics
         from .core.phash import BEST18_DIFF_MIN, hamming
+        # 连拍组批量预取(SQLite变量上限, 500一片; 2026-12-14用户: 连拍
+        # 全给五星时, 与该种已选照片同组的帧再像"构图不同"也不补——
+        # 组门放在汉距门之前)
+        gids: dict[int, str] = {}
+        _ids = list({int(r["photo_id"]) for r in rows})
+        for _i in range(0, len(_ids), 500):
+            _chunk = _ids[_i:_i + 500]
+            _q = ",".join("?" * len(_chunk))
+            for _r in self.conn.execute(
+                    f"SELECT id, group_id FROM photos WHERE id IN ({_q})",
+                    _chunk).fetchall():
+                gids[int(_r["id"])] = _r["group_id"] or ""
         n_per: dict[str, int] = {c: 1 for c in first}
+        picked_g: dict[str, set] = {}
+        for c, fr in first.items():
+            g0 = gids.get(int(fr["photo_id"])) or ""
+            if g0:
+                picked_g[c] = {g0}
         while len(picked) < want and rest:
             # 中位数只看已选中有美学分的(2026-12-14: 无美学分的入选照
             # 不再把 median 弄炸); 3★+不受中位数门限制(美学分缺失或低于
@@ -2990,6 +3146,9 @@ class Library:
                     continue
                 if n_per.get(r["eff_code"], 0) >= 2:
                     continue
+                g = gids.get(int(r["photo_id"])) or ""
+                if g and g in picked_g.get(r["eff_code"], ()):
+                    continue     # 与该种已选照片同连拍组 → 跳过(组门)
                 d = hamming(self.phash_of(r["photo_id"]),
                             self.phash_of(first[r["eff_code"]]["photo_id"]))
                 if d is not None and d >= BEST18_DIFF_MIN:
@@ -2997,6 +3156,9 @@ class Library:
                     break
             if chosen is None:
                 break
+            g2 = gids.get(int(chosen["photo_id"])) or ""
+            if g2:
+                picked_g.setdefault(chosen["eff_code"], set()).add(g2)
             n_per[chosen["eff_code"]] = n_per.get(chosen["eff_code"], 0) + 1
             picked.append(chosen)
             rest.remove(chosen)
@@ -3160,6 +3322,10 @@ class Library:
         错名不印进卡。有美学分、或已评星/保留(2026-12-14: 5★无美学分
         不再被排除)的照片参与; 标「拒绝」的照片不参与
         (2026-12-13; share_card_rows按用户显式所选出卡不受此限)。
+        2026-12-14用户: 连拍全给五星时每鸟种会出到几乎一样的帧——
+        选取走 Library.pick_diverse, 每鸟种 per 张内自动避开同一连拍组
+        /几乎同构图(dHash 汉距<BURST_SAME_MAX)的照片; 名额没满时按原
+        顺序回补(宁可重复也不少出)。
         """
         sql = self._CARD_SELECT + (
             "WHERE v.rank=1 "
@@ -3174,15 +3340,9 @@ class Library:
             args.append(code)
         sql += (f"ORDER BY {mark_tier_sql('p')} DESC, "
                 "IFNULL(p.aesthetic, -1) DESC, v.confidence DESC")
-        out: list[dict] = []
-        per: dict[str, int] = {}
-        for r in self.conn.execute(sql, args).fetchall():
-            n = per.get(r["eff_code"], 0)
-            if n >= max(1, per_species):
-                continue
-            per[r["eff_code"]] = n + 1
-            out.append(dict(r))
-        return out
+        return self.pick_diverse(
+            [dict(r) for r in self.conn.execute(sql, args).fetchall()],
+            per_species)
 
     def share_card_rows(self, photo_ids: list[int]) -> list[dict]:
         """按所选照片出卡(0.8.4鸟种库/时间线多选入口): 每张一条rank=1行,
