@@ -2,6 +2,17 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-15 深夜 · **1.0.0-test13：过片自动预选（清晰度分 + 配额分档 + 同姿态簇去重）打包发布——自用包上传私有库、公开预发布上线**
+
+- **功能**：即上一条「过片自动预选」（a96512a：清晰度分 SuperPicky 移植、plan_auto_cull 相对排名配额 + 同姿态簇、SharpnessWorker、AutoCullDialog、过片窗口「自动预选…」按钮、一键撤销）。本版相对 test12 的增量就是它 + NOTICE 补的 SuperPicky 清晰度算法出处一句。
+- **版本与文档**（309e2fe）：`app/version.py` → `1.0.0-test13`、`tools/assert_pkg_100.py` 版本断言同步；更新记录加 test13 小节；使用指南 + 使用说明（母本改名 `使用说明-1.0.0-test13-母本.txt`）加「自动预选」条目；应用内指南中英（help_guide*.txt）同步；`发布说明-1.0.0-test13-公开版.md`（由 test12 改名：版本号、中文/英文 bullet）；README 中英补半句；`data/_accept/release_notes_private_test13.md` 新建（含「不要外传」+ {SHA256}）；构建时间戳提交 060703b。
+- **回归**：93 脚本全量回归——91 干净 + 2 已知收尾噪声（`verify_concurrent_recog.py`、`verify_migration.py` 退出码 3221226505、fails=0）；`verify_dup_cull.py` 曾报「同步缩放: 相对位置一致」失败：查明是缩放后视口 resize→回同步是排队异步事件，测试只调一次 processEvents 在机器忙时右边视口还没缩完、差 1 个场景像素 → 给它加了约 0.25s 事件稳定等待（断言不放宽），复跑 ALL PASS（`0049cdb`；产品未改，双包不受影响）。
+- **打包**：链全绿（自用断言 250/0、公开 251/0；冻结 14/14 ×2；冒烟过 ×2）。自用包 `releases/BirdTrace-1.0.0-test13-portable-win64.zip` 759,406,023 字节 sha256 `ffe8bd04…`；公开包 `releases/public/...` 759,405,134 字节 sha256 `201759e8…`；独立核对 19/21 全对（凭据在/无、NOTICE/使用说明/更新记录含 test13 与自动预选）、`.public-ok` 已写。打包时间戳 17:44。
+- **自用包上传**：私有库 `birdtrace-builds` 新发布 v1.0.0-test13（发布 id **482985466**），直连 20.27.177.119 传（~9–10MB/s），`_verify_private.py` ALL PASS（21 PASS / 1 SKIP 限流）。
+- **公开上线**：`public-main` 重建 `6eaf74f`（315 文件、CI 模拟 5 步全绿、敏感串扫描 0）；**force push** origin main + tag `v1.0.0-test13`（新孤儿根基覆盖旧 main；旧 `v1.0.0-test12` tag/发布保留）；Actions CI、公开预发布（Pre-release、标题「鸟迹 BirdTrace v1.0.0-test13（公开预发布）」）与匿名核对见下。
+- **备份**：internal main=`0049cdb`、docs 快照随后更新。
+- **环境**：用户先开 CokeCloud（7897）、后换 Clash Verge（仍是 7897）：Clash 到 HF 可达但慢（单条 0.27MB/s、4 条 ~0.7MB/s）；hf-mirror 经代理 308 回 HF；`_gh_draft_upload.py` / `_uplink_probe.py` / `_verify_public.py` 已支持 `BT_PROXY` / `BT_PROXY_PORT` 环境变量。Q-ReAlign Lite 4B 下载（直连签名 CDN）当时约 63%。
+
 ## 2026-12-15 晚 · **过片自动预选：批内相对排名配额分档 + 同姿态簇去重（不同姿态都留）+ 清晰度分（SuperPicky 算法移植）**
 
 - **用户需求**：「过片模块自己一张张看有点慢，有没有办法自动过片选片」；三轮问答定下：阈值按**本批相对排名**的配额（非绝对分）；**不同姿态好的都留、同一姿态近重复只留最优**（「别让我自己查重」）；清晰度参考 **SuperPicky** 移植。
