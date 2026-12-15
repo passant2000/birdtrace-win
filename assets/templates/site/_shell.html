@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__PAGE_TITLE__</title>
+__HEAD_EXTRA__
+<script>(function(){try{var t=localStorage.getItem("bt-theme");if(t)document.documentElement.setAttribute("data-theme",t);var l=localStorage.getItem("bt-lang");if(l!=="zh"&&l!=="en")l=navigator.language&&navigator.language.toLowerCase().indexOf("zh")===0?"zh":"en";document.documentElement.setAttribute("lang",l);}catch(e){}})();</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="__PAGE__">
+__NAV__
+__BODY__
+__TABBAR__
+<footer>__FOOT__</footer>
+<script src="gallery.js"></script>
+<script src="app.js"></script>
+<script>if(location.protocol==="http:"||location.protocol==="https:"){try{navigator.serviceWorker.register("sw.js").catch(function(){})}catch(e){}}</script>
+</body>
+</html>

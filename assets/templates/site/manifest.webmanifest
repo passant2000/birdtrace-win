@@ -1,0 +1,12 @@
+{
+  "name": "__SITE_TITLE__",
+  "short_name": "__SITE_SHORT__",
+  "description": "__SITE_DESC__",
+  "lang": "__LANG__",
+  "start_url": "index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F7F8FA",
+  "theme_color": "#527C70",
+  "icons": __ICONS__
+}

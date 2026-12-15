@@ -1,0 +1,225 @@
+# -*- coding: utf-8 -*-
+"""站点设置(静态站v2 Step 5)验证: 设置页「站点」卡(站名/简介/网址)+同步
+完成框低置信提示。offscreen; QMessageBox 模态必须 patch(既有坑)。"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+PROJ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJ))
+
+FAILED = {"v": False}
+
+
+def check(cond, msg):
+    print(f"  {'✓' if cond else '✗'} {msg}", flush=True)
+    if not cond:
+        FAILED["v"] = True
+
+
+class FakeLib:
+    root = PROJ / "data"  # 任意存在目录(migration 尺寸统计用)
+
+    def __init__(self):
+        self.store = {}
+        self.writes = []
+
+    def get_setting(self, k, d=""):
+        return self.store.get(k, d)
+
+    def set_setting(self, k, v):
+        self.writes.append((k, v))
+        self.store[k] = v
+
+    def copyright_defaults_get(self):
+        return {"creator": "测试摄影师"}
+
+    def copyright_defaults_set(self, **kw):
+        pass
+
+    def last_backup_info(self):
+        return None
+
+    def maybe_backup(self, force=False):
+        return None
+
+
+def main():
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+    app = QApplication(sys.argv)
+    from app import i18n
+    from app.ui.settings_page import SettingsPage
+    from app.ui.timeline.actions import site_sync_done_text
+    lib = FakeLib()
+    sp = SettingsPage(lib, None)
+    # WP-KEYS: 设置页判断「是否内置」不得拉起地图模块——amap_view 顶部
+    # import QtWebEngineWidgets(约190MB DLL), 会破坏「首开地图页才加载」
+    # 的懒加载。本脚本到此没有任何路径导入过它们, _builtin 若误经
+    # amap_view 取值, 这里立即变红(故放在最前、构造首个页面后即验)。
+    check("app.ui.amap_view" not in sys.modules
+          and "PySide6.QtWebEngineWidgets" not in sys.modules,
+          "设置页构造不导入 amap_view / QtWebEngineWidgets")
+
+    print("[1] 站点卡控件")
+    check(hasattr(sp, "site_title_edit") and hasattr(sp, "site_bio_edit")
+          and hasattr(sp, "site_url_edit"), "三个输入控件存在")
+    check(sp.site_title_edit.placeholderText() != "", "站名占位含回落提示")
+    check(sp.site_url_edit.placeholderText().startswith("https://"),
+          "网址占位为 https")
+
+    print("[2] 保存路径")
+    sp.site_title_edit.setText("  我的鸟站  ")
+    sp._save_site_title()
+    check(lib.get_setting("site_title") == "我的鸟站", "站名 strip 保存")
+    sp.site_title_edit.setText("   ")
+    sp._save_site_title()
+    check(lib.get_setting("site_title") == "", "站名留空存空串(前端回落署名)")
+    sp.site_url_edit.setText(" https://example.com/ ")
+    sp._save_site_url()
+    check(lib.get_setting("site_url") == "https://example.com",
+          "网址去尾斜杠")
+    sp.site_bio_edit.setPlainText("第一行简介\n第二行详情")
+    sp._save_site_bio()
+    check(lib.get_setting("site_bio") == "第一行简介\n第二行详情",
+          "简介多行保存")
+
+    print("[3] 回填现值且构造不写库")
+    lib2 = FakeLib()
+    lib2.store.update({
+        "site_title": "我的鸟站",
+        "site_url": "https://my.example.com",
+        "site_bio": "第一行\n第二行",
+    })
+    before_store = dict(lib2.store)
+    sp2 = SettingsPage(lib2, None)
+    check(sp2.site_title_edit.text() == "我的鸟站", "站名回填正确")
+    check(sp2.site_url_edit.text() == "https://my.example.com", "网址回填正确")
+    check(sp2.site_bio_edit.toPlainText() == "第一行\n第二行", "简介多行回填正确")
+    site_writes = [k for k, _ in lib2.writes if k.startswith("site_")]
+    check(site_writes == []
+          and {k: lib2.store.get(k) for k in before_store} == before_store,
+          "构造回填过程不触发站点设置写库")
+
+    print("[4] 不改文本触发 editingFinished 不丢值")
+    sp2.site_title_edit.editingFinished.emit()
+    sp2.site_url_edit.editingFinished.emit()
+    check(lib2.store["site_title"] == "我的鸟站"
+          and lib2.store["site_url"] == "https://my.example.com",
+          "未修改时触发 editingFinished 保持原值")
+
+    print("[5] 三个输入框左缘对齐")
+    sp2.resize(960, 1200)
+    sp2.show()
+    app.processEvents()
+    p_card = sp2.site_title_edit.parentWidget()
+    check(p_card is sp2.site_bio_edit.parentWidget()
+          and p_card is sp2.site_url_edit.parentWidget(),
+          "三个输入框在同一父卡片内")
+    xs = [w.mapTo(p_card, QPoint(0, 0)).x() for w in (
+        sp2.site_title_edit, sp2.site_bio_edit, sp2.site_url_edit)]
+    check(xs[0] == xs[1] == xs[2] and xs[0] > 0,
+          f"三个输入框 x 坐标完全相等 ({xs})")
+    sp2.close()
+
+    print("[6] 同步完成框文案(site_sync_done_text)")
+    old_lang = i18n.lang()
+    try:
+        i18n.set_lang("zh")
+        out = {"project_url": "https://x", "url": ""}
+        body_exc = site_sync_done_text(
+            {"species": 3, "thumb": 7, "excluded_species": 3}, out)
+        check("3 个识别把握低的鸟种未上站" in body_exc,
+              "中文 excluded=3 含识别把握低提示(2026-12-13 措辞统一)")
+        body_zero = site_sync_done_text(
+            {"species": 3, "thumb": 7, "excluded_species": 0}, out)
+        check("识别把握低" not in body_zero,
+              "中文 excluded=0 不含识别把握低提示")
+        body_none = site_sync_done_text({"species": 3, "thumb": 7}, out)
+        check("识别把握低" not in body_none, "中文无 excluded 键不含识别把握低")
+
+        i18n.set_lang("en")
+        body_en = site_sync_done_text(
+            {"species": 3, "thumb": 7, "excluded_species": 3}, out)
+        check("3 low-confidence species" in body_en and "Deployed 3 species" in body_en,
+              "英文 excluded=3 含英文提示与部署统计")
+        body_en0 = site_sync_done_text(
+            {"species": 3, "thumb": 7, "excluded_species": 0}, out)
+        check("low-confidence" not in body_en0, "英文 excluded=0 不含低置信")
+    finally:
+        i18n.set_lang(old_lang or "zh")
+
+    print("[7] WP-KEYS: 申请方法链接与占位文案(按是否内置)")
+    from PySide6.QtWidgets import QLabel, QLineEdit
+    from app.core import map_creds, site_sync
+    apply_links = [w for w in sp.findChildren(QLabel)
+                   if "申请方法详见使用说明" in w.text()]
+    check(any(w.parentWidget() is sp.key_edit.parentWidget()
+              for w in apply_links)
+          and any(w.parentWidget() is sp.cf_acc_edit.parentWidget()
+                  for w in apply_links),
+          f"地图卡与云端卡各有「申请方法详见使用说明」链接(共{len(apply_links)}个)")
+    try:          # win=None(测试桩): 点击链接不应抛异常
+        for w in apply_links:
+            w.linkActivated.emit("apply-guide")
+    except Exception as e:   # noqa: BLE001
+        check(False, f"win=None 时点申请链接不应报错: {e}")
+    else:
+        check(True, "win=None(测试桩)时点申请链接不报错")
+
+    saved_keys = (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+                  map_creds.AMAP_JS_SECRET,
+                  site_sync.DEFAULT_CF_ACCOUNT, site_sync.DEFAULT_CF_TOKEN)
+    try:
+        # 强制「未内置」(开源包状态): 替换 _builtin() 读的模块属性后重建
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET) = ("", "", "")
+        site_sync.DEFAULT_CF_ACCOUNT = site_sync.DEFAULT_CF_TOKEN = ""
+        sp_off = SettingsPage(lib, None)
+        texts_off = "\n".join(
+            [w.placeholderText() for w in sp_off.findChildren(QLineEdit)]
+            + [w.text() for w in sp_off.findChildren(QLabel)])
+        check("已内置" not in texts_off,
+              "全部未内置: 占位/说明不再出现「已内置」")
+        check("未内置" in texts_off, "全部未内置: 出现「未内置」提示")
+        check("需要填写你自己的 Account ID / Token" in texts_off,
+              "全部未内置: sync_hint 换成自填说明")
+        check("申请方法详见使用说明" in texts_off,
+              "全部未内置: 申请链接仍在")
+    finally:
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET,
+         site_sync.DEFAULT_CF_ACCOUNT, site_sync.DEFAULT_CF_TOKEN) = saved_keys
+
+    try:
+        # 用哑值模拟「内置」(不依赖本机有无密钥文件, 两分支都可复现)
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET, site_sync.DEFAULT_CF_ACCOUNT,
+         site_sync.DEFAULT_CF_TOKEN) = ("k-web", "k-js", "k-sec",
+                                        "k-acc", "k-tok")
+        sp_on = SettingsPage(lib, None)
+        check("已内置免费Key" in sp_on.key_edit.placeholderText()
+              and "已内置（隐藏），开箱可用" in sp_on.jskey_edit.placeholderText()
+              and "已内置（隐藏）；与高德JS Key成对使用"
+              in sp_on.jssec_edit.placeholderText(),
+              "恢复内置: 三个高德占位保持原文")
+        check("已内置（隐藏）——留空保持" in sp_on.cf_acc_edit.placeholderText()
+              and "已内置（隐藏），开箱可用" in sp_on.cf_tok_edit.placeholderText(),
+              "恢复内置: Cloudflare 占位保持原文")
+        labels_on = "\n".join(w.text() for w in sp_on.findChildren(QLabel))
+        check("凭据已内置，换机零配置" in labels_on,
+              "恢复内置: sync_hint 保持原文")
+    finally:
+        (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
+         map_creds.AMAP_JS_SECRET,
+         site_sync.DEFAULT_CF_ACCOUNT, site_sync.DEFAULT_CF_TOKEN) = saved_keys
+
+    print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
+    return 1 if FAILED["v"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
