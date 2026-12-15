@@ -1,0 +1,3634 @@
+# -*- coding: utf-8 -*-
+"""照片库: SQLite编目数据库 + DAO。
+
+库位置默认在 文档/BirdTraceWin/, 内含 catalog.db 与 thumbnails/ 缓存。
+设计原则: photos 表只引用文件路径, 绝不擅自移动/修改原文件——唯一
+例外=用户显式授权的操作(导出向导"原地重命名"、选片"隔离区", 均
+预览确认+同步更新库path+绝不覆盖同名)。
+
+核心视图 v_records: 每条识别记录 + 生效鸟种(纠正优先) + 拍摄时间。
+一照多鸟 = 多条记录; 同种多鸟在鸟种统计中按照片数去重。
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from .i18n import t
+from .paths import assets_dir
+
+ASSETS = assets_dir()
+
+# 鸟种资产版本: species_catalog/overrides/labels/iucn 变更时递增,
+# 启动时发现不一致就重刷 species 表(旧库也能吃到中文名等修正)。
+SPECIES_DATA_VERSION = "2026-11-04a"
+
+
+def load_iucn_status() -> dict:
+    """IUCN 保护等级表(鸟种code -> 等级码)。
+
+    文件存在才读, 不存在返回空字典——缺数据时程序照常运行,
+    只是界面不显示保护等级。"""
+    path = ASSETS / "data" / "iucn_status.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_iucn_meta() -> dict:
+    """IUCN 保护等级元数据(assets/data/iucn_meta.json); 缺失返回空字典。"""
+    path = ASSETS / "data" / "iucn_meta.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def iucn_version_label() -> str:
+    """返回类似 'IUCN 2026-2' 的版本标签; 缺元数据时回退 'IUCN'。"""
+    ver = str(load_iucn_meta().get("red_list_version") or "").strip()
+    return f"IUCN {ver}" if ver else "IUCN"
+
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS photos(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE,
+  file_hash TEXT NOT NULL,
+  size INTEGER, mtime REAL,
+  width INTEGER, height INTEGER,
+  added_at TEXT DEFAULT (datetime('now','localtime')),
+  batch_id INTEGER, rating INTEGER DEFAULT 0, rec_fail INTEGER DEFAULT 0,
+  aesthetic REAL
+);
+CREATE INDEX IF NOT EXISTS idx_photos_hash ON photos(file_hash);
+CREATE INDEX IF NOT EXISTS idx_photos_batch ON photos(batch_id);
+
+CREATE TABLE IF NOT EXISTS exif(
+  photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+  dt_original TEXT, make TEXT, model TEXT, lens TEXT,
+  iso INTEGER, exposure TEXT, fnum REAL, focal_len REAL,
+  gps_lat REAL, gps_lon REAL, orientation INTEGER, artist TEXT
+);
+
+CREATE TABLE IF NOT EXISTS species(
+  code TEXT PRIMARY KEY, cn TEXT, en TEXT, sci TEXT,
+  order_cn TEXT, family_cn TEXT, genus TEXT,
+  iucn TEXT, in_classifier INTEGER DEFAULT 0,
+  cn_pinyin TEXT, cn_initials TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_species_pinyin ON species(cn_pinyin);
+CREATE INDEX IF NOT EXISTS idx_species_initials ON species(cn_initials);
+
+CREATE TABLE IF NOT EXISTS records(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  species_code TEXT NOT NULL REFERENCES species(code),
+  rank INTEGER, confidence REAL, source TEXT, box_json TEXT, top5_json TEXT,
+  reviewed INTEGER DEFAULT 0, confirmed_code TEXT,
+  eye_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_records_photo ON records(photo_id);
+CREATE INDEX IF NOT EXISTS idx_records_species ON records(species_code);
+
+CREATE TABLE IF NOT EXISTS batches(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mode TEXT, dest TEXT, region_id TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime')), count INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS spots(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  short_name TEXT DEFAULT '',
+  lat REAL, lon REAL,
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+"""
+
+# v_records视图DDL单列: _migrate检测旧库视图缺列时DROP重建用
+# (2026-11-05 test3反馈: 视图缺top5_json→查看器top5候选永远为空)
+_V_RECORDS_DDL = """CREATE VIEW IF NOT EXISTS v_records AS
+SELECT r.id AS record_id, r.photo_id, p.path,
+       COALESCE(r.confirmed_code, r.species_code) AS eff_code,
+       r.species_code, r.rank, r.confidence, r.source, r.reviewed,
+       r.confirmed_code, r.box_json, r.top5_json, r.eye_json,
+       COALESCE(e.dt_original, p.added_at) AS taken_at,
+       substr(COALESCE(e.dt_original, p.added_at), 1, 7) AS ym,
+       substr(COALESCE(e.dt_original, p.added_at), 1, 4) AS yr
+FROM records r
+JOIN photos p ON p.id = r.photo_id
+LEFT JOIN exif e ON e.photo_id = p.id;
+"""
+SCHEMA += _V_RECORDS_DDL
+
+
+def default_library_dir() -> Path:
+    doc = Path.home() / "Documents"
+    return doc / "BirdTraceWin"
+
+
+def mark_tier_sql(p: str = "p") -> str:
+    """「选最美」统一标记档位SQL(收口与长远0.3, WP-M M1): 凡是给鸟种/
+    作品集/年鉴/网站挑代表照、封面、首页大图、十八图、批量分享卡, 排序
+    第一关键字统一用它 DESC —— 5★＞4★＞3★＞未评星且保留＞未评星＞
+    2★＞1★, 拒绝片垫底(多数调用方已在WHERE排除, 这里再兜底)。理由:
+    外部软件带进来的低星不该压过没评星的好片, 3★及以上是用户的肯定。
+    p=photos表别名(如"p"/"p2"); IFNULL包住: rating NULL/0 都算未评星。
+    档位内的次键沿用各查询原有的 aesthetic(×confidence) 排序。"""
+    return (
+        f"(CASE WHEN {p}.pick='reject' THEN 0"
+        f" WHEN IFNULL({p}.rating,0)>=5 THEN 7"
+        f" WHEN IFNULL({p}.rating,0)=4 THEN 6"
+        f" WHEN IFNULL({p}.rating,0)=3 THEN 5"
+        f" WHEN IFNULL({p}.rating,0)<=0 AND {p}.pick='keep' THEN 4"
+        f" WHEN IFNULL({p}.rating,0)<=0 THEN 3"
+        f" WHEN IFNULL({p}.rating,0)=2 THEN 2"
+        f" ELSE 1 END)"                           # 1★
+    )
+
+
+def mark_tier(rating, pick: str = "") -> int:
+    """mark_tier_sql 的 Python 版(同一套档位数值): site_data 等把照片
+    拉成 dict 再排序的地方用; 拒绝片=0 垫底, 未评星=3, 5★=7。"""
+    r = int(rating or 0)
+    if pick == "reject":
+        return 0
+    if r >= 5:
+        return 7
+    if r == 4:
+        return 6
+    if r == 3:
+        return 5
+    if r <= 0 and pick == "keep":
+        return 4
+    if r <= 0:
+        return 3
+    return 2 if r == 2 else 1
+
+
+# 站点口径(收口与长远 WP-M M4「网站只同步精华」): 非视频 + 非拒绝/待定
+# + 非1★/2★低星; 没评星、没标记的照片照常上站。pm 大查询里的
+# file_hash IS NOT NULL 与置信门(CONF_OK)仍是各自条件, 不并入本片段。
+# 所有站点查询统一引用, 防漏改。
+SITE_OK_SQL = ("IFNULL(p.is_video,0)=0 "
+               "AND (p.pick IS NULL OR p.pick NOT IN ('reject','pending')) "
+               "AND IFNULL(p.rating,0) NOT IN (1,2)")
+
+
+def _region_short(region_id, display: str) -> str:
+    """region_display() 的短版(年度回顾新种卡「05-31 · 安徽」一行用):
+    首录行空间窄, 中国省级区(region_id=CN-*)去掉「中国·」国家前缀只留
+    省名; 其他国家保留完整显示名(如「日本」)。display 为空原样返回。"""
+    if region_id and str(region_id).upper().startswith("CN-") \
+            and "·" in display:
+        return display.rsplit("·", 1)[-1]
+    return display
+
+
+class Library:
+    """一个照片库实例。
+
+    conn 为线程本地连接: UI线程/导入线程/识别线程各自持有,
+    SQLite对象不允许跨线程复用; WAL模式保证并发读写安全。
+    """
+
+    def __init__(self, root: Path | None = None):
+        import threading
+        self._local = threading.local()
+        # 强制绝对路径: 相对路径会让QUrl.fromLocalFile生成无盘符URL,
+        # 地图页加载失败(file://data/... 而非 file:///D:/...)
+        self.root = (Path(root) if root else default_library_dir()).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / "thumbnails").mkdir(exist_ok=True)
+        self.db_path = self.root / "catalog.db"
+        self.conn.executescript(SCHEMA)
+        self._migrate()
+        self.conn.commit()
+
+    def _migrate(self):
+        """旧库升级: photos.spot_id (鸟点挂载, B3); photos.aesthetic (美学评分);
+        photos.cand_json (未识别候选Top3, 2026-11-02一键采纳);
+        photos.phash (感知哈希dHash64缓存, 0.8连拍分组/十八图去重);
+        photos.group_id (连拍分组, 0.8-③); photos.missing INTEGER (原图离线标记)。"""
+        # v_records视图缺top5_json(0.8.0-test3用户反馈: 查看器top5候选
+        # 菜单永远为空的根因) → 重建视图。CREATE VIEW IF NOT EXISTS对
+        # 已建视图无效, 必须显式检测列集后DROP重建
+        vcols = {r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(v_records)")}
+        if vcols and ("top5_json" not in vcols or "eye_json" not in vcols):
+            self.conn.executescript(
+                "DROP VIEW IF EXISTS v_records;\n" + _V_RECORDS_DDL)
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(photos)")}
+        if "spot_id" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN spot_id INTEGER REFERENCES spots(id)")
+        # 鸟点简称(0.8.3): 分享卡地点行显示用, 旧库自动补列
+        scols = {r["name"] for r in self.conn.execute("PRAGMA table_info(spots)")}
+        if "short_name" not in scols:
+            self.conn.execute("ALTER TABLE spots ADD COLUMN short_name TEXT DEFAULT ''")
+        # 鸟点城市(1.0冲刺⑫③): 分享卡地点行"市·鸟点名"——离线优先,
+        # 用户在鸟点编辑里填一次(不做逆地理API)
+        if "city" not in scols:
+            self.conn.execute("ALTER TABLE spots ADD COLUMN city TEXT DEFAULT ''")
+        # 眼睛点(0.8.4): 分享卡框对准保头用, 识别路径零改动——首次出卡
+        # 时惰性计算并落库缓存(旧库自动补列, 旧记录NULL=未算过)
+        rcols = {r["name"] for r in self.conn.execute("PRAGMA table_info(records)")}
+        if "eye_json" not in rcols:
+            self.conn.execute("ALTER TABLE records ADD COLUMN eye_json TEXT")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_photos_spot ON photos(spot_id)")
+        if "aesthetic" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN aesthetic REAL")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_photos_aesthetic ON photos(aesthetic)")
+        # 清晰度分(过片自动预选, 2026-12-15): 头部锐度Tenengrad×ISO折算,
+        # sharpness_worker后台补算, NULL=未算(自动预选按待定处理)
+        if "sharpness" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN sharpness REAL")
+        if "cand_json" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN cand_json TEXT")
+        if "phash" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN phash TEXT")
+        if "group_id" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN group_id TEXT")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_photos_group ON photos(group_id)")
+        if "missing" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN missing INTEGER DEFAULT 0")
+        # 选片三态/备注/组锁定(1.0冲刺①+⑨culling): pick=''未标/'keep'
+        # 保留/'pending'待定/'reject'拒绝; group_lock=1人工拆合组,
+        # regroup_bursts跳过锁定照片(人工标记不因重跑丢失)
+        if "pick" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN pick TEXT DEFAULT ''")
+        if "pick_note" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN pick_note TEXT DEFAULT ''")
+        if "group_lock" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN group_lock INTEGER DEFAULT 0")
+        # 版权信息(1.0冲刺⑰): 照片级覆盖存单JSON列保三态——
+        # {"creator": "x"}=覆盖 / {"creator": null}=明确清空 / 缺省=继承
+        # 库级默认(settings.copyright_defaults); 库级默认+sidecar同步
+        if "cp_json" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN cp_json TEXT")
+        # RAW/DNG附属文件(1.0冲刺⑧): 同名成对(JPG+RAW/DNG)导入时JPG做
+        # 主文件参与识别/美学, RAW挂附属(路径+hash), 识别/美学跳过;
+        # 只有RAW无JPG时RAW自己做主文件照常识别(0.9.0第8条拍板)
+        if "raw_path" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN raw_path TEXT")
+        if "raw_hash" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN raw_hash TEXT")
+        # 视频归档(1.0冲刺⑬, 2026-11-19用户拍板开发): is_video=种类单源
+        # (pending识别/缩略图/角标/播放判定), duration=秒(角标显示)——
+        # 识别worker跳过视频, 抽帧识别走独立入口(core/video.py)
+        if "is_video" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN is_video INTEGER DEFAULT 0")
+            self.conn.execute(
+                "UPDATE photos SET is_video=1 WHERE lower(path) LIKE '%.mp4'"
+                " OR lower(path) LIKE '%.mov' OR lower(path) LIKE '%.avi'"
+                " OR lower(path) LIKE '%.mkv'")
+        if "duration" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN duration REAL")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_photos_pick ON photos(pick)")
+        # 拒绝片隔离区(1.0冲刺⑨③): 文件移入<库>/隔离区/<操作编号>/,
+        # 照片记录不删只改path(缩略图/识别/评分全保留), 可恢复原路径
+        # (原路径被占则拒绝, 绝不覆盖); 不提供永久删除
+        if not self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='quarantine'").fetchone():
+            self.conn.execute(
+                "CREATE TABLE quarantine("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "photo_id INTEGER NOT NULL REFERENCES photos(id),"
+                "op_no TEXT NOT NULL,"
+                "quar_path TEXT NOT NULL,"
+                "orig_path TEXT NOT NULL,"
+                "file_hash TEXT NOT NULL,"
+                "moved_at TEXT DEFAULT (datetime('now','localtime')),"
+                "restored_at TEXT)")
+        # 隔离即拒绝(收口与长远 WP-M M2): 移入时把原 pick/pick_note 存进
+        # prev_pick/prev_note 再标 reject, 恢复时还原(NULL=旧数据不动标记)
+        qcols = {r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(quarantine)")}
+        if "prev_pick" not in qcols:
+            self.conn.execute(
+                "ALTER TABLE quarantine ADD COLUMN prev_pick TEXT")
+        if "prev_note" not in qcols:
+            self.conn.execute(
+                "ALTER TABLE quarantine ADD COLUMN prev_note TEXT")
+        # 自定义标签/作品集(1.0冲刺⑭⑮, 外部总纲吸收项): 照片↔标签/
+        # 照片↔作品集双多对多; 标签扁平无层级无颜色(拍板), 作品集名
+        # 避开星级"收藏"撞名(拍板)
+        if not self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='tags'").fetchone():
+            self.conn.execute(
+                "CREATE TABLE tags("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "name TEXT NOT NULL UNIQUE)")
+            self.conn.execute(
+                "CREATE TABLE photo_tags("
+                "photo_id INTEGER NOT NULL REFERENCES photos(id) "
+                "  ON DELETE CASCADE,"
+                "tag_id INTEGER NOT NULL REFERENCES tags(id) "
+                "  ON DELETE CASCADE,"
+                "PRIMARY KEY(photo_id, tag_id))")
+        if not self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='collections'").fetchone():
+            self.conn.execute(
+                "CREATE TABLE collections("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "name TEXT NOT NULL UNIQUE,"
+                "created_at TEXT DEFAULT (datetime('now','localtime')))")
+            self.conn.execute(
+                "CREATE TABLE collection_photos("
+                "collection_id INTEGER NOT NULL REFERENCES collections(id) "
+                "  ON DELETE CASCADE,"
+                "photo_id INTEGER NOT NULL REFERENCES photos(id) "
+                "  ON DELETE CASCADE,"
+                "sort_order INTEGER DEFAULT 0,"
+                "added_at TEXT DEFAULT (datetime('now','localtime')),"
+                "PRIMARY KEY(collection_id, photo_id))")
+        self._dedupe_records()
+        self._refresh_species_pinyin_if_stale()
+
+    def _dedupe_records(self):
+        """自愈: 同一照片同一rank多条记录(0.8.0-test3识别与sidecar回填
+        并发写入的历史脏数据)——每条照片每rank只留一条, 优先级:
+        人工(确认/复核/手工/改框) > 带候选(top5) > 最新。多鸟照片的
+        rank1/rank2不同rank, 不受影响。"""
+        dup = self.conn.execute(
+            "SELECT photo_id, rank, COUNT(*) n FROM records "
+            "GROUP BY photo_id, rank HAVING n>1").fetchall()
+        if not dup:
+            return
+        removed = 0
+        for d in dup:
+            rows = self.conn.execute(
+                "SELECT id, confirmed_code, reviewed, source, top5_json "
+                "FROM records WHERE photo_id=? AND rank=? ORDER BY id",
+                (d["photo_id"], d["rank"])).fetchall()
+
+            def score(r):
+                if r["confirmed_code"] or r["reviewed"] or \
+                        r["source"] in ("manual", "rebox"):
+                    return 3
+                if r["top5_json"] and r["top5_json"] not in ("", "[]"):
+                    return 1
+                return 0
+
+            # 人工多条都保留(用户可能真的标了两只); 无人工时只留最优一条
+            humans = [r for r in rows if score(r) == 3]
+            if humans:
+                keep_ids = {r["id"] for r in humans}
+            else:
+                best = max(rows, key=lambda r: (score(r), r["id"]))
+                keep_ids = {best["id"]}
+            for r in rows:
+                if r["id"] not in keep_ids:
+                    self.conn.execute("DELETE FROM records WHERE id=?",
+                                      (r["id"],))
+                    removed += 1
+        if removed:
+            self.conn.commit()
+
+    def _refresh_species_pinyin_if_stale(self):
+        """鸟名多音字词典升级时刷新已有老库的 species 拼音搜索列。"""
+        from .core.pinyin import (PINYIN_VERSION, bird_pinyin_initials,
+                                  bird_pinyin_normal)
+        if self.get_setting("pinyin_version", "") == PINYIN_VERSION:
+            return
+        rows = self.conn.execute(
+            "SELECT code, cn FROM species WHERE cn IS NOT NULL AND cn<>''"
+        ).fetchall()
+        if not rows:
+            return
+        updates = [(bird_pinyin_normal(r["cn"]), bird_pinyin_initials(r["cn"]),
+                    r["code"]) for r in rows]
+        self.conn.executemany(
+            "UPDATE species SET cn_pinyin=?, cn_initials=? WHERE code=?",
+            updates)
+        self.set_setting("pinyin_version", PINYIN_VERSION)
+        self.conn.commit()
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.db_path, timeout=30.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=30000")
+            self._local.conn = conn
+        return conn
+
+    # ---------- settings ----------
+    def get_setting(self, key: str, default: str = "") -> str:
+        row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str):
+        self.conn.execute(
+            "INSERT INTO settings(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+        self.conn.commit()
+
+    # ---------- species 目录 ----------
+    def species_filled(self) -> bool:
+        n = self.conn.execute("SELECT COUNT(*) FROM species").fetchone()[0]
+        return n > 0
+    def fill_species(self):
+        """从资产填充图鉴(11171种) + 拼音搜索字段 + IUCN。
+        cn_name_overrides.json(可选)覆盖个别中文名——默认名取自APK
+        catalog_v2.bin, 与国内标准名录不一致的在此修正(2026-11-02:
+        brrmin1 褐背山椒鸟→小灰山椒鸟, 与SuperPicky/IOC一致)。"""
+        from .core.pinyin import (PINYIN_VERSION, bird_pinyin_initials,
+                                  bird_pinyin_normal)
+        catalog = json.loads((ASSETS / "data" / "species_catalog.json").read_text(encoding="utf-8"))
+        labels = json.loads((ASSETS / "data" / "labels.json").read_text(encoding="utf-8"))
+        classifier_codes = {l["code"] for l in labels}
+        iucn = load_iucn_status()
+        overrides_path = ASSETS / "data" / "cn_name_overrides.json"
+        overrides = {}
+        if overrides_path.exists():
+            try:
+                overrides = {k: v for k, v in json.loads(
+                    overrides_path.read_text(encoding="utf-8")).items()
+                    if not k.startswith("_")}
+            except ValueError:
+                overrides = {}
+        rows = []
+        for s in catalog:
+            cn = overrides.get(s["code"]) or s["cn"] or s["en"]
+            rows.append((
+                s["code"], cn, s["en"], s["sci"],
+                s["order"][1] or "", s["family"][1] or "", s["genus"][0] or "",
+                iucn.get(s["code"], ""), 1 if s["code"] in classifier_codes else 0,
+                bird_pinyin_normal(cn), bird_pinyin_initials(cn),
+            ))
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO species(code,cn,en,sci,order_cn,family_cn,genus,"
+            "iucn,in_classifier,cn_pinyin,cn_initials) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
+        self.set_setting("pinyin_version", PINYIN_VERSION)
+        print(f"species filled: {len(rows)}")
+
+    def species_info(self, code: str):
+        return self.conn.execute("SELECT * FROM species WHERE code=?", (code,)).fetchone()
+
+    # ---------- photos ----------
+    def photo_by_path(self, path: str):
+        return self.conn.execute("SELECT * FROM photos WHERE path=?", (path,)).fetchone()
+
+    def existing_hashes(self, hashes: list[str]) -> set[str]:
+        if not hashes:
+            return set()
+        q = ("SELECT file_hash FROM photos WHERE file_hash IN (%s)"
+             % ",".join("?" * len(hashes)))
+        return {r["file_hash"] for r in self.conn.execute(q, hashes)}
+
+    def add_photo(self, path: str, file_hash: str, size: int, mtime: float,
+                  width: int, height: int, batch_id: int) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO photos(path,file_hash,size,mtime,width,height,batch_id) "
+            "VALUES(?,?,?,?,?,?,?)", (path, file_hash, size, mtime, width, height, batch_id))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def photo_count(self) -> int:
+        """库内当前照片总数。
+
+        计数规则(引用模式同样适用, 全库唯一口径):
+        · 只数 photos 表现存行 —— 「从鸟迹移除」立即减1, 重新导入立即加1;
+          原文件丢失(引用模式换电脑)仍计数, 由missing_files另行提示。
+        · 时间线总数/状态栏"库内N张"/成就页照片里程碑/时间线全选
+          全部取本函数, 不存在第二套口径。
+        """
+        return self.conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+
+    def region_for_photo(self, photo_id: int) -> str | None:
+        row = self.conn.execute(
+            "SELECT b.region_id FROM photos p JOIN batches b ON b.id=p.batch_id "
+            "WHERE p.id=?", (photo_id,)).fetchone()
+        return row["region_id"] if row else None
+
+    def all_photos(self) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT p.id, p.path, e.dt_original FROM photos p "
+            "LEFT JOIN exif e ON e.photo_id=p.id ORDER BY p.id").fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------- exif ----------
+    def add_exif(self, photo_id: int, ex: dict):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO exif(photo_id,dt_original,make,model,lens,iso,"
+            "exposure,fnum,focal_len,gps_lat,gps_lon,orientation,artist) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (photo_id, ex.get("dt_original"), ex.get("make"), ex.get("model"),
+             ex.get("lens"), ex.get("iso"), ex.get("exposure"), ex.get("fnum"),
+             ex.get("focal_len"), ex.get("gps_lat"), ex.get("gps_lon"),
+             ex.get("orientation"), ex.get("artist")))
+        self.conn.commit()
+
+    # ---------- records ----------
+    def has_human_record(self, photo_id: int) -> bool:
+        """该照片是否有人工痕迹(确认/复核/手工标注/改框)。
+
+        自动识别结果一律不得覆盖人工结果(2026-11-05: sidecar回填与
+        识别并发时, 两套rank=1同时存在→查看器显示两个"主鸟")。"""
+        row = self.conn.execute(
+            "SELECT 1 FROM records WHERE photo_id=? AND "
+            "(confirmed_code IS NOT NULL OR reviewed=1 "
+            " OR source IN ('manual','rebox')) LIMIT 1",
+            (photo_id,)).fetchone()
+        return row is not None
+
+    def add_records(self, photo_id: int, recs: list[dict]):
+        # 幂等: 同一照片的自动识别结果整体替换(此前直接INSERT, 识别与
+        # sidecar回填并发时产生重复rank——查看器两个"主鸟", 0.8.0-test3)
+        if recs and self.has_human_record(photo_id):
+            return                      # 人工结果优先, 自动结果不落库
+        self.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
+        for i, r in enumerate(recs, 1):
+            top5 = [{"code": t["code"], "prob": t["prob"]} for t in r.get("top5", [])]
+            self.conn.execute(
+                "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
+                "box_json,top5_json,eye_json) VALUES(?,?,?,?,?,?,?,?)",
+                (photo_id, r["species_code"], i, r.get("confidence", 0),
+                 r.get("source", "detect"), json.dumps(r.get("box")),
+                 json.dumps(top5, ensure_ascii=False),
+                 json.dumps(r.get("eye")) if r.get("eye") else None))
+        if recs:
+            self.conn.execute("UPDATE photos SET cand_json=NULL WHERE id=?",
+                              (photo_id,))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def pending_photo_ids(self) -> list[int]:
+        rows = self.conn.execute(
+            "SELECT p.id FROM photos p "
+            "LEFT JOIN records r ON r.photo_id=p.id "
+            "WHERE r.id IS NULL AND p.rec_fail < 3 "
+            "AND IFNULL(p.is_video,0)=0 ORDER BY p.id").fetchall()
+        return [r["id"] for r in rows]
+
+    def bump_rec_fail(self, photo_id: int):
+        self.conn.execute("UPDATE photos SET rec_fail=rec_fail+1 WHERE id=?",
+                          (photo_id,))
+        self.conn.commit()
+
+    def mark_no_bird(self, photo_id: int):
+        """识别完成但没写出鸟种(raw<写名下限/名录落空/无检测/非鸟):
+        不再自动重试, 照片保留在时间线, 可在查看器手工标注。
+        cand_json清空(0.2~0.5的低置信已改为写名进待复核, 2026-11-02傍晚,
+        旧库残留的候选不再展示)。"""
+        self.conn.execute(
+            "UPDATE photos SET rec_fail=3, cand_json=NULL WHERE id=?",
+            (photo_id,))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def mark_not_bird(self, photo_id: int):
+        """待复核「不是鸟」: 撤回该照片的识别记录并标为无鸟(未识别)。
+        用于检测器把蛇/其他动物误检成鸟的情况(2026-11-02用户语义:
+        没鸟的进未识别)。照片仍在时间线, 可随时重新识别/手工标注。"""
+        self.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
+        self.conn.execute(
+            "UPDATE photos SET rec_fail=3, cand_json=NULL WHERE id=?",
+            (photo_id,))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def reset_recognition(self, photo_ids: list[int], scope: str = "all"):
+        """批量重新识别前清记录。scope='all'=全量(人工确认一并清除,
+        旧行为); scope='pending'=增量(1.0冲刺②)——只处理**无人工痕迹**
+        的照片(未识别/待复核/低置信都在其中), 人工确认过的照片完全不
+        动(识别永不覆盖人工结果)。返回实际重置的photo_id列表。"""
+        ids = list(photo_ids)
+        if scope == "pending":
+            ids = [pid for pid in ids if not self._has_human_edit(pid)]
+        for pid in ids:
+            self.conn.execute("DELETE FROM records WHERE photo_id=?", (pid,))
+            self.conn.execute(
+                "UPDATE photos SET rec_fail=0, cand_json=NULL WHERE id=?",
+                (pid,))
+        if ids:
+            self.conn.commit()
+            self._sidecar_touch(photo_ids=ids)
+        return ids
+
+    def _has_human_edit(self, photo_id: int) -> bool:
+        """照片识别记录里是否有人工痕迹(reviewed=1或confirmed_code)。
+        与core.sidecar._has_human_edit同语义(库侧单源)。"""
+        row = self.conn.execute(
+            "SELECT 1 FROM records WHERE photo_id=? AND (reviewed=1 OR "
+            "confirmed_code IS NOT NULL) LIMIT 1", (photo_id,)).fetchone()
+        return bool(row)
+
+    # ---------- 标签/作品集(1.0冲刺⑭⑮) ----------
+
+    def tags_list(self) -> list[dict]:
+        """全部标签+使用计数(名称升序; 用户数据名不翻译)。"""
+        rows = self.conn.execute(
+            "SELECT t.id, t.name, COUNT(pt.photo_id) AS n FROM tags t "
+            "LEFT JOIN photo_tags pt ON pt.tag_id=t.id "
+            "GROUP BY t.id ORDER BY t.name").fetchall()
+        return [dict(r) for r in rows]
+
+    def tag_create(self, name: str) -> int:
+        """建标签(同名幂等, 返回tag_id)。"""
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("empty tag name")
+        self.conn.execute("INSERT OR IGNORE INTO tags(name) VALUES(?)", (name,))
+        self.conn.commit()
+        return self.conn.execute(
+            "SELECT id FROM tags WHERE name=?", (name,)).fetchone()["id"]
+
+    def tag_delete(self, tag_id: int):
+        """删标签(关联随ON DELETE CASCADE; 主连接才可靠, 显式双删)。"""
+        self.conn.execute("DELETE FROM photo_tags WHERE tag_id=?", (tag_id,))
+        self.conn.execute("DELETE FROM tags WHERE id=?", (tag_id,))
+        self.conn.commit()
+
+    def tags_of(self, photo_id: int) -> list[str]:
+        rows = self.conn.execute(
+            "SELECT t.name FROM tags t JOIN photo_tags pt ON pt.tag_id=t.id "
+            "WHERE pt.photo_id=? ORDER BY t.name", (photo_id,)).fetchall()
+        return [r["name"] for r in rows]
+
+    def photo_tags_set(self, photo_id: int, names: list[str]):
+        """整批设置照片标签(差量同步; 标签名不存在则顺手建)。"""
+        want = [n.strip() for n in (names or []) if n.strip()]
+        have = {r["tag_id"]: r["name"] for r in self.conn.execute(
+            "SELECT t.id AS tag_id, t.name FROM tags t "
+            "JOIN photo_tags pt ON pt.tag_id=t.id WHERE pt.photo_id=?",
+            (photo_id,)).fetchall()}
+        for name in want:
+            tid = self.tag_create(name)
+            if tid not in have:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO photo_tags(photo_id, tag_id) "
+                    "VALUES(?,?)", (photo_id, tid))
+        want_names = set(want)
+        for tid, name in have.items():
+            if name not in want_names:
+                self.conn.execute(
+                    "DELETE FROM photo_tags WHERE photo_id=? AND tag_id=?",
+                    (photo_id, tid))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def collections_list(self) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT c.id, c.name, c.created_at, "
+            "  COUNT(cp.photo_id) AS n FROM collections c "
+            "LEFT JOIN collection_photos cp ON cp.collection_id=c.id "
+            "GROUP BY c.id ORDER BY c.created_at DESC, c.id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def collection_create(self, name: str) -> int:
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("empty collection name")
+        self.conn.execute(
+            "INSERT OR IGNORE INTO collections(name) VALUES(?)", (name,))
+        self.conn.commit()
+        return self.conn.execute(
+            "SELECT id FROM collections WHERE name=?", (name,)).fetchone()["id"]
+
+    def collection_delete(self, collection_id: int):
+        """删作品集(成员关系随删, 照片记录不受影响)。"""
+        self.conn.execute(
+            "DELETE FROM collection_photos WHERE collection_id=?",
+            (collection_id,))
+        self.conn.execute("DELETE FROM collections WHERE id=?",
+                          (collection_id,))
+        self.conn.commit()
+
+    def collection_rename(self, collection_id: int, name: str):
+        """重命名作品集(UI重设计c4; 空名/重名 ValueError)。"""
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("empty collection name")
+        dup = self.conn.execute(
+            "SELECT id FROM collections WHERE name=? AND id<>?",
+            (name, collection_id)).fetchone()
+        if dup:
+            raise ValueError("duplicate collection name")
+        self.conn.execute("UPDATE collections SET name=? WHERE id=?",
+                          (name, collection_id))
+        self.conn.commit()
+
+    def collection_cover(self, collection_id: int) -> int | None:
+        """集内封面照片id(UI重设计c4): 标记档位最高, 同档 aesthetic 最高
+        (并列取主记录置信高), 空集 None。缩略图管线由调用方走
+        media.ensure_thumbnail。"""
+        row = self.conn.execute(
+            "SELECT cp.photo_id FROM collection_photos cp "
+            "LEFT JOIN photos p ON p.id=cp.photo_id "
+            "LEFT JOIN v_records v ON v.photo_id=cp.photo_id AND v.rank=1 "
+            "WHERE cp.collection_id=? "
+            f"ORDER BY {mark_tier_sql('p')} DESC, "
+            "IFNULL(p.aesthetic, -1) DESC, IFNULL(v.confidence, 0) DESC, "
+            "cp.sort_order, cp.photo_id LIMIT 1",
+            (collection_id,)).fetchone()
+        return row["photo_id"] if row else None
+
+    def collection_stats(self, collection_id: int) -> dict:
+        """集内概览(UI重设计c4): 张数/鸟种数/首末拍摄日期(卡片展示用)。"""
+        pids = self.collection_photos_of(collection_id)
+        n_sp = n = 0
+        d1 = d2 = None
+        if pids:
+            ph = ",".join("?" * len(pids))
+            row = self.conn.execute(
+                f"SELECT COUNT(DISTINCT v.eff_code) c FROM v_records v "
+                f"WHERE v.photo_id IN ({ph})", pids).fetchone()
+            n_sp = row["c"]
+            n = len(pids)
+            row = self.conn.execute(
+                f"SELECT MIN(e.dt_original) a, MAX(e.dt_original) b "
+                f"FROM exif e WHERE e.photo_id IN ({ph})", pids).fetchone()
+            d1, d2 = row["a"], row["b"]
+        return {"n": n, "species": n_sp, "first": d1, "last": d2}
+
+    def collection_photos_of(self, collection_id: int) -> list[int]:
+        rows = self.conn.execute(
+            "SELECT photo_id FROM collection_photos WHERE collection_id=? "
+            "ORDER BY sort_order, photo_id", (collection_id,)).fetchall()
+        return [r["photo_id"] for r in rows]
+
+    def collections_of(self, photo_id: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT c.id, c.name FROM collections c "
+            "JOIN collection_photos cp ON cp.collection_id=c.id "
+            "WHERE cp.photo_id=? ORDER BY c.name", (photo_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def collection_set_photos(self, collection_id: int, photo_ids: list[int]):
+        """整批重设作品集成员(差量同步; 追加的sort_order=当前max+序)。"""
+        have = {r["photo_id"] for r in self.conn.execute(
+            "SELECT photo_id FROM collection_photos WHERE collection_id=?",
+            (collection_id,)).fetchall()}
+        nxt = self.conn.execute(
+            "SELECT IFNULL(MAX(sort_order),0)+1 FROM collection_photos "
+            "WHERE collection_id=?", (collection_id,)).fetchone()[0]
+        want = list(dict.fromkeys(photo_ids or []))
+        for pid in want:
+            if pid not in have:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO collection_photos(collection_id,"
+                    "photo_id,sort_order) VALUES(?,?,?)",
+                    (collection_id, pid, nxt))
+                nxt += 1
+        want_set = set(want)
+        for pid in have:
+            if pid not in want_set:
+                self.conn.execute(
+                    "DELETE FROM collection_photos WHERE collection_id=? "
+                    "AND photo_id=?", (collection_id, pid))
+        self.conn.commit()
+
+    def collection_sync_from_pick(self, collection_id: int,
+                                  pick: str = "keep") -> dict:
+        """作品集与标记同步(收口与长远 WP-M M3「保留就是作品」): 把成员
+        整体替换成当前所有打了给定三态(pick, 默认 keep)的照片——删掉不在
+        其中的成员关系、补上缺的, 只动成员关系不动照片与标注。
+        返回 {"added": 新增, "removed": 移出, "total": 现有张数}。"""
+        if pick not in ("keep", "pending", "reject"):
+            raise ValueError(f"bad pick: {pick!r}")
+        want = [r["id"] for r in self.conn.execute(
+            "SELECT id FROM photos WHERE pick=? ORDER BY id", (pick,))]
+        before = set(self.collection_photos_of(collection_id))
+        self.collection_set_photos(collection_id, want)
+        after = set(self.collection_photos_of(collection_id))
+        return {"added": len(after - before), "removed": len(before - after),
+                "total": len(after)}
+
+    # ---------- 作品集清单导出/导入(收口与长远 WP-G2, 第10节) ----------
+
+    COLL_IO_FORMAT = "birdtrace-collections"
+    COLL_IO_VERSION = 1
+
+    def collections_export_json(self, collection_ids=None) -> dict:
+        """作品集→可交换清单: 成员按库内顺序用 file_hash 表示,
+        exported_at=本地时间 ISO 串。collection_ids=None 导出全部
+        (collections_list 现有顺序); 没有任何集时导出空清单(合法)。"""
+        from datetime import datetime
+        cols = []
+        if collection_ids is None:
+            cols = self.collections_list()
+        else:
+            for cid in collection_ids:
+                row = self.conn.execute(
+                    "SELECT id, name FROM collections WHERE id=?",
+                    (cid,)).fetchone()
+                if row:
+                    cols.append(dict(row))
+        out = []
+        for c in cols:
+            hashes = [r["file_hash"] for r in self.conn.execute(
+                "SELECT p.file_hash FROM collection_photos cp "
+                "JOIN photos p ON p.id=cp.photo_id WHERE cp.collection_id=? "
+                "ORDER BY cp.sort_order, cp.photo_id", (c["id"],))]
+            out.append({"name": c["name"], "members": hashes})
+        return {"format": self.COLL_IO_FORMAT,
+                "version": self.COLL_IO_VERSION,
+                "exported_at": datetime.now().isoformat(timespec="seconds"),
+                "collections": out}
+
+    def collections_import_json(self, data: dict) -> dict:
+        """清单→作品集: data 是已解析的 dict; format/version/结构不对抛
+        ValueError(文案=「不是鸟迹的作品集清单文件」)。成员按 file_hash
+        匹配(库里同指纹多条取 id 最小), 本库没有的计入 missing 不建成员。
+        中途出错整体回滚不留半截。返回 {"collections": 新建集数,
+        "linked": 成功建立的成员关系数(全部集合计), "missing": 缺照片数}。"""
+        err = t("不是鸟迹的作品集清单文件",
+                "This is not a BirdTrace collections manifest")
+        if not isinstance(data, dict) \
+                or data.get("format") != self.COLL_IO_FORMAT \
+                or data.get("version") != self.COLL_IO_VERSION \
+                or not isinstance(data.get("collections"), list):
+            raise ValueError(err)
+        colls = []
+        for c in data["collections"]:
+            if not isinstance(c, dict) \
+                    or not isinstance(c.get("name"), str) \
+                    or not isinstance(c.get("members"), list) \
+                    or not all(isinstance(h, str) for h in c["members"]) \
+                    or not c["name"].strip():
+                raise ValueError(err)
+            colls.append((c["name"].strip(), c["members"]))
+        linked = missing = 0
+        try:
+            for name, members in colls:
+                cid = self._collection_create_import(name)
+                for i, h in enumerate(members):
+                    row = self.conn.execute(
+                        "SELECT id FROM photos WHERE file_hash=? "
+                        "ORDER BY id LIMIT 1", (h,)).fetchone()
+                    if row is None:
+                        missing += 1
+                        continue
+                    cur = self.conn.execute(
+                        "INSERT OR IGNORE INTO collection_photos("
+                        "collection_id,photo_id,sort_order) VALUES(?,?,?)",
+                        (cid, row["id"], i + 1))
+                    if cur.rowcount > 0:
+                        linked += 1
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()      # 不留半截作品集
+            raise
+        return {"collections": len(colls), "linked": linked,
+                "missing": missing}
+
+    def _collection_create_import(self, name: str) -> int:
+        """导入用建集(不提交, 由 collections_import_json 统一提交):
+        同名已存在依次改叫「名 (导入)」「名 (导入 2)」「名 (导入 3)」…"""
+        sfx = t("导入", "imported")
+        k = 1
+        while True:
+            cand = name if k == 1 else \
+                (f"{name} ({sfx})" if k == 2 else f"{name} ({sfx} {k - 1})")
+            if not self.conn.execute(
+                    "SELECT 1 FROM collections WHERE name=?",
+                    (cand,)).fetchone():
+                self.conn.execute(
+                    "INSERT INTO collections(name) VALUES(?)", (cand,))
+                return self.conn.execute(
+                    "SELECT id FROM collections WHERE name=?",
+                    (cand,)).fetchone()["id"]
+            k += 1
+
+    # ---------- 版权信息(1.0冲刺⑰, 三态单源) ----------
+
+    CP_FIELDS = ("creator", "copyright_owner", "copyright_notice",
+                 "credit_line", "rights_usage_terms")
+
+    def copyright_defaults_set(self, **kw):
+        """库级默认版权(设置页表单; 存settings.copyright_defaults JSON)。"""
+        cur = json.loads(self.get_setting("copyright_defaults", "{}") or "{}")
+        for k, v in kw.items():
+            if k in self.CP_FIELDS:
+                cur[k] = (v or "").strip()
+        self.set_setting("copyright_defaults", json.dumps(cur, ensure_ascii=False))
+
+    def copyright_defaults_get(self) -> dict:
+        try:
+            obj = json.loads(self.get_setting("copyright_defaults", "{}")
+                             or "{}")
+            return obj if isinstance(obj, dict) else {}
+        except ValueError:
+            return {}
+
+    def set_photo_copyright(self, photo_id: int, overrides: dict):
+        """照片级版权覆盖(三态): 字段值=覆盖, None=明确清空(不继承
+        库级默认), 不出现的字段=继承。只存JSON不碰原图EXIF(写回只走
+        ⑪的显式开关)。"""
+        self.conn.execute("UPDATE photos SET cp_json=? WHERE id=?",
+                          (json.dumps(overrides or {}, ensure_ascii=False),
+                           photo_id))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def effective_copyright(self, photo_id: int) -> dict:
+        """统一有效版权(单源): 照片级覆盖>照片级清空>库级默认。
+        静态站展示/XMP写回/分享卡署名都必须调本接口, 不得各自实现
+        字段合并。EXIF Artist不作数据源(只在分享卡默认值链尾回落)。"""
+        base = self.copyright_defaults_get()
+        row = self.conn.execute("SELECT cp_json FROM photos WHERE id=?",
+                                (photo_id,)).fetchone() if photo_id else None
+        if row and row["cp_json"]:
+            try:
+                over = json.loads(row["cp_json"])
+            except ValueError:
+                over = {}
+            if isinstance(over, dict):
+                for k in self.CP_FIELDS:
+                    if k in over:
+                        base[k] = over[k] if over[k] is not None else ""
+        return {k: base.get(k, "") for k in self.CP_FIELDS}
+
+    def set_confirmed(self, record_id: int, code: str | None):
+        """人工确认/纠正: 写confirmed_code并标记已复核。"""
+        self.conn.execute(
+            "UPDATE records SET confirmed_code=?, reviewed=1 WHERE id=?",
+            (code, record_id))
+        self.conn.commit()
+        self._sidecar_touch(record_id=record_id)
+        self._xmp_touch(record_id=record_id)   # ⑪可选写回(设置默认关)
+
+    def _xmp_touch(self, record_id: int):
+        """⑪XMP写回钩子: 设置开启且为JPEG时, 人工确认后把生效鸟种/
+        日期/版权写进原图XMP(原子写, 失败静默——绝不影响确认本身)。"""
+        try:
+            if self.get_setting("xmp_writeback", "0") != "1":
+                return
+            r = self.conn.execute(
+                "SELECT photo_id FROM records WHERE id=?",
+                (record_id,)).fetchone()
+            if r:
+                from .core.xmp_write import maybe_write_for_photo
+                maybe_write_for_photo(self, r["photo_id"])
+        except Exception:
+            pass
+
+    def set_species_batch(self, photo_ids: list[int], to_code: str,
+                          from_code: str | None = None) -> int:
+        """批量改判鸟种(鸟种库多选): 所选照片里生效鸟种=from_code的记录
+        写confirmed_code=to_code并标已复核; from_code=None时不限来源种。
+        只动人工确认值, AI原值(species_code)与top5不动, 统计走eff_code
+        自动跟上。多鸟照片里其他种的记录不受影响。返回改动记录数。"""
+        n = 0
+        for pid in photo_ids:
+            rows = self.conn.execute(
+                "SELECT id, species_code, confirmed_code FROM records "
+                "WHERE photo_id=?", (pid,)).fetchall()
+            for r in rows:
+                eff = r["confirmed_code"] or r["species_code"]
+                if eff == to_code:
+                    continue
+                if from_code is not None and eff != from_code:
+                    continue
+                self.conn.execute(
+                    "UPDATE records SET confirmed_code=?, reviewed=1 "
+                    "WHERE id=?", (to_code, r["id"]))
+                n += 1
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=list(photo_ids))
+        if n and self.get_setting("xmp_writeback", "0") == "1":
+            for pid in photo_ids:   # ⑪批量改判同样写回(失败静默)
+                try:
+                    from .core.xmp_write import maybe_write_for_photo
+                    maybe_write_for_photo(self, pid)
+                except Exception:
+                    pass
+        return n
+
+    # ---------- 选片工作流(1.0冲刺①+⑨culling, 2026-11-18) ----------
+
+    def set_rating(self, photo_ids, rating: int) -> int:
+        """人工星级(0=清星, 1~5)。与AI美学分(aesthetic列)互不干扰:
+        重识别/美学重算永不覆盖人工评分。sidecar随标注走(已有编辑优先)。"""
+        rating = max(0, min(5, int(rating)))
+        ids = list(photo_ids)
+        if not ids:
+            return 0
+        q = ",".join("?" * len(ids))
+        cur = self.conn.execute(
+            f"UPDATE photos SET rating=? WHERE id IN ({q})", [rating] + ids)
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=ids)
+        return cur.rowcount
+
+    def set_pick(self, photo_ids, pick: str, note: str | None = None) -> int:
+        """选片三态: 'keep'保留/'pending'待定/'reject'拒绝/''清除;
+        note=备注(只记库不碰文件)。pick非空且note未提供(None)→只改
+        三态保留原备注(批量打三态不清备注, 2026-12-13); note显式给出
+        (含空串=清空备注)才改写; pick=''清态仍同时清备注。"""
+        if pick not in ("", "keep", "pending", "reject"):
+            raise ValueError(f"bad pick: {pick!r}")
+        ids = list(photo_ids)
+        if not ids:
+            return 0
+        q = ",".join("?" * len(ids))
+        if pick:
+            if note is None:   # 未提供备注: 批量打三态不清已有备注
+                cur = self.conn.execute(
+                    f"UPDATE photos SET pick=? WHERE id IN ({q})",
+                    [pick] + ids)
+            else:              # 显式给出(空串=清空备注)
+                cur = self.conn.execute(
+                    f"UPDATE photos SET pick=?, pick_note=? WHERE id IN ({q})",
+                    [pick, note] + ids)
+        else:
+            cur = self.conn.execute(
+                f"UPDATE photos SET pick='', pick_note='' WHERE id IN ({q})",
+                ids)
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=ids)
+        return cur.rowcount
+
+    def quarantine_move(self, photo_ids: list[int]) -> dict:
+        """拒绝片隔离(⑨③): 文件移入 <库>/隔离区/<操作编号>/, 库path
+        同步更新, 照片记录/识别/评分全保留(sidecar按file_hash键不受
+        影响)。仅处理文件存在且未隔离的照片; 单文件失败不中断整批
+        (计入failed)。绝不覆盖: 隔离目录为新建空目录, 同批同名冲突
+        加序号(文件名无害变化, 实际位置记入quar_path)。
+        隔离即拒绝(收口与长远 WP-M M2): 移入的同时把照片标为
+        pick='reject'(原 pick/pick_note 记进 prev_pick/prev_note,
+        已是拒绝片的只移文件不重复记), 恢复时还原原标记。"""
+        import shutil
+        import time
+        import uuid
+        ids = list(photo_ids)
+        op = "Q" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        # 隔离区目录名=用户可见路径, 中文目录名(方案⑨③原文); 不入
+        # 翻译(文件系统路径, 与"鸟迹导出"同类)
+        dest_dir = self.root / t("隔离区", "Quarantine") / op
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        moved, failed = [], []
+        used = set()
+        for pid in ids:
+            r = self.conn.execute(
+                "SELECT path, file_hash, pick, pick_note FROM photos "
+                "WHERE id=?", (pid,)).fetchone()
+            if not r:
+                failed.append((pid, t("无记录", "No record")))
+                continue
+            src = Path(r["path"])
+            if not src.is_file():
+                failed.append((pid, t("源文件不存在", "Source file missing")))
+                continue
+            qrows = self.conn.execute(
+                "SELECT 1 FROM quarantine WHERE photo_id=? AND restored_at "
+                "IS NULL", (pid,)).fetchall()
+            if qrows:
+                failed.append((pid, t("已在隔离区", "Already quarantined")))
+                continue
+            dest = dest_dir / src.name
+            k = 1
+            while str(dest) in used or dest.exists():
+                dest = dest_dir / f"{src.stem}_{k}{src.suffix}"
+                k += 1
+            try:
+                shutil.move(str(src), str(dest))
+            except OSError as e:
+                failed.append((pid, t(f"移动失败: {e}", f"Move failed: {e}")))
+                continue
+            used.add(str(dest))
+            self.conn.execute(
+                "UPDATE photos SET path=? WHERE id=?", (str(dest), pid))
+            prev_pick = None if (r["pick"] or "") == "reject" \
+                else (r["pick"] or "")
+            if prev_pick is None:
+                self.conn.execute(
+                    "INSERT INTO quarantine(photo_id, op_no, quar_path, "
+                    "orig_path, file_hash) VALUES (?,?,?,?,?)",
+                    (pid, op, str(dest), r["path"], r["file_hash"]))
+            else:
+                self.conn.execute(
+                    "UPDATE photos SET pick='reject' WHERE id=?", (pid,))
+                self.conn.execute(
+                    "INSERT INTO quarantine(photo_id, op_no, quar_path, "
+                    "orig_path, file_hash, prev_pick, prev_note) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (pid, op, str(dest), r["path"], r["file_hash"],
+                     prev_pick, r["pick_note"] or ""))
+            moved.append(pid)
+        if moved:
+            self._sidecar_touch(photo_ids=moved)
+        self.conn.commit()
+        return {"op_no": op, "dest": str(dest_dir), "moved": moved,
+                "failed": failed}
+
+    def quarantine_restore(self, qids: list[int]) -> dict:
+        """从隔离区恢复到原路径。原路径已存在文件时拒绝(绝不覆盖同名),
+        由用户处理后再试; 原目录已不存在则重建目录。
+        隔离即拒绝的还原侧(WP-M M2): 该行记了 prev_pick 就把照片的
+        pick/pick_note 还原成隔离前的值(prev_pick=''=原来未标); 没记
+        (旧数据/隔离前已是拒绝片)则不动标记。"""
+        import shutil
+        restored, failed = [], []
+        restored_pids: list[int] = []
+        for qid in list(qids):
+            q = self.conn.execute(
+                "SELECT q.photo_id, q.quar_path, q.orig_path, q.prev_pick, "
+                "q.prev_note FROM quarantine q "
+                "WHERE q.id=? AND q.restored_at IS NULL", (qid,)).fetchone()
+            if not q:
+                failed.append((qid, t("无此隔离记录或已恢复",
+                                      "No such quarantine record or restored")))
+                continue
+            orig = Path(q["orig_path"])
+            if orig.exists():
+                failed.append((qid, t(f"原路径已被占用: {orig}",
+                                      f"Original path occupied: {orig}")))
+                continue
+            quar = Path(q["quar_path"])
+            if not quar.is_file():
+                failed.append((qid, t(f"隔离文件缺失: {quar}",
+                                      f"Quarantined file missing: {quar}")))
+                continue
+            try:
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(quar), str(orig))
+            except OSError as e:
+                failed.append((qid, t(f"恢复失败: {e}", f"Restore failed: {e}")))
+                continue
+            self.conn.execute(
+                "UPDATE photos SET path=? WHERE id=?",
+                (q["orig_path"], q["photo_id"]))
+            if q["prev_pick"] is not None:
+                self.conn.execute(
+                    "UPDATE photos SET pick=?, pick_note=? WHERE id=?",
+                    (q["prev_pick"], q["prev_note"] or "", q["photo_id"]))
+            self.conn.execute(
+                "UPDATE quarantine SET restored_at=datetime('now','localtime') "
+                "WHERE id=?", (qid,))
+            restored.append(qid)
+            restored_pids.append(q["photo_id"])
+        if restored_pids:
+            self._sidecar_touch(photo_ids=restored_pids)
+        self.conn.commit()
+        return {"restored": restored, "failed": failed}
+
+    def quarantine_list(self) -> list[dict]:
+        """隔离区未恢复条目(管理对话框: 缩略图/原路径/哈希/时间)。"""
+        rows = self.conn.execute(
+            "SELECT q.id, q.photo_id, q.op_no, q.quar_path, q.orig_path, "
+            "q.file_hash, q.moved_at FROM quarantine q "
+            "WHERE q.restored_at IS NULL ORDER BY q.id").fetchall()
+        return [dict(r) for r in rows]
+
+    def split_from_group(self, photo_ids: list[int]) -> int:
+        """人工拆组(⑨④): 所选照片脱离连拍组(group_id=NULL)并锁定;
+        regroup_bursts跳过锁定照片, 组内其余成员照常自动分组。"""
+        ids = [i for i in photo_ids if i]
+        if not ids:
+            return 0
+        q = ",".join("?" * len(ids))
+        cur = self.conn.execute(
+            f"UPDATE photos SET group_id=NULL, group_lock=1 WHERE id IN ({q})",
+            ids)
+        self.conn.commit()
+        return cur.rowcount
+
+    def merge_into_group(self, photo_ids: list[int]) -> int:
+        """人工合组(⑨④): 所选照片(可跨组/含单张)并成一组, 组号沿用
+        'g<组内最小photo_id>'惯例, 整组锁定防重算打散。"""
+        ids = [i for i in photo_ids if i]
+        if len(ids) < 2:
+            return 0
+        gid = f"g{min(ids)}"
+        q = ",".join("?" * len(ids))
+        cur = self.conn.execute(
+            f"UPDATE photos SET group_id=?, group_lock=1 WHERE id IN ({q})",
+            [gid] + ids)
+        self.conn.commit()
+        return cur.rowcount
+
+    def unlock_group(self, photo_ids: list[int]) -> int:
+        """解除人工锁定, 回到自动分组(下次regroup_bursts自然归位)。"""
+        ids = [i for i in photo_ids if i]
+        if not ids:
+            return 0
+        q = ",".join("?" * len(ids))
+        cur = self.conn.execute(
+            f"UPDATE photos SET group_lock=0 WHERE id IN ({q})", ids)
+        self.conn.commit()
+        return cur.rowcount
+
+    def set_main_record(self, photo_id: int, record_id: int):
+        """把某条识别记录设为该照片的rank=1(主鸟), 其余顺延。"""
+        rows = self.conn.execute(
+            "SELECT id FROM records WHERE photo_id=? ORDER BY rank", (photo_id,)).fetchall()
+        ids = [r["id"] for r in rows if r["id"] != record_id]
+        for i, rid in enumerate([record_id] + ids, 1):
+            self.conn.execute("UPDATE records SET rank=? WHERE id=?", (i, rid))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def append_record(self, photo_id: int, rec: dict):
+        """追加一条人工记录(0.8.6修: 画框识别确认走这里)。
+
+        旧_accept走add_records: 整组替换语义被"人工优先"挡住——同一照片
+        第二只起确认被静默丢弃(与"可连续框多只"矛盾, v0.8.5起verify_rebox
+        即挂)。现追加rank=末尾一行, 既有记录(含人工)一律不动;
+        主鸟判定/统计走eff_code自动跟上, 想换主鸟用set_main_record。
+        rec字段同add_records(species_code/confidence/source/box/top5/eye)。"""
+        nxt = self.conn.execute(
+            "SELECT IFNULL(MAX(rank),0)+1 FROM records WHERE photo_id=?",
+            (photo_id,)).fetchone()[0]
+        top5 = [{"code": c["code"], "prob": c["prob"]}
+                for c in rec.get("top5", [])]
+        self.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
+            "box_json,top5_json,eye_json) VALUES(?,?,?,?,?,?,?,?)",
+            (photo_id, rec["species_code"], nxt, rec.get("confidence", 0),
+             rec.get("source", "rebox"), json.dumps(rec.get("box")),
+             json.dumps(top5, ensure_ascii=False),
+             json.dumps(rec.get("eye")) if rec.get("eye") else None))
+        self.conn.execute(
+            "UPDATE photos SET cand_json=NULL WHERE id=?", (photo_id,))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def remove_record(self, record_id: int) -> None:
+        """删除单条识别记录(多鸟照片清掉误识的次要鸟, 如同种鸟只拍到屁股
+        被认成别的种), 其余记录顺位重排保持rank连续。
+        全部删光时置rec_fail=3: 视同无鸟, 不再被自动重识别
+        (否则下次启动pending又把它识别回来), 仍可手工标注。"""
+        row = self.conn.execute(
+            "SELECT photo_id FROM records WHERE id=?", (record_id,)).fetchone()
+        if not row:
+            return
+        pid = row["photo_id"]
+        self.conn.execute("DELETE FROM records WHERE id=?", (record_id,))
+        rest = self.conn.execute(
+            "SELECT id FROM records WHERE photo_id=? ORDER BY rank",
+            (pid,)).fetchall()
+        if rest:
+            for i, r in enumerate(rest, 1):
+                self.conn.execute("UPDATE records SET rank=? WHERE id=?",
+                                  (i, r["id"]))
+        else:
+            self.conn.execute("UPDATE photos SET rec_fail=3 WHERE id=?", (pid,))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[pid])
+
+    def update_record_box(self, record_id: int, box: list[float]) -> None:
+        """用户在查看器里拖动检测框后写回(仅几何, 不动识别结果)。
+        框变了眼点缓存即失效, 置空待下次出卡重算(0.8.4保头)。"""
+        self.conn.execute(
+            "UPDATE records SET box_json=?, eye_json=NULL WHERE id=?",
+            (json.dumps([round(float(v), 1) for v in box]), record_id))
+        self.conn.commit()
+        self._sidecar_touch(record_id=record_id)
+
+    def replace_record(self, record_id: int, rec: dict) -> None:
+        """"用此框重新识别"落库: 原位替换鸟种/置信度/top5/框, 保持record_id
+        与rank不变(UI刷新简单); 人工确认状态一并重置(等新结果复核)。"""
+        top5 = [{"code": t["code"], "prob": t["prob"]}
+                for t in (rec.get("top5") or [])]
+        self.conn.execute(
+            "UPDATE records SET species_code=?, confidence=?, source=?, "
+            "box_json=?, top5_json=?, reviewed=0, confirmed_code=NULL, "
+            "eye_json=NULL WHERE id=?",
+            (rec["species_code"], rec.get("confidence", 0),
+             rec.get("source", "rebox"),
+             json.dumps(rec.get("box")), json.dumps(top5, ensure_ascii=False),
+             record_id))
+        self.conn.commit()
+        self._sidecar_touch(record_id=record_id)
+
+    def add_manual_record(self, photo_id: int, code: str) -> int:
+        """无识别记录的照片手工标注鸟种(计入全部统计)。"""
+        cur = self.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
+            "reviewed,confirmed_code) VALUES(?,?,1,1.0,'manual',1,?)",
+            (photo_id, code, code))
+        self.conn.execute("UPDATE photos SET cand_json=NULL WHERE id=?",
+                          (photo_id,))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+        return cur.lastrowid
+
+    def remove_photo(self, photo_id: int):
+        """从鸟迹移除照片: 删数据库行与缩略图缓存, 原始文件绝不动。"""
+        row = self.conn.execute(
+            "SELECT file_hash FROM photos WHERE id=?", (photo_id,)).fetchone()
+        if not row:
+            return
+        fhash = row["file_hash"]
+        # 外键级联依赖PRAGMA(连接级), 显式删干净
+        self.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
+        self.conn.execute("DELETE FROM exif WHERE photo_id=?", (photo_id,))
+        self.conn.execute("DELETE FROM photo_tags WHERE photo_id=?", (photo_id,))
+        self.conn.execute("DELETE FROM collection_photos WHERE photo_id=?",
+                          (photo_id,))
+        self.conn.execute("DELETE FROM photos WHERE id=?", (photo_id,))
+        self.conn.commit()
+        d = self.root / "thumbnails" / fhash[:2]
+        if d.exists():
+            for tp in d.glob(f"{fhash}_*.webp"):
+                try:
+                    tp.unlink()
+                except OSError:
+                    pass
+        # 用户清空重测习惯: 全部移除后把编号归零(photos/records/exif/batches),
+        # 让下一次导入从#1开始, 并清掉批次历史(鸟点/物种表保留)
+        if self.conn.execute("SELECT COUNT(*) c FROM photos").fetchone()["c"] == 0:
+            self.conn.execute("DELETE FROM batches")
+            self.conn.execute(
+                "DELETE FROM sqlite_sequence WHERE name IN "
+                "('photos','records','exif','batches')")
+            self.conn.commit()
+
+    def photo_detail(self, photo_id: int):
+        """照片 + exif + 地区 + 鸟点 + 识别记录(带鸟种名)。"""
+        photo = self.conn.execute(
+            "SELECT p.*, e.dt_original, e.make, e.model, e.lens, e.iso, e.exposure, "
+            "e.fnum, e.focal_len, e.gps_lat, e.gps_lon, e.artist, "
+            "b.region_id AS region_id, sp.name AS spot_name, "
+            "sp.short_name AS spot_short "
+            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            "LEFT JOIN batches b ON b.id=p.batch_id "
+            "LEFT JOIN spots sp ON sp.id=p.spot_id WHERE p.id=?",
+            (photo_id,)).fetchone()
+        if not photo:
+            return None, []
+        recs = self.conn.execute(
+            "SELECT v.*, s.cn, s.en, s.sci, s.iucn, s.family_cn FROM v_records v "
+            "JOIN species s ON s.code=v.eff_code "
+            "WHERE v.photo_id=? ORDER BY v.rank", (photo_id,)).fetchall()
+        return dict(photo), [dict(r) for r in recs]
+
+    def timeline(self) -> dict[str, list[dict]]:
+        """时间线: 全部照片按拍摄年月分组(未识别照片也显示)。
+        带 group_id/aesthetic 供连拍折叠(core.burst.collapse_bursts);
+        0.8.6带 main_code/sp_cn/sp_en(缩略图鸟种说明+鸟种胶囊)与
+        spot_name/spot_short(缩略图鸟点说明)。"""
+        rows = self.conn.execute(
+            "SELECT p.id, p.path, p.group_id, p.aesthetic, "
+            "  COALESCE(e.dt_original, p.added_at) AS taken_at, "
+            "  v0.eff_code AS main_code, sc.cn AS sp_cn, sc.en AS sp_en, "
+            "  v0.confidence AS main_conf, "
+            "  st.name AS spot_name, st.short_name AS spot_short, "
+            "  p.rating, p.pick, IFNULL(p.is_video,0) AS is_video, "
+            "  p.duration "
+            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            "  LEFT JOIN (SELECT photo_id, eff_code, confidence FROM v_records "
+            "             WHERE rank=1 GROUP BY photo_id) v0 "
+            "    ON v0.photo_id=p.id "
+            "  LEFT JOIN species sc ON sc.code=v0.eff_code "
+            "  LEFT JOIN spots st ON st.id=p.spot_id "
+            "ORDER BY taken_at DESC").fetchall()
+        out: dict[str, list] = {}
+        for r in rows:
+            ym = (r["taken_at"] or "")[:7] or t("未知时间", "Unknown date")
+            out.setdefault(ym, []).append(
+                {"id": r["id"], "path": r["path"], "taken_at": r["taken_at"],
+                 "group_id": r["group_id"], "aesthetic": r["aesthetic"],
+                 "main_code": r["main_code"], "sp_cn": r["sp_cn"],
+                 "sp_en": r["sp_en"], "spot_name": r["spot_name"],
+                 "spot_short": r["spot_short"],
+                 "main_conf": r["main_conf"],
+                 "rating": int(r["rating"] or 0),
+                 "is_video": int(r["is_video"] or 0),
+                 "duration": r["duration"],
+                 "pick": r["pick"] or ""})
+        return out
+
+    # ---------- 鸟种库 / 成就 ----------
+    def species_overview(self, search: str = "") -> list[dict]:
+        like = f"%{search.lower()}%"
+        where = ("WHERE (s.cn LIKE ? OR s.en LIKE ? OR s.sci LIKE ? "
+                 "OR s.cn_pinyin LIKE ? OR s.cn_initials LIKE ?)") if search else ""
+        args = [like] * 5 if search else []
+        rows = self.conn.execute(
+            f"SELECT s.code, s.cn, s.en, s.sci, s.family_cn, s.iucn, s.in_classifier, "
+            f"  COUNT(DISTINCT v.photo_id) AS n, "
+            f"  MIN(v.taken_at) AS first_at, "
+            f"  (SELECT v2.photo_id FROM v_records v2 "
+            f"   JOIN photos p2 ON p2.id=v2.photo_id "
+            f"   WHERE v2.eff_code=s.code "
+            f"   ORDER BY {mark_tier_sql('p2')} DESC, p2.aesthetic DESC, "
+            f"   v2.taken_at ASC LIMIT 1) AS cover_photo_id "
+            f"FROM v_records v JOIN species s ON s.code=v.eff_code "
+            f"{where} GROUP BY s.code ORDER BY first_at ASC", args).fetchall()
+        return [dict(r) for r in rows]
+
+    UNIDENTIFIED_CODE = "__unid__"   # 鸟种库「未识别」伪种code(不进species表)
+
+    def unidentified_overview(self) -> dict:
+        """未识别桶概览(2026-10-31 bug4): 识别完成但没写出鸟种的照片
+        (无records且rec_fail>=3, 区别于待识别)。鸟种库展示、不计入鸟种数。"""
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM photos p WHERE p.rec_fail>=3 AND NOT EXISTS"
+            "(SELECT 1 FROM records r WHERE r.photo_id=p.id)").fetchone()
+        cover = self.conn.execute(
+            "SELECT p.id AS cover_photo_id FROM photos p WHERE p.rec_fail>=3 "
+            "AND NOT EXISTS(SELECT 1 FROM records r WHERE r.photo_id=p.id) "
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+            "p.added_at ASC LIMIT 1").fetchone()
+        return {"n": row["n"] if row else 0,
+                "cover_photo_id": cover["cover_photo_id"] if cover else None}
+
+    def unidentified_photos(self) -> list[dict]:
+        """未识别桶照片流(最美优先), 供「未识别」伪种详情页。
+        语义(2026-11-02傍晚): 只装没写出鸟种的照片——raw<写名下限/
+        名录落空/无检测/非鸟; 低置信(0.2~0.5)已改为写名进待复核。
+        拒绝片仍显示、按标记档位排到最后(WP-M M1; 照片墙是浏览视图,
+        选片=拒绝还要能看, 不做WHERE排除)。"""
+        rows = self.conn.execute(
+            "SELECT p.id AS photo_id, p.path, p.added_at AS taken_at, "
+            "p.aesthetic, st.name AS spot_name, st.short_name AS spot_short "
+            "FROM photos p LEFT JOIN spots st ON st.id=p.spot_id "
+            "WHERE p.rec_fail>=3 AND NOT EXISTS"
+            "(SELECT 1 FROM records r WHERE r.photo_id=p.id) "
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+            "p.added_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def photos_of_species(self, code: str) -> list[dict]:
+        """该鸟种照片, 最美优先(标记档位最高在前, 同档美学评分降序,
+        无评分排后按拍摄时间; 拒绝片仍显示、按标记档位排到最后——照片墙
+        是浏览视图, 页面选片筛选还要能列出拒绝片, 不做WHERE排除, WP-M M1)。
+        0.8.6带 spot_name/spot_short(鸟种库缩略图鸟点说明)。"""
+        rows = self.conn.execute(
+            "SELECT v.photo_id, v.path, v.taken_at, p.aesthetic, p.group_id, "
+            "  MAX(confidence) AS confidence, "
+            "  MAX(reviewed) AS reviewed, MAX(confirmed_code) AS confirmed_code, "
+            "  st.name AS spot_name, st.short_name AS spot_short, "
+            "  p.rating AS rating, p.pick AS pick "
+            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+            "  LEFT JOIN spots st ON st.id=p.spot_id "
+            "WHERE v.eff_code=? GROUP BY v.photo_id "
+            f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+            "v.taken_at DESC", (code,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def lifers(self) -> list[dict]:
+        """个人首见清单(按首见时间排序, 带lifer_no)与代表照片。
+
+        lifer编号规则(引用模式移除/重导入均成立):
+        · 第几种鸟 = 把鸟种按「当前在库照片的最早拍摄时间」升序排, 序号即
+          1,2,3…; 拍摄时间取EXIF原始时间, 没有EXIF退回导入时间。
+        · 完全由库内现存记录推导, 无隐藏状态 —— 移除某鸟种全部照片,
+          该种退出清单、后面的编号自动前移(始终连续无空洞); 重新导入
+          同一鸟种, 按其(新)最早拍摄时间重新排位, 同EXIF重导入编号不变。
+        · 全部清空 = 归零重来(remove_photo清空时同步清batches与自增id),
+          与用户"清空当全新软件"的习惯一致; 不存在删了照片还占号的幽灵lifer。
+        """
+        rows = self.conn.execute(
+            "SELECT s.code, s.cn, s.en, s.sci, s.cn_pinyin, s.cn_initials, "
+            "  MIN(v.taken_at) AS first_at, "
+            "  (SELECT v2.photo_id FROM v_records v2 WHERE v2.eff_code=s.code "
+            "   ORDER BY v2.taken_at ASC LIMIT 1) AS photo_id "
+            "FROM v_records v JOIN species s ON s.code=v.eff_code "
+            "GROUP BY s.code ORDER BY first_at ASC").fetchall()
+        return [{**dict(r), "lifer_no": i + 1} for i, r in enumerate(rows)]
+
+    def lifer_no_for_species(self, code: str) -> int | None:
+        for item in self.lifers():
+            if item["code"] == code:
+                return item["lifer_no"]
+        return None
+
+    def lifer_photo_ids(self) -> set[int]:
+        return {li["photo_id"] for li in self.lifers() if li["photo_id"]}
+
+    # ---------- 生涯档案(UI重设计c5, 只读查询) ----------
+    def lifer_feed(self) -> list[dict]:
+        """生涯新种流(生涯页Tab2): lifers()同口径(编号/首见时间/首见照片)
+        + 首见照片的地点(spot_name, 无鸟点回落batch地区显示名)与年鸟标记
+        (首见在今年且生涯首见往年有过——与year_summary同一判定)。
+        返回按首见时间升序, no=lifer_no(1..N连续)。"""
+        import datetime
+        rows = self.lifers()
+        if not rows:
+            return []
+        year = datetime.date.today().strftime("%Y")
+        # 地点批量查(首见照片可能不存在=库外物种, 地点留空)
+        out = []
+        pid_map = {li["photo_id"]: li for li in rows if li["photo_id"]}
+        spots: dict[int, dict] = {}
+        if pid_map:
+            ph = ",".join("?" * len(pid_map))
+            for r in self.conn.execute(
+                    f"SELECT p.id, sp.name AS spot_name, b.region_id "
+                    f"FROM photos p LEFT JOIN spots sp ON sp.id=p.spot_id "
+                    f"LEFT JOIN batches b ON b.id=p.batch_id "
+                    f"WHERE p.id IN ({ph})", list(pid_map)).fetchall():
+                spots[r["id"]] = dict(r)
+        from .core import regions
+        for li in rows:
+            d = dict(li)
+            d["no"] = li["lifer_no"]
+            sp = spots.get(li["photo_id"]) if li["photo_id"] else None
+            d["spot_name"] = (sp or {}).get("spot_name") or ""
+            rid = (sp or {}).get("region_id")
+            d["region"] = regions.region_display(rid) if rid else ""
+            d["year_bird"] = (li["first_at"] or "")[:4] == year
+            out.append(d)
+        return out
+
+    def day_counts(self, year: str | None = None) -> dict[str, int]:
+        """日期(YYYY-MM-DD)→照片数(生涯页热力图)。日期口径=exif.dt_original
+        回落photos.added_at, 与timeline()分组同口径。year给定时只统计该年。"""
+        sql = ("SELECT substr(COALESCE(e.dt_original, p.added_at),1,10) d, "
+               "COUNT(*) c FROM photos p LEFT JOIN exif e ON e.photo_id=p.id ")
+        args: list = []
+        if year:
+            sql += "WHERE substr(COALESCE(e.dt_original, p.added_at),1,4)=? "
+            args.append(str(year))
+        sql += "GROUP BY d"
+        return {r["d"]: r["c"] for r in self.conn.execute(sql, args).fetchall()
+                if r["d"]}
+
+    def spot_lifer_feed(self, spot_id: int) -> list[dict]:
+        """鸟点收录流(生涯页时间线选鸟点, test3反馈"点选鸟点啥也不显示"):
+        该点拍到的**每种**鸟 + 在**该点**的首见时间/首见照片——不是生涯
+        首见(首见照片在别处的种在此照样列出, 旧实现按生涯首见照片地点筛
+        →几乎永远空)。口径与lifers()一致(eff_code全记录不筛rank),
+        no=全局lifer_no(查不到给点内序号), 字段形状对齐lifer_feed。
+        返回按该点首见时间升序。只读查询。"""
+        rows = self.conn.execute(
+            "SELECT s.code, s.cn, s.en, s.sci, s.cn_pinyin, s.cn_initials, "
+            "  MIN(v.taken_at) AS first_at "
+            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+            "JOIN species s ON s.code=v.eff_code "
+            "WHERE p.spot_id=? GROUP BY s.code ORDER BY first_at ASC",
+            (spot_id,)).fetchall()
+        if not rows:
+            return []
+        lifer_no = {li["code"]: li["lifer_no"] for li in self.lifers()}
+        sp = self.conn.execute(
+            "SELECT name FROM spots WHERE id=?", (spot_id,)).fetchone()
+        spot_name = sp["name"] if sp else ""
+        out = []
+        for i, r in enumerate(rows):
+            d = dict(r)
+            pid = self.conn.execute(
+                "SELECT v.photo_id FROM v_records v JOIN photos p "
+                "ON p.id=v.photo_id WHERE p.spot_id=? AND v.eff_code=? "
+                "ORDER BY v.taken_at ASC, v.photo_id ASC LIMIT 1",
+                (spot_id, d["code"])).fetchone()
+            d["photo_id"] = pid["photo_id"] if pid else None
+            d["no"] = lifer_no.get(d["code"], i + 1)
+            d["spot_name"] = spot_name
+            d["region"] = ""
+            d["year_bird"] = False
+            out.append(d)
+        return out
+
+    def spot_visits(self, spot_id: int) -> dict:
+        """鸟点到访概览(生涯页时间线下钻, 实测反馈6): 到访天数/首末日期/
+        鸟种清单(按张数降序, 带中英名)。只读查询。鸟种口径=eff_code全部
+        记录不筛rank(test3修: 原筛rank=1与spots_overview口径打架——地图
+        侧栏说1种、这里说没有, 鸟点下钻卡凭空消失), 张数按照片去重。"""
+        row = self.conn.execute(
+            "SELECT COUNT(DISTINCT substr(COALESCE(e.dt_original, "
+            "p.added_at),1,10)) days, MIN(COALESCE(e.dt_original, "
+            "p.added_at)) first_at, MAX(COALESCE(e.dt_original, "
+            "p.added_at)) last_at FROM photos p LEFT JOIN exif e "
+            "ON e.photo_id=p.id WHERE p.spot_id=?",
+            (spot_id,)).fetchone()
+        species = self.conn.execute(
+            "SELECT v.eff_code code, s.cn, s.en, COUNT(DISTINCT v.photo_id) n "
+            "FROM photos p JOIN v_records v ON v.photo_id=p.id "
+            "JOIN species s ON s.code=v.eff_code WHERE p.spot_id=? "
+            "GROUP BY v.eff_code ORDER BY n DESC, s.cn",
+            (spot_id,)).fetchall()
+        return {"days": row["days"], "first_at": (row["first_at"] or "")[:10],
+                "last_at": (row["last_at"] or "")[:10],
+                "species": [dict(r) for r in species]}
+
+    def species_sightings(self, code: str) -> list[dict]:
+        """鸟种拍摄明细(生涯页时间线下钻, 实测反馈6): 每次拍摄=日期+
+        鸟点+当日首张photo_id(点开看大图), 按日期升序。只读查询。"""
+        rows = self.conn.execute(
+            "SELECT substr(COALESCE(e.dt_original, p.added_at),1,10) d, "
+            "  sp.name AS spot_name, MIN(v.photo_id) pid "
+            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+            "LEFT JOIN exif e ON e.photo_id=p.id "
+            "LEFT JOIN spots sp ON sp.id=p.spot_id "
+            "WHERE v.eff_code=? GROUP BY d ORDER BY d", (code,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def province_species_counts(self) -> list[tuple[str, int]]:
+        """省级行(region_id)→收录鸟种数(生涯页足迹choropleth)。
+        口径=photos→batches.region_id(导入时选的地区, 中国行即省级);
+        生效鸟种=v_records.rank=1 DISTINCT。非CN前缀行原样返回由UI过滤。"""
+        rows = self.conn.execute(
+            "SELECT b.region_id rid, COUNT(DISTINCT v.eff_code) c "
+            "FROM photos p JOIN batches b ON b.id=p.batch_id "
+            "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+            "WHERE b.region_id IS NOT NULL GROUP BY rid ORDER BY c DESC")
+        return [(r["rid"], r["c"]) for r in rows]
+
+    # ---------- 年鸟（今年首见且生涯首见不在今年） ----------
+    def year_summary(self, year: str) -> dict:
+        """{new: 生涯新种数(首见在今年), yearbird: 年鸟回归数}"""
+        rows = self.conn.execute(
+            """SELECT eff_code,
+                      MIN(CASE WHEN substr(taken_at,1,4)=? THEN taken_at END)
+                        AS first_this_year,
+                      MIN(taken_at) AS career_first
+               FROM v_records GROUP BY eff_code""",
+            (year,)).fetchall()
+        new = yearbird = 0
+        for r in rows:
+            if not r["first_this_year"]:
+                continue
+            if (r["career_first"] or "")[:4] == year:
+                new += 1
+            else:
+                yearbird += 1
+        return {"new": new, "yearbird": yearbird}
+
+    def year_bird_codes(self, year: str) -> list[str]:
+        """年鸟物种代码列表。"""
+        rows = self.conn.execute(
+            """SELECT eff_code,
+                      MIN(taken_at) AS first_this_year,
+                      (SELECT MIN(v2.taken_at) FROM v_records v2
+                        WHERE v2.eff_code = v.eff_code) AS career_first
+               FROM v_records v WHERE substr(v.taken_at,1,4)=?
+               GROUP BY eff_code""",
+            (year,)).fetchall()
+        return [r["eff_code"] for r in rows
+                if r["first_this_year"] and (r["career_first"] or "")[:4] != year]
+
+    def year_bird_photo_ids(self, year: str) -> set[int]:
+        """年鸟对应的"今年首张"照片id集合(时间线角标用)。"""
+        codes = set(self.year_bird_codes(year))
+        if not codes:
+            return set()
+        best: dict[str, tuple[int, str]] = {}
+        for r in self.conn.execute(
+                "SELECT photo_id, eff_code, taken_at FROM v_records "
+                "WHERE substr(taken_at,1,4)=?", (year,)):
+            if r["eff_code"] in codes:
+                cur = best.get(r["eff_code"])
+                if cur is None or r["taken_at"] < cur[1]:
+                    best[r["eff_code"]] = (r["photo_id"], r["taken_at"])
+        return {v[0] for v in best.values()}
+
+    # ---------- 鸟点 ----------
+    def spots_overview(self) -> list[dict]:
+        """鸟点列表: 照片数/鸟种数/最近记录/封面照。"""
+        rows = self.conn.execute(
+            "SELECT sp.*, COUNT(DISTINCT p.id) AS n_photos, "
+            "  COUNT(DISTINCT v.eff_code) AS n_species, "
+            "  MAX(v.taken_at) AS last_at, "
+            # 封面照「选最美」同款口径(WP-M M1, 2026-12-13修: 此前按
+            # p2.id 挑导入最先的, 1★ 也压过 5★): 档位第一关键字+美学,
+            # 拒绝片在 WHERE 排除——全被拒/无照片时子查询无行,
+            # cover_photo_id=NULL(消费方 thumb_data_url 对 None 返回占位)。
+            "  (SELECT p2.id FROM photos p2 WHERE p2.spot_id=sp.id "
+            "   AND IFNULL(p2.pick,'')<>'reject' "
+            f"   ORDER BY {mark_tier_sql('p2')} DESC, "
+            "   IFNULL(p2.aesthetic,0) DESC, p2.id LIMIT 1) "
+            "   AS cover_photo_id "
+            "FROM spots sp "
+            "LEFT JOIN photos p ON p.spot_id=sp.id "
+            "LEFT JOIN v_records v ON v.photo_id=p.id "
+            "GROUP BY sp.id ORDER BY last_at DESC NULLS LAST, sp.id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def spot_regions(self) -> dict[int, str]:
+        """鸟点 → 主地区(该点照片所属批次 region_id 的众数)。只读查询。
+        生涯页足迹「点省份只看该省鸟点」用。"""
+        rows = self.conn.execute(
+            "SELECT p.spot_id sid, b.region_id rid, COUNT(*) n "
+            "FROM photos p JOIN batches b ON b.id=p.batch_id "
+            "WHERE p.spot_id IS NOT NULL AND b.region_id IS NOT NULL "
+            "GROUP BY p.spot_id, b.region_id ORDER BY n DESC").fetchall()
+        out: dict[int, str] = {}
+        for r in rows:
+            out.setdefault(r["sid"], r["rid"])
+        return out
+
+    def spot_info(self, spot_id: int):
+        r = self.conn.execute("SELECT * FROM spots WHERE id=?", (spot_id,)).fetchone()
+        return dict(r) if r else None
+
+    def create_spot(self, name: str, lat: float | None = None,
+                    lon: float | None = None, note: str = "",
+                    short_name: str = "", city: str = "") -> int:
+        cur = self.conn.execute(
+            "INSERT INTO spots(name,lat,lon,note,short_name,city) "
+            "VALUES(?,?,?,?,?,?)", (name, lat, lon, note, short_name, city))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_spot(self, spot_id: int, name: str | None = None,
+                    note: str | None = None, lat: float | None = None,
+                    lon: float | None = None, short_name: str | None = None,
+                    city: str | None = None):
+        cur = self.spot_info(spot_id)
+        if not cur:
+            return
+        self.conn.execute(
+            "UPDATE spots SET name=?, note=?, lat=?, lon=?, short_name=?, "
+            "city=? WHERE id=?",
+            (name if name is not None else cur["name"],
+             note if note is not None else cur["note"],
+             lat if lat is not None else cur["lat"],
+             lon if lon is not None else cur["lon"],
+             (short_name if short_name is not None
+              else (cur["short_name"] if "short_name" in cur.keys() else "")),
+             (city if city is not None
+              else (cur["city"] if "city" in cur.keys() else "")),
+             spot_id))
+        self.conn.commit()
+        # 0.8.7修(外审采纳): 鸟点名称/坐标/备注写进每张照片的sidecar,
+        # 改点后必须让相关目录变脏, 否则换电脑导入会回填旧信息
+        self._sidecar_touch(spot_id=spot_id)
+
+    def delete_spot(self, spot_id: int):
+        """删点不删照片, 挂载自动解除。"""
+        self._sidecar_touch(spot_id=spot_id)
+        self.conn.execute("UPDATE photos SET spot_id=NULL WHERE spot_id=?",
+                          (spot_id,))
+        self.conn.execute("DELETE FROM spots WHERE id=?", (spot_id,))
+        self.conn.commit()
+
+    def set_photo_spot(self, photo_id: int, spot_id: int | None):
+        self.conn.execute("UPDATE photos SET spot_id=? WHERE id=?",
+                          (spot_id, photo_id))
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def set_photos_spot(self, photo_ids: list[int], spot_id: int | None):
+        """批量挂载(单事务)。"""
+        self.conn.executemany(
+            "UPDATE photos SET spot_id=? WHERE id=?",
+            [(spot_id, pid) for pid in photo_ids])
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=list(photo_ids))
+
+    def spot_photos(self, spot_id: int) -> list[dict]:
+        """鸟点内照片(含已识别种数与代表种名), 按拍摄时间倒序。"""
+        rows = self.conn.execute(
+            "SELECT p.id, p.path, p.file_hash, "
+            "  COALESCE(e.dt_original, p.added_at) AS taken_at, "
+            "  (SELECT v.eff_code FROM v_records v WHERE v.photo_id=p.id AND v.rank=1 "
+            "   ORDER BY v.confidence DESC LIMIT 1) AS main_code, "
+            "  (SELECT COUNT(DISTINCT v2.eff_code) FROM v_records v2 "
+            "   WHERE v2.photo_id=p.id) AS n_species "
+            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            "WHERE p.spot_id=? ORDER BY taken_at DESC", (spot_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def spot_species(self, spot_id: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT v.eff_code AS code, s.cn, s.en, s.sci, "
+            "  COUNT(DISTINCT v.photo_id) AS n, MAX(v.taken_at) AS last_at "
+            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+            "JOIN species s ON s.code=v.eff_code "
+            "WHERE p.spot_id=? GROUP BY v.eff_code "
+            "ORDER BY n DESC, last_at DESC", (spot_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def nearest_spot(self, lat: float, lon: float, max_m: float = 300.0):
+        """300m内最近的鸟点, 返回(鸟点dict或None, 距离m)。"""
+        from .core.spots import haversine_m
+        best, best_d = None, max_m
+        for r in self.conn.execute(
+                "SELECT * FROM spots WHERE lat IS NOT NULL AND lon IS NOT NULL"):
+            d = haversine_m(lat, lon, r["lat"], r["lon"])
+            if d <= best_d:
+                best, best_d = dict(r), d
+        return best, (best_d if best else None)
+
+    def review_queue(self) -> list[dict]:
+        """待复核: 低置信或整图兜底的未确认记录(全部rank, 2026-11-04用户:
+        多鸟照片的第二只低置信鸟此前直接进鸟种库绕过待复核)。"""
+        rows = self.conn.execute(
+            "SELECT v.record_id, v.photo_id, v.path, v.confidence, v.source, "
+            "  s.code, s.cn, s.en, v.taken_at "
+            "FROM v_records v JOIN species s ON s.code=v.eff_code "
+            "WHERE v.reviewed=0 AND v.confirmed_code IS NULL "
+            "  AND (v.confidence < 0.5 OR v.source='whole') "
+            "ORDER BY v.confidence ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def stats_summary(self) -> dict:
+        lifer_list = self.lifers()
+        yearly: dict[str, int] = {}
+        cumulative = 0
+        by_year_new: dict[str, int] = {}
+        for li in lifer_list:
+            y = (li["first_at"] or "")[:4]
+            by_year_new[y] = by_year_new.get(y, 0) + 1
+        series = []
+        for y in sorted(by_year_new):
+            cumulative += by_year_new[y]
+            series.append({"year": y, "new": by_year_new[y], "total": cumulative})
+        return {"photos": self.photo_count(), "species": len(lifer_list),
+                "series": series}
+
+    # ---------- 个人成就 ----------
+    RAPTOR_ORDERS = ("鹰形目", "隼形目", "鸮形目")  # i18n:ok
+    WATERBIRD_ORDERS = ("鸻形目", "雁形目", "鹈形目", "鹤形目", "鸊鷉目", "鲣鸟目")  # i18n:ok
+
+    def shooting_days(self) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(DISTINCT substr(taken_at,1,10)) FROM v_records"
+        ).fetchone()[0]
+
+    def streak_days(self) -> tuple[int, int]:
+        """(当前连续, 最长连续) 观鸟天数(按记录日期)。"""
+        rows = [r[0] for r in self.conn.execute(
+            "SELECT DISTINCT substr(taken_at,1,10) d FROM v_records "
+            "WHERE taken_at IS NOT NULL ORDER BY d")]
+        if not rows:
+            return 0, 0
+        from datetime import date, timedelta
+        # 防御: 非ISO日期(EXIF冒号未规范化/脏数据)跳过, 不让统计页崩
+        days = []
+        for d in rows:
+            try:
+                days.append(date.fromisoformat(d))
+            except ValueError:
+                continue
+        if not days:
+            return 0, 0
+        longest = cur = 1
+        for a, b in zip(days, days[1:]):
+            cur = cur + 1 if (b - a).days == 1 else 1
+            longest = max(longest, cur)
+        today = date.today()
+        current = 0
+        for d in reversed(days):
+            if (today - d).days <= 1:
+                current += 1
+                today = d
+            else:
+                break
+        return current, longest
+
+    def group_species_count(self, orders: tuple[str, ...]) -> int:
+        """目(order_cn)属于给定集合的已收录鸟种数。"""
+        q = (f"SELECT COUNT(DISTINCT v.eff_code) FROM v_records v "
+             f"JOIN species s ON s.code=v.eff_code "
+             f"WHERE s.order_cn IN ({','.join('?' * len(orders))})")
+        return self.conn.execute(q, orders).fetchone()[0]
+
+    def achievements_summary(self) -> dict:
+        """成就页数据: 各里程碑的当前值/解锁日期(达成时的首见日期)。"""
+        lifers = self.lifers()
+        n_species = len(lifers)
+        n_photos = self.photo_count()
+        n_spots = self.conn.execute(
+            "SELECT COUNT(*) FROM spots WHERE lat IS NOT NULL").fetchone()[0]
+        cur_streak, max_streak = self.streak_days()
+
+        def species_unlock(n: int) -> str | None:
+            # 第n种的解锁日 = lifer列表(按首见升序)第n项的first_at
+            return (lifers[n - 1]["first_at"] or "")[:10] if n_species >= n else None
+
+        def photos_unlock(n: int) -> str | None:
+            if n_photos < n:
+                return None
+            r = self.conn.execute(
+                "SELECT COALESCE((SELECT dt_original FROM exif e "
+                " WHERE e.photo_id=p.id), p.added_at) t FROM photos p "
+                "ORDER BY t LIMIT 1 OFFSET ?", (n - 1,)).fetchone()
+            return (r[0] or "")[:10] if r else None
+
+        def spots_unlock(n: int) -> str | None:
+            if n_spots < n:
+                return None
+            r = self.conn.execute(
+                "SELECT substr(created_at,1,10) FROM spots "
+                "WHERE lat IS NOT NULL ORDER BY id LIMIT 1 OFFSET ?",
+                (n - 1,)).fetchone()
+            return r[0] if r else None
+
+        return {
+            "photos": n_photos, "species": n_species,
+            "spots": n_spots, "shooting_days": self.shooting_days(),
+            "cur_streak": cur_streak, "max_streak": max_streak,
+            "raptors": self.group_species_count(self.RAPTOR_ORDERS),  # i18n:ok
+            "waterbirds": self.group_species_count(self.WATERBIRD_ORDERS),  # i18n:ok
+            "species_unlock": species_unlock,
+            "photos_unlock": photos_unlock,
+            "spots_unlock": spots_unlock,
+        }
+
+    # ---------- 原图可用性 / 重新链接(换电脑/文件移动后) ----------
+    def file_status(self, max_age: float = 3.0) -> dict:
+        """全库原图可用性一次扫描(0.8-②):
+        {"ok": n, "offline": {卷根: [ids]}, "missing": [ids], "n_offline": n}。
+
+        同一刷新周期多页共享(缓存max_age秒); 结果写回 photos.missing
+        (0可用/1离线卷/2不在原位置)供轻量查询。离线卷按卷只stat一次。
+        同步语义不变(WP-V2): 缓存新鲜返回同一对象, 否则当场扫完才返回;
+        时间线的后台扫描走 rows/apply 两块复用, 不经过这里。"""
+        fs = self.file_status_cached(max_age)
+        if fs is not None:
+            return fs
+        # 同步真扫描也是一次「更新的库状态」(WP-V2代际守卫): 推进代数,
+        # 让比它更早快照的在飞后台扫描回传时整份丢弃——apply_file_status
+        # 本身不加(后台回传与同步扫描共用它), 代数只在状态推进处加。
+        self._fs_gen = getattr(self, "_fs_gen", 0) + 1
+        from .core.offline import classify_paths
+        return self.apply_file_status(classify_paths(self.file_status_rows()))
+
+    def file_status_cached(self, max_age: float = 3.0) -> dict | None:
+        """只读缓存: 新鲜就返回上次扫描结果, 过期返回 None(不扫描)。"""
+        import time
+        cached = getattr(self, "_fs_cache", None)
+        if cached and time.monotonic() - cached[0] < max_age:
+            return cached[1]
+        return None
+
+    def file_status_rows(self) -> list[tuple[int, str]]:
+        """扫描输入快照: [(photo_id, path)]。一条SQL, 界面线程调也很快;
+        后台作业拿到的只是普通元组, 全程不碰数据库。"""
+        return [(r["id"], r["path"])
+                for r in self.conn.execute(
+                    "SELECT id, path FROM photos").fetchall()]
+
+    def file_status_known(self) -> dict:
+        """不碰磁盘: 按上次扫描回写的 photos.missing(0/1/2)拼出与
+        file_status() 同结构的结果(WP-V2 时间线先用它画, 扫描挪后台)。"""
+        from .core.offline import drive_root
+        offline: dict[str, list[int]] = {}
+        missing: list[int] = []
+        ok = 0
+        for r in self.conn.execute(
+                "SELECT id, missing, path FROM photos").fetchall():
+            if r["missing"] == 1:
+                root = drive_root(r["path"])
+                if root:
+                    offline.setdefault(root, []).append(r["id"])
+                else:      # 记着离线却算不出卷根: 只能按不在原位置处理
+                    missing.append(r["id"])
+            elif r["missing"] == 2:
+                missing.append(r["id"])
+            else:
+                ok += 1
+        return {"ok": ok, "offline": offline, "missing": missing,
+                "n_offline": sum(len(v) for v in offline.values())}
+
+    def apply_file_status(self, cls: dict) -> dict:
+        """把一次 classify_paths 的结果整理成同结构结果、回写
+        photos.missing、记缓存并返回(WP-V2: 同步扫描与后台扫描回传共用)。
+
+        结果没变就不写库(此前每次扫描都白写一遍): 先和 file_status_known()
+        比按卷根分组的离线集合与丢失集合, 相同只刷新缓存时间。只能在
+        界面线程调用(它写 SQLite)。"""
+        import time
+        res = {"ok": len(cls["ok"]), "offline": cls["offline"],
+               "missing": cls["missing"],
+               "n_offline": sum(len(v) for v in cls["offline"].values())}
+        known = self.file_status_known()
+        same = (known["ok"] == res["ok"]
+                and set(known["missing"]) == set(res["missing"])
+                and {k: set(v) for k, v in known["offline"].items()}
+                == {k: set(v) for k, v in res["offline"].items()})
+        if not same:
+            try:
+                self.conn.execute("UPDATE photos SET missing=0 WHERE missing<>0")
+                for ids in cls["offline"].values():
+                    self.conn.executemany(
+                        "UPDATE photos SET missing=1 WHERE id=?",
+                        [(i,) for i in ids])
+                self.conn.executemany("UPDATE photos SET missing=2 WHERE id=?",
+                                      [(i,) for i in cls["missing"]])
+                self.conn.commit()
+            except sqlite3.Error:
+                pass
+        self._fs_cache = (time.monotonic(), res)
+        return res
+
+    def invalidate_file_status(self):
+        # WP-V2代际守卫: 清缓存同时推进代数——在飞的旧快照(如 relink 把
+        # 路径改好之前取的)回传时对不上号, 整份丢弃并重扫, 不会把刚
+        # 重新链接好的照片又写回 missing=2 挂到下一次刷新。
+        self._fs_cache = None
+        self._fs_gen = getattr(self, "_fs_gen", 0) + 1
+
+    # ---------- 标注随文件夹走(0.8-①): 脏目录标记 + flush ----------
+    def _sidecar_touch(self, photo_ids=None, record_id=None, spot_id=None,
+                       paths=None):
+        """标记相关照片所在文件夹需要重写 .birdtrace.json(主窗口定时/退出 flush)。
+        线程安全(识别worker线程也会调)。"""
+        import os
+        import threading
+        lock = getattr(self, "_sc_lock", None)
+        if lock is None:
+            lock = self._sc_lock = threading.Lock()
+            self._sc_dirty = set()
+        ps = list(paths or [])
+        ids = list(photo_ids or [])
+        if record_id is not None:
+            r = self.conn.execute("SELECT photo_id FROM records WHERE id=?",
+                                  (record_id,)).fetchone()
+            if r:
+                ids.append(r["photo_id"])
+        if spot_id is not None:
+            ids += [r["id"] for r in self.conn.execute(
+                "SELECT id FROM photos WHERE spot_id=?", (spot_id,))]
+        if ids:
+            q = ",".join("?" * len(ids))
+            ps += [r["path"] for r in self.conn.execute(
+                f"SELECT path FROM photos WHERE id IN ({q})", ids)]
+        with lock:
+            for pth in ps:
+                self._sc_dirty.add(os.path.dirname(pth))
+
+    def flush_sidecars(self) -> int:
+        """把脏目录的 sidecar 写出; 返回写成功的目录数。
+        目录不可达(盘离线)或写入失败(只读盘/权限/杀软拦截)一律保留脏标记,
+        挂回/恢复后再写(0.8.7修: 旧逻辑只在目录不存在时保留, 其余失败
+        会被静默丢标记)。"""
+        lock = getattr(self, "_sc_lock", None)
+        if lock is None:
+            return 0
+        with lock:
+            dirs = list(self._sc_dirty)
+            self._sc_dirty.clear()
+        if not dirs:
+            return 0
+        from .core.sidecar import export_folder
+        n = 0
+        for d in dirs:
+            try:
+                ok = export_folder(self, d) is not None
+            except Exception:
+                ok = False
+            if ok:
+                n += 1
+            else:
+                with lock:
+                    self._sc_dirty.add(d)
+        return n
+
+    def sidecar_dirty_count(self) -> int:
+        return len(self._sc_dirty) if getattr(self, "_sc_lock", None) else 0
+
+    def missing_photo_ids(self) -> list[int]:
+        """当前不可读的照片id(离线卷+不在原位置)。"""
+        st = self.file_status(max_age=0)
+        out = list(st["missing"])
+        for ids in st["offline"].values():
+            out.extend(ids)
+        return sorted(out)
+
+    def relink_photos(self, new_dir: Path) -> int:
+        """原文件移动/换电脑后: 在新目录(含子目录)重新匹配。
+
+        匹配顺序(0.8-②按hash自动化): ①同名候选里 file_hash 相同者;
+        ②按 size 预筛再比 hash(改过名的文件也能找回, 内容优先于名字);
+        ③仍未匹配且同名唯一→按名(旧行为, 兼容重存过/内容变了的文件)。
+        只处理当前路径不可读的照片; 返回重新链接成功数。"""
+        import os
+        from .media import file_hash as _fh
+        new_dir = Path(new_dir)
+        exts = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif",
+                ".bmp", ".tif", ".tiff")
+        by_name: dict[str, list[Path]] = {}
+        by_size: dict[int, list[Path]] = {}
+        for f in new_dir.rglob("*"):
+            if f.is_file() and f.suffix.lower() in exts:
+                by_name.setdefault(f.name.lower(), []).append(f)
+                try:
+                    by_size.setdefault(f.stat().st_size, []).append(f)
+                except OSError:
+                    pass
+        hash_cache: dict[Path, str] = {}
+
+        def h(p: Path) -> str:
+            v = hash_cache.get(p)
+            if v is None:
+                try:
+                    v = _fh(p)
+                except OSError:
+                    v = ""
+                hash_cache[p] = v
+            return v
+
+        relinked = 0
+        taken: set[Path] = set()
+        for r in self.conn.execute(
+                "SELECT id, path, file_hash, size FROM photos").fetchall():
+            if os.path.exists(r["path"]):
+                continue
+            name = os.path.basename(r["path"]).lower()
+            cands = [c for c in by_name.get(name, []) if c not in taken]
+            target = next((c for c in cands if h(c) == r["file_hash"]), None)
+            if target is None and r["size"]:
+                target = next((c for c in by_size.get(r["size"], [])
+                               if c not in taken and h(c) == r["file_hash"]),
+                              None)
+            if target is None and len(cands) == 1:
+                target = cands[0]
+            if target:
+                taken.add(target)
+                self.conn.execute("UPDATE photos SET path=?, missing=0 WHERE id=?",
+                                  (str(target), r["id"]))
+                self._sidecar_touch(paths=[str(target)])
+                relinked += 1
+        self.conn.commit()
+        self.invalidate_file_status()
+        return relinked
+
+    # ---------- eBird 导出 ----------
+    def ebird_export_rows(self) -> list[dict]:
+        """按 (鸟点, 日期) 聚合每鸟种一行, eBird CSV 兼容。
+
+        Common/Scientific Name 用物种表英文名/学名; Count=照片数;
+        Location=鸟点名(无鸟点用拍摄地区名); Date/Time 取EXIF;
+        Protocol=Incidental(照片库逐条记录最贴切)。
+        """
+        from .core.regions import region_display
+        rows = self.conn.execute(
+            """SELECT v.eff_code, s.en, s.sci,
+                      sp.name AS spot_name,
+                      substr(v.taken_at,1,10) AS date,
+                      substr(v.taken_at,12,5) AS time,
+                      b.region_id AS region_id,
+                      COUNT(DISTINCT v.photo_id) AS n
+               FROM v_records v
+               JOIN species s ON s.code=v.eff_code
+               JOIN photos p ON p.id=v.photo_id
+               LEFT JOIN spots sp ON sp.id=p.spot_id
+               LEFT JOIN batches b ON b.id=p.batch_id
+               WHERE v.taken_at IS NOT NULL AND v.taken_at != ''
+               GROUP BY v.eff_code, p.spot_id, date, region_id
+               ORDER BY date, spot_name, s.en""").fetchall()
+        out = []
+        for r in rows:
+            loc = r["spot_name"]
+            if not loc:
+                loc = region_display(r["region_id"]) if r["region_id"] else ""
+            out.append({
+                "Common Name": r["en"] or r["sci"] or "",
+                "Scientific Name": r["sci"] or "",
+                "Count": r["n"],
+                "Location": loc,
+                "Date": r["date"],
+                "Time": r["time"] or "",
+                "Protocol": "Incidental",
+                "Number of Observers": 1,
+            })
+        return out
+
+    # ---------- 年度报告 ----------
+    def available_years(self) -> list[str]:
+        rows = self.conn.execute(
+            "SELECT DISTINCT substr(taken_at,1,4) y FROM v_records "
+            "WHERE taken_at IS NOT NULL AND taken_at != '' ORDER BY y DESC"
+        ).fetchall()
+        ys = [r["y"] for r in rows if r["y"]]
+        if not ys:
+            import datetime
+            ys = [datetime.date.today().strftime("%Y")]
+        return ys
+
+    def yearly_report(self, year: str) -> dict:
+        """年度报告数据: 汇总/月度照片数/年度新种九宫格。"""
+        lifers = self.lifers()
+        year_first: list[dict] = []       # 生涯首见在该年的物种
+        for li in lifers:
+            if (li["first_at"] or "")[:4] == year:
+                year_first.append(li)
+        ys = self.year_summary(year)
+        monthly = [0] * 12
+        for r in self.conn.execute(
+                "SELECT substr(taken_at,6,2) m, COUNT(DISTINCT photo_id) n "
+                "FROM v_records WHERE substr(taken_at,1,4)=? GROUP BY m",
+                (year,)):
+            try:
+                monthly[int(r["m"]) - 1] = r["n"]
+            except (ValueError, IndexError):
+                pass
+        monthly_species = [0] * 12
+        for r in self.conn.execute(
+                "SELECT substr(taken_at,6,2) m, COUNT(DISTINCT eff_code) n "
+                "FROM v_records WHERE substr(taken_at,1,4)=? GROUP BY m",
+                (year,)):
+            try:
+                monthly_species[int(r["m"]) - 1] = r["n"]
+            except (ValueError, IndexError):
+                pass
+        photos_year = self.conn.execute(
+            "SELECT COUNT(DISTINCT photo_id) FROM v_records "
+            "WHERE substr(taken_at,1,4)=?", (year,)).fetchone()[0]
+        days = self.conn.execute(
+            "SELECT COUNT(DISTINCT substr(taken_at,1,10)) FROM v_records "
+            "WHERE substr(taken_at,1,4)=?", (year,)).fetchone()[0]
+        busiest = max(range(12), key=lambda i: monthly[i]) + 1 if any(monthly) else None
+        # 年度新种九宫格(首见照)
+        grid = []
+        for li in year_first[:9]:
+            row = self.conn.execute(
+                "SELECT path, file_hash FROM photos WHERE id=?",
+                (li["photo_id"],)).fetchone() if li.get("photo_id") else None
+            grid.append({"cn": li["cn"], "en": li["en"],
+                         "path": row["path"] if row else None,
+                         "hash": row["file_hash"] if row else "",
+                         "date": (li["first_at"] or "")[:10]})
+        return {"new": len(year_first), "yearbird": ys["yearbird"],
+                "photos": photos_year, "days": days,
+                "monthly": monthly, "monthly_species": monthly_species,
+                "busiest": busiest, "grid": grid,
+                "total_species": len(lifers),
+                "best18": self.best_of_year(year)}
+
+    # ---------- 年鉴增补(设计规范§3.2: 鸟种档案/地图/时间线三页) ----------
+    def year_species(self, year: str) -> list[dict]:
+        """年度鸟种档案: 每种=代表照+中英名+次数+首录标记+首末日期+地区,
+        按该年首见升序(与设计稿一致)。代表照=标记档位最高, 同档美学×置信
+        最高且非拒绝片(WP-M M1); 地区取代表照所在批次(无批次区域留空,
+        不虚构)。只读查询。
+
+        首录一组字段(2026-12-14 用户反馈: 此前「首录」行把最早照片的日期
+        和代表照的地区拼在一起, "首录 20260531 中国北京"其实是十月北京的
+        代表照地区): first_region/first_region_short/first_site/
+        first_taken_at/first_photo_id 一律取**该年该种最早一张**的照片
+        (同刻并列取 photo_id 最小), region 仍=代表照地区(含义不变)。"""
+        from .core import regions as _regions
+        rows = self.conn.execute(
+            "SELECT v.eff_code AS code, COALESCE(s.cn, s.en, v.eff_code) cn, "
+            "  s.en AS en, COUNT(DISTINCT v.photo_id) AS n, "
+            "  MIN(v.taken_at) AS first, MAX(v.taken_at) AS last "
+            "FROM v_records v LEFT JOIN species s ON s.code=v.eff_code "
+            "WHERE substr(v.taken_at,1,4)=? GROUP BY v.eff_code "
+            "ORDER BY first, v.eff_code", (year,)).fetchall()
+        if not rows:
+            return []
+        cand: dict[str, dict] = {}
+        for r in self.conn.execute(
+                "SELECT v.eff_code code, p.path, p.file_hash h, b.region_id rid, "
+                "  COALESCE(p.aesthetic,0)*COALESCE(v.confidence,0) score, "
+                f"  {mark_tier_sql('p')} tier "
+                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                "LEFT JOIN batches b ON b.id=p.batch_id "
+                "WHERE substr(v.taken_at,1,4)=? "
+                "  AND (p.pick IS NULL OR p.pick<>'reject')", (year,)):
+            cur = cand.get(r["code"])
+            if cur is None or (r["tier"], r["score"]) > (cur["tier"],
+                                                         cur["score"]):
+                cand[r["code"]] = dict(r)
+        # 首录照: 内层子查询先求每种该年 MIN(taken_at)(一次扫年内记录),
+        # 外层对同刻并列取 MIN(photo_id); SQLite 规定单 MIN 聚合时其余
+        # 裸列取自该最小行 —— rid/spot 即最早那张照片的批次区域/鸟点。
+        first: dict[str, dict] = {}
+        for r in self.conn.execute(
+                "SELECT v.eff_code code, MIN(v.photo_id) fpid, "
+                "  v.taken_at fat, b.region_id frid, sp.name fspot "
+                "FROM v_records v "
+                "JOIN (SELECT eff_code c2, MIN(taken_at) t2 FROM v_records "
+                "      WHERE substr(taken_at,1,4)=? GROUP BY eff_code) m "
+                "  ON m.c2=v.eff_code AND m.t2=v.taken_at "
+                "LEFT JOIN photos p ON p.id=v.photo_id "
+                "LEFT JOIN batches b ON b.id=p.batch_id "
+                "LEFT JOIN spots sp ON sp.id=p.spot_id "
+                "WHERE substr(v.taken_at,1,4)=? "
+                "GROUP BY v.eff_code", (year, year)):
+            first[r["code"]] = dict(r)
+        lifer_year = {li["code"]: (li["first_at"] or "")[:4]
+                      for li in self.lifers()}
+        out = []
+        for r in rows:
+            d = dict(r)
+            c = cand.get(d["code"]) or {}
+            d["path"] = c.get("path")
+            d["hash"] = c.get("h") or ""
+            rid = c.get("rid")
+            d["region"] = _regions.region_display(rid) if rid else ""
+            d["first_record"] = lifer_year.get(d["code"]) == year
+            f = first.get(d["code"]) or {}
+            frid = f.get("frid")
+            fd = _regions.region_display(frid) if frid else ""
+            d["first_region"] = fd
+            d["first_region_short"] = _region_short(frid, fd)
+            d["first_site"] = f.get("fspot") or ""
+            d["first_taken_at"] = f.get("fat") or ""
+            d["first_photo_id"] = f.get("fpid")
+            out.append(d)
+        return out
+
+    def year_geo(self, year: str) -> dict:
+        """年度地理分布(年鉴地图页): 省级地区计数(按批次 region_id) +
+        有坐标的鸟点计数。无坐标鸟点不出现(不虚构位置)。只读查询。
+
+        province/spot 行各带 species=该年该省级地区/鸟点的不同鸟种数
+        (n 仍=照片数)——年度回顾省份排行「N 种 · M 张」同源取数。"""
+        from .core import regions as _regions
+        provs = []
+        for r in self.conn.execute(
+                "SELECT b.region_id rid, COUNT(DISTINCT v.photo_id) n, "
+                "  COUNT(DISTINCT v.eff_code) species "
+                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                "JOIN batches b ON b.id=p.batch_id "
+                "WHERE substr(v.taken_at,1,4)=? AND b.region_id IS NOT NULL "
+                "GROUP BY b.region_id ORDER BY n DESC", (year,)):
+            provs.append({"rid": r["rid"],
+                          "name": _regions.region_display(r["rid"]),
+                          "n": r["n"], "species": r["species"]})
+        spots = [dict(r) for r in self.conn.execute(
+            "SELECT sp.id, sp.name, sp.lat, sp.lon, "
+            "  COUNT(DISTINCT v.photo_id) n, "
+            "  COUNT(DISTINCT v.eff_code) species "
+            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+            "JOIN spots sp ON sp.id=p.spot_id "
+            "WHERE substr(v.taken_at,1,4)=? "
+            "  AND sp.lat IS NOT NULL AND sp.lon IS NOT NULL "
+            "GROUP BY sp.id ORDER BY n DESC", (year,))]
+        return {"provinces": provs, "spots": spots}
+
+    def year_month_stats(self, year: str) -> list[dict]:
+        """年度逐月小结(年度回顾「月度节奏」点击详情用, 2026-12-14):
+        恒 12 条(1~12月), 每条 ym="YYYY-MM"、photos=当月照片数、
+        species=当月鸟种数(与 yearly_report 月度柱同口径)、
+        new=生涯首见落在当月的鸟种 code 列表(lifers() 同口径)、
+        best=当月最佳照(最多3张): rank=1 主鸟、非拒绝片, 按标记档位
+        DESC+美学 DESC 取前若干候选后经 pick_diverse 去重(连拍/同构图
+        不重复出现, 每鸟种至多1张), 再取前3。只读查询。"""
+        out = [{"ym": f"{year}-{m:02d}", "photos": 0, "species": 0,
+                "new": [], "best": []} for m in range(1, 13)]
+        for r in self.conn.execute(
+                "SELECT substr(taken_at,6,2) m, "
+                "  COUNT(DISTINCT photo_id) np, COUNT(DISTINCT eff_code) ns "
+                "FROM v_records WHERE substr(taken_at,1,4)=? GROUP BY m",
+                (year,)):
+            try:
+                i = int(r["m"]) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < 12:
+                out[i]["photos"] = r["np"]
+                out[i]["species"] = r["ns"]
+        for li in self.lifers():
+            fa = li["first_at"] or ""
+            if fa[:4] != year:
+                continue
+            try:
+                i = int(fa[5:7]) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < 12:
+                out[i]["new"].append(li["code"])
+        for m in range(1, 13):
+            rows = self.conn.execute(
+                "SELECT v.photo_id, v.eff_code, p.file_hash hash, p.path, "
+                "  p.aesthetic, IFNULL(p.rating,0) rating, "
+                "  COALESCE(s.cn, s.en, v.eff_code) cn, s.en en, "
+                f"  {mark_tier_sql('p')} tier "
+                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                "LEFT JOIN species s ON s.code=v.eff_code "
+                "WHERE substr(v.taken_at,1,4)=? AND substr(v.taken_at,6,2)=? "
+                "  AND v.rank=1 AND (p.pick IS NULL OR p.pick<>'reject') "
+                f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+                "v.photo_id LIMIT 8", (year, f"{m:02d}")).fetchall()
+            if not rows:
+                continue
+            # pick_diverse 需要 photo_id/eff_code 两键; 每鸟种1张去连拍,
+            # 保持「档位 DESC, 美学 DESC」顺序取前3
+            got = self.pick_diverse(rows, per_species=1)[:3]
+            out[m - 1]["best"] = [
+                {"photo_id": r["photo_id"], "hash": r["hash"] or "",
+                 "path": r["path"], "code": r["eff_code"], "cn": r["cn"],
+                 "en": r["en"], "rating": r["rating"],
+                 "aesthetic": r["aesthetic"]} for r in got]
+        return out
+
+    def busiest_day(self, year: str) -> dict | None:
+        """该年真正最忙的「一天」(年度回顾总览卡用; yearly_report 里的
+        busiest 是最忙的「月」, 口径不同不互替)。同张数并列取日期较早
+        的一天。无记录返回 None。只读查询。"""
+        r = self.conn.execute(
+            "SELECT substr(taken_at,1,10) d, COUNT(DISTINCT photo_id) n "
+            "FROM v_records WHERE substr(taken_at,1,4)=? "
+            "GROUP BY d ORDER BY n DESC, d ASC LIMIT 1", (year,)).fetchone()
+        if not r or not r["n"]:
+            return None
+        return {"date": r["d"], "n": r["n"]}
+
+    def year_timeline(self, year: str, per_month: int = 3) -> list[dict]:
+        """年度时间线(年鉴时间线页): 每月按当月张数取前 N 种, 每种带
+        代表照; 月=该月照片数(与月度柱同口径)。只读查询。"""
+        month_n = {r["ym"]: r["n"] for r in self.conn.execute(
+            "SELECT substr(v.taken_at,1,7) ym, COUNT(DISTINCT v.photo_id) n "
+            "FROM v_records v WHERE substr(v.taken_at,1,4)=? GROUP BY ym",
+            (year,))}
+        rows = self.conn.execute(
+            "SELECT substr(v.taken_at,1,7) ym, v.eff_code code, "
+            "  COALESCE(s.cn, s.en, v.eff_code) cn, s.en AS en, "
+            "  COUNT(DISTINCT v.photo_id) n, MIN(v.taken_at) first "
+            "FROM v_records v LEFT JOIN species s ON s.code=v.eff_code "
+            "WHERE substr(v.taken_at,1,4)=? "
+            "GROUP BY ym, v.eff_code "
+            "ORDER BY ym, n DESC, first", (year,)).fetchall()
+        bym: dict[str, list] = {}
+        for r in rows:
+            bym.setdefault(r["ym"], []).append(dict(r))
+        out = []
+        for ym in sorted(bym):
+            items = bym[ym][:per_month]
+            for it in items:
+                ph = self.conn.execute(
+                    "SELECT p.path, p.file_hash h FROM v_records v "
+                    "JOIN photos p ON p.id=v.photo_id "
+                    "WHERE v.eff_code=? AND substr(v.taken_at,1,7)=? "
+                    "  AND (p.pick IS NULL OR p.pick<>'reject') "
+                    f"ORDER BY {mark_tier_sql('p')} DESC, "
+                    "COALESCE(p.aesthetic,0)*"
+                    "COALESCE(v.confidence,0) DESC LIMIT 1",
+                    (it["code"], ym)).fetchone()
+                it["path"] = ph["path"] if ph else None
+                it["hash"] = ph["h"] if ph else ""
+            out.append({"ym": ym, "n": month_n.get(ym, 0), "items": items})
+        return out
+
+    # ---------- 美学评分 ----------
+    def set_aesthetic(self, photo_id: int, score: float):
+        self.conn.execute("UPDATE photos SET aesthetic=? WHERE id=?",
+                          (score, photo_id))
+        # 0.8.7修(外审采纳): 连接是延迟事务模式, 此前不commit=美学worker
+        # 线程(独立连接)上挂未提交事务, 无后续提交则退出时回滚丢分
+        self.conn.commit()
+        self._sidecar_touch(photo_ids=[photo_id])
+
+    def pending_aesthetic(self) -> list[dict]:
+        """有识别记录但还没打美学分的照片(按id升序, 后台逐张补)。"""
+        rows = self.conn.execute(
+            "SELECT p.id, p.path FROM photos p "
+            "WHERE p.aesthetic IS NULL "
+            "  AND p.id IN (SELECT DISTINCT photo_id FROM records) "
+            "ORDER BY p.id").fetchall()
+        return [dict(r) for r in rows]
+
+    def set_sharpness(self, photo_id: int, score: float):
+        """写清晰度分并提交(照 set_aesthetic: worker 线程连接的延迟
+        事务不提交会在退出时回滚丢分)。"""
+        self.conn.execute("UPDATE photos SET sharpness=? WHERE id=?",
+                          (score, photo_id))
+        self.conn.commit()
+
+    def pending_sharpness(self, ids: list[int]) -> list[dict]:
+        """待算清晰度的照片(过片自动预选用): 传入 id 里 sharpness IS NULL、
+        未标原图离线、有 rank=1 识别记录且框可用的(视频/无框跳过)。"""
+        out: list[dict] = []
+        ids = list(ids)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                "SELECT p.id, p.path, e.iso AS iso, v.box_json AS box_json "
+                "FROM photos p "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
+                "                   WHERE v2.photo_id=p.id AND v2.rank=1) "
+                "WHERE p.sharpness IS NULL "
+                "  AND (p.missing IS NULL OR p.missing=0) "
+                "  AND p.id IN (" + q + ") "
+                "ORDER BY p.id", list(chunk)).fetchall()
+            out.extend(dict(r) for r in rows)
+        return out
+
+    def cull_candidates(self, ids: list[int]) -> list[dict]:
+        """过片自动预选的行数据(只查传入 id, 分批 500): 基本列 + rank=1
+        识别记录的鸟种/把握/框(rank=1 历史脏数据多行时取 record_id 最小
+        的一条)。is_video/missing 由调用方过滤(这里一并查出便于判断)。"""
+        out: list[dict] = []
+        ids = list(ids)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                "SELECT p.id, p.path, p.rating, p.pick, p.is_video, "
+                "       p.missing, p.rec_fail, p.aesthetic, p.sharpness, "
+                "       p.phash, "
+                "       COALESCE(e.dt_original, p.added_at) AS taken_at, "
+                "       e.iso AS iso, "
+                "       v.eff_code AS species_code, "
+                "       v.confidence AS confidence, "
+                "       v.box_json AS box_json "
+                "FROM photos p "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                "LEFT JOIN (SELECT photo_id, MIN(record_id) rid "
+                "           FROM v_records WHERE rank=1 "
+                "           AND photo_id IN (" + q + ") "
+                "           GROUP BY photo_id) m ON m.photo_id=p.id "
+                "LEFT JOIN v_records v ON v.record_id=m.rid "
+                "WHERE p.id IN (" + q + ") ORDER BY p.id",
+                list(chunk) + list(chunk)).fetchall()
+            out.extend(dict(r) for r in rows)
+        return out
+
+    def find_duplicates(self, similar_threshold: int = 8) -> dict:
+        """视觉查重(1.0冲刺③, 六专题专题4结论=两层+人工确认, 不做第三层):
+        · exact = 同 file_hash 组(全库跨月, 完全相同文件, 含重复导入);
+        · similar = 同月内 dHash 汉距≤threshold 且 hash 不同的照片对
+          (不同裁切/重新导出的同画面)。只做候选, 移除必须人工确认。
+        月内两两比对 O(月内²): 个人库月内几百张可接受; 跨月相似属
+        第三层语义, 1.0 不做。返回 {"exact": [[ids]..], "similar":
+        [[ids]..], "scanned": 总张数}。"""
+        exact = []
+        for r in self.conn.execute(
+                "SELECT file_hash FROM photos GROUP BY file_hash "
+                "HAVING COUNT(*)>1"):
+            ids = [x["id"] for x in self.conn.execute(
+                "SELECT id FROM photos WHERE file_hash=? ORDER BY id",
+                (r["file_hash"],))]
+            exact.append(ids)
+        n = self.conn.execute("SELECT COUNT(*) c FROM photos").fetchone()["c"]
+        similar: list[list[int]] = []
+        if n > 1:
+            rows = self.conn.execute(
+                "SELECT p.id, p.phash, COALESCE(e.dt_original, p.added_at) "
+                "AS ts, p.file_hash FROM photos p "
+                "LEFT JOIN exif e ON e.photo_id=p.id ORDER BY ts").fetchall()
+            # 懒算缺失phash(有缩略图才可得; 拿不到的跳过不计)
+            items = []
+            for r in rows:
+                ph = r["phash"] or self.phash_of(r["id"])
+                if ph:
+                    items.append((r["id"], ph, r["file_hash"],
+                                  (r["ts"] or "")[:7]))
+            from .core.phash import hamming
+            exact_hashes = {r["file_hash"] for r in self.conn.execute(
+                "SELECT file_hash FROM photos GROUP BY file_hash "
+                "HAVING COUNT(*)>1")}
+            parent = {}
+
+            def find(x):
+                while parent[x] != x:
+                    parent[x] = parent[parent[x]]
+                    x = parent[x]
+                return x
+
+            def union(a, b):
+                ra, rb = find(a), find(b)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+
+            for i, (id1, ph1, h1, m1) in enumerate(items):
+                parent.setdefault(id1, id1)
+                for id2, ph2, h2, m2 in items[i + 1:]:
+                    if m1 != m2 or h1 == h2:
+                        continue
+                    if h1 in exact_hashes and h2 in exact_hashes:
+                        continue   # 同hash族已进exact层
+                    parent.setdefault(id2, id2)
+                    d = hamming(ph1, ph2)
+                    if d is not None and d <= similar_threshold:
+                        union(id1, id2)
+            groups: dict[int, list[int]] = {}
+            for pid in parent:
+                groups.setdefault(find(pid), []).append(pid)
+            similar = sorted(
+                (sorted(g) for g in groups.values() if len(g) >= 2),
+                key=lambda g: g[0])
+        return {"exact": exact, "similar": similar, "scanned": n}
+
+    def site_data(self, max_species_per_page: int = 100000) -> dict:
+        """静态图库站数据(静态站v2):
+        按鸟种聚合+时间轴(年月日)+地区+标签/作品集+年度+关于+灯箱索引。
+        口径: SITE_OK(非视频非拒绝)+CONF_OK(已确认或置信>=0.5), 全部记录
+        都不过门的鸟种整体不上站(meta.excluded_species计数)。
+        收口与长远 WP-M M4: 站点只同步精华——待定(pick='pending')与
+        低星(rating 1★/2★)照片也不上站, 没评星没标记的照常上站; 上站
+        照片每张都出1920大图。
+        featured=精选作品(收口与长远 WP-M M3): 站点口径内星级4+或保留的
+        照片, 按标记档位 DESC、AI美学×识别把握 DESC 最多24张。
+        隐私: 只出省市(region); 鸟点名/坐标/本地路径/原图/pick_note/
+        EXIF artist 绝不进数据(查询不SELECT这些列)。"""
+        from .core import regions as _regions
+        # ---- 上站照片元数据(一条大查询; 隐私列不SELECT) ----
+        pm: dict[str, dict] = {}                 # h -> 内部元数据
+        code_photos: dict[str, list[str]] = {}   # code -> [h](按photo id序)
+        for r in self.conn.execute(
+                "SELECT p.id pid, p.file_hash h, p.width w, p.height ht, "
+                "  p.rating r, p.pick pk, p.aesthetic ae, v.confidence cf, "
+                "  p.group_id gid, "
+                "  v.eff_code code, COALESCE(s.cn, s.en, v.eff_code) cn, "
+                "  s.en en, b.region_id rid, "
+                "  substr(COALESCE(e.dt_original, p.added_at),1,10) d, "
+                "  e.make mk, e.model md, e.lens ln, e.fnum f, "
+                "  e.exposure tv, e.iso iso, e.focal_len fl "
+                "FROM photos p "
+                "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                "  AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                "LEFT JOIN species s ON s.code=v.eff_code "
+                "LEFT JOIN batches b ON b.id=p.batch_id "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                f"WHERE {SITE_OK_SQL} "
+                "AND p.file_hash IS NOT NULL "
+                "ORDER BY p.id").fetchall():
+            h = r["h"]
+            if h in pm:                # 同hash理论唯一, 防御重复
+                continue
+            from .core.camera_aliases import alias_of
+            body = _site_body_name(r["mk"], r["md"])
+            lens = (alias_of(r["ln"]) or None) if (r["ln"] or "").strip() else None
+            ex = None
+            if any(x is not None for x in
+                   (body, lens, r["f"], r["fl"], r["iso"], r["tv"])):
+                ex = {"body": body, "lens": lens, "f": r["f"],
+                      "fl": r["fl"], "iso": r["iso"], "t": r["tv"]}
+            pm[h] = {"h": h, "d": r["d"] or "", "r": r["r"] or 0,
+                     "k": 1 if r["pk"] == "keep" else 0,
+                     "w": r["w"], "ht": r["ht"], "ex": ex,
+                     "_score": ((r["ae"] if r["ae"] is not None else -1.0)
+                                * (r["cf"] or 1.0)),
+                     "_tier": mark_tier(r["r"], r["pk"]),
+                     "_ae": r["ae"], "_rid": r["rid"],
+                     "_gid": r["gid"] or "",
+                     "_code": r["code"], "_cn": r["cn"] or "",
+                     "_en": r["en"] or ""}
+            code_photos.setdefault(r["code"], []).append(h)
+
+        def _export(h: str) -> dict:
+            """species[].photos 元素(规格§二: {h,d,r,k,w,ht,ex})。"""
+            m = pm[h]
+            return {"h": h, "d": m["d"], "r": m["r"], "k": m["k"],
+                    "w": m["w"], "ht": m["ht"], "ex": m["ex"]}
+
+        def _burst_order(seq: list, h_of, drop: bool) -> list:
+            """同一连拍组(非空group_id)只留排序最前一员(2026-12-14用户:
+            连拍全给了五星, 各种墙里一串几乎一样的帧)。
+            drop=True: 姊妹帧直接丢弃——只用于截断墙的候选表, 被跳过的
+            照片仍可从鸟种页照片墙看到, 统计数(n)不变;
+            drop=False: 姊妹帧挪到列表末尾垫后——用于全量清单(鸟种墙/
+            标签), 每张仍可达、长度不变。seq 已是排好的展示序。"""
+            front: list = []
+            tail: list = []
+            seen: set[str] = set()
+            for x in seq:
+                g = pm[h_of(x)]["_gid"]
+                if g and g in seen:
+                    if not drop:
+                        tail.append(x)
+                    continue
+                if g:
+                    seen.add(g)
+                front.append(x)
+            return front + tail
+
+        # ---- 鸟种分类字典(一条查询, 避免逐种小查询) ----
+        sp_info: dict[str, dict] = {r["code"]: dict(r) for r in
+                                    self.conn.execute(
+                                        "SELECT code, en, sci, order_cn, "
+                                        "family_cn, iucn, cn_pinyin, "
+                                        "cn_initials FROM species").fetchall()}
+        # ---- 稀有度(地区相对; try包住: geo_prior缺失不阻断建站) ----
+        rid_set = (self.get_setting("default_region") or "GLOBAL").strip()
+        rarity_hint = None
+        if rid_set and rid_set != "GLOBAL":
+            try:
+                from .core import prior_hint
+                rarity_hint = prior_hint.get_hint()
+            except Exception:
+                rarity_hint = None
+        rarity_region = (_regions.region_display(rid_set)
+                         if rid_set and rid_set != "GLOBAL" else "")
+
+        # ---- 鸟种聚合(全部从 pm 派生: first/last/月柱/best/策展分) ----
+        species = []
+        for code, hs in code_photos.items():
+            info = sp_info.get(code) or {}
+            best_cand = [pm[h] for h in hs]
+            best_m = max(best_cand,
+                         key=lambda m: (m["_tier"], m["_score"]))
+            months = [0] * 12
+            for h in hs:
+                d = pm[h]["d"]
+                try:
+                    months[int(d[5:7]) - 1] += 1
+                except (ValueError, IndexError):
+                    pass
+            regs: dict[str, int] = {}
+            for h in hs:
+                rid = pm[h]["_rid"]
+                if rid:
+                    regs[rid] = regs.get(rid, 0) + 1
+            region_names = [_regions.region_display(rid)
+                            for rid, _n in sorted(regs.items(),
+                                                  key=lambda kv: -kv[1])]
+            order_cn = info.get("order_cn") or ""
+            cat = ("raptor" if order_cn in self.RAPTOR_ORDERS else
+                   "waterbird" if order_cn in self.WATERBIRD_ORDERS
+                   else "other")
+            rt = rs = None
+            if rarity_hint is not None:
+                try:
+                    rt = rarity_hint.rarity_tier(code, rid_set)
+                    rs = rarity_hint.rarity_score(code, rid_set)
+                except Exception:
+                    rt = rs = None
+            # 照片墙(2026-12-14用户: 连拍全给五星 → 墙头一串几乎一样):
+            # 同一连拍组只在墙头保留排序最前一张, 其余姊妹帧垫到墙尾。
+            # photos 是鸟种页唯一全量清单(app.js 灯箱/作品数都靠它, 站点
+            # 生成器剔除离线片后也按它重算 count), 不能丢片——长度保持
+            # len(hs), 与 count(总张数)一致, 只是姊妹帧排到后面。
+            wall_hs = _burst_order(
+                sorted(hs, key=lambda h: (-pm[h]["_tier"],
+                                          -pm[h]["_score"], h)),
+                lambda h: h, drop=False)
+            sp = {
+                "code": code,
+                "cn": pm[hs[0]]["_cn"], "en": pm[hs[0]]["_en"],
+                "sci": info.get("sci") or "",
+                "family": info.get("family_cn") or "",
+                "order": order_cn, "iucn": info.get("iucn") or "",
+                "py": info.get("cn_pinyin") or "",
+                "ini": info.get("cn_initials") or "",
+                "cat": cat,
+                "count": len(hs),
+                "first": min((pm[h]["d"] for h in hs if pm[h]["d"]),
+                             default=""),
+                "last": max((pm[h]["d"] for h in hs if pm[h]["d"]),
+                            default=""),
+                "regions": region_names,
+                "rc": {_regions.region_display(rid): n
+                       for rid, n in regs.items()},
+                "rarity_tier": rt, "rarity_score": rs,
+                "rarity_region": rarity_region if rt else "",
+                "months": months,
+                "best": best_m["h"],
+                "curated": sum(1 for h in hs
+                               if pm[h]["r"] >= 4 or pm[h]["k"] == 1),
+                "photos": [_export(h) for h in wall_hs],
+            }
+            species.append(sp)
+        species.sort(key=lambda s: (-pm[s["best"]]["_tier"],
+                                    -pm[s["best"]]["_score"]))
+        code_best = {s["code"]: s["best"] for s in species}
+        code_cn = {s["code"]: s["cn"] for s in species}
+
+        # ---- 精选作品(WP-M M3「保留就是作品」): 站点口径内(非视频/
+        # 非拒绝/有指纹, pm 已过门)且 星级4+ 或 保留 的照片, 按
+        # 标记档位 DESC、AI美学×识别把握 DESC 最多 24 张; 元素走
+        # _export(与 species.photos 同一套写法, h 指纹进灯箱)。 ----
+        feat_hs = [h for h, m in pm.items() if m["r"] >= 4 or m["k"] == 1]
+        feat_hs.sort(key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
+        featured = [_export(h) for h in feat_hs[:24]]
+
+        # ---- 时间轴: 月(墙≤12按score) + 日(≤4) ----
+        by_ym: dict[str, list[str]] = {}
+        by_day: dict[str, list[str]] = {}
+        for h, m in pm.items():
+            if m["d"]:
+                by_ym.setdefault(m["d"][:7], []).append(h)
+                by_day.setdefault(m["d"], []).append(h)
+        months = []
+        for ym in sorted(by_ym):
+            hs = sorted(by_ym[ym],
+                        key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
+            # 月墙≤12(2026-12-14用户: 十二张连拍姊妹帧不再霸一整面墙):
+            # 候选表先按组去重再截12; n 仍是该月全量张数, 被跳过的姊妹帧
+            # 在鸟种页照片墙照样可达
+            cand = _burst_order(hs, lambda h: h, drop=True)
+            wall = [{"h": h, "cn": pm[h]["_cn"], "en": pm[h]["_en"],
+                     "code": pm[h]["_code"], "d": pm[h]["d"]}
+                    for h in cand[:12]]
+            months.append({"ym": ym, "n": len(hs),
+                           "ns": len({pm[h]["_code"] for h in hs}),
+                           "photos": wall})
+        days = []
+        for d in sorted(by_day):
+            hs = sorted(by_day[d],
+                        key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
+            sp_count: dict[str, int] = {}
+            for h in hs:
+                sp_count[pm[h]["_code"]] = sp_count.get(pm[h]["_code"], 0) + 1
+            sp_list = [{"code": c, "cn": code_cn.get(c, c)}
+                       for c, _n in sorted(sp_count.items(),
+                                           key=lambda kv: -kv[1])]
+            cand_d = _burst_order(hs, lambda h: h, drop=True)
+            days.append({"d": d, "n": len(hs), "sp": sp_list,
+                         "photos": [{"h": h, "cn": pm[h]["_cn"],
+                                     "code": pm[h]["_code"]}
+                                    for h in cand_d[:4]]})
+
+        # ---- 年度(yearly_report口径=全部记录, 页面文案用「记录」) ----
+        years_site = [r["y"] for r in self.conn.execute(
+            "SELECT DISTINCT substr(COALESCE(e.dt_original, p.added_at),1,4) y "
+            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            f"WHERE {SITE_OK_SQL} "
+            "AND y IS NOT NULL AND y<>'' ORDER BY y DESC").fetchall()]
+        # available_years 空库 fallback 会返回"今年"——过滤掉无记录的
+        # 年份, 保证空库 years==[](规格§十.1[8])
+        avail = [y for y in self.available_years()
+                 if self.conn.execute(
+                     "SELECT 1 FROM v_records "
+                     "WHERE substr(taken_at,1,4)=? LIMIT 1", (y,)).fetchone()]
+        yrs = sorted({*years_site, *avail}, reverse=True)
+        years_out = []
+        for y in yrs:
+            rep = self.yearly_report(y)
+            ys_rows = self.year_species(y)
+            best18 = []
+            for b in (rep.get("best18") or []):
+                h = b.get("hash") or ""
+                if h not in pm:
+                    continue     # 拒绝片/离线/低置信不上站(与全站口径一致)
+                best18.append({"h": h,
+                               "cn": b.get("name") or "",
+                               "en": (sp_info.get(b.get("eff_code")
+                                                  or "") or {}).get("en")
+                               or "",
+                               "code": b.get("eff_code") or "",
+                               "d": (b.get("taken_at") or "")[:10]})
+            lifers = [{"code": x["code"], "cn": x["cn"],
+                       "en": x.get("en") or "",
+                       "d": (x.get("first") or "")[:10],
+                       "first_record": bool(x.get("first_record"))}
+                      for x in ys_rows]
+            provs = [{"region": p["rid"], "name": p["name"], "n": p["n"]}
+                     for p in (self.year_geo(y).get("provinces") or [])]
+            years_out.append({
+                "y": y, "photos": rep.get("photos") or 0,
+                "species": len(ys_rows), "new": rep.get("new") or 0,
+                "days": rep.get("days") or 0,
+                "monthly": rep.get("monthly") or [0] * 12,
+                "monthly_species": rep.get("monthly_species") or [0] * 12,
+                "best18": best18, "lifers": lifers, "provinces": provs})
+
+        # ---- 地区(照片级SITE_OK口径; ns=鸟种数; 前8鸟种代表照墙) ----
+        region_rows = self.conn.execute(
+            "SELECT b.region_id AS region, COUNT(*) AS n FROM photos p "
+            "JOIN batches b ON b.id=p.batch_id "
+            f"WHERE {SITE_OK_SQL} "
+            "GROUP BY b.region_id ORDER BY n DESC").fetchall()
+        rid_sp: dict[str, dict[str, int]] = {}
+        for m in pm.values():
+            if m["_rid"]:
+                d = rid_sp.setdefault(m["_rid"], {})
+                d[m["_code"]] = d.get(m["_code"], 0) + 1
+        psc = dict(self.province_species_counts())
+        regions = []
+        for r in region_rows:
+            rid = r["region"]
+            top = sorted((rid_sp.get(rid) or {}).items(),
+                         key=lambda kv: -kv[1])[:8]
+            wall = [{"h": code_best[c], "cn": code_cn.get(c, c), "code": c}
+                    for c, _n in top if code_best.get(c)]
+            regions.append({"region": rid,
+                            "name": _regions.region_display(rid),
+                            "n": r["n"], "ns": psc.get(rid, 0),
+                            "photos": wall})
+
+        # ---- 标签/作品集(空组不进数据) ----
+        h2cn = {h: m["_cn"] for h, m in pm.items()}
+        h2code = {h: m["_code"] for h, m in pm.items()}
+
+        def _grp_photos(member_pids: list[int]) -> list[dict]:
+            out, seen = [], set()
+            for pid in member_pids:
+                r = self.conn.execute(
+                    f"SELECT file_hash h FROM photos p WHERE id=? AND "
+                    f"{SITE_OK_SQL}", (pid,)).fetchone()
+                if r and r["h"] in h2cn and r["h"] not in seen:
+                    seen.add(r["h"])
+                    out.append({"h": r["h"], "cn": h2cn[r["h"]],
+                                "code": h2code.get(r["h"], "")})
+            return out
+
+        tags = []
+        for r in self.conn.execute(
+                "SELECT t.id, t.name FROM tags t ORDER BY t.name"):
+            rows = self.conn.execute(
+                "SELECT p.id FROM photo_tags pt JOIN photos p "
+                f"ON p.id=pt.photo_id WHERE pt.tag_id=? AND "
+                f"{SITE_OK_SQL} ORDER BY p.id",
+                (r["id"],)).fetchall()
+            photos = _grp_photos([x["id"] for x in rows])
+            photos.sort(key=lambda x: (-pm[x["h"]]["_tier"],
+                                       -pm[x["h"]]["_score"], x["h"]))
+            # 连拍姊妹帧垫后(2026-12-14): 标签清单无截断, 与鸟种墙同一
+            # 处理——同组只留最前一张在前, 其余挪到列表末尾, 长度不变
+            # (标签胶囊张数直接用 photos 长度)
+            photos = _burst_order(photos, lambda x: x["h"], drop=False)
+            if photos:
+                tags.append({"name": r["name"], "n": len(photos),
+                             "photos": photos})
+        collections = []
+        for r in self.conn.execute(
+                "SELECT id, name FROM collections ORDER BY name"):
+            stats = self.collection_stats(r["id"])
+            photos = _grp_photos(self.collection_photos_of(r["id"]))
+            if not photos:
+                continue
+            cover = ""
+            cov_pid = self.collection_cover(r["id"])
+            if cov_pid:
+                cr = self.conn.execute(
+                    "SELECT file_hash h FROM photos WHERE id=?",
+                    (cov_pid,)).fetchone()
+                if cr and cr["h"] in pm:
+                    cover = cr["h"]
+            collections.append({
+                "id": r["id"], "name": r["name"], "n": stats.get("n", 0),
+                "species": stats.get("species", 0),
+                "first": (stats.get("first") or "")[:10],
+                "last": (stats.get("last") or "")[:10],
+                "cover": cover, "photos": photos})
+
+        # ---- Hero(焦点回落链: eye_json→box中心→None; 不触发推理) ----
+        hero_row = self.conn.execute(
+                "SELECT p.file_hash h, COALESCE(s.cn, s.en, '') cn, "
+                "  s.en AS en, substr(COALESCE(e.dt_original, p.added_at),1,10)"
+                "  d, p.width w, p.height ht, v.eye_json, v.box_json "
+                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                "LEFT JOIN species s ON s.code=v.eff_code "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                "WHERE v.rank=1 "
+                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                f"AND {SITE_OK_SQL} "
+                "AND (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
+                "     OR IFNULL(p.pick,'')='keep') "
+                "AND p.width IS NOT NULL "
+                f"ORDER BY {mark_tier_sql('p')} DESC, "
+                "  (p.width > p.height) DESC, "
+                "  IFNULL(p.aesthetic, -1) DESC LIMIT 1").fetchone()
+        fx = fy = None
+        hero = None
+        if hero_row and hero_row["h"]:
+            try:
+                v = json.loads(hero_row["eye_json"]) \
+                    if hero_row["eye_json"] else None
+                if v:
+                    fx, fy = float(v[0]), float(v[1])
+            except Exception:
+                fx = fy = None
+            if fx is None and hero_row["box_json"] \
+                    and hero_row["w"] and hero_row["ht"]:
+                try:
+                    b = json.loads(hero_row["box_json"])
+                    fx = (b[0] + b[2]) / 2 / hero_row["w"]
+                    fy = (b[1] + b[3]) / 2 / hero_row["ht"]
+                except Exception:
+                    fx = fy = None
+            hero = {"h": hero_row["h"], "cn": hero_row["cn"] or "",
+                    "en": hero_row["en"] or "",
+                    "date": hero_row["d"] or "",
+                    "w": hero_row["w"], "h_px": hero_row["ht"],
+                    "fx": fx, "fy": fy}
+
+        n_site = len(pm)
+        n_spots = self.conn.execute(
+            "SELECT COUNT(DISTINCT spot_id) FROM photos p "
+            f"WHERE spot_id IS NOT NULL AND {SITE_OK_SQL}"
+        ).fetchone()[0]
+        # 低置信鸟种数(全部记录都不过置信门的鸟种, 整种不上站)
+        site_codes = set(code_photos)
+        q_marks = ",".join("?" * len(site_codes)) if site_codes else "?"
+        excluded_species = self.conn.execute(
+            "SELECT COUNT(DISTINCT v.eff_code) FROM v_records v "
+            "JOIN photos p ON p.id=v.photo_id "
+            "WHERE v.rank=1 "
+            "AND NOT (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+            f"AND {SITE_OK_SQL} "
+            f"AND v.eff_code NOT IN ({q_marks})",
+            tuple(site_codes) or ("",)).fetchone()[0]
+
+        # ---- 关于页(器材过别名; 版权走单源) ----
+        from .core.camera_aliases import alias_of as _alias
+        body_counts: dict[str, int] = {}
+        for r in self.conn.execute(
+                "SELECT e.make, e.model, COUNT(*) AS n FROM exif e "
+                "JOIN photos p ON p.id=e.photo_id "
+                "WHERE TRIM(COALESCE(e.make,''))<>'' "
+                "   OR TRIM(COALESCE(e.model,''))<>'' "
+                "GROUP BY e.make, e.model ORDER BY n DESC").fetchall():
+            nm = _site_body_name(r["make"], r["model"])
+            if nm:
+                body_counts[nm] = body_counts.get(nm, 0) + r["n"]
+        gear = {
+            "body": [{"name": nm, "n": c} for nm, c in sorted(
+                body_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]],
+            "lens": [{"name": _alias(n) or n, "n": c}
+                     for n, c in self.gear_stats()["lens"]],
+        }
+        cp_def = self.copyright_defaults_get() or {}
+        about = {
+            "bio": self.get_setting("site_bio", ""),
+            "gear": gear,
+            "hours": [x["total"] for x in self.hour_stats()],
+            "copyright": {k: cp_def.get(k) or "" for k in self.CP_FIELDS},
+        }
+
+        # ---- 灯箱索引 + 1280档清单(big=1: 精选照片, 生成器Step3按此出档) ----
+        big = {h for h, m in pm.items() if m["r"] >= 4 or m["k"] == 1}
+        big |= set(code_best.values())
+        big |= {b["h"] for y in years_out for b in y["best18"] if b["h"]}
+        if hero:
+            big.add(hero["h"])
+        photos_by_h = {}
+        for h, m in pm.items():
+            photos_by_h[h] = {
+                "cn": m["_cn"], "en": m["_en"], "code": m["_code"],
+                "d": m["d"],
+                "region": (_regions.region_display(m["_rid"])
+                           if m["_rid"] else ""),
+                "r": m["r"], "ex": m["ex"],
+                "big": 1 if h in big else 0}
+
+        creator = self.effective_copyright(
+            self.conn.execute(
+                "SELECT id FROM photos ORDER BY id DESC LIMIT 1"
+            ).fetchone()["id"]).get("creator", "") if self.photo_count() else ""
+        site_title = (self.get_setting("site_title", "") or "").strip() \
+            or creator
+        bio = self.get_setting("site_bio", "")
+        tagline = (bio.splitlines() or [""])[0].strip()[:60]
+        meta = {"photos": n_site, "species": len(species),
+                "spots": n_spots,
+                "years": len(years_site), "year_list": years_site,
+                "provinces": len(regions),
+                "excluded_species": excluded_species,
+                "hero": hero, "creator": creator,
+                "site_title": site_title, "tagline": tagline}
+        return {"meta": meta, "species": species, "months": months,
+                "days": days, "years": years_out, "regions": regions,
+                "tags": tags, "collections": collections, "about": about,
+                "featured": featured, "photos_by_h": photos_by_h}
+
+    def gear_stats(self) -> dict:
+        """装备榜(1.0冲刺⑥): 机身/镜头出片数(数据全在exif表)。
+        返回 {"body": [(名称, 数)..desc], "lens": [...]}。"""
+        out = {}
+        for key, col in (("body", "make||' '||model"), ("lens", "lens")):
+            rows = self.conn.execute(
+                f"SELECT {col} AS name, COUNT(*) AS n FROM exif e "
+                "JOIN photos p ON p.id=e.photo_id "
+                "WHERE TRIM(COALESCE(" + col + ",''))<>'' "
+                "GROUP BY name ORDER BY n DESC LIMIT 8").fetchall()
+            out[key] = [(r["name"], r["n"]) for r in rows]
+        return out
+
+    def hour_stats(self) -> list[dict]:
+        """出片时段分布(1.0冲刺⑥): 按EXIF拍摄小时计数(0~23)。"""
+        rows = self.conn.execute(
+            "SELECT CAST(substr(COALESCE(e.dt_original, p.added_at),12,2) "
+            "AS INTEGER) AS hr, COUNT(*) AS n FROM exif e "
+            "JOIN photos p ON p.id=e.photo_id GROUP BY hr").fetchall()
+        counts = {r["hr"]: r["n"] for r in rows if r["hr"] is not None}
+        return [{"year": f"{h:02d}", "new": counts.get(h, 0),
+                 "total": counts.get(h, 0)} for h in range(24)]
+
+    def relink_one(self, photo_id: int | None, new_path: str,
+                   expect_hash: str) -> int:
+        """单条按内容重链(1.0冲刺⑯): 校验hash一致才改path并清missing,
+        防错配; photo_id为None或记录不存在返回0。绝不移动文件。"""
+        if photo_id is None:
+            return 0
+        r = self.conn.execute(
+            "SELECT file_hash FROM photos WHERE id=?", (photo_id,)).fetchone()
+        if not r or r["file_hash"] != expect_hash:
+            return 0
+        self.conn.execute(
+            "UPDATE photos SET path=?, missing=0 WHERE id=?",
+            (new_path, photo_id))
+        self.conn.commit()
+        return 1
+
+    def birdreport_rows(self, date_from: str | None = None,
+                        date_to: str | None = None) -> list[dict]:
+        """观鸟记录中心导出行(1.0冲刺④, 六专题专题6定案=数量临时编辑
+        不落库): rank1生效种按「日期+鸟种+鸟点」聚合——一次出行一鸟种
+        一行(记录语义)。坐标取鸟点, 无鸟点留空不伪造GPS。"""
+        sql = (
+            "SELECT substr(COALESCE(e.dt_original, p.added_at),1,10) AS date, "
+            "  v.eff_code AS code, "
+            "  COALESCE(s.cn, s.en, v.eff_code) AS cn, s.en AS en, "
+            "  s.sci AS sci, sp.name AS spot_name, sp.lat AS lat, "
+            "  sp.lon AS lon, COUNT(DISTINCT v.photo_id) AS photos "
+            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+            "LEFT JOIN exif e ON e.photo_id=p.id "
+            "LEFT JOIN species s ON s.code=v.eff_code "
+            "LEFT JOIN spots sp ON sp.id=p.spot_id "
+            "WHERE v.rank=1")
+        args: list = []
+        if date_from:
+            sql += " AND substr(COALESCE(e.dt_original, p.added_at),1,10) >= ?"
+            args.append(date_from)
+        if date_to:
+            sql += " AND substr(COALESCE(e.dt_original, p.added_at),1,10) <= ?"
+            args.append(date_to)
+        sql += (" GROUP BY date, v.eff_code, p.spot_id "
+                "ORDER BY date DESC, cn")
+        return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def phash_of(self, photo_id: int) -> str | None:
+        """照片感知哈希(dHash 64bit, 16位hex); 缩略图计算+落库缓存。
+
+        连拍分组/年度十八图去重共用。优先用已缓存缩略图, 原图离线
+        也能算(0.8-②); 连缩略图都没有(原图离线且从未打开过)返回None。
+        """
+        row = self.conn.execute(
+            "SELECT path, file_hash AS fh, phash FROM photos WHERE id=?",
+            (photo_id,)).fetchone()
+        if row is None:
+            return None
+        if row["phash"]:
+            return row["phash"]
+        from .media import ensure_thumbnail
+        from .core.phash import dhash_file
+        tp = ensure_thumbnail(self.root, row["path"], row["fh"], 96)
+        if tp is None:
+            return None
+        val = dhash_file(tp)
+        if val:
+            self.conn.execute("UPDATE photos SET phash=? WHERE id=?",
+                              (val, photo_id))
+            self.conn.commit()
+        return val
+
+    def pick_diverse(self, rows: list, per_species: int = 1, *,
+                     dedup: bool = True, fallback: bool = True) -> list:
+        """从已按「档位 DESC, 美学 DESC, …」排好序的候选里, 每鸟种挑最多
+        per_species 张, 并自动避开「几乎一样」的照片(2026-12-14, 用户:
+        连拍都给了五星会重复):
+          · 同一连拍组(photos.group_id 相同且非空)最多 1 张 —— 组内排在
+            最前的那张(星级→美学)当选;
+          · 与同鸟种已选照片 dHash 汉明距离 < PHASH_SAME_MIN
+            (=BURST_SAME_MAX, 即同一构图/姿态)的跳过;
+          · 排在候选前面的优先; 全部候选都因太像被跳过、而名额没满时,
+            若 fallback=True 就按原顺序回补(宁可重复也不少出), 回补的
+            放在该鸟种末尾。
+        dedup=False 时退化为「取前 per_species 张」(旧行为)。
+        rows 里每条需含 photo_id 与 eff_code; 返回 rows 的子集(保持传入
+        顺序, 同鸟种连续)。"""
+        per = max(1, int(per_species))
+        items = [dict(r) for r in rows]
+        if not dedup:                      # 旧行为: 每鸟种取排序最前 per 张
+            out: list[dict] = []
+            n: dict = {}
+            for r in items:
+                c = r.get("eff_code")
+                if n.get(c, 0) >= per:
+                    continue
+                n[c] = n.get(c, 0) + 1
+                out.append(r)
+            return out
+        from .core.phash import BURST_SAME_MAX, hamming
+        # 连拍组+哈希批量预取(SQLite变量上限, 500一片); phash 只缓存
+        # 非空值——NULL 不进 hcache, 留给 _phash 懒算(phash_of 只碰
+        # 缩略图, 原图离线也能算), 连缩略图都没有时安全返回 None, 不碰
+        # GUI, 名额比较照常放行(证明不了像就不当重复处理)
+        grp: dict[int, str] = {}
+        hcache: dict[int, str | None] = {}
+        ids = list({int(r["photo_id"]) for r in items
+                    if r.get("photo_id") is not None})
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            for r in self.conn.execute(
+                    f"SELECT id, group_id, phash FROM photos "
+                    f"WHERE id IN ({q})", chunk).fetchall():
+                grp[int(r["id"])] = r["group_id"] or ""
+                if r["phash"]:          # NULL 不缓存 → 懒算兜底可达
+                    hcache[int(r["id"])] = r["phash"]
+
+        def _phash(pid) -> str | None:
+            k = int(pid)
+            if k not in hcache:
+                hcache[k] = self.phash_of(k)
+            return hcache[k]
+
+        # 第一遍: 按传入顺序走, 每鸟种最多 per 张; 同组/与已选太像的先进
+        # 该种回补池(组内最前那张自然当选——它最先经过)
+        keep: dict[str, list[dict]] = {}     # eff_code -> 当选(排名序)
+        spare: dict[str, list[dict]] = {}    # eff_code -> 因太像被跳过的
+        n = {}
+        used_gid: set[str] = set()           # 已当选照片的连拍组
+        picked_h: dict[str, list] = {}       # eff_code -> 已选照片的 dHash
+        for r in items:
+            c = r.get("eff_code")
+            if n.get(c, 0) >= per:
+                continue                     # 该种名额已满
+            pid = r.get("photo_id")
+            g = grp.get(int(pid), "") if pid is not None else ""
+            if g and g in used_gid:
+                spare.setdefault(c, []).append(r)
+                continue
+            h = _phash(pid) if pid is not None else None
+            same = False
+            if h:
+                for h2 in picked_h.get(c, ()):
+                    d = hamming(h, h2)
+                    if d is not None and d < BURST_SAME_MAX:
+                        same = True          # 同构图/姿态 → 视作重复
+                        break
+            if same:
+                spare.setdefault(c, []).append(r)
+                continue
+            keep.setdefault(c, []).append(r)
+            n[c] = n.get(c, 0) + 1
+            if g:
+                used_gid.add(g)
+            picked_h.setdefault(c, []).append(h)
+        # 第二遍: 按鸟种首次出现顺序拼输出(同鸟种连续); 名额没满且
+        # fallback=True 时按原顺序回补被跳过的, 垫在该种末尾
+        out = []
+        seen: set = set()
+        for r in items:
+            c = r.get("eff_code")
+            if c in seen:
+                continue
+            seen.add(c)
+            got = keep.get(c, ())
+            out.extend(got)
+            if fallback and len(got) < per:
+                out.extend(spare.get(c, ())[:per - len(got)])
+        return out
+
+    def best_of_year(self, year: str, want: int = 18) -> list[dict]:
+        """年度最佳(Top-N), 0.8-⑦去重版(用户定):
+
+        先按「标记档位 DESC, 美学分 DESC」(收口与长远 WP-M M1)**每鸟种一张**
+        取满18; 凑不够(鸟种少)再从各鸟种第2张补, 第2张放宽条件 = 与该种第1张
+        感知哈希距离≥BEST18_DIFF_MIN(不同构图/姿态, 原图离线算不出哈希则不补)
+        且美学分高于已选图的中位数。
+        返回顺序同上: 档位 DESC 在前, 同档美学 DESC(年鉴十八图的展示序)。
+        只取rank=1(主鸟)记录; 有美学分、或已评星/保留(2026-12-14: 5★无
+        美学分也曾被 aesthetic IS NOT NULL 整张排除)的照片参与; 标「拒绝」
+        的照片不参与(与其它排除拒绝片的查询同口径)。
+        """
+        rows = self.conn.execute(
+            "SELECT v.photo_id, v.eff_code, v.path, p.file_hash AS hash, "
+            "  p.aesthetic, COALESCE(s.cn, s.en, v.eff_code) AS name, "
+            f"  {mark_tier_sql('p')} AS tier, v.taken_at, "
+            "  IFNULL(p.rating,0) AS rating "
+            "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+            "LEFT JOIN species s ON s.code=v.eff_code "
+            "WHERE v.yr=? AND v.rank=1 "
+            "AND (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
+            "     OR IFNULL(p.pick,'')='keep') "
+            "AND (p.pick IS NULL OR p.pick<>'reject') "
+            f"ORDER BY {mark_tier_sql('p')} DESC, IFNULL(p.aesthetic, -1) DESC",
+            (year,)).fetchall()
+        # 第一遍: 每种最高档/分1张
+        picked: list[dict] = []
+        first: dict[str, dict] = {}
+        rest: list[dict] = []
+        for r in rows:
+            c = r["eff_code"]
+            if c in first:
+                rest.append(dict(r))
+                continue
+            first[c] = dict(r)
+            picked.append(first[c])
+            if len(picked) >= want:
+                return picked
+        # 第二遍: 各鸟种第2张补位(构图不同+高于已选中位数); rest按
+        # 档位在前(美学次之), 中位数门只看美学, 不再假设全局美学降序
+        import statistics
+        from .core.phash import BEST18_DIFF_MIN, hamming
+        # 连拍组批量预取(SQLite变量上限, 500一片; 2026-12-14用户: 连拍
+        # 全给五星时, 与该种已选照片同组的帧再像"构图不同"也不补——
+        # 组门放在汉距门之前)
+        gids: dict[int, str] = {}
+        _ids = list({int(r["photo_id"]) for r in rows})
+        for _i in range(0, len(_ids), 500):
+            _chunk = _ids[_i:_i + 500]
+            _q = ",".join("?" * len(_chunk))
+            for _r in self.conn.execute(
+                    f"SELECT id, group_id FROM photos WHERE id IN ({_q})",
+                    _chunk).fetchall():
+                gids[int(_r["id"])] = _r["group_id"] or ""
+        n_per: dict[str, int] = {c: 1 for c in first}
+        picked_g: dict[str, set] = {}
+        for c, fr in first.items():
+            g0 = gids.get(int(fr["photo_id"])) or ""
+            if g0:
+                picked_g[c] = {g0}
+        while len(picked) < want and rest:
+            # 中位数只看已选中有美学分的(2026-12-14: 无美学分的入选照
+            # 不再把 median 弄炸); 3★+不受中位数门限制(美学分缺失或低于
+            # 中位都不踢出), 其余照片没有美学分则无法比较, 一并跳过
+            aes = [p["aesthetic"] for p in picked
+                   if p["aesthetic"] is not None]
+            med = statistics.median(aes) if aes else None
+            chosen = None
+            for r in rest:
+                if (r["rating"] or 0) < 3 and (
+                        med is None or r["aesthetic"] is None
+                        or r["aesthetic"] <= med):
+                    continue
+                if n_per.get(r["eff_code"], 0) >= 2:
+                    continue
+                g = gids.get(int(r["photo_id"])) or ""
+                if g and g in picked_g.get(r["eff_code"], ()):
+                    continue     # 与该种已选照片同连拍组 → 跳过(组门)
+                d = hamming(self.phash_of(r["photo_id"]),
+                            self.phash_of(first[r["eff_code"]]["photo_id"]))
+                if d is not None and d >= BEST18_DIFF_MIN:
+                    chosen = r
+                    break
+            if chosen is None:
+                break
+            g2 = gids.get(int(chosen["photo_id"])) or ""
+            if g2:
+                picked_g.setdefault(chosen["eff_code"], set()).add(g2)
+            n_per[chosen["eff_code"]] = n_per.get(chosen["eff_code"], 0) + 1
+            picked.append(chosen)
+            rest.remove(chosen)
+        picked.sort(key=lambda p: (p["tier"],
+                                   -1.0 if p["aesthetic"] is None
+                                   else p["aesthetic"]), reverse=True)
+        return picked
+
+    # ---------- 连拍分组(0.8-③) ----------
+    def regroup_bursts(self) -> dict:
+        """全量重算连拍分组(规则见 core/burst), 只写有变化的行。
+
+        返回 {"groups": 组数, "photos": 入组照片数, "changed": 改写行数}。
+        可在后台线程调用(线程本地连接)。"""
+        from .core.burst import BURST_VERSION, group_bursts
+        rows = self.conn.execute(
+            "SELECT p.id, COALESCE(e.dt_original, p.added_at) AS taken_at, "
+            "  (SELECT COALESCE(r.confirmed_code, r.species_code) FROM records r "
+            "   WHERE r.photo_id=p.id AND r.rank=1 LIMIT 1) AS code, "
+            "  p.group_id "
+            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            "WHERE p.group_lock=0").fetchall()
+        mapping = group_bursts(({"id": r["id"], "taken_at": r["taken_at"],
+                                 "code": r["code"]} for r in rows),
+                               self.phash_of)
+        changed = 0
+        for r in rows:
+            new = mapping.get(r["id"])
+            if new != r["group_id"]:
+                self.conn.execute("UPDATE photos SET group_id=? WHERE id=?",
+                                  (new, r["id"]))
+                changed += 1
+        self.conn.commit()
+        self.set_setting("burst_version", BURST_VERSION)
+        return {"groups": len(set(mapping.values())), "photos": len(mapping),
+                "changed": changed}
+
+    def bursts_stale(self) -> bool:
+        """分组规则版本变了(或从未分过)→需要重算一次。"""
+        from .core.burst import BURST_VERSION
+        return self.get_setting("burst_version", "") != BURST_VERSION
+
+    def unify_burst_species(self, gap_s: float = 2.0,
+                            threshold: float = 0.5) -> dict:
+        """连拍组鸟种统一(0.8-②学习SuperPicky burst_species, 用户2026-11-04):
+        按**纯拍摄时间链**(≤gap_s, 不管鸟种——组先形成再统一)成组,
+        组内置信最高且≥threshold的rank=1帧为胜出帧, 其余有鸟帧统一为
+        胜出帧的鸟种与置信度; 组内无帧达标则整组不动。
+        人工确认过的记录(reviewed=1/confirmed_code)绝不改写。
+        在识别完成后由主窗口后台调用(与UI折叠分组是两套组: 本函数
+        按时间, 折叠按时间+鸟种+哈希——统一后两者自然一致)。
+
+        返回 {"groups": 检查组数, "changed": 改写帧数}。"""
+        from .core.burst import parse_ts
+        # 只认EXIF拍摄时间: 无EXIF照片(截图/扫描/微信收图)的added_at是
+        # 导入时刻, 整批导入全在同一两秒内→纯时间链会把不相干照片并成
+        # 一组改写鸟种(数据破坏)。UI折叠分组另有dHash护栏, 这里是写库侧。
+        rows = self.conn.execute(
+            "SELECT p.id, e.dt_original AS ts, p.group_id FROM photos p "
+            "JOIN exif e ON e.photo_id=p.id "
+            "WHERE e.dt_original IS NOT NULL").fetchall()
+        items = []
+        for r in rows:
+            ts = parse_ts(r["ts"])
+            if ts is not None:
+                items.append((ts, r["id"]))
+        items.sort()
+        groups: list[list[int]] = []
+        cur: list[int] = []
+        last_ts = None
+        for ts, pid in items:
+            if cur and ts - last_ts <= gap_s:
+                cur.append(pid)
+            else:
+                if len(cur) >= 2:
+                    groups.append(cur)
+                cur = [pid]
+            last_ts = ts
+        if len(cur) >= 2:
+            groups.append(cur)
+        changed = 0
+        for members in groups:
+            best = None   # (conf, pid, code, rec_id, top5)
+            for pid in members:
+                rec = self.conn.execute(
+                    "SELECT id, species_code, confidence, top5_json, reviewed, "
+                    "  confirmed_code FROM records "
+                    "WHERE photo_id=? AND rank=1 "
+                    "ORDER BY confidence DESC LIMIT 1", (pid,)).fetchone()
+                if rec is None:
+                    continue
+                if rec["reviewed"] or rec["confirmed_code"]:
+                    continue   # 人工确认帧: 优先级高于自动胜出, 不参与也不被改
+                if rec["confidence"] is None or rec["confidence"] < threshold:
+                    continue
+                if best is None or rec["confidence"] > best[0]:
+                    best = (rec["confidence"], pid, rec["species_code"],
+                            rec["id"], rec["top5_json"])
+            if best is None:
+                continue
+            w_conf, w_pid, w_code, _w_rid, w_top5 = best
+            for pid in members:
+                if pid == w_pid:
+                    continue
+                rec = self.conn.execute(
+                    "SELECT id, species_code, confidence, reviewed, "
+                    "  confirmed_code FROM records "
+                    "WHERE photo_id=? AND rank=1 "
+                    "ORDER BY confidence DESC LIMIT 1", (pid,)).fetchone()
+                if rec is None or rec["reviewed"] or rec["confirmed_code"]:
+                    continue   # 无鸟帧/人工帧不动
+                if rec["species_code"] == w_code and                         (rec["confidence"] or 0) >= threshold:
+                    continue
+                self.conn.execute(
+                    "UPDATE records SET species_code=?, confidence=?, "
+                    "  top5_json=?, source='burst', reviewed=0 "
+                    "WHERE id=?",
+                    (w_code, w_conf, w_top5, rec["id"]))
+                self.conn.execute(
+                    "UPDATE photos SET cand_json=NULL WHERE id=?", (pid,))
+                changed += 1
+        if changed:
+            self.conn.commit()
+        return {"groups": len(groups), "changed": changed}
+
+    def group_members(self, group_id: str) -> list[int]:
+        """组内照片id, 按拍摄时间升序。"""
+        rows = self.conn.execute(
+            "SELECT p.id FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            "WHERE p.group_id=? ORDER BY COALESCE(e.dt_original, p.added_at), p.id",
+            (group_id,)).fetchall()
+        return [r["id"] for r in rows]
+
+    # 分享卡候选行(单卡信息/批量导出共用): rank1记录 + 出卡所需全部字段
+    _CARD_SELECT = (
+        "SELECT v.record_id, v.photo_id, v.eff_code, v.path, "
+        "  p.file_hash AS hash, "
+        "  p.aesthetic, v.confidence, v.box_json, v.eye_json, "
+        "  p.width, p.height, "
+        "  COALESCE(s.cn, s.en, v.eff_code) AS cn, s.en AS en_name, "
+        "  s.sci, v.taken_at, b.region_id AS region_id, "
+        "  sp.name AS spot_name, sp.short_name AS spot_short, "
+        "  sp.city AS spot_city, "
+        "  e.dt_original, e.make, e.model, e.lens, e.iso, e.exposure, "
+        "  e.fnum, e.focal_len, e.artist "
+        "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+        "LEFT JOIN species s ON s.code=v.eff_code "
+        "LEFT JOIN batches b ON b.id=p.batch_id "
+        "LEFT JOIN spots sp ON sp.id=p.spot_id "
+        "LEFT JOIN exif e ON e.photo_id=p.id ")
+
+    def best_share_cards(self, date_from: str, date_to: str,
+                         code: str | None = None,
+                         per_species: int = 1) -> list[dict]:
+        """批量分享卡候选(0.8-⑥): 日期区间内每鸟种 per_species 张"最美"
+        (2026-11-04用户: 张数可选, 不足几张出几张)。
+
+        "最美" = 标记档位最高, 同档 美学分 × 置信度 取最高(收口与长远
+        WP-M M1); 只取 已确认(confirmed_code非空, 含手工标注, 其
+        confidence=1.0) 或 原始置信≥0.5 的rank=1记录——待复核里的低置信
+        错名不印进卡。有美学分、或已评星/保留(2026-12-14: 5★无美学分
+        不再被排除)的照片参与; 标「拒绝」的照片不参与
+        (2026-12-13; share_card_rows按用户显式所选出卡不受此限)。
+        2026-12-14用户: 连拍全给五星时每鸟种会出到几乎一样的帧——
+        选取走 Library.pick_diverse, 每鸟种 per 张内自动避开同一连拍组
+        /几乎同构图(dHash 汉距<BURST_SAME_MAX)的照片; 名额没满时按原
+        顺序回补(宁可重复也不少出)。
+        """
+        sql = self._CARD_SELECT + (
+            "WHERE v.rank=1 "
+            "  AND (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
+            "       OR IFNULL(p.pick,'')='keep') "
+            "  AND (v.confirmed_code IS NOT NULL OR v.confidence >= 0.5) "
+            "  AND (p.pick IS NULL OR p.pick<>'reject') "
+            "  AND substr(v.taken_at,1,10) BETWEEN ? AND ? ")
+        args: list = [date_from, date_to]
+        if code:
+            sql += "AND v.eff_code=? "
+            args.append(code)
+        sql += (f"ORDER BY {mark_tier_sql('p')} DESC, "
+                "IFNULL(p.aesthetic, -1) DESC, v.confidence DESC")
+        return self.pick_diverse(
+            [dict(r) for r in self.conn.execute(sql, args).fetchall()],
+            per_species)
+
+    def share_card_rows(self, photo_ids: list[int]) -> list[dict]:
+        """按所选照片出卡(0.8.4鸟种库/时间线多选入口): 每张一条rank=1行,
+        行结构同 best_share_cards。不做置信/美学门——用户显式选中优先。"""
+        ids = list(dict.fromkeys(photo_ids))
+        if not ids:
+            return []
+        q = ",".join("?" * len(ids))
+        sql = (self._CARD_SELECT +
+               f"WHERE v.rank=1 AND v.photo_id IN ({q}) "
+               "ORDER BY v.taken_at DESC, v.photo_id")
+        return [dict(r) for r in self.conn.execute(sql, ids).fetchall()]
+
+    def close(self):
+        self.conn.close()
+
+    # ---------- 自动备份 ----------
+    def maybe_backup(self, keep: int = 7, min_interval_h: float = 24.0,
+                     force: bool = False) -> Path | None:
+        """距上次备份超过24h时, 备份catalog.db到 <库>/backups/。
+
+        用SQLite backup API(对WAL安全), 保留最近keep份; 失败静默(仅打印)。
+        返回备份文件路径; 未备份返回None。
+        (不做"库无变化跳过": WAL模式下主库mtime不可靠, 而库文件很小,
+         每天一份的成本可忽略)
+        """
+        import time
+        try:
+            bdir = self.root / "backups"
+            bdir.mkdir(exist_ok=True)
+            now = time.time()
+            last_at = self.get_setting("last_backup_at", "")
+            if not force and last_at and now - float(last_at) < min_interval_h * 3600:
+                return None
+            stamp = time.strftime("%Y%m%d-%H%M")
+            dst = bdir / f"catalog-{stamp}.db"
+            src = self.conn  # 线程本地连接
+            import sqlite3
+            with sqlite3.connect(dst) as dst_conn:
+                src.backup(dst_conn)
+            self.set_setting("last_backup_at", str(now))
+            # 只保留最近keep份
+            backups = sorted(bdir.glob("catalog-*.db"))
+            for old in backups[:-keep]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+            print(f"backup: {dst.name} (保留{min(len(backups), keep)}份)")  # i18n:ok
+            return dst
+        except Exception as e:
+            print(f"backup failed: {e}")
+            return None
+
+    def last_backup_info(self) -> str:
+        """设置页展示用: 最近一次备份的说明。"""
+        import time
+        files = sorted((self.root / "backups").glob("catalog-*.db"))
+        if not files:
+            return t("从未备份", "Never backed up")
+        ts = self.get_setting("last_backup_at", "")
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts))) \
+            if ts.replace(".", "").isdigit() else files[-1].stem
+        return t(f"{when}（{len(files)} 份，位于库目录 backups/）",
+                 f"{when} ({len(files)} backups, in library backups/)")
+
+
+def _site_body_name(make: str | None, model: str | None) -> str | None:
+    """站点机身显示名(与 share_dialog.exif_parts_of 口径一致):
+    型号已以品牌开头就只用型号, 否则拼「品牌 型号」; 再过别名表,
+    兼容「带品牌串」与「裸型号」两种键; 两者都空返回 None。"""
+    from .core.camera_aliases import alias_of
+    mk = (make or "").strip()
+    md = (model or "").strip()
+    if not mk and not md:
+        return None
+    if md and mk:
+        mk_l = mk.lower()
+        md_l = md.lower()
+        mk_first = mk_l.split()[0]
+        dup = (md_l.startswith(mk_l)
+               or (len(mk_first) >= 2
+                   and (md_l.startswith(mk_first + " ")
+                        or md_l.startswith(mk_first + "-"))))
+        body = md if dup else f"{mk} {md}"
+    else:
+        body = md or mk
+    aliased = alias_of(body)
+    if aliased != body:
+        return aliased or None
+    if md:
+        md_aliased = alias_of(md)
+        if md_aliased != md:
+            return md_aliased or None
+    return body or None

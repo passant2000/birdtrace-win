@@ -1,0 +1,1066 @@
+# -*- coding: utf-8 -*-
+"""静态图库站 v2 验证。
+Step 2 版: 数据层全量断言(v2 schema/口径/置信门/破图剔除/隐私/空库)。
+页面/SEO/档位断言随 Step 3/4 实现就位后补齐(标注 STEP3/STEP4)。
+夹具: 3真图鸟种 + 离线原图 + 视频 + reject(高星) + 低置信独种。
+[17](2026-12-13, WP-WEB 16.2): 生涯清单页 life.html + PWA(manifest/
+sw.js/图标/注册脚本)断言; 10 页口径。
+[18](2026-12-13, WP-SITE2 16.4): 页脚项目主页/下载链接(noopener) +
+关于页软件介绍卡; 页脚 generatedBy 改为 data-l 双语内嵌 <a>(不再
+data-i18n, 旧整串断言同步改写)。
+[19](2026-12-14, 用户: 连拍都给了五星会重复): 连拍组去重墙——鸟种墙
+姊妹帧垫尾不丢片(count/灯箱可达性不变), 月墙/日墙候选表按组去重再
+截断, 12张同组5★不再霸一整面墙。"""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+PROJ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJ))
+
+FAILED = {"v": False}
+TOKEN_RE = re.compile(r"__[A-Z0-9_]+__")
+
+
+def check(cond, msg):
+    print(f"  {'✓' if cond else '✗'} {msg}", flush=True)
+    if not cond:
+        FAILED["v"] = True
+
+
+def main():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
+    app = QApplication(sys.argv)
+    app.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
+    from app import theme, i18n
+    theme.apply_theme(app, "light")
+    i18n.set_lang("zh")
+
+    D = PROJ / "data/_site_check"
+    if D.exists():
+        shutil.rmtree(D)
+    D.mkdir(parents=True)
+    from app.db import Library
+    import app.media as media
+    lib = Library(D)
+    lib.fill_species()
+    # 版权默认(真实库必有署名): about 版权块/页脚/站名回落都用它
+    lib.copyright_defaults_set(creator="测试摄影师",
+                               copyright_notice="未经许可不得转载。")
+    lib.conn.execute(
+        "INSERT INTO batches(mode,dest,region_id,count) "
+        "VALUES('copy',?,'CN-AH',7)", (str(D / "src"),))
+    bid = lib.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()["id"]
+
+    def _pick_code(kw):
+        return lib.conn.execute(
+            "SELECT code FROM species WHERE en LIKE ? LIMIT 1",
+            (kw,)).fetchone()["code"]
+
+    codes = [_pick_code(k) for k in
+             ("%kingfisher%", "%mallard%", "%gray heron%")]
+    code_lowconf = _pick_code("%sparrow%")     # 第4鸟种: 只有一张低置信
+    IMGS = ["Alcedo_atthis.jpg", "Anas_platyrhynchos.jpg",
+            "Ardea_cinerea.jpg"]
+
+    def add_photo(src: Path, code: str, conf: float, dt: str,
+                  rating: int = 0, pick: str = "") -> tuple[int, str]:
+        from PIL import Image
+        w, h = Image.open(src).size
+        pid = lib.add_photo(str(src), media.file_hash(src),
+                            src.stat().st_size, src.stat().st_mtime, w, h, bid)
+        lib.conn.execute(
+            "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)", (pid, dt))
+        lib.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,"
+            "source) VALUES(?,?,1,?,'detect')", (pid, code, conf))
+        lib.conn.execute("UPDATE photos SET rating=?, pick=? WHERE id=?",
+                         (rating, pick, pid))
+        return pid
+
+    pids, hashes = [], {}
+    for i, img in enumerate(IMGS):                       # 3 张正常上站
+        p = D / f"b{i}.jpg"
+        shutil.copy(PROJ / "data/test_images" / img, p)
+        pid = add_photo(p, codes[i], 0.9, f"2026-05-20 0{i + 8}:00:00")
+        lib.set_aesthetic(pid, 7.0 + i)
+        pids.append(pid)
+        hashes[pid] = media.file_hash(p)
+    # 写入品牌+含品牌前缀型号 EXIF, 验证机身名不重复品牌
+    lib.conn.execute(
+        "UPDATE exif SET make=?, model=? WHERE photo_id=?",
+        ("Canon", "Canon EOS R7", pids[0]))
+    # 第4张: 同鸟种, 入库后删原图(模拟离线) → _prune_missing 剔除
+    # 合成图运行时自造(不落 data/test_images, 免污染 smoke_test 目录遍历)
+    p4 = D / "b3.jpg"
+    from PIL import Image as _PImage
+    _PImage.new("RGB", (940, 640), (200, 150, 60)).save(p4, quality=88)
+    pid4 = add_photo(p4, codes[0], 0.9, "2026-05-21 09:00:00")
+    lib.set_aesthetic(pid4, 1.0)     # 低分: 不抢 hero(它会被离线剔除)
+    hashes[pid4] = media.file_hash(p4)
+    # 第5张: 视频(is_video=1) → 数据层剔除
+    p5 = D / "b4.jpg"
+    _PImage.new("RGB", (980, 660), (150, 90, 170)).save(p5, quality=88)
+    pid5 = add_photo(p5, codes[1], 0.9, "2026-05-22 09:00:00")
+    lib.conn.execute("UPDATE photos SET is_video=1 WHERE id=?", (pid5,))
+    hashes[pid5] = media.file_hash(p5)
+    # 第6张: reject 且 rating=5 → 剔除且不得有 1280 档
+    p6 = D / "b5.jpg"
+    _PImage.new("RGB", (960, 650), (60, 150, 140)).save(p6, quality=88)
+    pid6 = add_photo(p6, codes[2], 0.9, "2026-05-23 09:00:00",
+                     rating=5, pick="reject")
+    lib.set_aesthetic(pid6, 9.5)
+    hashes[pid6] = media.file_hash(p6)
+    # 第7张: 低置信未确认, 独占鸟种 → 整种不上站
+    p7 = D / "b6.jpg"
+    _PImage.new("RGB", (1000, 670), (170, 60, 110)).save(p7, quality=88)
+    pid7 = add_photo(p7, code_lowconf, 0.3, "2026-05-24 09:00:00")
+    lib.set_aesthetic(pid7, 8.0)
+    hashes[pid7] = media.file_hash(p7)
+
+    sp = lib.create_spot("测试私密点", 31.23, 121.47)
+    lib.set_photos_spot(pids + [pid4, pid5, pid6, pid7], sp)
+    lib.conn.commit()
+    p4.unlink()                                          # 现在才删(模拟离线)
+
+    # 标签 + 作品集(含空标签: 不应进数据)
+    tid = lib.tag_create("飞行")
+    lib.tag_create("空标签")
+    for pid in pids[:2]:
+        lib.conn.execute(
+            "INSERT INTO photo_tags(tag_id,photo_id) VALUES(?,?)", (tid, pid))
+    cid = lib.collection_create("精选")
+    lib.collection_set_photos(cid, lib.collection_photos_of(cid) + pids)
+    lib.conn.commit()
+
+    import app.core.static_site as static_site
+    from app.core.static_site import build_site
+    dest = D / "site"
+    rendered_tmpls: set[str] = set()
+    _orig_render_body = static_site._render_body
+
+    def _track_render_body(name: str, mapping: dict | None = None) -> str:
+        rendered_tmpls.add(name)
+        return _orig_render_body(name, mapping)
+
+    static_site._render_body = _track_render_body
+    try:
+        ret = build_site(lib, dest)
+    finally:
+        static_site._render_body = _orig_render_body
+    gjs = (dest / "gallery.js").read_text(encoding="utf-8")
+    g = json.loads((dest / "gallery.json").read_text(encoding="utf-8"))
+
+    # ---------- [1] 结构(静态站v2: 9页+SEO文件) ----------
+    print("[1] 结构")
+    expected = ["index.html", "gallery.html", "species.html",
+                "timeline.html", "regions.html", "life.html",
+                "year.html", "collection.html", "about.html", "404.html"]
+    check(all((dest / n).is_file() for n in expected),
+          f"10 页齐(新增 life.html, WP-WEB) ({ret.get('pages')})")
+    check(all((dest / n).is_file() for n in
+              ("style.css", "app.js", "gallery.js", "gallery.json",
+               "robots.txt", "sitemap.xml", "favicon-32.png",
+               "favicon-180.png", "_redirects")),
+          "样式/脚本/数据/SEO 文件齐")
+    leftover = []
+    for n in expected:
+        hits = TOKEN_RE.findall((dest / n).read_text(encoding="utf-8"))
+        if hits:
+            leftover.extend((n, h) for h in hits)
+    check(not leftover, f"模板占位符零残留 ({leftover[:3]})")
+    check("window.G=" in gjs and "window.L=" in gjs, "gallery.js 注入数据+标签")
+
+    # ---------- [2] 标签(双语: zh/en 键一致 + app.js 的 T.* 全存在) ----------
+    print("[2] 标签")
+    from app.core.static_site import LABELS
+    L = json.loads(gjs.split("window.L=", 1)[1].rstrip(";\n"))
+    check(set(L) == {"zh", "en", "regions_zh", "regions_en"},
+          f"window.L 双语结构 ({sorted(L)})")
+    zh_k, en_k = set(L["zh"]), set(L["en"])
+    check(zh_k == en_k == set(LABELS),
+          f"zh/en 键与 LABELS 一致 (差 {list(zh_k ^ set(LABELS))[:4]})")
+    appjs = (dest / "app.js").read_text(encoding="utf-8")
+    used = set(re.findall(r"T\.([a-zA-Z_0-9]+)", appjs))
+    missing = sorted(k for k in used if k not in zh_k)
+    check(not missing, f"app.js 引用的 T.* 键全部存在 (缺 {missing})")
+    check(L["zh"].get("gallery") and L["en"].get("timeline"),
+          "导航/页面标签已本地化")
+    check(L["regions_zh"].get("中国·安徽") == "中国·安徽"
+          and L["regions_en"].get("中国·安徽"),
+          f"地区名双语可查 ({L['regions_en'].get('中国·安徽')})")
+    new_label_keys = ("tierCommon", "tierFairly", "tierUncommon", "tierRare",
+                      "tierVagrant", "notice", "creditLine",
+                      "monthUnit", "tagPrefix", "backGallery",
+                      "life", "eyLife", "lifeTotalFmt", "emptyLife")
+    check(all(L["zh"].get(k) and L["en"].get(k) for k in new_label_keys),
+          f"LABELS {len(new_label_keys)} 个新键在 zh/en 两套均存在")
+
+    # ---------- [3] 破图零残留 ----------
+    print("[3] 破图零残留")
+    h_dead, h_video, h_reject, h_lowconf = (hashes[pid4], hashes[pid5],
+                                            hashes[pid6], hashes[pid7])
+    bad = {h_dead, h_video, h_reject, h_lowconf}
+
+    def _all_photo_hashes(data):
+        out = set()
+        for s in data.get("species") or []:
+            out |= {p["h"] for p in s.get("photos") or []}
+        for key in ("months", "days", "regions", "tags", "collections"):
+            for it in data.get(key) or []:
+                out |= {p["h"] for p in it.get("photos") or []}
+        for y in data.get("years") or []:
+            out |= {b["h"] for b in y.get("best18") or []}
+        return out
+
+    referenced = _all_photo_hashes(g)
+    check(not (referenced & bad),
+          f"离线/视频/reject/低置信 hash 不被引用 ({referenced & bad})")
+    img_files = {p.name.split(".")[0] for p in (dest / "images").glob("*.256.webp")}
+    check(referenced <= img_files,
+          f"被引用 hash 全有 256 文件 (缺 {sorted(referenced - img_files)})")
+    check(ret.get("pruned", 0) >= 2, f"pruned 计数 ({ret.get('pruned')})")
+    check(h_dead not in g.get("photos_by_h", {}) 
+          and h_video not in g.get("photos_by_h", {}),
+          "photos_by_h 不含被剔除照片")
+
+    # ---------- [4] 口径 ----------
+    print("[4] 口径")
+    ok_inv = all(sum(s["months"]) == s["count"] == len(s["photos"])
+                 for s in g["species"])
+    check(ok_inv, "每鸟种 sum(months)==count==len(photos)")
+    check(sum(m["n"] for m in g["months"]) == g["meta"]["photos"],
+          f"sum(months[].n)==meta.photos ({sum(m['n'] for m in g['months'])}"
+          f"=={g['meta']['photos']})")
+    check(sum(r["n"] for r in g["regions"]) >= g["meta"]["photos"],
+          "sum(regions[].n)>=meta.photos")
+    check(all(s["best"] in {p["h"] for p in s["photos"]} for s in g["species"]),
+          "best 在 photos 清单里")
+    webs_reject = (dest / "images" / f"{h_reject}.1280.webp").exists()
+    check(not webs_reject, "reject 高星照片无 1280 档")
+    check(g["meta"]["photos"] == 3, f"meta.photos==3 ({g['meta']['photos']})")
+
+    # ---------- [5] 置信门 ----------
+    print("[5] 置信门")
+    codes_in = {s["code"] for s in g["species"]}
+    check(code_lowconf not in codes_in, "低置信独占鸟种不上站")
+    check(g["meta"].get("excluded_species", 0) >= 1,
+          f"excluded_species>=1 ({g['meta'].get('excluded_species')})")
+
+    # ---------- [6] 档位(规格§四 + WP-M M4: 256全量/640代表/1280鸟种详情
+    # 大图(s.best)+hero/1920=每张上站照片) ----------
+    print("[6] 档位")
+    n256 = len(list((dest / "images").glob("*.256.webp")))
+    n640 = len(list((dest / "images").glob("*.640.webp")))
+    n1280 = len(list((dest / "images").glob("*.1280.webp")))
+    n1920 = len(list((dest / "images").glob("*.1920.webp")))
+    # 预期: 256=上站照片数; 640=best∪月墙∪best18∪封面∩have; 1280=photos_by_h
+    # big==1(含 prune 顺延同步, M4 后=鸟种best+hero); 1920=每张上站照片
+    mids = {s["best"] for s in g["species"]}
+    for mm in g["months"]:
+        mids |= {p["h"] for p in mm["photos"]}
+    for y in g["years"]:
+        mids |= {b["h"] for b in y["best18"]}
+    for c in g["collections"]:
+        if c.get("cover"):
+            mids.add(c["cover"])
+    have = {p.name.split(".")[0] for p in (dest / "images").glob("*.256.webp")}
+    exp640 = len(mids & have)
+    bigs = {h for h, v in g["photos_by_h"].items() if v["big"] == 1}
+    exp1280 = len(bigs & have)
+    exp1920 = len(have)
+    check(n256 == len(referenced),
+          f"256 数==上站照片数 ({n256}=={len(referenced)})")
+    check(n640 == exp640, f"640 数==代表/月墙/best18/封面 ({n640}=={exp640})")
+    check(n1280 == exp1280, f"1280 数==big 清单 ({n1280}=={exp1280})")
+    check(n1920 == exp1920,
+          f"1920 数==每张上站照片(WP-M M4) ({n1920}=={exp1920})")
+    bigs_1920 = {h for h in referenced
+                 if (dest / "images" / f"{h}.1920.webp").is_file()}
+    check(bigs_1920 == referenced,
+          f"每张上站照片都有 1920 大图文件 (缺 {sorted(referenced - bigs_1920)[:3]})")
+    check(ret["thumb"] == n256 and ret["mid"] == n640
+          and ret["web"] == n1280 and ret["xl"] == n1920,
+          f"返回统计 thumb/mid/web/xl ({ret['thumb']}/{ret['mid']}/"
+          f"{ret['web']}/{ret['xl']})")
+
+    # ---------- [7] 隐私 ----------
+    print("[7] 隐私")
+    rgn = (dest / "regions.html").read_text(encoding="utf-8")
+    check("测试私密点" not in rgn and "测试私密点" not in gjs,
+          "鸟点名不进站点")
+    bad_keys = ['"spot"', '"lat"', '"lon"', '"path"', '"gps"', '"artist"',
+                '"pick_note"']
+    hit_keys = [k for k in bad_keys if k in gjs]
+    check(not hit_keys, f"隐私键名不出现 ({hit_keys})")
+    all_site_text = {
+        p.name: p.read_text(encoding="utf-8")
+        for p in sorted(dest.iterdir())
+        if p.is_file() and p.suffix in (".html", ".css", ".js")
+    }
+    leak = [(fn, pat) for fn, txt in all_site_text.items()
+            for pat in (":\\", "/Users/", "/home/",
+                      PROJ.parent.name, Path.home().name, "file://")   # 上级目录名与当前用户名动态取, 不写死
+            if pat in txt]
+    check(not leak, f"全站 html/css/js 无本机路径片段 ({leak[:4]})")
+
+    # ---------- [7b] v2 schema ----------
+    print("[7b] v2 schema")
+    s0 = g["species"][0]
+    need_sp = {"code", "cn", "en", "sci", "family", "order", "iucn", "py",
+               "ini", "cat", "count", "first", "last", "regions",
+               "rarity_tier", "rarity_score", "rarity_region", "months",
+               "best", "curated", "photos"}
+    check(need_sp <= set(s0), f"species 字段齐 (缺 {need_sp - set(s0)})")
+    check(set(s0["photos"][0]) == {"h", "d", "r", "k", "w", "ht", "ex"},
+          f"photos 元素键 {set(s0['photos'][0])}")
+    check(isinstance(s0["regions"], list) and s0["regions"],
+          f"species.regions 数组 ({s0['regions']})")
+    check(s0["curated"] == 0 and all(isinstance(s["curated"], int)
+                                     for s in g["species"]), "curated 整数")
+    check(s0["rarity_tier"] is None and s0["rarity_score"] is None,
+          "GLOBAL 默认地区无稀有度")
+    check(set(g) >= {"meta", "species", "months", "days", "years", "regions",
+                     "tags", "collections", "about", "photos_by_h"},
+          f"顶层键齐 (缺 { {'meta','species','months','days','years','regions','tags','collections','about','photos_by_h'} - set(g)})")
+    m0 = g["months"][0]
+    check({"ym", "n", "ns", "photos"} <= set(m0) and m0["ns"] == 3,
+          f"months[].ns ({m0.get('ns')})")
+    check(len(m0["photos"]) == 3 and all(p.get("d") for p in m0["photos"]),
+          "月墙带日期")
+    d0 = g["days"][0]
+    check({"d", "n", "sp", "photos"} <= set(d0) and d0["n"] == 3,
+          f"days[0] ({d0['d']} n={d0['n']} sp={len(d0['sp'])})")
+    y0 = g["years"][0]
+    check(y0["y"] == "2026" and len(g["years"]) == 1, "years[2026]")
+    check(y0["photos"] >= g["meta"]["photos"],
+          f"年度口径含全部记录 ({y0['photos']}>={g['meta']['photos']})")
+    check(isinstance(y0["best18"], list) and isinstance(y0["lifers"], list)
+          and isinstance(y0["provinces"], list), "years 三块齐")
+    check("spots" not in json.dumps(y0), "years 无 spots 键")
+    r0 = g["regions"][0]
+    check({"region", "name", "n", "ns", "photos"} <= set(r0)
+          and r0["ns"] >= 1 and r0["photos"], "regions 增强(ns+墙)")
+    t0 = g["tags"][0]
+    check(t0["name"] == "飞行" and t0["n"] == 2
+          and t0["photos"][0].get("code"), "tags n+code")
+    check(len(g["tags"]) == 1, "空标签剔除")
+    c0 = g["collections"][0]
+    check({"id", "name", "n", "species", "first", "last", "cover", "photos"}
+          <= set(c0), f"collections 增强 ({set(c0)})")
+    check(c0["n"] == 3 and c0["species"] == 3, "collections 统计")
+    ab = g["about"]
+    check({"bio", "gear", "hours", "copyright"} <= set(ab)
+          and len(ab["hours"]) == 24, "about 结构")
+    check(set(ab["copyright"]) == {"creator", "copyright_owner",
+                                   "copyright_notice", "credit_line",
+                                   "rights_usage_terms"}, "版权五字段")
+    pbh = g["photos_by_h"]
+    check(len(pbh) == 3 and all(
+        {"cn", "en", "code", "d", "region", "r", "ex", "big"} <= set(v)
+        for v in pbh.values()), f"photos_by_h ({len(pbh)} 项)")
+    best_hs = {s["best"] for s in g["species"]}
+    check(all(v["big"] == 1 for h, v in pbh.items() if h in best_hs),
+          "代表照 big=1")
+    hero = g["meta"]["hero"]
+    check(hero and {"w", "h_px", "fx", "fy"} <= set(hero),
+          f"hero 焦点字段 ({hero})")
+    check(g["meta"]["provinces"] == 1, "meta.provinces")
+    check(g["meta"]["site_title"] == g["meta"]["creator"],
+          f"site_title 回落署名 ('{g['meta']['site_title']}')")
+
+    # ---------- [9] 构建期渲染(爬虫可见) ----------
+    print("[9] 构建期渲染")
+    idx = (dest / "index.html").read_text(encoding="utf-8")
+    check('<b>3</b>' in idx.replace(" ", ""), "首页统计来自真实数据(3 作品)")
+    check('class="card"' in idx, "首页精选为构建期渲染(卡片在 HTML 里)")
+    check("data-i18n=" in idx, "首页含 i18n 切换锚")
+    tml = (dest / "timeline.html").read_text(encoding="utf-8")
+    check(tml.count('class="yearh"') >= 1, "时间轴: 年份大标题")
+    check(tml.count('class="mgroup"') >= 1, "时间轴: 月份分组")
+    check("<details" in tml, "时间轴: 日级 details 展开")
+    check('class="mwall"' in tml and "2026-05" in tml, "时间轴: 月墙+日期")
+    rgn = (dest / "regions.html").read_text(encoding="utf-8")
+    check(rgn.count("<path") >= 30, f"地区: 省界路径 ({rgn.count('<path')})")
+    check('class="dot"' in rgn, "地区: 点位(省域中心)")
+    check('class="rwall"' in rgn, "地区: 鸟种封面墙")
+    check('href="gallery.html?r=' in rgn, "地区: 可点击链接")
+    ab = (dest / "about.html").read_text(encoding="utf-8")
+    check('class="ab-sec cp"' in ab, "关于: 版权块")
+    yb = (dest / "year.html").read_text(encoding="utf-8")
+    check('id="ybody"' in yb and 'id="ychips"' in yb, "年度页壳")
+    co = (dest / "collection.html").read_text(encoding="utf-8")
+    check('id="cbody"' in co, "作品集页壳")
+
+    # ---------- [10] SEO ----------
+    print("[10] SEO")
+    seo_bad = []
+    og_bad = []
+    for n in expected:
+        h = (dest / n).read_text(encoding="utf-8")
+        for token in ("og:title", "og:image", "twitter:card",
+                      'rel="canonical"', 'rel="icon"'):
+            if token not in h:
+                seo_bad.append((n, token))
+        m_og = re.search(r'<meta property="og:image" content="([^"]*)"', h)
+        og_val = m_og.group(1) if m_og else ""
+        m_rel = re.search(r"(images/[^\"'\s]+)", og_val)
+        if not m_rel or not (dest / m_rel.group(1)).is_file():
+            og_bad.append((n, og_val))
+    check(not seo_bad, f"9 页 SEO meta 齐 ({seo_bad[:3]})")
+    check(not og_bad, f"每页 og:image 指向文件真实存在 ({og_bad[:3]})")
+    sm = (dest / "sitemap.xml").read_text(encoding="utf-8")
+    locs = sm.count("<loc>")
+    # 6 基础页 + life.html(WP-WEB 生涯清单) + 年份页 + 作品集页
+    exp_locs = 7 + len(g["years"]) + len(g["collections"])
+    check(locs == exp_locs, f"sitemap 条数 {locs}=={exp_locs}")
+    check("Sitemap:" in (dest / "robots.txt").read_text(encoding="utf-8"),
+          "robots.txt 含 Sitemap")
+
+    # ---------- [10b] 导航高亮 / data-i18n / 最近记录 / 时间轴 / 页脚 / 空壳 / 机身 ----------
+    print("[10b] 静态站 v2 专项检查")
+
+    def _on_links(page_html: str):
+        m_nav = re.search(r'<header class="nav">(.*?)</header>', page_html, re.S)
+        m_tab = re.search(r'<nav class="tabbar">(.*?)</nav>', page_html, re.S)
+        nav_on = re.findall(r'<a\b[^>]*class="on"[^>]*>.*?</a>',
+                            m_nav.group(1) if m_nav else "", re.S)
+        tab_on = re.findall(r'<a\b[^>]*class="on"[^>]*>.*?</a>',
+                            m_tab.group(1) if m_tab else "", re.S)
+        return nav_on, tab_on
+
+    y_nav_on, y_tab_on = _on_links(yb)
+    check(len(y_nav_on) == 1 and 'href="year.html"' in y_nav_on[0]
+          and len(y_tab_on) == 0,
+          f"year.html 仅顶导年度回顾高亮、底栏无高亮 (nav={len(y_nav_on)} tab={len(y_tab_on)})")
+    c_nav_on, c_tab_on = _on_links(co)
+    nf = (dest / "404.html").read_text(encoding="utf-8")
+    n_nav_on, n_tab_on = _on_links(nf)
+    check(not c_nav_on and not c_tab_on and not n_nav_on and not n_tab_on,
+          "collection.html 与 404.html 顶导/底栏均无高亮")
+
+    def _check_i18n_eq(site_dir: Path, L_map: dict, lang_key: str):
+        tag_re = re.compile(
+            r'<([a-zA-Z0-9]+)\b[^>]*\bdata-i18n="([^"]+)"[^>]*>([^<]*)</\1>')
+        mismatches = []
+        month_keys = []
+        nested_bad = []
+        for fn in expected:
+            txt = (site_dir / fn).read_text(encoding="utf-8")
+            all_k = re.findall(r'\bdata-i18n="([^"]+)"', txt)
+            for k in all_k:
+                if k.startswith("month_"):
+                    month_keys.append((fn, k))
+            leaves = tag_re.findall(txt)
+            if len(leaves) != len(all_k):
+                nested_bad.append((fn, len(leaves), len(all_k)))
+            for _tag, k, inner in leaves:
+                exp_txt = L_map[lang_key].get(k)
+                got_txt = html.unescape(inner)
+                if exp_txt is None or got_txt != exp_txt:
+                    mismatches.append((fn, k, got_txt, exp_txt))
+        return mismatches, month_keys, nested_bad
+
+    mm_zh, mk_zh, nb_zh = _check_i18n_eq(dest, L, "zh")
+    check(not mm_zh and not nb_zh,
+          f"中文构建全部 data-i18n 文本与 L.zh 逐字相等 ({mm_zh[:3]} {nb_zh[:3]})")
+    check(not mk_zh, f"不存在 data-i18n='month_*' ({mk_zh[:3]})")
+
+    check('<a class="rentry"' not in idx, "最近记录不再使用 <a class='rentry'>")
+    rthumbs = re.findall(r'<div class="rthumbs"([^>]*)>(.*?)</div>', idx, re.S)
+    exp_recent = min(len(g["months"]), 3)
+    btn_re = re.compile(
+        r'<button class="ph"[^>]*\bdata-h="[^"]+"[^>]*><img[^>]*></button>')
+    rthumbs_ok = (len(rthumbs) == exp_recent and exp_recent >= 1
+                  and all("data-list" in attrs
+                          and btn_re.findall(body)
+                          and btn_re.sub("", body).strip() == ""
+                          for attrs, body in rthumbs))
+    check(rthumbs_ok,
+          f"最近记录 .rthumbs 全带 data-list 且子元素全为 button.ph[data-h] (n={len(rthumbs)})")
+    rinfo_bs = re.findall(r'<a class="rinfo"[^>]*><b>(.*?)</b>', idx, re.S)
+    check(len(rinfo_bs) == exp_recent
+          and all('data-l="zh"' in b and 'data-l="en"' in b for b in rinfo_bs),
+          f"最近记录 .rinfo b 含成对 data-l=zh/en ({len(rinfo_bs)}=={exp_recent})")
+
+    mwalls = re.findall(r'<div\b[^>]*class="mwall"[^>]*>', tml)
+    dthumbs = re.findall(r'<div\b[^>]*class="dthumbs"[^>]*>', tml)
+    check(bool(mwalls) and all("data-list" in x for x in mwalls)
+          and bool(dthumbs) and all("data-list" in x for x in dthumbs),
+          f"时间轴 .mwall({len(mwalls)}) 与 .dthumbs({len(dthumbs)}) 全带 data-list")
+
+    m_foot = re.search(r"<footer>(.*?)</footer>", idx, re.S)
+    foot_html = m_foot.group(1) if m_foot else ""
+    # WP-SITE2: generatedBy 改为「由 <a>BirdTrace</a> 生成」(data-l 双语,
+    # 不再用 data-i18n——applyI18nText 的 textContent 会抹掉内嵌 <a>)
+    gen_a = (f'<a href="{static_site.PROJECT_URL}" target="_blank" '
+             f'rel="noopener">BirdTrace</a>')
+    dl_a = (f'<a class="dl" href="{static_site.DOWNLOAD_URL}" '
+            f'target="_blank" rel="noopener">')
+    check(foot_html.count("测试摄影师") == 1 and "©" in foot_html
+          and gen_a in foot_html and dl_a in foot_html
+          and 'data-l="zh">由 ' in foot_html
+          and "生成</span>" in foot_html
+          and 'data-l="en">Generated by ' in foot_html,
+          "页脚 creator 不重复、含 ©、BirdTrace 链接与下载链接(noopener)")
+
+    check(re.search(
+        r'<div id="ybody"><div class="empty"[^>]*\bdata-i18n="emptyYear"[^>]*>[^<]+</div></div>',
+        yb) is not None, "year.html #ybody 含默认空状态元素")
+    check(re.search(
+        r'<div id="cbody"><div class="empty"[^>]*\bdata-i18n="emptyCollection"[^>]*>[^<]+</div></div>',
+        co) is not None, "collection.html #cbody 含默认空状态元素")
+
+    h0 = hashes[pids[0]]
+    body0 = (g["photos_by_h"].get(h0, {}).get("ex") or {}).get("body")
+    check(body0 == "Canon EOS R7", f"photos_by_h ex.body 去品牌重复 ({body0!r})")
+    gear_bodies = [x["name"] for x in (g["about"].get("gear", {}).get("body") or [])]
+
+    def _has_dup_brand(nm: str) -> bool:
+        toks = nm.lower().split()
+        return len(toks) >= 2 and toks[0] == toks[1]
+
+    check("Canon EOS R7" in gear_bodies
+          and all(not _has_dup_brand(x) for x in gear_bodies),
+          f"about.gear.body 无品牌重复 ({gear_bodies})")
+
+    # ---------- [10c] 稀有度地区双语 + 英文构建冒烟 ----------
+    print("[10c] 稀有度地区双语 + 英文构建冒烟")
+    lib.set_setting("default_region", "CN-BJ")
+    dest_bj = D / "site_bj"
+    build_site(lib, dest_bj)
+    g_bj = json.loads((dest_bj / "gallery.json").read_text(encoding="utf-8"))
+    gjs_bj = (dest_bj / "gallery.js").read_text(encoding="utf-8")
+    L_bj = json.loads(gjs_bj.split("window.L=", 1)[1].rstrip(";\n"))
+    rr_list = [s["rarity_region"] for s in g_bj["species"] if s.get("rarity_region")]
+    check(bool(rr_list) and all(
+        rr in L_bj["regions_zh"] and rr in L_bj["regions_en"] for rr in rr_list),
+          f"非空 rarity_region 全部覆盖 regions_zh/regions_en ({set(rr_list)})")
+    lib.set_setting("default_region", "GLOBAL")
+
+    dest_en = D / "site_en"
+    try:
+        i18n.set_lang("en")
+        build_site(lib, dest_en)
+        gjs_en = (dest_en / "gallery.js").read_text(encoding="utf-8")
+        L_en = json.loads(gjs_en.split("window.L=", 1)[1].rstrip(";\n"))
+        mm_en, mk_en, nb_en = _check_i18n_eq(dest_en, L_en, "en")
+        check(not mm_en and not mk_en and not nb_en,
+              f"英文构建全部 data-i18n 文本与 L.en 逐字相等 ({mm_en[:3]} {nb_en[:3]})")
+        idx_en = (dest_en / "index.html").read_text(encoding="utf-8")
+        m_foot_en = re.search(r"<footer>(.*?)</footer>", idx_en, re.S)
+        foot_en = m_foot_en.group(1) if m_foot_en else ""
+        check("©" in foot_en and "Generated by" in foot_en
+              and f'href="{static_site.PROJECT_URL}"' in foot_en
+              and f'href="{static_site.DOWNLOAD_URL}"' in foot_en,
+              "英文构建页脚含 © 与英文署名")
+    finally:
+        i18n.set_lang("zh")
+
+    # ---------- [8] 空库 ----------
+    print("[8] 空库")
+    D2 = PROJ / "data/_site_check_empty"
+    if D2.exists():
+        shutil.rmtree(D2)
+    D2.mkdir(parents=True)
+    lib2 = Library(D2)
+    lib2.fill_species()
+    dest2 = D2 / "site"
+    ret2 = build_site(lib2, dest2)
+    idx2 = (dest2 / "index.html").read_text(encoding="utf-8")
+    check('<img class="bg"' not in idx2, "空库 Hero 用渐变(不虚构图片)")
+    check("linear-gradient" in idx2, "空库渐变兜底存在")
+    g2 = json.loads((dest2 / "gallery.json").read_text(encoding="utf-8"))
+    check(g2["meta"]["photos"] == 0 and g2["meta"]["species"] == 0,
+          "空库统计 0/0")
+    check(g2["months"] == [] and g2["days"] == [] and g2["years"] == []
+          and g2["photos_by_h"] == {}, "空库数组全空")
+    check(ret2["species"] == 0 and ret2["photos"] == 0, "空库返回统计")
+    empty_missing = [
+        fn for fn in ("timeline.html", "regions.html", "year.html", "about.html")
+        if 'class="empty"' not in (dest2 / fn).read_text(encoding="utf-8")
+    ]
+    check(not empty_missing,
+          f"空库 时间轴/地区/年度/关于四页均有空状态 ({empty_missing})")
+    check((dest2 / "sitemap.xml").is_file()
+          and "<urlset" in (dest2 / "sitemap.xml").read_text(encoding="utf-8"),
+          "空库 sitemap.xml 仍生成")
+    lib2.close()
+
+    # ---------- [11] 返回值 ----------
+    print("[11] 返回值")
+    need_ret = {"species", "photos", "thumb", "mid", "web", "xl", "dest",
+                "pages", "months", "pruned", "excluded_species"}
+    check(need_ret <= set(ret), f"返回键齐 (缺 {need_ret - set(ret)})")
+
+    # ---------- [12] 模板驱动 ----------
+    print("[12] 模板驱动")
+    check(rendered_tmpls == set(expected),
+          f"_render_body 覆盖全部 9 个模板 ({len(rendered_tmpls)}/{len(expected)}, "
+          f"差 {sorted(rendered_tmpls ^ set(expected))})")
+    fill_got = static_site._fill(
+        "<h1>__A__</h1><p>__B__</p>", {"__A__": "__B__", "__B__": "OK"})
+    check(fill_got == "<h1>__B__</h1><p>OK</p>",
+          f"_fill 单次替换防二次替换注入 ({fill_got!r})")
+
+    # ---------- [13] 中英并建 + CSS 切换 ----------
+    print("[13] 中英并建 + CSS 切换")
+    css_txt = (dest / "style.css").read_text(encoding="utf-8")
+    check('html[lang="en"] [data-l="zh"]' in css_txt
+          and 'html[lang="zh"] [data-l="en"]' in css_txt
+          and 'html[lang="en"] .en[data-i18n]' in css_txt,
+          "style.css 含 data-l 与 .en[data-i18n] 切换规则")
+    check(".mgroup .mlab span{" not in css_txt
+          and ".rinfo span{" not in css_txt
+          and ".mgroup .mlab > .msub{" in css_txt
+          and ".rinfo > span{" in css_txt,
+          "style.css 避免 .mlab/.rinfo 后代 span 与 data-l 串味")
+    shell_ok = all(
+        "bt-lang" in (dest / fn).read_text(encoding="utf-8")
+        and f'<body data-page="{fn[:-5]}">' in (dest / fn).read_text(encoding="utf-8")
+        for fn in expected
+    )
+    check(shell_ok, "全部 9 页含 bt-lang 首绘脚本和 <body data-page=...>")
+
+    def _check_bi_pages(site_dir: Path, label: str):
+        nested = []
+        pair_bad = []
+        for fn in ("index.html", "timeline.html", "regions.html"):
+            txt = (site_dir / fn).read_text(encoding="utf-8")
+            n_zh = txt.count('data-l="zh"')
+            n_en = txt.count('data-l="en"')
+            if n_zh == 0 or n_zh != n_en:
+                pair_bad.append((fn, n_zh, n_en))
+            # 不可嵌套 data-l
+            for m_sp in re.finditer(r'<span data-l="(?:zh|en)">(.*?)</span>', txt, re.S):
+                if 'data-l="' in m_sp.group(1):
+                    nested.append((fn, m_sp.group(1)[:40]))
+        check(not pair_bad and not nested,
+              f"{label} index/timeline/regions data-l 成对且无嵌套 ({pair_bad} {nested[:2]})")
+
+    _check_bi_pages(dest, "中文构建")
+    en_leaks = []
+    bad_zh_tokens = ("张", "鸟种", "个月", "中国·")
+    for fn in ("index.html", "timeline.html", "regions.html"):
+        txt = (dest / fn).read_text(encoding="utf-8")
+        for m_en in re.finditer(r'<span data-l="en">(.*?)</span>', txt, re.S):
+            seg = m_en.group(1)
+            for tok in bad_zh_tokens:
+                if tok in seg:
+                    en_leaks.append((fn, tok, seg[:40]))
+    check(not en_leaks, f"data-l=en 内部无中文残留 ({en_leaks[:3]})")
+    check('"标签："' not in appjs and '"返回图鉴"' not in appjs,
+          "app.js 无硬编码中文标签文案")
+    idx_en_txt = (dest_en / "index.html").read_text(encoding="utf-8")
+    check('<html lang="en">' in idx_en_txt, "英文构建 <html lang='en'>")
+    _check_bi_pages(dest_en, "英文构建")
+
+    # ---------- [14] 地区张数 ----------
+    print("[14] 地区张数")
+    ok_rc = all(
+        isinstance(s.get("rc"), dict)
+        and set(s["rc"]) == set(s["regions"])
+        and sum(s["rc"].values()) == s["count"]
+        for s in g["species"])
+    check(ok_rc, "每鸟种 rc: dict 且键集合==regions 且 sum(rc)==count")
+    sp_dead = next((s for s in g["species"] if s["code"] == codes[0]), None)
+    check(sp_dead is not None and sp_dead["count"] == 1
+          and list(sp_dead["rc"].values()) == [1],
+          f"离线剔除后 rc 同步重算 (count={sp_dead['count'] if sp_dead else '-'} "
+          f"rc={sp_dead['rc'] if sp_dead else '-'})")
+    g_en = json.loads((dest_en / "gallery.json").read_text(encoding="utf-8"))
+    en_rk = set(L_en["regions_en"])
+    ok_rk = all(set(s.get("rc") or {}) <= en_rk | set(s["regions"])
+                for s in g_en["species"])
+    check(ok_rk, "英文构建 rc 键均可在 regions_en/species.regions 查到")
+    check("s.rc[F.r]" in appjs and '"&r="' in appjs,
+          "app.js 卡片按筛选地区取 rc 并在链接带 &r=")
+
+    # ---------- [15] 精选作品区块(WP-M M3「保留就是作品」) ----------
+    print("[15] 精选作品区块")
+    check(g.get("featured") == [],
+          "无保留/4★ 时 site_data featured 为空 (得 "
+          f"{len(g.get('featured') or [])})")
+    check('data-i18n="featuredWorks"' not in idx,
+          "无保留/4★ 时首页不渲染精选作品区块")
+    lib.set_pick([pids[1]], "keep")
+    lib.set_rating([pids[2]], 4)
+    dest_fw = D / "site_fw"
+    build_site(lib, dest_fw)
+    g_fw = json.loads((dest_fw / "gallery.json").read_text(encoding="utf-8"))
+    fw = g_fw.get("featured") or []
+    h_keep, h_star = hashes[pids[1]], hashes[pids[2]]
+    check({p["h"] for p in fw} == {h_keep, h_star},
+          f"keep 与 4★ 照片进 featured (得 {len(fw)})")
+    check([p["h"] for p in fw] == [h_star, h_keep],
+          "档位排序: 4★ 在「未评星且保留」前")
+    check(all(set(p) == {"h", "d", "r", "k", "w", "ht", "ex"} for p in fw),
+          "featured 元素键与 species.photos 同构")
+    check(next(p for p in fw if p["h"] == h_star)["r"] == 4
+          and next(p for p in fw if p["h"] == h_keep)["k"] == 1,
+          "r/k 字段带上星级与保留")
+    idx_fw = (dest_fw / "index.html").read_text(encoding="utf-8")
+    check('data-i18n="featuredWorks"' in idx_fw and "精选作品" in idx_fw,
+          "首页渲染「精选作品」区块(统计区之后)")
+    check(0 < idx_fw.find('data-i18n="featuredWorks"')
+          < idx_fw.find('<h2 data-i18n="featured">'),
+          "区块位置: hero(含统计)之后、精选鸟种区块之前")
+    m_fwsec = re.search(
+        r'<section class="block"><div class="wrap"><div class="head">'
+        r'<div><h2 data-i18n="featuredWorks">.*?data-list>(.*?)</div>',
+        idx_fw, re.S)
+    check(m_fwsec is not None
+          and sorted(re.findall(r'data-h="([^"]+)"', m_fwsec.group(1)))
+          == sorted([h_star, h_keep]),
+          "区块缩略图带 data-h 指纹(点击进现有灯箱)")
+    check((dest_fw / "images" / f"{h_star}.1280.webp").is_file(),
+          "鸟种best(恰为4★)有 1280 档(详情页大图显示用)")
+    check((dest_fw / "images" / f"{h_keep}.1920.webp").is_file()
+          and (dest_fw / "images" / f"{h_star}.1920.webp").is_file(),
+          "featured 照片都有 1920 大图(灯箱取图, WP-M M4)")
+    # 清场: 撤销标记, 不影响后面可能重跑的构建
+    lib.set_pick([pids[1]], "")
+    lib.set_rating([pids[2]], 0)
+
+    # ---------- [16] 站点只同步精华 + 预检(WP-M M4) ----------
+    print("[16] 站点只同步精华(WP-M M4)")
+    check(ret.get("excluded_reject", 0) == 1,
+          f"excluded_reject 统计 ({ret.get('excluded_reject')})")
+    check(ret.get("excluded_pending") == 0
+          and ret.get("excluded_low_star") == 0,
+          "无待定/低星时剔除计数 0")
+    n_files_real = sum(1 for x in dest.rglob("*") if x.is_file())
+    check(isinstance(ret.get("files"), int) and ret["files"] == n_files_real,
+          f"文件总数=实际遍历 ({ret.get('files')}=={n_files_real})")
+    check(abs(ret.get("files_per_photo", 0)
+              - round(n_files_real / g["meta"]["photos"], 2)) < 0.01,
+          f"每张照片平均文件数 ({ret.get('files_per_photo')})")
+    check("return img(h, 1920)" in appjs,
+          "app.js 灯箱一律取 1920 大图(bigSrc)")
+    h_p0 = hashes[pids[0]]
+    lib.set_pick([pids[0]], "pending")
+    dest_m4 = D / "site_m4"
+    ret_m4 = build_site(lib, dest_m4)
+    g_m4 = json.loads((dest_m4 / "gallery.json").read_text(encoding="utf-8"))
+    check(h_p0 not in set(g_m4["photos_by_h"]), "待定片不出现在站点数据")
+    check(not list((dest_m4 / "images").glob(f"{h_p0}.*")),
+          "待定片没有任何图片文件")
+    check(g_m4["meta"]["photos"] == 2,
+          f"待定剔除后统计 ({g_m4['meta']['photos']})")
+    check(ret_m4["excluded_pending"] == 1,
+          f"excluded_pending==1 ({ret_m4['excluded_pending']})")
+    lib.set_pick([pids[0]], "")
+    lib.set_rating([pids[0]], 2)
+    ret_m4b = build_site(lib, dest_m4)
+    g_m4b = json.loads((dest_m4 / "gallery.json").read_text(encoding="utf-8"))
+    check(ret_m4b["excluded_pending"] == 0
+          and ret_m4b["excluded_low_star"] == 1,
+          f"1★/2★ 计入 excluded_low_star ({ret_m4b['excluded_low_star']})")
+    check(h_p0 not in set(g_m4b["photos_by_h"])
+          and not list((dest_m4 / "images").glob(f"{h_p0}.*")),
+          "2★片不上站且无图片文件")
+    lib.set_rating([pids[0]], 3)
+    ret_m4c = build_site(lib, dest_m4)
+    g_m4c = json.loads((dest_m4 / "gallery.json").read_text(encoding="utf-8"))
+    check(h_p0 in set(g_m4c["photos_by_h"])
+          and g_m4c["meta"]["photos"] == 3, "3★ 照常上站(只有低星1/2剔除)")
+    check(all((dest_m4 / "images" / f"{h}.1920.webp").is_file()
+              for h in g_m4c["photos_by_h"]),
+          "上站照片全有 1920 大图文件")
+    lib.set_rating([pids[0]], 0)          # 清场
+    # 部署上限预检: 把 MAX_FILES 收到当前文件数, 将超上限95% → 先拦下
+    from app.core import site_sync as ss
+    n_fw = sum(1 for x in dest_fw.rglob("*") if x.is_file())
+    old_max = ss.MAX_FILES
+    ss.MAX_FILES = n_fw
+    try:
+        try:
+            ss.build_manifest(dest_fw)
+            check(False, "将超上限95%时预检应拦下")
+        except ss.SyncError as e:
+            check("95%" in str(e) and "尚未上传" in str(e),
+                  f"预检提示含占比与『尚未上传』 (得 {str(e)[:48]}…)")
+    finally:
+        ss.MAX_FILES = old_max
+    mf, mf_files = ss.build_manifest(dest_fw)
+    check(len(mf) == n_fw and len(mf_files) == n_fw,
+          f"正常上限内预检通过且清单齐 ({len(mf)})")
+
+    # ---------- [17] WP-WEB: 生涯清单页 + PWA 离线缓存(16.2) ----------
+    print("[17] WP-WEB 生涯清单 + PWA 离线缓存")
+    life_txt = (dest / "life.html").read_text(encoding="utf-8")
+    lifers_all = lib.lifers()
+    check(len(lifers_all) == 4, f"夹具 lifers() 4 种 ({len(lifers_all)})")
+    check(">生涯 4 种<" in life_txt and ">4 species<" in life_txt,
+          "页头总数=「生涯 4 种 / 4 species」")
+    nos = re.findall(r'class="lno">(\d+)<', life_txt)
+    check(nos == [str(li["lifer_no"]) for li in lifers_all],
+          f"行序号与 lifers() 的 lifer_no 逐行一致 ({nos})")
+    dates = re.findall(r'class="ld">([^<]+)<', life_txt)
+    check(dates == sorted((li["first_at"] or "")[:10] for li in lifers_all),
+          f"行首见日期按 lifers() 升序 ({dates})")
+    check(all((li.get("cn") or "") in life_txt for li in lifers_all),
+          "每行都有中文名")
+    n_lf_a = life_txt.count('<a class="lfrow"')
+    n_lf_d = life_txt.count('<div class="lfrow"')
+    check(n_lf_a == 3 and n_lf_d == 1,
+          f"站上 3 种行有链接、站外 1 种(低置信整种)无链接 "
+          f"({n_lf_a}+{n_lf_d})")
+    check('href="species.html?code=' in life_txt,
+          "行链接沿用图鉴页 URL 形式")
+    # 缩略图: 只引用站点已上站照片中最早一张(256 档), 懒加载
+    site_first = {}
+    for s in g["species"]:
+        ph = min(s["photos"], key=lambda p: p.get("d") or "9999-99-99")
+        site_first[s["code"]] = ph["h"]
+    for c in codes[:3]:
+        check(f'images/{site_first[c]}.256.webp' in life_txt,
+              f"{c} 缩略图=站内最早上站照片(256 档)")
+    bad_life = [hashes[pid4], hashes[pid5], hashes[pid6], hashes[pid7]]
+    check(all(f'images/{h}.' not in life_txt for h in bad_life),
+          "离线/视频/拒绝/低置信照片不进生涯清单")
+    check('loading="lazy"' in life_txt, "缩略图懒加载")
+    check(life_txt.count('class="lfgroup"') == 1
+          and 'id="lf-2026"' in life_txt and 'href="#lf-2026"' in life_txt,
+          "按首见年份分组 + 年份胶囊锚点跳转")
+    check("测试私密点" not in life_txt and "31.23" not in life_txt
+          and "121.47" not in life_txt,
+          "生涯清单隐私红线: 无鸟点名与坐标, 只有日期")
+    # 导航/底栏入口在所有页面; life.html 高亮正确
+    miss_nav, miss_tab = [], []
+    for fn in expected:
+        t_ = (dest / fn).read_text(encoding="utf-8")
+        m_n = re.search(r'<header class="nav">(.*?)</header>', t_, re.S)
+        m_b = re.search(r'<nav class="tabbar">(.*?)</nav>', t_, re.S)
+        if not (m_n and 'data-i18n="life"' in m_n.group(1)
+                and 'href="life.html"' in m_n.group(1)):
+            miss_nav.append(fn)
+        if not (m_b and 'data-i18n="life"' in m_b.group(1)
+                and 'href="life.html"' in m_b.group(1)):
+            miss_tab.append(fn)
+    check(not miss_nav, f"顶导 life 入口存在于所有页面 ({miss_nav})")
+    check(not miss_tab, f"底栏 life 入口存在于所有页面 ({miss_tab})")
+    li_nav_on, li_tab_on = _on_links(life_txt)
+    check(len(li_nav_on) == 1 and 'href="life.html"' in li_nav_on[0]
+          and len(li_tab_on) == 1 and 'data-i18n="life"' in li_tab_on[0],
+          f"life.html 顶导/底栏 life 高亮 ({len(li_nav_on)}/{len(li_tab_on)})")
+    # PWA: manifest 合法且字段齐 / 图标 192+512 / sw.js 三处理
+    mf_raw = (dest / "manifest.webmanifest").read_text(encoding="utf-8")
+    mf = json.loads(mf_raw)      # 非法 JSON 直接抛错, 让失败可见
+    check(mf.get("name") == "测试摄影师" and mf.get("short_name")
+          and mf.get("display") == "standalone" and mf.get("start_url")
+          and mf.get("theme_color") and mf.get("background_color"),
+          f"manifest 字段齐 ({mf.get('name')} / {mf.get('display')})")
+    icon_sizes = {ic.get("sizes") for ic in mf.get("icons") or []}
+    check({"192x192", "512x512"} <= icon_sizes,
+          f"manifest 图标声明 192/512 ({icon_sizes})")
+    from PIL import Image as _ImgChk
+    for ic in mf.get("icons") or []:
+        check((dest / ic["src"]).is_file(), f"图标文件存在 ({ic['src']})")
+    for nm, want in (("icon-192.png", 192), ("icon-512.png", 512)):
+        with _ImgChk.open(dest / nm) as imc:
+            check(imc.size == (want, want), f"{nm} 实际尺寸 {imc.size}")
+    sw_txt = (dest / "sw.js").read_text(encoding="utf-8")
+    check('addEventListener("install"' in sw_txt
+          and 'addEventListener("activate"' in sw_txt
+          and 'addEventListener("fetch"' in sw_txt
+          and "skipWaiting" in sw_txt and "clients.claim" in sw_txt,
+          "sw.js 含 install/activate/fetch + skipWaiting/clients.claim")
+    check("PAGE_TIMEOUT_MS = 4000" in sw_txt and "IMG_MAX = 400" in sw_txt,
+          "sw.js 页面超时 4 秒 / 图片缓存上限 400")
+    m_ver = re.search(r'var VER = "([^"]+)"', sw_txt)
+    check(bool(m_ver and m_ver.group(1))
+          and '"bt-shell-" + VER' in sw_txt and '"bt-img-" + VER' in sw_txt,
+          f"缓存名带构建版本号 ({m_ver.group(1) if m_ver else '-'})")
+    m_shell = re.search(r"var SHELL = (\[.*?\]);", sw_txt, re.S)
+    shell = json.loads(m_shell.group(1)) if m_shell else []
+    check({"index.html", "life.html", "style.css", "app.js", "gallery.js",
+           "manifest.webmanifest"} <= set(shell),
+          f"预缓存外壳含页面/样式/脚本/数据/manifest ({len(shell)} 项)")
+    check(not TOKEN_RE.findall(sw_txt) and not TOKEN_RE.findall(mf_raw),
+          "sw.js 与 manifest 占位符零残留")
+    miss_mf, miss_sw = [], []
+    for fn in expected:
+        t_ = (dest / fn).read_text(encoding="utf-8")
+        if 'rel="manifest"' not in t_:
+            miss_mf.append(fn)
+        if "serviceWorker.register" not in t_ \
+                or 'location.protocol==="http:"' not in t_:
+            miss_sw.append(fn)
+    check(not miss_mf, f"全部页面引用 manifest ({miss_mf})")
+    check(not miss_sw, f"全部页面含 http(s) 限定注册脚本 ({miss_sw})")
+    # 空库: 生涯清单空状态 + 总数 0(dest2 在 [8] 已建)
+    life2 = (dest2 / "life.html").read_text(encoding="utf-8")
+    check('class="empty"' in life2 and 'data-i18n="emptyLife"' in life2
+          and ">生涯 0 种<" in life2,
+          "空库生涯清单有空状态且总数 0")
+    check("life.html" in (dest / "sitemap.xml").read_text(encoding="utf-8"),
+          "sitemap 含 life.html")
+
+    # ---------- [18] WP-SITE2: 页脚项目/下载链接 + 关于页软件介绍卡(16.4) ----------
+    print("[18] WP-SITE2 软件介绍与下载地址")
+    purl, durl = static_site.PROJECT_URL, static_site.DOWNLOAD_URL
+    check(purl.startswith("https://github.com/")
+          and durl == purl + "/releases",
+          f"常量 PROJECT_URL/DOWNLOAD_URL ({purl} -> {durl})")
+    foot_noop_bad = []
+    gen_a18 = f'<a href="{purl}" target="_blank" rel="noopener">BirdTrace</a>'
+    dl_a18 = f'<a class="dl" href="{durl}" target="_blank" rel="noopener">'
+    for fn in expected:
+        t_ = (dest / fn).read_text(encoding="utf-8")
+        m_f18 = re.search(r"<footer>(.*?)</footer>", t_, re.S)
+        f18 = m_f18.group(1) if m_f18 else ""
+        # noopener=3: generatedBy 是 data-l 双语并建(zh/en 各内嵌一份
+        # gen 链接, 运行期 CSS 只显示其一) + 下载链接
+        if gen_a18 not in f18 or dl_a18 not in f18 \
+                or f18.count('rel="noopener"') != 3:
+            foot_noop_bad.append(fn)
+    check(not foot_noop_bad,
+          f"全部页面页脚有项目主页+下载链接(noopener 新窗口) "
+          f"({foot_noop_bad})")
+    check(foot_html.count('rel="noopener"') == 3,
+          "首页页脚 noopener=3(zh/en 生成链接+下载链接)")
+    ab_txt = (dest / "about.html").read_text(encoding="utf-8")
+    check('class="swcard"' in ab_txt and 'data-i18n="softwareCard"'
+          in ab_txt, "关于页末尾有软件介绍卡")
+    check(f'<p data-i18n="softwareIntro">{LABELS["softwareIntro"][0]}</p>'
+          in ab_txt, "介绍文案(中文原文逐字, data-i18n 可切换)")
+    check(f'<a class="swbtn" href="{durl}" target="_blank" '
+          f'rel="noopener" data-i18n="downloadWin">'
+          f'{LABELS["downloadWin"][0]}</a>' in ab_txt,
+          "下载按钮(Windows)指向 GitHub Releases 最新版")
+    check(f'<a class="swlink" href="{purl}" target="_blank" '
+          f'rel="noopener" data-i18n="projectHome">'
+          f'{LABELS["projectHome"][0]}</a>' in ab_txt,
+          "次级链接=项目主页")
+    check(not TOKEN_RE.findall(ab_txt), "about.html 占位符零残留")
+
+    # ---------- [19] 连拍去重墙(2026-12-14用户: 连拍都给了五星会重复) ----------
+    # 独立库: 种A=同组3张5★+组外1张4★; 种B=同一连拍组12张5★同月。
+    # 口径: 鸟种墙 photos 是唯一全量清单(灯箱/作品数/离线剔除后count重算
+    # 都靠它) → 不丢片, 姊妹帧垫尾, count 保持总张数; 月墙/日墙是截断墙
+    # → 候选表按组去重再截12/4, n 仍为全量张数。
+    print("[19] 连拍去重: 鸟种墙垫尾不丢片 / 月墙一组一张")
+    D3 = PROJ / "data/_site_check_burst"
+    if D3.exists():
+        shutil.rmtree(D3)
+    D3.mkdir(parents=True)
+    lib3 = Library(D3)
+    lib3.fill_species()
+    lib3.conn.execute(
+        "INSERT INTO batches(mode,dest,region_id,count) "
+        "VALUES('copy',?,'CN-AH',16)", (str(D3 / "src"),))
+    bid3 = lib3.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()["id"]
+    ka = lib3.conn.execute(
+        "SELECT code FROM species WHERE en LIKE '%kingfisher%' LIMIT 1"
+    ).fetchone()["code"]
+    kb = lib3.conn.execute(
+        "SELECT code FROM species WHERE en LIKE '%mallard%' LIMIT 1"
+    ).fetchone()["code"]
+    from PIL import Image as _ImgB
+
+    def add_burst(name: str, code: str, dt: str, aest: float,
+                  rating: int, gid: str, rgb: tuple) -> int:
+        p = D3 / f"{name}.jpg"
+        im = _ImgB.new("RGB", (900 + len(name) * 4, 600 + len(name) * 3),
+                       rgb)
+        im.save(p, quality=90)
+        pid = lib3.add_photo(str(p), media.file_hash(p), p.stat().st_size,
+                             p.stat().st_mtime, im.size[0], im.size[1], bid3)
+        lib3.conn.execute(
+            "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+            (pid, dt))
+        lib3.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,"
+            "source) VALUES(?,?,1,0.9,'detect')", (pid, code))
+        lib3.conn.execute(
+            "UPDATE photos SET rating=?, group_id=? WHERE id=?",
+            (rating, gid, pid))
+        lib3.set_aesthetic(pid, aest)
+        return pid
+
+    b1 = add_burst("A_b1", ka, "2026-03-15 08:00:01", 8.0, 5, "gA",
+                   (10, 60, 30))
+    b2 = add_burst("A_b2", ka, "2026-03-15 08:00:02", 7.9, 5, "gA",
+                   (60, 110, 80))
+    b3 = add_burst("A_b3", ka, "2026-03-15 08:00:03", 7.8, 5, "gA",
+                   (110, 160, 130))
+    sep = add_burst("A_sep", ka, "2026-03-15 09:00:00", 5.0, 4, "gB",
+                    (160, 60, 90))
+    kb_pids = [add_burst(f"K_{i:02d}", kb, f"2026-06-01 09:{i // 60:02d}:"
+                         f"{i % 60:02d}", 6.0 - i * 0.1, 5, "gK",
+                         (20 * i, 90, 200 - i * 10)) for i in range(12)]
+    lib3.conn.commit()
+    h_of = {r["h"]: r["pid"] for r in lib3.conn.execute(
+        "SELECT file_hash h, id pid FROM photos")}
+    hh = {pid: h for h, pid in h_of.items()}      # pid -> file_hash
+    gid_of = {r["h"]: (r["gid"] or "") for r in lib3.conn.execute(
+        "SELECT file_hash h, group_id gid FROM photos")}
+    h_b1, h_b2, h_b3, h_sep = hh[b1], hh[b2], hh[b3], hh[sep]
+    h_k1 = hh[kb_pids[0]]
+    sd3 = lib3.site_data()
+    sp_a = next(s for s in sd3["species"] if s["code"] == ka)
+    heads = [p["h"] for p in sp_a["photos"]]
+    check(sp_a["count"] == 4,
+          f"鸟种张数不变: count=4(总张数, 非去重数) ({sp_a['count']})")
+    check(len(heads) == 4 and len(set(heads)) == 4,
+          "鸟种墙仍4张全可达(唯一全量清单, 不丢片)")
+    check(heads == [h_b1, h_sep, h_b2, h_b3],
+          f"墙序: 组内最前5★+组外4★在前, 2张姊妹帧垫尾 ({heads})")
+    check(sp_a["best"] == h_b1 and heads[0] == sp_a["best"],
+          "封面best=排序最前的连拍帧(5★), 墙头一致")
+    check(sum(sp_a["months"]) == sp_a["count"] == len(sp_a["photos"]),
+          "去重后不变式保持: sum(months)==count==len(photos)")
+    front = heads[:2]
+    check(gid_of[front[0]] != gid_of[front[1]]
+          or "" in (gid_of[front[0]], gid_of[front[1]]),
+          "垫尾之前的墙头无相邻同组条目")
+    sp_b = next(s for s in sd3["species"] if s["code"] == kb)
+    heads_b = [p["h"] for p in sp_b["photos"]]
+    check(sp_b["count"] == 12 and len(heads_b) == 12,
+          f"12张同组连拍: 鸟种墙12张全在 ({sp_b['count']}/{len(heads_b)})")
+    check(heads_b[0] == h_k1 and sp_b["best"] == h_k1,
+          "12张同组: 墙头与封面=组内排序最前一张")
+    m_a = next(m for m in sd3["months"] if m["ym"] == "2026-03")
+    check(m_a["n"] == 4 and len(m_a["photos"]) == 2
+          and [p["h"] for p in m_a["photos"]] == [h_b1, h_sep],
+          f"3月墙: n=4(统计不变), 墙=组内最前+组外 ({m_a['n']}/"
+          f"{len(m_a['photos'])})")
+    m_b = next(m for m in sd3["months"] if m["ym"] == "2026-06")
+    check(m_b["n"] == 12 and len(m_b["photos"]) == 1
+          and m_b["photos"][0]["h"] == h_k1,
+          f"6月墙: 12张同组5★不霸墙——n=12, 墙只出组内最前1张 "
+          f"({m_b['n']}/{len(m_b['photos'])})")
+    d_a = next(d for d in sd3["days"] if d["d"] == "2026-03-15")
+    check(d_a["n"] == 4 and len(d_a["photos"]) == 2,
+          f"日墙同口径: n=4, 墙2张 ({d_a['n']}/{len(d_a['photos'])})")
+    dest3 = D3 / "site"
+    build_site(lib3, dest3)
+    tml3 = (dest3 / "timeline.html").read_text(encoding="utf-8")
+    mwalls3 = re.findall(r'<div class="mwall" data-list>(.*?)</div>',
+                         tml3, re.S)
+    # 月序=年降序+月降序: mwalls3[0]=2026-06(12张同组), [1]=2026-03(3+1)
+    check(len(mwalls3) == 2
+          and re.findall(r'data-h="([^"]+)"', mwalls3[0]) == [h_k1],
+          "构建期时间轴: 6月墙只渲染组内最前1张(不再12张近重复缩略图)")
+    check(re.findall(r'data-h="([^"]+)"', mwalls3[1]) == [h_b1, h_sep],
+          "构建期时间轴: 3月墙=组内最前5★+组外4★两张")
+    life3 = (dest3 / "life.html").read_text(encoding="utf-8")
+    check(f'images/{h_b1}.256.webp' in life3,
+          "生涯清单缩略图引用不受墙序影响")
+    lib3.close()
+
+    print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
+    return 1 if FAILED["v"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

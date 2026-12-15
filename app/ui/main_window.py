@@ -1,0 +1,661 @@
+# -*- coding: utf-8 -*-
+"""主窗口: iOS风格侧栏导航 + 六个功能页。"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow,
+                               QPushButton, QSizePolicy, QStackedWidget,
+                               QVBoxLayout, QWidget)
+
+from ..db import Library
+from ..i18n import t
+from ..paths import proj_root
+from .. import theme
+from . import life_page, map_page, species_page
+from .timeline import TimelinePage
+from .home_page import HomePage
+from .import_page import ImportPage
+from .review_page import ReviewPage
+from .settings_page import SettingsPage
+
+
+def _nav() -> list[tuple[str, str, str]]:
+    """导航项(key, 标签, 分组)。构建时求值t(), 语言切换整窗重建后随新语言。
+    分组(UI重设计c2): gallery图库 / archive档案 / tidy整理 / bottom底部
+    ——档案组=生涯/作品集(年鉴随后插入此组); 首页(c7)置顶无分组。"""
+    return [
+        ("home", t("首页", "Home"), ""),
+        ("timeline", t("时间线", "Timeline"), "gallery"),
+        ("species", t("鸟种库", "Species"), "gallery"),
+        ("map", t("鸟点地图", "Map"), "gallery"),
+        ("life", t("观鸟生涯", "Birding life"), "archive"),
+        ("collections", t("作品集", "Collections"), "archive"),
+        ("yearbook", t("年度年鉴", "Yearbook"), "archive"),
+        ("yearreview", t("年度回顾", "Year in review"), "archive"),
+        ("review", t("待复核", "Pending review"), "tidy"),
+        ("import", t("导入", "Import"), "tidy"),
+        # 工具组(2026-12-15): 临时识别独立成页 + 查重取舍入口——
+        # dupcull不是页面, _nav_click里拦截弹DupDialog(见下)
+        ("tempid", t("临时识别", "Quick ID"), "tools"),
+        # EN侧&&转义: 裸&会被QPushButton当助记符吞掉(显示成"Dedup cull")
+        ("dupcull", t("查重取舍", "Dedup && cull"), "tools"),
+        ("settings", t("设置", "Settings"), "bottom"),
+        ("about", t("关于", "About"), "bottom"),
+        # 帮助(WP-Q4): 不是页面, 点击开对话框(_nav_click里拦截)
+        ("help", t("帮助", "Help"), "bottom"),
+        # 示例库(WP-SAMPLE): 不是页面, 点击另起一个实例打开随包示例库
+        # (同样拦截; 包里没带「示例库」目录时置灰)
+        ("sample", t("打开示例库", "Open sample library"), "bottom"),
+    ]
+
+
+def _nav_group_label(group: str) -> str:
+    """分组标题(组内拖排/持久化按组; bottom组不显示标题, 用分隔线)。"""
+    return {
+        "gallery": t("图库", "Gallery"),
+        "archive": t("档案", "Archive"),
+        "tidy": t("整理", "Organize"),
+        "tools": t("工具", "Tools"),
+    }.get(group, "")
+
+
+def _sample_library_dir() -> Path | None:
+    """随包示例库目录(WP-SAMPLE): 便携包=exe旁「示例库/」; 源码运行兼容
+    packaging/dist/sample_library(构建产物名, 打包时整个拷成「示例库/」)。
+    都没有→None, 菜单项据此置灰。"""
+    d = proj_root() / "示例库"   # i18n:ok(随包目录名, 固定中文, 非界面文字)
+    if d.is_dir():
+        return d
+    import sys
+    if not getattr(sys, "frozen", False):
+        d = proj_root() / "packaging" / "dist" / "sample_library"
+        if d.is_dir():
+            return d
+    return None
+
+
+class MainWindow(QMainWindow):
+    library_changed = Signal()   # 照片/记录变化后刷新各页
+
+    def __init__(self, lib: Library, assets_dir: Path):
+        super().__init__()
+        self.lib = lib
+        self.assets = assets_dir
+        # 后台编排(UI重设计c12): 识别/美学/连拍/sidecar定时/状态文案
+        # 迁入 AppController(纯搬家); 同名方法/property 委托, 调用点零改动
+        from ..controller import AppController
+        self._ctl = AppController(self)
+        self.setWindowTitle(t("鸟迹 · 鸟类照片管理", "BirdTrace · Bird photo manager"))
+        self.setWindowIcon(QIcon(str(assets_dir / "brand" / "logo.png")))
+        self.setMinimumSize(860, 540)
+        self.resize(1280, 820)
+        self._build_ui()
+        # 拖拽转发(WP-Q5): 整窗接受图片/视频/文件夹, dropEvent转给导入页
+        self.setAcceptDrops(True)
+        # 帮助(WP-Q4): F1(QKeySequence.HelpContents)开使用指南
+        from PySide6.QtGui import QKeySequence, QShortcut
+        sc = QShortcut(QKeySequence.HelpContents, self)
+        sc.activated.connect(self.show_help)
+        self.library_changed.connect(self._refresh_pages)
+        self._refresh_pages()
+        # 状态记忆(WP-Q1): 几何/最大化恢复 + 启动页=上次顶层页(没有则首页)
+        geo = self.lib.get_setting("win_geometry", "")
+        if geo:
+            from PySide6.QtCore import QByteArray
+            self.restoreGeometry(QByteArray.fromHex(geo.encode("ascii")))
+            if self.lib.get_setting("win_max", "") == "1" \
+                    and not self.isMaximized():
+                self.setWindowState(self.windowState() | Qt.WindowMaximized)
+        last = self.lib.get_setting("last_page", "")
+        top_keys = {k for k, _l, _g in _nav()} - {"help", "sample", "dupcull"}
+        self.switch_to(last if last in top_keys else "home")
+        # 老库美学分回填: 延后到启动稳定后安静跑(导入/识别进行中会自动让路)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(8000, self.start_aesthetic_backfill)
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.instance().aboutToQuit.connect(self._stop_bg_workers)
+
+    def eventFilter(self, obj, ev):
+        # 侧边栏导航按钮拖动重排(2026-11-06重做): 光标拖到哪就插到哪——
+        # 旧实现按"移动超过18px交换一格并重置起点", 拖快一点就一格一格
+        # 顿着走, 且交换后按钮跳位会让阈值反复触发(用户反馈不顺畅)。
+        # 现在直接按光标Y相对各按钮中心算目标位置, 一次到位、无抖动。
+        from PySide6.QtCore import QEvent, Qt
+        nav_vp = getattr(self, "nav_scroll", None)
+        if nav_vp is not None and obj is nav_vp.viewport():
+            # 导航滚动区视口: 画完内容后叠顶/底淡出带(放不下要滚时)
+            r = super().eventFilter(obj, ev)
+            if ev.type() == QEvent.Type.Paint:
+                self._paint_nav_fades(obj)
+            return r
+        if obj not in self._nav_buttons.values():
+            return super().eventFilter(obj, ev)
+        et = ev.type()
+        if et == QEvent.MouseButtonPress:
+            if ev.button() == Qt.LeftButton:
+                self._nav_drag_btn = obj
+                self._nav_drag_origin = ev.globalPosition().toPoint()
+                self._nav_dragged = False
+                # 组内拖排(c2): 记住拖的是哪个键, 插入位只在同组内算
+                self._nav_drag_key = next(
+                    (k for k, b in self._nav_buttons.items() if b is obj),
+                    None)
+        elif et == QEvent.MouseMove and getattr(self, "_nav_drag_btn", None):
+            pos = ev.globalPosition().toPoint()
+            if not self._nav_dragged:
+                if abs(pos.y() - self._nav_drag_origin.y()) < 5:
+                    return super().eventFilter(obj, ev)
+                self._nav_dragged = True
+                self._nav_drag_btn.setCursor(Qt.ClosedHandCursor)
+            self._nav_drag_to(pos.y())
+        elif et == QEvent.MouseButtonRelease \
+                and getattr(self, "_nav_drag_btn", None):
+            if self._nav_dragged:
+                self._save_nav_order()
+                self._nav_drag_btn.setCursor(Qt.PointingHandCursor)
+                # clicked在release处理内同步发出, 先保留标志吞掉这一次;
+                # 事件循环下一拍再清(拖到按钮外松手时不会吞掉下次点击)
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(
+                    0, lambda: setattr(self, "_nav_dragged", False))
+            self._nav_drag_btn = None
+            self._nav_drag_origin = None
+        return super().eventFilter(obj, ev)
+
+    def _nav_drag_to(self, cursor_y: int):
+        """按光标全局Y把拖动中的按钮插到目标位置(以其他按钮中心为界)。
+        c2起限制在分组内: others=同组按钮, 跨组拖动不动。"""
+        b = self._nav_drag_btn
+        lay = self._nav_lay
+        if b is None or lay.indexOf(b) < 0:
+            return
+        drag_group = self._nav_group.get(getattr(self, "_nav_drag_key", ""), None)
+        others = [w for k, w in self._nav_buttons.items()
+                  if w is not b and lay.indexOf(w) >= 0
+                  and self._nav_group.get(k) == drag_group]
+        others.sort(key=lay.indexOf)
+        pos = 0
+        for w in others:
+            if w.mapToGlobal(w.rect().center()).y() < cursor_y:
+                pos += 1
+        cur_pos = sum(1 for w in others if lay.indexOf(w) < lay.indexOf(b))
+        if pos == cur_pos:
+            return
+        # 注意: 导航布局前面还有标题/副标题/间距项, 按钮的布局索引不从0
+        # 开始——必须按"其他按钮的实际布局索引"插入(2026-11-06实测:
+        # 直接insertWidget(pos)会插到标题区, 拖动只挪一格)
+        lay.removeWidget(b)
+        others = [w for k, w in self._nav_buttons.items()
+                  if w is not b and lay.indexOf(w) >= 0
+                  and self._nav_group.get(k) == drag_group]
+        others.sort(key=lay.indexOf)
+        if not others:
+            lay.insertWidget(0, b)
+        elif pos <= 0:
+            lay.insertWidget(lay.indexOf(others[0]), b)
+        elif pos >= len(others):
+            lay.insertWidget(lay.indexOf(others[-1]) + 1, b)
+        else:
+            lay.insertWidget(lay.indexOf(others[pos]), b)
+        lay.activate()
+
+    def _save_nav_order(self):
+        # c2起按组持久化(nav_order:<group>); 旧版整条nav_order(无冒号)
+        # 是分组前顺序, 不再适用——读到处直接丢弃, 不迁移
+        for g in set(self._nav_group.values()):
+            keys = [k for k, b in self._nav_buttons.items()
+                    if self._nav_group[k] == g
+                    and self._nav_lay.indexOf(b) >= 0]
+            keys.sort(key=lambda k: self._nav_lay.indexOf(self._nav_buttons[k]))
+            self.lib.set_setting(f"nav_order:{g}", ",".join(keys))
+
+    def _nav_click(self, key: str):
+        # 拖动重排刚发生过: 松手仍落在按钮内会触发clicked——不切页
+        if getattr(self, "_nav_dragged", False):
+            self._nav_dragged = False
+            return
+        if key == "help":          # 帮助(WP-Q4): 是动作不是页面
+            self.show_help()
+            return
+        if key == "sample":        # 示例库(WP-SAMPLE): 是动作不是页面
+            self.open_sample_library()
+            return
+        if key == "dupcull":       # 查重取舍(工具组): 是动作不是页面, 弹对话框
+            from .dup_dialog import DupDialog
+            DupDialog(self.lib, self).exec()   # 关闭时对话框自己发library_changed
+            return
+        self.switch_to(key)
+
+    # ---- 后台编排委托(c12): 同签名, 调用点零改动 ----
+    @property
+    def worker(self):
+        return self._ctl.worker
+
+    @property
+    def aes_worker(self):
+        return self._ctl.aes_worker
+
+    @property
+    def burst_worker(self):
+        return self._ctl.burst_worker
+
+    def start_recognition(self):
+        self._ctl.start_recognition()
+
+    def start_aesthetic_backfill(self):
+        self._ctl.start_aesthetic_backfill()
+
+    def start_burst_regroup(self, force: bool = False):
+        self._ctl.start_burst_regroup(force=force)
+
+    def _update_status(self):
+        self._ctl._update_status()
+
+    def _refresh_skipped(self):
+        self._ctl._refresh_skipped()
+
+    def _import_progress_tick(self, done: int, total: int):
+        self._ctl._import_progress_tick(done, total)
+
+    def _stop_bg_workers(self):
+        self._ctl.stop_bg_workers()
+
+    # ---------- UI ----------
+    def _build_ui(self):
+        central = QWidget()
+        central.setObjectName("Root")
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.setCentralWidget(central)
+
+        root.addWidget(self._build_sidebar())
+
+        self.stack = QStackedWidget()
+        self.pages: dict[str, QWidget] = {}
+        self.pages["home"] = HomePage(self.lib, self)
+        self.pages["timeline"] = TimelinePage(self.lib, self)
+        self.pages["import"] = ImportPage(self.lib, self.assets, self)
+        self.pages["species"] = species_page.SpeciesPage(self.lib, self)
+        # 地图页含WebEngine(重), 首次切入时才创建
+        self.pages["map"] = None
+        self.pages["review"] = ReviewPage(self.lib, self)
+        self.pages["life"] = life_page.LifePage(self.lib, self)
+        from .collections_page import CollectionsPage
+        self.pages["collections"] = CollectionsPage(self.lib, self)
+        from .yearbook_page import YearbookPage
+        self.pages["yearbook"] = YearbookPage(self.lib, self)
+        from .year_review_page import YearReviewPage
+        self.pages["yearreview"] = YearReviewPage(self.lib, self)
+        from .about_page import AboutPage
+        self.pages["about"] = AboutPage(self.lib, self, self.assets)
+        self.pages["settings"] = SettingsPage(self.lib, self)
+        # 临时识别(2026-12-15): 从导入页小对话框升级为侧栏独立页(工具组)
+        from .temp_id_page import TempIdPage
+        self.pages["tempid"] = TempIdPage(self.lib, self)
+        for key, _l, _g in _nav():
+            if self.pages.get(key) is not None:   # help(WP-Q4)不是页面
+                self.stack.addWidget(self.pages[key])
+        root.addWidget(self.stack, 1)
+
+    def _build_sidebar(self) -> QFrame:
+        side = QFrame()
+        side.setObjectName("Sidebar")
+        side.setFixedWidth(190)
+        lay = QVBoxLayout(side)
+        # 上下留白收一点(2026-12-15临时识别进侧栏后16个导航项, 1280×820
+        # 150%缩放下导航区再无富余——见 tools/verify_temp_id_page.py 断言)
+        lay.setContentsMargins(14, 12, 14, 10)
+        lay.setSpacing(4)
+
+        logo = QLabel()
+        lp = str(self.assets / "brand" / "logo.png")
+        pm = QIcon(lp).pixmap(60, 60)
+        if not pm.isNull():
+            logo.setPixmap(pm)
+            logo.setAlignment(Qt.AlignHCenter)
+            logo.setCursor(Qt.PointingHandCursor)
+            logo.setToolTip(t("回到首页", "Back to home"))
+            logo.mousePressEvent = lambda e: self.switch_to("home")
+            lay.addWidget(logo)
+
+        # 品牌区整体居中: 旧版logo居中而「鸟迹」/副标题左对齐, 头部错位
+        title = QLabel(t("鸟迹", "BirdTrace"))
+        title.setObjectName("AppTitle")
+        title.setAlignment(Qt.AlignHCenter)
+        sub = QLabel("BirdTrace for Windows")
+        sub.setObjectName("AppSubtitle")
+        sub.setAlignment(Qt.AlignHCenter)
+        lay.addWidget(title)
+        lay.addWidget(sub)
+        lay.addSpacing(6)
+
+        # 导航区可滚动(2026-11-30审视): 11个导航项+组标题自然高约761px, 而
+        # 窗口最小高540——窗口不够高时按钮被压扁、文字切成一条条(1366×768
+        # 或1080p开150%缩放都会遇到)。现在放不下就在导航区内部滚动。
+        # (2026-12-15临时识别+查重取舍进侧栏后16项: NavItem收成30px高
+        # (padding 7→4), 1280×820 100%/150%缩放下导航区不滚动, 富余40+px
+        # ——断言在 tools/verify_temp_id_page.py。)
+        from PySide6.QtWidgets import QScrollArea
+        self.nav_scroll = QScrollArea()
+        self.nav_scroll.setObjectName("SidebarScroll")
+        self.nav_scroll.setWidgetResizable(True)
+        self.nav_scroll.setFrameShape(QFrame.NoFrame)
+        self.nav_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav_scroll.viewport().setAutoFillBackground(False)
+        nav_host = QWidget()
+        nav_host.setObjectName("SidebarNav")
+        self._nav_lay = QVBoxLayout(nav_host)
+        self._nav_lay.setContentsMargins(0, 0, 0, 0)
+        self._nav_lay.setSpacing(2)
+        self.nav_scroll.setWidget(nav_host)
+        lay.addWidget(self.nav_scroll, 1)
+
+        self._nav_buttons: dict[str, QPushButton] = {}
+        self._nav_group: dict[str, str] = {}
+        # 分组渲染(UI重设计c2): 组标题+组内按钮; bottom组用分隔线不用标题
+        nav_items = _nav()
+        groups: list[tuple[str | None, list[tuple[str, str]]]] = []
+        seen: dict[str | None, int] = {}
+        for key, label, group in nav_items:
+            if group not in seen:
+                seen[group] = len(groups)
+                groups.append((group, []))
+            groups[seen[group]][1].append((key, label))
+        # 组内自定义顺序(nav_order:<group>, 拖动重排持久化);
+        # 旧版nav_order(无冒号)=分组前整条顺序, 不再适用——丢弃按默认序
+        for gi, (g, members) in enumerate(groups):
+            if g:
+                raw = self.lib.get_setting(f"nav_order:{g}", "")
+                if raw:
+                    names = dict(members)
+                    order = [k for k in raw.split(",") if k in names]
+                    order += [k for k, _l in members if k not in order]
+                    groups[gi] = (g, [(k, names[k]) for k in order])
+        nlay = self._nav_lay
+        for gi, (g, members) in enumerate(groups):
+            if gi:
+                nlay.addSpacing(4)
+            glab_text = _nav_group_label(g) if g else ""
+            if g == "":
+                pass   # 首页(c7): 置顶无分组, 不渲染标题/分隔线
+            elif glab_text:
+                glab = QLabel(glab_text)
+                glab.setObjectName("SidebarGroup")
+                nlay.addWidget(glab)
+            else:
+                # bottom组(设置/关于): 分隔线隔开, 不设组标题
+                sep = QFrame()
+                sep.setFrameShape(QFrame.HLine)
+                sep.setObjectName("SidebarSep")
+                nlay.addWidget(sep)
+            for key, label in members:
+                b = QPushButton(label)
+                b.setObjectName("NavItem")
+                b.setCheckable(True)
+                b.setCursor(Qt.PointingHandCursor)
+                b.setMinimumHeight(30)      # 不许被布局压到比一行文字还矮
+                b.clicked.connect(lambda _=False, k=key: self._nav_click(k))
+                nlay.addWidget(b)
+                self._nav_buttons[key] = b
+                self._nav_group[key] = g or ""
+                b.installEventFilter(self)
+
+        # 示例库(WP-SAMPLE): 包里没带「示例库」目录就置灰, 悬停给说明;
+        # 点击走 _nav_click→open_sample_library(另起实例, 本窗口不动)
+        sample_btn = self._nav_buttons["sample"]
+        sample_btn.setEnabled(_sample_library_dir() is not None)
+        if not sample_btn.isEnabled():
+            sample_btn.setToolTip(t("这个包里没有带示例库",
+                                    "No sample library in this package"))
+
+        self.status_chip = QLabel("")
+        self.status_chip.setObjectName("Hint")
+        self.status_chip.setWordWrap(True)
+        self.status_chip.setAlignment(Qt.AlignHCenter)
+        lay.addWidget(self.status_chip)
+
+        # 导航区上下淡出带: 放不下要滚时, 露半截的那一项看着像被压住
+        # (150%缩放实测); 朝那一边还能滚就画一条渐变到侧栏底色的过渡带
+        self.nav_scroll.viewport().installEventFilter(self)
+        self.nav_scroll.verticalScrollBar().valueChanged.connect(
+            lambda _v: self.nav_scroll.viewport().update())
+
+        self.review_badge_btn = self._nav_buttons["review"]
+        return side
+
+    def _paint_nav_fades(self, vp):
+        """导航区顶/底淡出带: 各画一条从侧栏底色渐变到透明的窄带。"""
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+        sb = self.nav_scroll.verticalScrollBar()
+        h = 22
+        base = QColor(theme.SIDEBAR_BG)
+        p = QPainter(vp)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(Qt.PenStyle.NoPen))
+        if sb.value() > sb.minimum():
+            g = QLinearGradient(0, 0, 0, h)
+            c0, c1 = QColor(base), QColor(base)
+            c0.setAlpha(255)
+            c1.setAlpha(0)
+            g.setColorAt(0.0, c0)
+            g.setColorAt(1.0, c1)
+            p.setBrush(g)
+            p.drawRect(QRectF(0, 0, vp.width(), h))
+        if sb.value() < sb.maximum():
+            g = QLinearGradient(0, vp.height() - h, 0, vp.height())
+            c0, c1 = QColor(base), QColor(base)
+            c0.setAlpha(0)
+            c1.setAlpha(255)
+            g.setColorAt(0.0, c0)
+            g.setColorAt(1.0, c1)
+            p.setBrush(g)
+            p.drawRect(QRectF(0, vp.height() - h, vp.width(), h))
+        p.end()
+
+    # ---------- 行为 ----------
+    def switch_to(self, key: str):
+        # 旧键映射(UI重设计c5): 成就页已并入生涯页, 旧调用/--open-page
+        # stats 继续可用
+        if key == "stats":
+            key = "life"
+        # 离开当前页的清理钩子(如鸟种页停掉后台缩略图任务, 释放线程池
+        # 与磁盘给即将到来的重页——2026-10-31地图首切卡顿治理的一环)
+        old = self.stack.currentWidget()
+        if old is not None and old is not self.pages.get(key):
+            hook = getattr(old, "on_page_hidden", None)
+            if callable(hook):
+                hook()
+        if key == "map" and self.pages["map"] is None:
+            self.pages["map"] = map_page.MapPage(self.lib, self)
+            self.stack.addWidget(self.pages["map"])
+        if self.pages.get(key) is None:
+            # 非页面动作项(help/示例库/查重取舍——正常在_nav_click已被拦截,
+            # 这里兜底: 不切页不记last_page, 否则setCurrentWidget(None)崩)
+            return
+        for k, b in self._nav_buttons.items():
+            b.setChecked(k == key)
+        # 选中的导航项滚入可视范围(侧栏放不下要滚时, 否则当前页对应的
+        # 那一项可能被淡出带盖住半截——150%缩放实测)
+        btn = self._nav_buttons.get(key)
+        if btn is not None:
+            self.nav_scroll.ensureWidgetVisible(btn, 0, 8)
+        # 离开时间线时退出多选模式(用户预期: 切页回来=浏览状态)
+        if key != "timeline":
+            tl = self.pages.get("timeline")
+            if tl is not None and getattr(tl, "_select_mode", False):
+                tl._toggle_select()
+        self.stack.setCurrentWidget(self.pages[key])
+        page = self.pages[key]
+        if page is not None and hasattr(page, "refresh"):
+            page.refresh()
+        # 启动页记忆(WP-Q1): 顶层页面切换成功后写入(子页面态不单独记);
+        # 动作项(help/示例库/查重取舍)不是页面, 不写
+        if self.pages.get(key) is not None:
+            self.lib.set_setting("last_page", key)
+
+    def _refresh_pages(self):
+        # 后台任务(导入线程/识别worker)运行中: 跳过重型页refresh,
+        # 防与写库抢锁导致UI假死(用户实测: 导入完挂点后切页卡死)
+        imp = self.pages.get("import")
+        importing = imp is not None and imp.import_thread is not None             and imp.import_thread.isRunning()
+        recognizing = self._ctl.worker is not None and self._ctl.worker.isRunning()
+        skip = set()
+        if importing:
+            skip |= {"timeline", "species", "life", "review"}
+        if recognizing:
+            skip |= {"timeline", "review"}
+        self._ctl._skipped_pages = (skip if skip else getattr(self._ctl, "_skipped_pages", set()) & set())
+        # 只刷当前可见页(2026-12-13 待复核性能): 切页时 switch_to 本来就会
+        # refresh 目标页, 隐藏页的整页重算纯属浪费——6000 张库实测, 一次
+        # 待复核「确认」里 8 个隐藏页合计重算约 1.6~2s(时间线单独就 1.6s)。
+        # 页面自己刚做过增量更新的, 用 _skip_next_refresh 标记跳过(否则整页
+        # 重建会把增量更新的收益抵消掉)。
+        cur_widget = self.stack.currentWidget()
+        for key, page in self.pages.items():
+            if page is None or key == "settings" or page is not cur_widget:
+                continue
+            if getattr(page, "_skip_next_refresh", False):
+                page._skip_next_refresh = False
+                continue
+            if key in skip:
+                continue
+            if hasattr(page, "refresh"):
+                page.refresh()
+        n = self.lib.conn.execute(
+            "SELECT COUNT(*) FROM records WHERE rank=1 AND reviewed=0 "
+            "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
+        ).fetchone()[0]
+        self.review_badge_btn.setText(t("待复核", "Pending review") + (f"  ● {n}" if n else ""))
+        # 待定角标(WP-Q2): 时间线导航项, 照「待复核 ● N」同款写法
+        n_pend = self.lib.conn.execute(
+            "SELECT COUNT(*) FROM photos WHERE pick='pending'").fetchone()[0]
+        tl_btn = self._nav_buttons.get("timeline")
+        if tl_btn is not None:
+            tl_btn.setText(t("时间线", "Timeline")
+                           + (f"  ● {n_pend}" if n_pend else ""))
+            tl_btn.setToolTip(t(f"{n_pend} 张照片标了待定",
+                                f"{n_pend} photos marked as pending")
+                              if n_pend else "")
+        self._update_status()
+        self._ctl.wake_video_queue()   # ⑬新视频入队补时长/缩略图
+
+    # ---- 帮助与筛选跳转(WP-Q4/Q2 公开接口) ----
+    def show_help(self, chapter: str = ""):
+        """使用指南对话框(非模态): 重复触发复用已开的那个。
+        chapter 非空(WP-KEYS 设置页「申请方法详见使用说明」链接)时,
+        新建或复用都切到标题含该关键字的第一章——新实例章节在构造时
+        已加载, 可直接定位。"""
+        dlg = getattr(self, "_help_dlg", None)
+        if dlg is None:
+            from .help_dialog import HelpDialog
+            dlg = HelpDialog(self.lib, self)
+            self._help_dlg = dlg
+            dlg.show()
+        else:
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+        if chapter:
+            dlg.show_chapter_containing(chapter)
+
+    def open_sample_library(self):
+        """另起一个程序实例打开随包示例库(WP-SAMPLE): 以 --library 指向
+        示例库目录, 当前实例与真实图库完全不动。便携版直接重启同一exe;
+        源码运行用 -m app.main(cwd=项目根, 与启动脚本一致)。不等待。"""
+        d = _sample_library_dir()
+        if d is None:
+            return
+        import subprocess
+        import sys
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--library", str(d)]
+        else:
+            cmd = [sys.executable, "-X", "utf8", "-m", "app.main",
+                   "--library", str(d)]
+        subprocess.Popen(cmd, cwd=str(proj_root()))
+
+    def show_timeline_filtered(self, **kw):
+        """公开接口: 切到时间线并套用筛选(首页待办卡/作品集页调用)。
+        参数取值见 timeline.filters.set_filters; 页面没有该方法时只切页。"""
+        self.switch_to("timeline")
+        tl = self.pages.get("timeline")
+        fn = getattr(tl, "set_filters", None)
+        if callable(fn):
+            fn(**kw)
+
+    # ---- 拖拽转发(WP-Q5): 整窗接受图片/视频/文件夹, 转给导入页 ----
+    # 后缀与导入页口径一致(import_page._pick_files + importer视频四种)
+    _DROP_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif",
+                  ".bmp", ".tif", ".tiff", ".dng", ".arw", ".cr2", ".cr3",
+                  ".nef", ".raf", ".orf", ".rw2", ".pef", ".srw",
+                  ".mp4", ".mov", ".avi", ".mkv")
+
+    def _drop_local_paths(self, mime) -> list[str]:
+        """拖拽事件mimeData里的本地路径(统一 / 分隔)。"""
+        out = []
+        for u in mime.urls():
+            p = u.toLocalFile()
+            if p:
+                out.append(Path(p).as_posix())
+        return out
+
+    def _drop_acceptable(self, paths: list[str]) -> bool:
+        """含受支持的图片/视频文件或文件夹就接受。"""
+        for p in paths:
+            fp = Path(p)
+            if fp.is_dir() or fp.suffix.lower() in self._DROP_EXTS:
+                return True
+        return False
+
+    def dragEnterEvent(self, e):
+        if self._drop_acceptable(self._drop_local_paths(e.mimeData())):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        paths = self._drop_local_paths(e.mimeData())
+        if not paths or not self._drop_acceptable(paths):
+            e.ignore()
+            return
+        e.acceptProposedAction()
+        self.switch_to("import")
+        fn = getattr(self.pages.get("import"), "accept_dropped_paths", None)
+        if callable(fn):
+            fn(paths)               # WP-T 在导入页实现该方法
+        else:                       # 该方法就绪前的兜底指引
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(
+                self, t("拖拽导入", "Drag & drop import"),
+                t("请到导入页选择文件夹",
+                  "Please pick a folder on the Import page"))
+
+    def closeEvent(self, e):
+        # 状态记忆(WP-Q1): 几何/最大化 + 时间线筛选与地图视角落库后关闭
+        self.lib.set_setting(
+            "win_geometry", self.saveGeometry().toHex().data().decode("ascii"))
+        self.lib.set_setting("win_max", "1" if self.isMaximized() else "0")
+        tl = self.pages.get("timeline")
+        if tl is not None and hasattr(tl, "on_page_hidden"):
+            tl.on_page_hidden()     # 筛选值不等300ms防抖, 立即落库
+        mp = self.pages.get("map")
+        if mp is not None and hasattr(mp, "on_page_hidden"):
+            mp.on_page_hidden()     # 地图视角存 map_view_<引擎>
+        tp = self.pages.get("tempid")
+        if tp is not None and hasattr(tp, "on_app_closing"):
+            tp.on_app_closing()     # 临时识别: 杀常驻识别子进程(2026-12-15)
+        super().closeEvent(e)
+
+    def open_species(self, code: str):
+        """从时间线/每日一鸟跳转到鸟种详情。"""
+        self.switch_to('species')
+        self.pages['species']._open_detail(code)
+
+

@@ -1,0 +1,34 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  static-checks:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # 仓库不含模型与大部分数据文件, CI 只跑不依赖它们的纯标准库检查;
+      # tools/verify_*.py 需要配好 assets/ 的开发机, 不在 CI 跑。
+      - name: compileall (语法)
+        run: python -m compileall -q app tools
+
+      - name: check_undef_names (未定义名字)
+        run: python tools/check_undef_names.py
+
+      - name: check_dead_code (死代码)
+        run: python tools/check_dead_code.py
+
+      - name: check_i18n_static (裸中文)
+        run: python tools/check_i18n_static.py
+
+      - name: check_secrets (明文密钥)
+        run: python tools/check_secrets.py --tracked-only

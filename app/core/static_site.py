@@ -1,0 +1,1404 @@
+# -*- coding: utf-8 -*-
+"""静态图库站生成(静态站v2):
+多页纯静态站 + 灯箱 + 年度/作品集/关于/生涯清单页 + 站内中英切换 +
+PWA 离线缓存(manifest/sw/图标, 收口与长远 WP-WEB 16.2)。
+
+约束(设计规范 §4.1/§4.10): 纯 HTML/CSS/JS 零框架; 可拖到任意静态空间;
+手机优先; 深浅跟随系统 + 手动切换; 懒加载 + 固定比例占位防 CLS;
+图片档位(256全量/640代表/1280精选/1920仅Hero, Step3), 原图绝不出库。
+隐私: 站点数据只到省市; 地区点位**只落在省会/省域中心**, 不含鸟点坐标
+与名称; 本地路径/EXIF artist/pick_note 绝不进数据。
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from ..i18n import t
+from ..paths import assets_dir
+
+# 模板目录: 打包态 assets 在 exe 旁(paths.assets_dir), 开发态=项目 assets
+_TMPL = assets_dir() / "templates" / "site"
+
+# 开源项目主页与下载地址(WP-SITE2 16.4): 安装包 700MB+ 放不进 Cloudflare
+# Pages 单文件上限(site_sync.MAX_FILE_BYTES=25MiB), 下载一律指 GitHub
+# Releases 列表(预发布也出现在列表里; /releases/latest 只认正式版)。
+PROJECT_URL = "https://github.com/passant2000/birdtrace-win"
+DOWNLOAD_URL = PROJECT_URL + "/releases"
+
+# 站点文案表(规格§七; check_i18n_static 只认 t() 调用内的中文,
+# 字典字面量行尾统一 # i18n:ok)
+LABELS: dict[str, tuple[str, str]] = {
+    "photos": ("作品", "Photos"),                                   # i18n:ok
+    "unit": ("张", "photos"),                                       # i18n:ok
+    "species": ("鸟种", "Species"),                                 # i18n:ok
+    "spots": ("鸟点", "Sites"),                                     # i18n:ok
+    "years": ("年份", "Years"),                                     # i18n:ok
+    "provinces": ("省市", "Provinces"),                             # i18n:ok
+    "featured": ("精选鸟种", "Featured species"),                    # i18n:ok
+    "recent": ("最近记录", "Recent"),                                # i18n:ok
+    "all": ("全部", "All"),                                         # i18n:ok
+    "gallery": ("鸟种图鉴", "Species"),                              # i18n:ok
+    "timeline": ("时间轴", "Timeline"),                              # i18n:ok
+    "regions": ("地区", "Regions"),                                  # i18n:ok
+    "year": ("年度回顾", "Year in review"),                          # i18n:ok
+    "collection": ("作品集", "Collections"),                         # i18n:ok
+    "about": ("关于", "About"),                                      # i18n:ok
+    "theme": ("切换深浅主题", "Toggle theme"),                        # i18n:ok
+    "lang": ("切换语言", "Switch language"),                          # i18n:ok
+    "search": ("搜索鸟种 / 拼音 / 英文名",
+               "Search species / pinyin / English"),                 # i18n:ok
+    "firstLast": ("首见 / 最近", "First / Last"),                    # i18n:ok
+    "region": ("地区", "Region"),                                    # i18n:ok
+    "sciName": ("学名", "Scientific name"),                          # i18n:ok
+    "taxonomy": ("科 · 目", "Family · Order"),                       # i18n:ok
+    "rarity": ("稀有度", "Rarity"),                                  # i18n:ok
+    "count": ("拍摄次数", "Photos"),                                 # i18n:ok
+    "works": ("作品", "Works"),                                      # i18n:ok
+    "months": ("拍摄月份", "Photos by month"),                        # i18n:ok
+    "groups": ("标签 · 作品集", "Tags · Collections"),                # i18n:ok
+    "sort": ("排序", "Sort"),                                        # i18n:ok
+    "sortBest": ("最美", "Best"),                                    # i18n:ok
+    "sortMost": ("最多", "Most"),                                    # i18n:ok
+    "sortNew": ("最新首见", "Recently added"),                        # i18n:ok
+    "catRaptor": ("猛禽", "Raptors"),                                # i18n:ok
+    "catWater": ("水鸟", "Waterbirds"),                              # i18n:ok
+    "catOther": ("其他", "Others"),                                  # i18n:ok
+    "more": ("显示更多", "Show more"),                                # i18n:ok
+    "prevSp": ("上一鸟种", "Previous"),                               # i18n:ok
+    "nextSp": ("下一鸟种", "Next"),                                   # i18n:ok
+    "byDay": ("按日查看", "By day"),                                  # i18n:ok
+    "newLifer": ("新", "New"),                                       # i18n:ok
+    "photosYear": ("照片", "Photos"),                                # i18n:ok
+    "newSpecies": ("新种", "New species"),                            # i18n:ok
+    "shootDays": ("拍摄天数", "Shooting days"),                       # i18n:ok
+    "best18": ("年度十八图", "Best 18"),                              # i18n:ok
+    "newList": ("今年新种", "New this year"),                         # i18n:ok
+    "gear": ("器材", "Gear"),                                        # i18n:ok
+    "body": ("机身", "Bodies"),                                      # i18n:ok
+    "lens": ("镜头", "Lenses"),                                      # i18n:ok
+    "hours": ("拍摄时段", "Time of day"),                             # i18n:ok
+    "copyright": ("版权", "Copyright"),                               # i18n:ok
+    "owner": ("版权方", "Owner"),                                    # i18n:ok
+    "credit": ("署名", "Credit"),                                    # i18n:ok
+    "usage": ("使用条款", "Usage terms"),                             # i18n:ok
+    "notFound": ("页面不存在", "Page not found"),                     # i18n:ok
+    "backHome": ("回首页", "Back to home"),                           # i18n:ok
+    "emptySpecies": ("还没有已识别的鸟种。",
+                     "No identified species yet."),                   # i18n:ok
+    "emptySearch": ("没有匹配的鸟种。", "No matching species."),      # i18n:ok
+    "emptyMonths": ("还没有照片。", "No photos yet."),                # i18n:ok
+    "emptyYear": ("这一年还没有记录。", "No records this year."),     # i18n:ok
+    "emptyCollection": ("作品集不存在。", "Collection not found."),   # i18n:ok
+    "emptyRegions": ("还没有带地区的照片。",
+                     "No photos with a region yet."),                 # i18n:ok
+    "privacy": ("仅显示省市 · 不公开精确地点",
+                "Province only · exact locations hidden"),            # i18n:ok
+    "privacyNote": (
+        "地区鸟点只列到省级中心，不包含鸟点名称与精确坐标；"
+        "原图不出库，站点只含缩略图与展示图。",
+        "Sites are shown at province level only, without names or "
+        "coordinates; originals stay local."),                        # i18n:ok
+    "tagline": ("用镜头，记录鸟语花香", "Birds, through the lens"),   # i18n:ok
+    "taglineDefault": ("用镜头，记录鸟语花香",
+                       "Birds, through the lens"),                    # i18n:ok
+    "genByPre": ("由", "Generated by"),                              # i18n:ok
+    "genByPost": ("生成", ""),                                       # i18n:ok
+    "download": ("下载鸟迹 BirdTrace", "Get BirdTrace"),              # i18n:ok
+    "softwareCard": ("关于本站使用的软件", "About the software"),      # i18n:ok
+    "softwareIntro": (
+        "本站由鸟迹 BirdTrace 生成——一款本地优先的拍鸟人工作台："
+        "照片留在自己的电脑上识别，不动原图；打好的星级和标记跟着照片走；"
+        "分享卡、年鉴和这样的照片网站都是一键生成。",
+        "This site is built with BirdTrace — a local-first workbench for "
+        "bird photographers. Photos are identified on your own computer "
+        "and originals are never touched; ratings and marks travel with "
+        "the files; share cards, yearbooks and sites like this one are "
+        "one click away."),                                          # i18n:ok
+    "downloadWin": ("下载鸟迹 BirdTrace（Windows）",
+                    "Get BirdTrace (Windows)"),                      # i18n:ok
+    "projectHome": ("项目主页", "Project home"),                      # i18n:ok
+    "description": ("用镜头记录的鸟类摄影作品集",
+                    "A personal bird photography gallery"),           # i18n:ok
+    "view": ("查看", "View"),                                        # i18n:ok
+    "mapTitle": ("地区分布", "Regional distribution"),                # i18n:ok
+    "home": ("首页", "Home"),                                        # i18n:ok
+    "eyFeatured": ("FEATURED SPECIES", "SPECIES"),                   # i18n:ok
+    "eyRecent": ("RECENT", "RECENT"),                                # i18n:ok
+    "eyGallery": ("SPECIES GALLERY", "SPECIES"),                     # i18n:ok
+    "eyTimeline": ("TIMELINE", "TIMELINE"),                          # i18n:ok
+    "eyRegions": ("REGIONS", "REGIONS"),                             # i18n:ok
+    "eyYear": ("YEAR IN REVIEW", "YEAR IN REVIEW"),                  # i18n:ok
+    "eyCollection": ("COLLECTIONS", "COLLECTIONS"),                  # i18n:ok
+    "eyAbout": ("ABOUT", "ABOUT"),                                   # i18n:ok
+    "tierCommon": ("常见", "Common"),                                 # i18n:ok
+    "tierFairly": ("较常见", "Fairly common"),                        # i18n:ok
+    "tierUncommon": ("不常见", "Uncommon"),                           # i18n:ok
+    "tierRare": ("稀有", "Rare"),                                     # i18n:ok
+    "tierVagrant": ("罕见", "Very rare"),                             # i18n:ok
+    "notice": ("版权声明", "Notice"),                                 # i18n:ok
+    "creditLine": ("署名行", "Credit line"),                          # i18n:ok
+    "monthUnit": ("个月", "months"),                                  # i18n:ok
+    "tagPrefix": ("标签：", "Tag: "),                                 # i18n:ok
+    "backGallery": ("返回图鉴", "Back to gallery"),                   # i18n:ok
+    "featuredWorks": ("精选作品", "Featured"),                        # i18n:ok
+    "eyFeaturedWorks": ("FEATURED WORKS", "FEATURED"),                # i18n:ok
+    "life": ("生涯清单", "Life list"),                                # i18n:ok
+    "eyLife": ("LIFE LIST", "LIFE LIST"),                             # i18n:ok
+    "lifeTotalFmt": ("生涯 {n} 种", "{n} species"),                   # i18n:ok
+    "emptyLife": ("还没有生涯记录。", "No life list yet."),           # i18n:ok
+}
+
+# IUCN 文案(自 app/ui/species_page.py:25-31 原样复制; 不 import 该模块
+# ——会拖进 PySide6 Widgets)
+IUCN_CN = {"LC": "无危", "NT": "近危", "VU": "易危", "EN": "濒危", "CR": "极危",  # i18n:ok
+           "EW": "野外灭绝", "EX": "灭绝", "DD": "数据缺乏", "NE": "未评估"}  # i18n:ok
+IUCN_EN = {"LC": "Least Concern", "NT": "Near Threatened", "VU": "Vulnerable",
+           "EN": "Endangered", "CR": "Critically Endangered",
+           "EW": "Extinct in the Wild", "EX": "Extinct", "DD": "Data Deficient",
+           "NE": "Not Evaluated"}
+
+
+def _e(s) -> str:
+    """Python端渲染的HTML转义(鸟种名/地区名/creator等用户数据)。"""
+    return html.escape("" if s is None else str(s), quote=True)
+
+
+def _bi(zh_html: str, en_html: str) -> str:
+    """双语并建 span(CSS 按 html[lang] 切换; 不可嵌套 data-l)。"""
+    if zh_html == en_html:
+        return zh_html
+    return f'<span data-l="zh">{zh_html}</span><span data-l="en">{en_html}</span>'
+
+
+def _bi_attr(attr: str, zh_val: str, en_val: str, lang: str) -> str:
+    """双语属性输出(alt/title/aria-label; JS 切语言时同步)。"""
+    cur = zh_val if lang == "zh" else en_val
+    if zh_val == en_val:
+        return f'{attr}="{_e(cur)}"'
+    return (f'{attr}="{_e(cur)}" '
+            f'data-{attr}-zh="{_e(zh_val)}" data-{attr}-en="{_e(en_val)}"')
+
+_MON_EN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP",
+           "OCT", "NOV", "DEC"]
+
+
+def _zh() -> bool:
+    from .. import i18n
+    return i18n.lang() != "en"
+
+
+def _region_names_both(data: dict | None,
+                       extra_rids=None) -> dict:
+    """站点地区名双语(规格§三.5): 临时切 i18n 语言各取一次。
+    返回 {"zh": {名: zh名}, "en": {名: en名}} —— 键含构建期两种语言名,
+    JS 端 L["regions_"+lang][导出名] || 导出名 即可显示目标语言。"""
+    from . import regions as _regions
+    from .. import i18n
+    rids: set[str] = set()
+    for r in (data or {}).get("regions") or []:
+        if r.get("region"):
+            rids.add(r["region"])
+    for y in (data or {}).get("years") or []:
+        for p in y.get("provinces") or []:
+            if p.get("region"):
+                rids.add(p["region"])
+    for rid in extra_rids or ():
+        if rid and rid != "GLOBAL":
+            rids.add(rid)
+    out = {"zh": {}, "en": {}}
+    old = i18n.lang()
+    try:
+        for rid in rids:
+            i18n.set_lang("zh")
+            zh = _regions.region_display(rid)
+            i18n.set_lang("en")
+            en = _regions.region_display(rid)
+            for k in (zh, en):
+                out["zh"][k] = zh
+                out["en"][k] = en
+    finally:
+        i18n.set_lang(old)
+    return out
+
+
+def _labels_flat(data: dict | None = None, extra_rids=None) -> dict:
+    """构建期文案(当前App语言单语; 页面占位符/nav/tabbar 用)。"""
+    zh = _zh()
+    d = {k: (v[0] if zh else v[1]) for k, v in LABELS.items()}
+    both = _region_names_both(data, extra_rids)
+    d["regions_zh"] = both["zh"]
+    d["regions_en"] = both["en"]
+    return d
+
+
+def _labels_both(data: dict | None = None, extra_rids=None) -> dict:
+    """前端双语标签(gallery.js 的 window.L; app.js 按访客语言取
+    T=L[lang], 地区名读顶层 regions_zh/regions_en[显示名])。"""
+    zh_d = {k: v[0] for k, v in LABELS.items()}
+    en_d = {k: v[1] for k, v in LABELS.items()}
+    both = _region_names_both(data, extra_rids)
+    return {"zh": zh_d, "en": en_d,
+            "regions_zh": both["zh"], "regions_en": both["en"]}
+
+
+# ---------------- 地图 SVG ----------------
+def _simplify(pts, tol=2.0):
+    """按距离抽稀(显示用; 只减点数不改形状层级)。"""
+    if len(pts) <= 3:
+        return pts
+    out = [pts[0]]
+    for p in pts[1:]:
+        dx, dy = p[0] - out[-1][0], p[1] - out[-1][1]
+        if dx * dx + dy * dy >= tol * tol:
+            out.append(p)
+    if out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return out
+
+
+def _map_svg(regions: list[dict], L: dict | None = None,
+             lang: str = "zh") -> str:
+    """省界 SVG(可点): 有数据的省包 <a href=gallery?r=名>; 点位落省中心。"""
+    from urllib.parse import quote
+    from .yearbook import (map_box, province_centers, province_rings,
+                           region_province_name)
+    rid_name = region_province_name()
+    centers = province_centers()
+    rz = (L or {}).get("regions_zh") or {}
+    re_ = (L or {}).get("regions_en") or {}
+    hi_url: dict[str, str] = {}
+    hi_names: dict[str, tuple[str, str]] = {}
+    for r in regions:
+        pn = rid_name.get(r.get("region"))
+        nm = r.get("name") or ""
+        if pn:
+            hi_url[pn] = f"gallery.html?r={quote(nm)}"
+            if L:
+                hi_names[pn] = (rz.get(nm, nm), re_.get(nm, nm))
+    parts = []
+    for name, rings in province_rings():
+        d = []
+        for ring in rings:
+            pts = _simplify(ring, 2.0)
+            if len(pts) < 3:
+                continue
+            d.append("M" + " ".join(f"{x:.0f},{y:.0f}" for x, y in pts) + "Z")
+        if not d:
+            continue
+        if name in hi_names:
+            p_zh, p_en = hi_names[name]
+            p_cur = p_zh if lang == "zh" else p_en
+            if p_zh != p_en:
+                title_el = (f'<title data-title-zh="{_e(p_zh)}" '
+                            f'data-title-en="{_e(p_en)}">{_e(p_cur)}</title>')
+            else:
+                title_el = f"<title>{_e(p_cur)}</title>"
+        else:
+            title_el = f"<title>{_e(name)}</title>"
+        if name in hi_url:
+            path = (f'<a href="{_e(hi_url[name])}">'
+                    f'<path class="hi" d="{"".join(d)}">'
+                    f'{title_el}</path></a>')
+        else:
+            path = f'<path d="{"".join(d)}">{title_el}</path>'
+        parts.append(path)
+    dots = []
+    for r in regions:
+        c = centers.get(rid_name.get(r.get("region")))
+        if not c:
+            continue
+        raw_nm = r.get("name") or ""
+        n = r.get("n", 0)
+        url = hi_url.get(rid_name.get(r.get("region")), "")
+        if L:
+            r_zh = rz.get(raw_nm, raw_nm)
+            r_en = re_.get(raw_nm, raw_nm)
+            cur_r = r_zh if lang == "zh" else r_en
+            dot_title = (f'<title data-title-zh="{_e(r_zh)}: {n}" '
+                         f'data-title-en="{_e(r_en)}: {n}">'
+                         f'{_e(cur_r)}: {n}</title>')
+        else:
+            dot_title = f"<title>{_e(raw_nm)}: {n}</title>"
+        dot = (f'<circle class="dot" cx="{c[0]:.0f}" cy="{c[1]:.0f}" r="7">'
+               f"{dot_title}</circle>")
+        if url:
+            dot = f'<a href="{_e(url)}">{dot}</a>'
+        dots.append(dot)
+    w, h = map_box()
+    if L:
+        aria = _bi_attr("aria-label", L["zh"]["mapTitle"],
+                        L["en"]["mapTitle"], lang)
+    else:
+        aria = f'aria-label="{_e(t("地区分布", "Regional distribution"))}"'
+    return (f'<svg viewBox="0 0 {w:.0f} {h:.0f}" role="img" {aria}>'
+            + "".join(parts) + "".join(dots) + "</svg>")
+
+
+def _region_rows(data: dict, L: dict, lang: str = "zh") -> str:
+    """地区行(构建期): 主链接 + 鸟种数 + 该省前8鸟种代表照墙。"""
+    Lz, Le = L["zh"], L["en"]
+    Lf = L[lang]
+    rz, re_ = L["regions_zh"], L["regions_en"]
+    regions = data.get("regions") or []
+    if not regions:
+        return (f'<div class="empty" data-i18n="emptyRegions">'
+                f'{_e(Lf["emptyRegions"])}</div>')
+    best_by_code = {s["code"]: s for s in data.get("species") or []}
+    out = []
+    for r in regions:
+        nm = r.get("name") or r.get("region") or ""
+        r_zh = rz.get(nm, nm)
+        r_en = re_.get(nm, nm)
+        wall = []
+        for p in (r.get("photos") or [])[:8]:
+            sp = best_by_code.get(p.get("code"))
+            if not sp:
+                continue
+            sp_cn = sp.get("cn") or sp.get("en") or ""
+            sp_en = sp.get("en") or sp_cn
+            wall.append(
+                f'<a href="species.html?code={_e(quote(sp["code"], safe=""))}" '
+                f'{_bi_attr("title", sp_cn, sp_en, lang)}><img loading="lazy" '
+                f'decoding="async" src="images/{p["h"]}.256.webp" '
+                f'{_bi_attr("alt", sp_cn, sp_en, lang)} onerror="imgErr(this)"></a>')
+        wall_html = (f'<span class="rwall">{"".join(wall)}</span>'
+                     if wall else "")
+        ns = r.get("ns")
+        ns_zh = f'{ns} {_e(Lz["species"])}' if ns else ""
+        ns_en = f'{ns} {_e(Le["species"])}' if ns else ""
+        out.append(
+            f'<div class="rrow">'
+            f'<a class="rmain" href="gallery.html?r={_e(nm)}">'
+            f'<b>{r["n"]}</b><span class="rn">{_bi(_e(r_zh), _e(r_en))}</span>'
+            f'<span class="rcount">{_bi(ns_zh, ns_en)}</span>'
+            f'<span class="sub"><span data-i18n="view">{_e(Lf["view"])}'
+            f'</span> →</span></a>'
+            f'{wall_html}</div>')
+    return "".join(out)
+
+
+# ---------------- 时间轴(构建期: 年→月→日) ----------------
+def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
+    Lz, Le = L["zh"], L["en"]
+    Lf = L[lang]
+    months = data.get("months") or []
+    if not months:
+        return (f'<div class="empty" data-i18n="emptyMonths">'
+                f'{_e(Lf["emptyMonths"])}</div>')
+    sp_en = {s["code"]: (s.get("en") or s.get("cn") or "")
+             for s in data.get("species") or []}
+    pbh = data.get("photos_by_h") or {}
+    day_by_ym: dict[str, list[dict]] = {}
+    for d in data.get("days") or []:
+        day_by_ym.setdefault(d["d"][:7], []).append(d)
+    by_year: dict[str, list[dict]] = {}
+    for m in months:
+        by_year.setdefault(m["ym"][:4], []).append(m)
+    out = []
+    for y in sorted(by_year, reverse=True):
+        out.append(f'<section class="yearblk"><h2 class="yearh">{_e(y)}</h2>')
+        for m in sorted(by_year[y], key=lambda x: -int(x["ym"][5:7])):
+            ym = m["ym"]
+            mm = ym[5:7]
+            en = _MON_EN[int(mm) - 1] if mm.isdigit() and 1 <= int(mm) <= 12 \
+                else ""
+            ns = m.get("ns")
+            ns_zh = f' · {ns} {_e(Lz["species"])}' if ns else ""
+            ns_en = f' · {ns} {_e(Le["species"])}' if ns else ""
+            wall = []
+            for p in (m.get("photos") or [])[:12]:
+                p_cn = p.get("cn") or ""
+                p_en = ((pbh.get(p["h"]) or {}).get("en")
+                        or sp_en.get(p.get("code") or "") or p_cn)
+                wall.append(
+                    f'<button class="ph" data-h="{_e(p["h"])}">'
+                    f'<img loading="lazy" decoding="async" '
+                    f'src="images/{p["h"]}.256.webp" '
+                    f'{_bi_attr("alt", p_cn, p_en, lang)} '
+                    f'onerror="imgErr(this)"></button>')
+            day_rows = []
+            for d in day_by_ym.get(ym) or []:
+                sps = (d.get("sp") or [])[:6]
+                sp_zh = "、".join(x["cn"] for x in sps)  # i18n:ok
+                sp_en_txt = ", ".join(
+                    (sp_en.get(x.get("code") or "") or x["cn"]) for x in sps)
+                thumbs_list = []
+                for p in (d.get("photos") or [])[:4]:
+                    p_cn = p.get("cn") or ""
+                    p_en = ((pbh.get(p["h"]) or {}).get("en")
+                            or sp_en.get(p.get("code") or "") or p_cn)
+                    thumbs_list.append(
+                        f'<button class="ph" data-h="{_e(p["h"])}">'
+                        f'<img loading="lazy" decoding="async" '
+                        f'src="images/{p["h"]}.256.webp" '
+                        f'{_bi_attr("alt", p_cn, p_en, lang)} '
+                        f'onerror="imgErr(this)"></button>')
+                thumbs = "".join(thumbs_list)
+                d_zh = f'{d["n"]} {_e(Lz["unit"])}'
+                d_en = f'{d["n"]} {_e(Le["unit"])}'
+                day_rows.append(
+                    f'<div class="day"><b>{_e(d["d"][5:])}</b>'
+                    f'<span>{_bi(_e(sp_zh), _e(sp_en_txt))}</span>'
+                    f'<em>{_bi(d_zh, d_en)}</em>'
+                    f'<div class="dthumbs" data-list>{thumbs}</div></div>')
+            days_html = ""
+            if day_rows:
+                days_html = (f'<details class="days">'
+                             f'<summary data-i18n="byDay">'
+                             f'{_e(Lf["byDay"])}</summary>'
+                             f'{"".join(day_rows)}</details>')
+            if mm.isdigit() and 1 <= int(mm) <= 12 and en:
+                mon_head = _bi(_e(f"{int(mm)}月"), _e(en.title()))  # i18n:ok
+                mon_sub = _bi(_e(f"{en} {ym[:4]}"), _e(ym[:4]))
+            else:
+                mon_head = _e(mm)
+                mon_sub = _e(ym[:4])
+            m_zh = f'{m["n"]} {_e(Lz["unit"])}{ns_zh}'
+            m_en = f'{m["n"]} {_e(Le["unit"])}{ns_en}'
+            out.append(
+                f'<div class="mgroup" id="m-{ym}">'
+                f'<a class="mlab" href="#m-{ym}">{mon_head}'
+                f'<span class="msub">{mon_sub}</span>'
+                f'<em>{_bi(m_zh, m_en)}</em></a>'
+                f'<div class="entries"><div class="mwall" data-list>'
+                f'{"".join(wall)}'
+                f"</div>{days_html}</div></div>")
+        out.append("</section>")
+    return "".join(out)
+
+
+# ---------------- 生涯清单页(构建期渲染, 收口与长远 WP-WEB 16.2) ----------------
+def _life_row(li: dict, sp_by_code: dict, L: dict, lang: str) -> str:
+    """生涯清单单行: 序号/缩略图/中英名(或学名)/首见日期。
+    缩略图只引用站点数据里允许上站照片中最早的一张(拒绝片/待定片/
+    低星/离线原图本就不在 data.species 里, 不另查库绕开口径); 该种站上
+    无可用照片则不配图, 也不加链接(站内没有它的页面)。隐私红线: 行内
+    只有名称与日期, 绝无鸟点名/坐标/本地路径。"""
+    code = li.get("code") or ""
+    cn = (li.get("cn") or "").strip()
+    en = (li.get("en") or "").strip()
+    sci = (li.get("sci") or "").strip()
+    date = (li.get("first_at") or "")[:10] or "—"
+    main_zh = cn or en or sci or code
+    main_en = en or sci or cn or code
+    sub_zh = en if en != main_zh else (sci if sci != main_zh else "")
+    sub_en = cn if cn != main_en else (sci if sci != main_en else "")
+    name_html = _bi(_e(main_zh), _e(main_en))
+    sub_html = (_bi(_e(sub_zh), _e(sub_en)) if sub_zh or sub_en else "")
+    sp = sp_by_code.get(code)
+    ph_html = '<span class="lph"></span>'
+    if sp and sp.get("photos"):
+        ph = min(sp["photos"], key=lambda p: p.get("d") or "9999-99-99")
+        h = ph.get("h") or ""
+        if h:
+            ph_html = (f'<span class="lph">'
+                       f'{phImg(h, 256, main_zh, alt_attr=_bi_attr("alt", main_zh, main_en, lang))}'
+                       f"</span>")
+    no = li.get("lifer_no")
+    if sp:
+        return (f'<a class="lfrow" '
+                f'href="species.html?code={_e(quote(code, safe=""))}">'
+                f'<span class="lno">{no}</span>{ph_html}'
+                f'<span class="lmain"><span class="lnm">{name_html}</span>'
+                + (f'<span class="lsub">{sub_html}</span>' if sub_html else "")
+                + f'</span><span class="ld">{_e(date)}</span></a>')
+    return (f'<div class="lfrow">'
+            f'<span class="lno">{no}</span>{ph_html}'
+            f'<span class="lmain"><span class="lnm">{name_html}</span>'
+            + (f'<span class="lsub">{sub_html}</span>' if sub_html else "")
+            + f'</span><span class="ld">{_e(date)}</span></div>')
+
+
+def _life_html(lifers: list, data: dict, L: dict, lang: str = "zh") -> tuple:
+    """生涯清单整页(构建期, 爬虫可见/离线可缓存): 页头总数在模板占位符,
+    正文按首见年份分组(年份小标题 + 该年种数), 年份胶囊锚点跳转。
+    数据=lib.lifers()(软件内生涯页同口径: 按首见时间排序、编号连续);
+    返回 (正文HTML, 年份胶囊HTML)。"""
+    Lz, Le = L["zh"], L["en"]
+    sp_by_code = {s["code"]: s for s in data.get("species") or []}
+    if not lifers:
+        return (f'<div class="empty" data-i18n="emptyLife">'
+                f'{_e(L[lang]["emptyLife"])}</div>', "")
+    years: dict[str, list] = {}
+    for li in lifers:
+        fa = li.get("first_at") or ""
+        years.setdefault(fa[:4] if fa else "-", []).append(li)
+    chips = "".join(
+        f'<a class="chip" href="#lf-{_e(y)}">{_e(y)}</a>'
+        for y in sorted(years) if y != "-")
+    groups = []
+    for y in sorted(years):
+        cnt = _bi(f'{len(years[y])} {_e(Lz["species"])}',
+                  f'{len(years[y])} {_e(Le["species"])}')
+        head = (f'<h2 class="yearh">{_e(y)}'
+                f'<span class="lfc">{cnt}</span></h2>'
+                if y != "-" else "")
+        rows = "".join(_life_row(li, sp_by_code, L, lang) for li in years[y])
+        anchor = f' id="lf-{_e(y)}"' if y != "-" else ""
+        groups.append(f'<section class="lfgroup"{anchor}>{head}'
+                      f'<div class="lfrows">{rows}</div></section>')
+    return "".join(groups), chips
+
+
+# ---------------- 首页(构建期渲染, 爬虫可见) ----------------
+def _card_html(sp: dict, L: dict, lang: str = "zh") -> str:
+    """鸟种卡(与 app.js card() 输出一致; 代表照带 640 srcset)。"""
+    Lz, Le = L["zh"], L["en"]
+    rz, re_ = L["regions_zh"], L["regions_en"]
+    cn = sp.get("cn") or sp.get("en") or ""
+    en = sp.get("en") or sp.get("cn") or ""
+    regs = sp.get("regions") or []
+    extra = f'+{len(regs) - 1}' if len(regs) > 1 else ""
+    sub_zh = f'{sp["count"]} {_e(Lz["unit"])}'
+    sub_en = f'{sp["count"]} {_e(Le["unit"])}'
+    if regs:
+        sub_zh += f' · {_e(rz.get(regs[0], regs[0]))}{_e(extra)}'
+        sub_en += f' · {_e(re_.get(regs[0], regs[0]))}{_e(extra)}'
+    b = sp.get("best") or ""
+    sub_name = (f'<div class="en">{_bi(_e(en), _e(cn))}</div>'
+                if cn and en and cn != en else "")
+    return (f'<a class="card" href="species.html?code='
+            f'{_e(quote(sp["code"], safe=""))}">'
+            f'<div class="ph"><img loading="lazy" decoding="async" '
+            f'src="images/{b}.256.webp" '
+            f'srcset="images/{b}.256.webp 256w, images/{b}.640.webp 640w" '
+            f'sizes="(max-width:767px) 50vw, (max-width:1023px) 33vw, 240px" '
+            f'{_bi_attr("alt", cn, en, lang)} onerror="imgErr(this)"></div>'
+            f'<div class="cap"><div class="cn">{_bi(_e(cn), _e(en))}</div>'
+            + sub_name
+            + f'<div class="n">{_bi(sub_zh, sub_en)}</div></div></a>')
+
+
+def _stats_html(m: dict, L: dict) -> str:
+    cells = [("photos", m["photos"]), ("species", m["species"]),
+             ("spots", m["spots"])]
+    fourth = (("years", m["years"]) if m.get("years", 0) != 1
+              else ("provinces", m.get("provinces", 0)))
+    cells.append(fourth)
+    return "".join(f'<div><b>{v}</b>'
+                   f'<label data-i18n="{k}">{_e(L[k])}</label></div>'
+                   for k, v in cells)
+
+
+def _year_brief_html(y0: dict | None, L: dict, lang: str = "zh") -> str:
+    if not y0:
+        return ""
+    Lf = L[lang]
+    nums = [("photosYear", y0["photos"]), ("species", y0["species"]),
+            ("newSpecies", y0["new"]), ("shootDays", y0["days"])]
+    cells = "".join(f'<div><b>{v}</b>'
+                    f'<label data-i18n="{k}">{_e(Lf[k])}</label></div>'
+                    for k, v in nums)
+    imgs_list = []
+    for b in (y0.get("best18") or [])[:18]:
+        if not b.get("h"):
+            continue
+        b_cn = b.get("cn") or b.get("en") or ""
+        b_en = b.get("en") or b_cn
+        imgs_list.append(
+            f'<button class="ph" type="button" data-h="{_e(b["h"])}" '
+            f'{_bi_attr("title", b_cn, b_en, lang)}>'
+            f'<img loading="lazy" decoding="async" '
+            f'src="images/{b["h"]}.256.webp" '
+            f'{_bi_attr("alt", b_cn, b_en, lang)} '
+            f'onerror="imgErr(this)"></button>')
+    imgs = "".join(imgs_list)
+    return (f'<section class="block"><div class="wrap">'
+            f'<div class="head"><div><h2><span data-i18n="year">'
+            f'{_e(Lf["year"])}</span> <span>{_e(y0["y"])}</span></h2>'
+            f'<div class="en" data-i18n="eyYear">'
+            f'{_e(Lf["eyYear"])}</div></div>'
+            f'<a class="more" href="year.html?y={_e(y0["y"])}">'
+            f'<span data-i18n="year">{_e(Lf["year"])}</span> →</a></div>'
+            f'<div class="ystats">{cells}</div>'
+            f'<div class="ybscroll" data-list>{imgs}</div></div></section>')
+
+
+def _recent_html(months: list, L: dict, pbh: dict | None = None,
+                 lang: str = "zh") -> str:
+    Lz, Le = L["zh"], L["en"]
+    out = []
+    for m in list(reversed(months))[:3]:
+        ym = m["ym"]
+        mi = int(ym[5:7]) if len(ym) >= 7 and ym[5:7].isdigit() else 0
+        if 1 <= mi <= 12:
+            mon_html = _bi(_e(f"{mi}月"), _e(f"{_MON_EN[mi - 1].title()} {ym[:4]}"))  # i18n:ok
+        else:
+            mon_html = _e(ym)
+        thumbs_list = []
+        for p in (m.get("photos") or [])[:6]:
+            zh_alt = p.get("cn") or ym
+            en_alt = ((pbh or {}).get(p["h"]) or {}).get("en") or zh_alt
+            thumbs_list.append(
+                f'<button class="ph" type="button" data-h="{_e(p["h"])}">'
+                f'{phImg(p["h"], 256, zh_alt, alt_attr=_bi_attr("alt", zh_alt, en_alt, lang))}</button>')
+        thumbs = "".join(thumbs_list)
+        ns = m.get("ns")
+        ns_zh = f' · {ns} {_e(Lz["species"])}' if ns else ""
+        ns_en = f' · {ns} {_e(Le["species"])}' if ns else ""
+        sub_zh = f'{m["n"]} {_e(Lz["unit"])}{ns_zh}'
+        sub_en = f'{m["n"]} {_e(Le["unit"])}{ns_en}'
+        out.append(
+            f'<div class="rentry">'
+            f'<div class="rthumbs" data-list>{thumbs}</div>'
+            f'<a class="rinfo" href="timeline.html#m-{_e(ym)}">'
+            f'<b>{mon_html}</b>'
+            f'<span>{_bi(sub_zh, sub_en)}</span></a></div>')
+    return "".join(out)
+
+
+def _featured_works_html(featured: list, L: dict, pbh: dict | None = None,
+                         lang: str = "zh") -> str:
+    """首页「精选作品」区块(收口与长远 WP-M M3「保留就是作品」):
+    星级4+/保留照片的缩略图墙(mwall 网格), 点击进现有灯箱(data-h 委托);
+    featured 为空时不渲染整个区块。元素与 species.photos 同一套写法
+    (h 指纹), 中文名从 photos_by_h 取(双语 alt)。"""
+    if not featured:
+        return ""
+    Lf = L[lang]
+    btns = []
+    for p in featured[:24]:
+        h = p.get("h") or ""
+        if not h:
+            continue
+        info = (pbh or {}).get(h) or {}
+        zh_alt = info.get("cn") or h
+        en_alt = info.get("en") or zh_alt
+        btns.append(
+            f'<button class="ph" type="button" data-h="{_e(h)}">'
+            f'{phImg(h, 256, zh_alt, alt_attr=_bi_attr("alt", zh_alt, en_alt, lang))}'
+            f'</button>')
+    imgs = "".join(btns)
+    return (f'<section class="block"><div class="wrap">'
+            f'<div class="head"><div><h2 data-i18n="featuredWorks">'
+            f'{_e(Lf["featuredWorks"])}</h2>'
+            f'<div class="en" data-i18n="eyFeaturedWorks">'
+            f'{_e(Lf["eyFeaturedWorks"])}</div></div>'
+            f'<a class="more" href="gallery.html"><span data-i18n="all">'
+            f'{_e(Lf["all"])}</span> →</a></div>'
+            f'<div class="mwall" data-list>{imgs}</div></div></section>')
+
+
+def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
+    bio = (about.get("bio") or "").strip()
+    bio_html = "".join(f"<p>{_e(x)}</p>"
+                       for x in bio.splitlines() if x.strip()) \
+        if bio else ""
+    head = f'<h3 class="ab-name">{_e(site_title)}</h3>'
+    gear = about.get("gear") or {}
+    cols = []
+    for key, lab_key in (("body", "body"), ("lens", "lens")):
+        rows = gear.get(key) or []
+        if not rows:
+            continue
+        mx = max((r["n"] for r in rows), default=1) or 1
+        bars = "".join(
+            f'<div class="gbar"><span class="gname">{_e(r["name"])}</span>'
+            f'<span class="gtrack"><i style="width:'
+            f'{max(4, round(r["n"] / mx * 100))}%"></i></span>'
+            f'<span class="gn">{r["n"]}</span></div>' for r in rows[:8])
+        cols.append(f'<div class="gcol"><div class="ct" data-i18n="{lab_key}">'
+                    f'{_e(L[lab_key])}</div>{bars}</div>')
+    gear_html = (f'<div class="ab-sec"><div class="ct" data-i18n="gear">'
+                 f'{_e(L["gear"])}</div>'
+                 f'<div class="gcols">{"".join(cols)}</div></div>'
+                 if cols else "")
+    hrs = about.get("hours") or []
+    if any(hrs):
+        mx = max(hrs) or 1
+        bars = "".join(
+            f'<i style="height:{max(3, round(v / mx * 78))}px" '
+            f'title="{i}h {v}"></i>' for i, v in enumerate(hrs))  # i18n:ok
+        ruler = "".join(f"<span>{h}</span>" if h % 3 == 0 else "<span></span>"
+                        for h in range(24))
+        hours_html = (f'<div class="ab-sec"><div class="ct" '
+                      f'data-i18n="hours">{_e(L["hours"])}</div>'
+                      f'<div class="hbars">{bars}</div>'
+                      f'<div class="hruler">{ruler}</div></div>')
+    else:
+        hours_html = ""
+    cp = about.get("copyright") or {}
+    rows = []
+    for key, lab in (("creator", "credit"), ("copyright_owner", "owner"),
+                     ("copyright_notice", "notice"),
+                     ("credit_line", "creditLine"), ("rights_usage_terms",
+                                                     "usage")):
+        v = (cp.get(key) or "").strip()
+        if v:
+            rows.append(f'<div class="cprow"><span data-i18n="{lab}">'
+                        f'{_e(L[lab])}</span><b>{_e(v)}</b></div>')
+    cp_html = (f'<div class="ab-sec cp"><div class="ct" '
+               f'data-i18n="copyright">{_e(L["copyright"])}</div>'
+               f'{"".join(rows)}</div>' if rows else "")
+    if not (bio_html or gear_html or hours_html or cp_html):
+        return (f'{head}<div class="empty" data-i18n="emptyMonths">'
+                f'{_e(L["emptyMonths"])}</div>')
+    return (f'{head}{bio_html}{gear_html}{hours_html}{cp_html}')
+
+
+# ---------------- 页面骨架(_shell) / SEO(_head) ----------------
+_TAB_ICONS = {
+    "index": ('<svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/>'
+              '<path d="M5 10v10h14V10"/></svg>'),
+    "gallery": ('<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" '
+                'height="7"/><rect x="14" y="3" width="7" height="7"/>'
+                '<rect x="3" y="14" width="7" height="7"/><rect x="14" '
+                'y="14" width="7" height="7"/></svg>'),
+    "timeline": ('<svg viewBox="0 0 24 24"><path d="M12 3v18"/>'
+                 '<circle cx="12" cy="7" r="2"/><circle cx="12" cy="15" '
+                 'r="2"/></svg>'),
+    "regions": ('<svg viewBox="0 0 24 24"><path d="M12 21s-7-5.5-7-11'
+                'a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/>'
+                '<circle cx="12" cy="10" r="2.5"/></svg>'),
+    "life": ('<svg viewBox="0 0 24 24"><path d="M9 6h11"/>'
+             '<path d="M9 12h11"/><path d="M9 18h11"/>'
+             '<path d="M4 5.5h2"/><path d="M4 11.5h2"/>'
+             '<path d="M4 17.5h2"/></svg>'),
+}
+
+
+def _nav_html(on: str, L: dict, lang: str = "zh") -> str:
+    items = [("gallery", "gallery.html"), ("timeline", "timeline.html"),
+             ("regions", "regions.html"), ("life", "life.html"),
+             ("year", "year.html"), ("about", "about.html")]
+    links = "".join(
+        f'<a href="{u}"{" class=\"on\"" if k == on else ""} '
+        f'data-i18n="{k}">{_e(L[k])}</a>' for k, u in items)
+    lang_btn = "EN" if lang != "en" else "中"  # i18n:ok
+    return (f'<header class="nav"><a class="logo" href="index.html">'
+            f'<span class="bird">◈</span>BirdTrace</a>'
+            f'<nav class="links">{links}</nav><span class="sp"></span>'
+            f'<button id="lang" class="icon" title="{_e(L["lang"])}" '
+            f'aria-label="{_e(L["lang"])}">{lang_btn}</button>'
+            f'<button id="theme" class="icon" title="{_e(L["theme"])}" '
+            f'aria-label="{_e(L["theme"])}">☾</button></header>')
+
+
+def _tabbar_html(on: str, L: dict) -> str:
+    items = [("index", "index.html", "home"), ("gallery", "gallery.html",
+                                               "gallery"),
+             ("timeline", "timeline.html", "timeline"),
+             ("regions", "regions.html", "regions"),
+             ("life", "life.html", "life")]
+    links = "".join(
+        f'<a href="{u}"{" class=\"on\"" if k == on else ""}>'
+        f'{_TAB_ICONS[k]}<span data-i18n="{lab}">{_e(L[lab])}</span></a>'
+        for k, u, lab in items)
+    return f'<nav class="tabbar">{links}</nav>'
+
+
+def _head(title: str, desc: str, path: str, site_url: str,
+          og_image: str) -> str:
+    url = f"{site_url}/{path}"
+    og = f"{site_url}/{og_image}" if og_image else ""
+    return (
+        f'<meta name="description" content="{_e(desc)}">\n'
+        f'<link rel="canonical" href="{_e(url)}">\n'
+        f'<meta property="og:title" content="{_e(title)}">\n'
+        f'<meta property="og:description" content="{_e(desc)}">\n'
+        f'<meta property="og:image" content="{_e(og)}">\n'
+        f'<meta property="og:url" content="{_e(url)}">\n'
+        f'<meta property="og:type" content="website">\n'
+        f'<meta name="twitter:card" content="summary_large_image">\n'
+        f'<meta name="theme-color" media="(prefers-color-scheme: light)" '
+        f'content="#F7F8FA">\n'
+        f'<meta name="theme-color" media="(prefers-color-scheme: dark)" '
+        f'content="#111820">\n'
+        f'<link rel="icon" href="favicon-32.png" sizes="32x32">\n'
+        f'<link rel="apple-touch-icon" href="favicon-180.png">\n'
+        f'<link rel="manifest" href="manifest.webmanifest">')
+
+
+def _shell(body: str, on: str, title: str, desc: str, path: str,
+           site_url: str, og_image: str, foot: str, lang: str,
+           L: dict, page_key: str = "") -> str:
+    tmpl = (_TMPL / "_shell.html").read_text(encoding="utf-8")
+    return _fill(tmpl, {
+        "__LANG__": lang,
+        "__PAGE__": _e(page_key),
+        "__PAGE_TITLE__": _e(title),
+        "__HEAD_EXTRA__": _head(title, desc, path, site_url, og_image),
+        "__NAV__": _nav_html(on, L, lang),
+        "__TABBAR__": _tabbar_html(on, L),
+        "__BODY__": body,
+        "__FOOT__": foot,
+    })
+
+
+def _fill(tmpl: str, mapping: dict) -> str:
+    if not mapping:
+        return tmpl
+    pat = re.compile("|".join(re.escape(k) for k in mapping))
+    return pat.sub(lambda m: str(mapping[m.group(0)]), tmpl)
+
+
+def _render_body(name: str, mapping: dict | None = None) -> str:
+    raw = (_TMPL / name).read_text(encoding="utf-8")
+    tmpl = "".join(line.strip() for line in raw.splitlines())
+    return _fill(tmpl, mapping or {})
+
+
+def _hero_img(meta: dict, xl_ok: bool = False) -> str:
+    """Hero 大图(Step3: srcset 1280/1920 + 焦点 object-position)。"""
+    hero = meta.get("hero")
+    if hero and hero.get("h"):
+        srcset = (f'srcset="images/{hero["h"]}.1280.webp 1280w, '
+                  f'images/{hero["h"]}.1920.webp 1920w" sizes="100vw"'
+                  if xl_ok else "")
+        fx, fy = hero.get("fx"), hero.get("fy")
+        hx = round(fx * 100) if isinstance(fx, (int, float)) else 62
+        hy = round(fy * 100) if isinstance(fy, (int, float)) else 50
+        return (f'<img class="bg" src="images/{hero["h"]}.1280.webp" '
+                f'{srcset} alt="" fetchpriority="high" decoding="async" '
+                f'style="object-position:{hx}% {hy}%">')
+    # 无照片: 不虚构图片, 用主题渐变兜底
+    return ('<div class="bg" style="background:linear-gradient(140deg,'
+            '#20302c 0%,#31473f 55%,#4b6357 100%)"></div>')
+
+
+def phImg(h, size, alt, cls="", alt_attr: str = ""):
+    """Python端图片标签(构建期渲染用; 与 app.js phImg 同款)。"""
+    alt_s = alt_attr if alt_attr else f'alt="{_e(alt)}"'
+    return (f'<img {f"class=\"{cls}\" " if cls else ""}'
+            f'loading="lazy" decoding="async" '
+            f'src="images/{h}.{size}.webp" {alt_s} '
+            f'onerror="imgErr(this)">')
+
+
+def _hero_credit(meta: dict) -> str:
+    hero = meta.get("hero")
+    if not hero:
+        return ""
+    bits_zh = [_e(x) for x in (hero.get("cn"), hero.get("date")) if x]
+    bits_en = [_e(x) for x in (hero.get("en") or hero.get("cn"),
+                               hero.get("date")) if x]
+    return _bi(" · ".join(bits_zh), " · ".join(bits_en))
+
+
+def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
+    """原图离线/视频照片从站点数据整体剔除(修破图: 数据引用了 images/ 下
+    不存在的文件 → 请求落到宿主 SPA 回退页返回 HTML 而非图片)。
+    have=实际落盘 256 档的 hash 集合(256 是全站引用的那一档)。
+    纯函数, 单独可测; 返回(data, 被剔除引用数)。"""
+    pruned = 0
+
+    def _keep(items):
+        nonlocal pruned
+        out = [x for x in items if x.get("h") in have]
+        pruned += len(items) - len(out)
+        return out
+
+    # 鸟种: 照片过滤→count→best顺延→空种整条删除→months重算
+    species = []
+    for sp in data.get("species") or []:
+        photos = _keep(sp.get("photos") or [])
+        if not photos:
+            pruned += 1          # 该鸟种照片全部离线: 整种不上站
+            continue
+        sp["photos"] = photos
+        sp["count"] = len(photos)
+        # rc(各地区张数)与 count 同口径重算: 剔除后地区分布会变
+        pbh = data.get("photos_by_h")
+        rc = {}
+        for p in photos:
+            rg = (pbh.get(p["h"]) or {}).get("region") \
+                if isinstance(pbh, dict) else None
+            if rg:
+                rc[rg] = rc.get(rg, 0) + 1
+        sp["rc"] = rc
+        if sp.get("best") not in have:
+            sp["best"] = photos[0]["h"]
+            # best 顺延后同步灯箱索引: 新 best 也有 1280 档
+            pbh = data.get("photos_by_h")
+            if isinstance(pbh, dict) and sp["best"] in pbh:
+                pbh[sp["best"]]["big"] = 1
+        ds = [p["d"] for p in photos if p.get("d")]
+        if len(ds) == len(photos):
+            arr = [0] * 12
+            for d in ds:
+                try:
+                    arr[int(d[5:7]) - 1] += 1
+                except (ValueError, IndexError):
+                    pass
+            sp["months"] = arr
+        species.append(sp)
+    data["species"] = species
+    data.setdefault("meta", {})["species"] = len(species)
+
+    # h→鸟种信息(补月墙用) 与 全量照片按月聚合(重算 months[].n/ns 用;
+    # photos 带 d 字段时生效——旧结构无 d 时保持原值)
+    h_info: dict[str, dict] = {}
+    by_ym: dict[str, list] = {}
+    for sp in species:
+        for p in sp["photos"]:
+            h_info[p["h"]] = {"h": p["h"], "cn": sp.get("cn", ""),
+                              "en": sp.get("en", ""),
+                              "code": sp.get("code", ""),
+                              "d": p.get("d", "")}
+            if p.get("d"):
+                by_ym.setdefault(p["d"][:7], []).append(p)
+    recalced = by_ym and sum(len(v) for v in by_ym.values()) == sum(
+        len(sp["photos"]) for sp in species)
+
+    months = []
+    for m in data.get("months") or []:
+        ym = m["ym"]
+        wall = _keep(m.get("photos") or [])
+        if recalced:
+            live = by_ym.get(ym)
+            if not live:
+                pruned += 1      # 该月照片全部离线: 整月不上站
+                continue
+            if not wall:         # 月墙全离线但该月有照片: 从全量补墙
+                wall = [dict(h_info[p["h"]]) for p in live[:12]]
+            months.append({"ym": ym, "n": len(live),
+                           "ns": len({h_info[p["h"]]["code"]
+                                      for p in live
+                                      if h_info[p["h"]]["code"]}),
+                           "photos": wall})
+        else:
+            months.append({**m, "photos": wall})
+    data["months"] = months
+    if recalced:
+        data["meta"]["photos"] = sum(len(v) for v in by_ym.values())
+
+    # 其余照片引用过滤(v2 新键 .get 防御, 不存在即跳过)
+    for key in ("days", "regions", "tags", "collections"):
+        for item in data.get(key) or []:
+            if isinstance(item.get("photos"), list):
+                item["photos"] = _keep(item["photos"])
+    data["featured"] = _keep(data.get("featured") or [])   # WP-M 精选作品
+    data["tags"] = [x for x in (data.get("tags") or []) if x.get("photos")]
+    data["collections"] = [x for x in (data.get("collections") or [])
+                           if x.get("photos")]
+    for y in data.get("years") or []:
+        if isinstance(y.get("best18"), list):
+            y["best18"] = _keep(y["best18"])
+    pbh = data.get("photos_by_h")
+    if isinstance(pbh, dict):
+        data["photos_by_h"] = {h: v for h, v in pbh.items() if h in have}
+    if data["meta"].get("hero") and data["meta"]["hero"].get("h") not in have:
+        data["meta"]["hero"] = None      # 前端走渐变兜底
+    return data, pruned
+
+
+def build_site(lib, dest: Path) -> dict:
+    """生成多页静态站(静态站v2)。返回统计(verify 用)。"""
+    from urllib.parse import quote
+    from ..media import ensure_thumbnail
+    data = lib.site_data()
+    dest = Path(dest)
+    img_dir = dest / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    # 年度页小地图(构建期预渲染 SVG 字符串, JS 切年份注入)
+    for y in data.get("years") or []:
+        y["map"] = _map_svg(y.get("provinces") or [])
+
+    # ---- 站点设置(Step5 才有设置界面; get_setting 空默认即可用) ----
+    site_url = ((lib.get_setting("site_url", "") or "").strip()
+                .rstrip("/") or "https://birdtrace.pages.dev")
+    hero = data["meta"].get("hero")
+    hero_h = (hero or {}).get("h") or ""
+
+    # ---- 引用集合: 256 全量 ----
+    need: set[str] = {data["meta"]["hero"]["h"]} if hero else set()
+    for sp in data["species"]:
+        need |= {p["h"] for p in sp["photos"]}
+    for m in data["months"]:
+        need |= {p["h"] for p in m.get("photos") or []}
+    for d in data.get("days") or []:
+        need |= {p["h"] for p in d.get("photos") or []}
+    for key in ("tags", "collections", "regions"):
+        for it in data.get(key) or []:
+            need |= {p["h"] for p in it.get("photos") or []}
+    for y in data.get("years") or []:
+        need |= {b["h"] for b in y.get("best18") or [] if b.get("h")}
+
+    # ---- 档位(规格§四 + 收口与长远 WP-M M4): 256全量; 640=best∪月墙∪
+    # best18∪封面(显示用); 1280=鸟种详情大图(s.best)+hero(首屏/og);
+    # 1920=全部上站照片(灯箱一律取 1920)。1280 档不再给 4★/保留/十八图
+    # 出——灯箱走 1920 后它只剩 s.best 一处显示用途, 能省则省。 ----
+    bests = {sp["best"] for sp in data["species"]}
+    mid: set[str] = set(bests)
+    for m in data["months"]:
+        mid |= {p["h"] for p in m.get("photos") or []}
+    for y in data.get("years") or []:
+        mid |= {b["h"] for b in y.get("best18") or [] if b.get("h")}
+    for c in data.get("collections") or []:
+        if c.get("cover"):
+            mid.add(c["cover"])
+    big: set[str] = set(bests)
+    if hero:
+        big.add(hero_h)
+
+    paths: dict[str, str | None] = {}
+    for r in lib.conn.execute("SELECT path, file_hash FROM photos"):
+        paths.setdefault(r["file_hash"], r["path"])
+    n_thumb = n_mid = n_web = n_xl = 0
+    have: set[str] = set()       # 256 档实际落盘(全站引用档)
+    have640: set[str] = set()
+    have1280: set[str] = set()
+    have1920: set[str] = set()   # M4: 每张上站照片都有 1920(灯箱档)
+    for h in sorted(need):
+        src = paths.get(h)
+        if not src or not Path(src).is_file():
+            continue                      # 原图离线: 跳过, 不虚构
+        tp = ensure_thumbnail(lib.root, src, h, 256)
+        if tp:
+            (img_dir / f"{h}.256.webp").write_bytes(Path(tp).read_bytes())
+            n_thumb += 1
+            have.add(h)
+        else:
+            continue                      # 无 256 = 无引用(策略§四)
+        if h in mid:
+            t6 = ensure_thumbnail(lib.root, src, h, 640)
+            if t6:
+                (img_dir / f"{h}.640.webp").write_bytes(Path(t6).read_bytes())
+                n_mid += 1
+                have640.add(h)
+        if h in big:
+            tw = ensure_thumbnail(lib.root, src, h, 1280)
+            if tw:
+                (img_dir / f"{h}.1280.webp").write_bytes(
+                    Path(tw).read_bytes())
+                n_web += 1
+                have1280.add(h)
+        # M4: 全量出 1920 大图(hero 已在 need 里, 不再单独出)
+        tx = ensure_thumbnail(lib.root, src, h, 1920)
+        if tx:
+            (img_dir / f"{h}.1920.webp").write_bytes(Path(tx).read_bytes())
+            n_xl += 1
+            have1920.add(h)
+
+    # 修破图: 未落盘的照片从数据整体剔除, 引用与 images/ 落盘一致
+    data, n_pruned = _prune_missing(data, have)
+    # big 标志按实际落盘收敛(1280 档=鸟种详情大图/hero 的显示依据)
+    pbh = data.get("photos_by_h")
+    if isinstance(pbh, dict):
+        for h, v in pbh.items():
+            v["big"] = 1 if h in have1280 else 0
+    m = data["meta"]
+    n_species = len(data["species"])
+
+    default_rid = (lib.get_setting("default_region") or "GLOBAL").strip()
+    extra_rids = ([default_rid]
+                  if default_rid and default_rid != "GLOBAL" else [])
+    Lf = _labels_flat(data, extra_rids)  # 构建期文案(当前语言)
+    L = _labels_both(data, extra_rids)   # window.L 双语(app.js 用)
+    lang = "zh" if _zh() else "en"
+    creator = (m.get("creator") or "").strip()
+    site_title = m.get("site_title") or creator or "BirdTrace"
+    custom_tag = (m.get("tagline") or "").strip()
+    tagline = custom_tag or Lf["taglineDefault"]
+    tag_attr = '' if custom_tag else ' data-i18n="tagline"'
+    foot_bits = []
+    if creator:
+        foot_bits.append(f"© {_e(creator)}")
+        if site_title and site_title != creator:
+            foot_bits.append(_e(site_title))
+    elif site_title:
+        foot_bits.append(f"© {_e(site_title)}")
+    # WP-SITE2(16.4): 「由 BirdTrace 生成」的 BirdTrace 链到项目主页,
+    # 旁边加不抢眼的下载链接; 均新窗口打开。含 <a> 不能用 data-i18n
+    # (applyI18nText 会整段重写 textContent), 改用 data-l 双语并建。
+    gen_link = (f'<a href="{_e(PROJECT_URL)}" target="_blank" '
+                f'rel="noopener">BirdTrace</a>')
+    foot_bits.append(
+        _bi(f'{_e(L["zh"]["genByPre"])} {gen_link} {_e(L["zh"]["genByPost"])}',
+            f'{_e(L["en"]["genByPre"])} {gen_link}'))
+    foot_bits.append(
+        f'<a class="dl" href="{_e(DOWNLOAD_URL)}" target="_blank" '
+        f'rel="noopener">{_bi(_e(L["zh"]["download"]),
+                              _e(L["en"]["download"]))}</a>')
+    foot = " · ".join(foot_bits)
+    cp_notice = (data.get("about", {}).get("copyright", {})
+                 .get("copyright_notice") or "").strip()
+    if cp_notice:
+        foot += f'<br><span class="cp-note">{_e(cp_notice)}</span>'
+    hero_after_h = (m.get("hero") or {}).get("h") or ""
+    og_default = (f"images/{hero_after_h}.1280.webp"
+                  if hero_after_h and hero_after_h in have1280 else "")
+
+    # gallery.js: 数据 + 双语标签(经典 script, file:// 也能用)
+    (dest / "gallery.js").write_text(
+        "window.G=" + json.dumps(data, ensure_ascii=False) + ";\n"
+        "window.L=" + json.dumps(L, ensure_ascii=False) + ";\n",
+        encoding="utf-8")
+    # 原 gallery.json 保留(外部消费/调试)
+    (dest / "gallery.json").write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    for name in ("style.css", "app.js"):
+        src = _TMPL / name
+        if src.is_file():
+            (dest / name).write_bytes(src.read_bytes())
+
+    pages = {}
+
+    def page(name: str, on: str, body: str, title: str, desc: str,
+             og: str | None = None):
+        pk = name[:-5] if name.endswith(".html") else name
+        html = _shell(body=body, on=on, title=title, desc=desc, path=name,
+                      site_url=site_url,
+                      og_image=og or og_default, foot=foot, lang=lang, L=Lf,
+                      page_key=pk)
+        (dest / name).write_text(html, encoding="utf-8")
+        pages[name] = len(html)
+        return html
+
+    # ---- 首页(构建期渲染精选/统计/年度速览/最近, 爬虫可见) ----
+    # 策展排序(拍板#4): curated 优先, 次键=现有顺序(aesthetic×confidence)——
+    # site_data 已按最美排序, Python 稳定排序保序
+    Lz, Le = L["zh"], L["en"]
+    feat = sorted(data["species"], key=lambda s: -s.get("curated", 0))
+    feat_html = "".join(_card_html(s, L, lang) for s in feat[:12])
+    hx, hy = _hero_pos(m)
+    idx_body = _render_body("index.html", {
+        "__HX__": hx,
+        "__HY__": hy,
+        "__HERO_IMG__": _hero_img(m, n_xl > 0),
+        "__SITE_TITLE__": _e(site_title),
+        "__TAG_ATTR__": tag_attr,
+        "__TAGLINE__": _e(tagline),
+        "__STATS__": _stats_html(m, Lf),
+        "__HERO_CREDIT__": _hero_credit(m),
+        "__L_FEATURED__": _e(Lf["featured"]),
+        "__EY_FEATURED__": _e(Lf["eyFeatured"]),
+        "__L_ALL__": _e(Lf["all"]),
+        "__FEATURED__": feat_html,
+        "__FEATURED_WORKS__": _featured_works_html(
+            data.get("featured") or [], L, pbh, lang),
+        "__YEAR_BRIEF__": _year_brief_html(
+            (data.get("years") or [None])[0], L, lang),
+        "__L_RECENT__": _e(Lf["recent"]),
+        "__EY_RECENT__": _e(Lf["eyRecent"]),
+        "__L_TIMELINE__": _e(Lf["timeline"]),
+        "__RECENT__": _recent_html(data["months"], L, pbh, lang),
+    })
+    page("index.html", "index", idx_body,
+         t(f"{site_title} · BirdTrace", f"{site_title} · BirdTrace"),
+         Lf["description"])
+
+    # ---- 图鉴(JS 渲染筛选; 胶囊行构建期出壳) ----
+    gal_body = _render_body("gallery.html", {
+        "__L_GALLERY__": _e(Lf["gallery"]),
+        "__EY_GALLERY__": _e(Lf["eyGallery"]),
+        "__COUNT__": _bi(f'{n_species} {_e(Lz["species"])}',
+                         f'{n_species} {_e(Le["species"])}'),
+        "__L_SEARCH__": _e(Lf["search"]),
+        "__L_SORT__": _e(Lf["sort"]),
+        "__L_SORTBEST__": _e(Lf["sortBest"]),
+        "__L_SORTMOST__": _e(Lf["sortMost"]),
+        "__L_SORTNEW__": _e(Lf["sortNew"]),
+    })
+    page("gallery.html", "gallery", gal_body,
+         f"{Lf['gallery']} · BirdTrace", Lf["description"])
+
+    page("species.html", "gallery",
+         _render_body("species.html"),
+         f"{Lf['gallery']} · BirdTrace", Lf["description"])
+
+    # ---- 时间轴(构建期: 年→月→日) ----
+    tml_body = _render_body("timeline.html", {
+        "__L_TIMELINE__": _e(Lf["timeline"]),
+        "__EY_TIMELINE__": _e(Lf["eyTimeline"]),
+        "__COUNT__": _bi(
+            f'{m["photos"]} {_e(Lz["unit"])} · {len(data["months"])} {_e(Lz["monthUnit"])}',
+            f'{m["photos"]} {_e(Le["unit"])} · {len(data["months"])} {_e(Le["monthUnit"])}'),
+        "__TIMELINE__": _timeline_html(data, L, lang),
+    })
+    page("timeline.html", "timeline", tml_body,
+         f"{Lf['timeline']} · BirdTrace", Lf["description"])
+
+    # ---- 地区(构建期) ----
+    rgn_body = _render_body("regions.html", {
+        "__L_REGIONS__": _e(Lf["regions"]),
+        "__EY_REGIONS__": _e(Lf["eyRegions"]),
+        "__PRIVACY__": _e(Lf["privacy"]),
+        "__MAP_SVG__": _map_svg(data["regions"], L, lang),
+        "__REGION_ROWS__": _region_rows(data, L, lang),
+        "__L_PRIVACY_NOTE__": _e(Lf["privacyNote"]),
+    })
+    page("regions.html", "regions", rgn_body,
+         f"{Lf['regions']} · BirdTrace", Lf["privacyNote"])
+
+    # ---- 年度回顾(JS 按 ?y= 切换) ----
+    ychips = "".join(f'<a class="chip" href="year.html?y={_e(y["y"])}">'
+                     f'{_e(y["y"])}</a>' for y in data.get("years") or [])
+    yb_body = _render_body("year.html", {
+        "__L_YEAR__": _e(Lf["year"]),
+        "__EY_YEAR__": _e(Lf["eyYear"]),
+        "__YCHIPS__": ychips,
+        "__L_EMPTYYEAR__": _e(Lf["emptyYear"]),
+    })
+    page("year.html", "year", yb_body,
+         f"{Lf['year']} · BirdTrace", Lf["description"])
+
+    # ---- 作品集(JS 按 ?c= 切换) ----
+    col_body = _render_body("collection.html", {
+        "__L_COLLECTION__": _e(Lf["collection"]),
+        "__EY_COLLECTION__": _e(Lf["eyCollection"]),
+        "__L_EMPTYCOLLECTION__": _e(Lf["emptyCollection"]),
+    })
+    page("collection.html", "", col_body,
+         f"{Lf['collection']} · BirdTrace", Lf["description"])
+
+    # ---- 关于(构建期) ----
+    ab_html = _about_html(data.get("about") or {},
+                          m.get("creator") or "", site_title, Lf)
+    ab_body = _render_body("about.html", {
+        "__L_ABOUT__": _e(Lf["about"]),
+        "__EY_ABOUT__": _e(Lf["eyAbout"]),
+        "__ABOUT__": ab_html,
+        "__L_SOFTWARE__": _e(Lf["softwareCard"]),
+        "__L_SWINTRO__": _e(Lf["softwareIntro"]),
+        "__L_DOWNLOADWIN__": _e(Lf["downloadWin"]),
+        "__L_PROJECTHOME__": _e(Lf["projectHome"]),
+        "__PROJECT_URL__": _e(PROJECT_URL),
+        "__DOWNLOAD_URL__": _e(DOWNLOAD_URL),
+    })
+    page("about.html", "about", ab_body,
+         f"{Lf['about']} · BirdTrace", Lf["description"])
+
+    # ---- 生涯清单(构建期渲染; 数据与软件内生涯页同口径 lifers(),
+    # 缩略图只用站点已上站照片; WP-WEB 16.2) ----
+    try:
+        lifers_all = lib.lifers()
+    except Exception:
+        lifers_all = []
+    life_list_html, life_chips = _life_html(lifers_all, data, L, lang)
+    life_body = _render_body("life.html", {
+        "__L_LIFE__": _e(Lf["life"]),
+        "__EY_LIFE__": _e(Lf["eyLife"]),
+        "__COUNT__": _bi(_e(Lf["lifeTotalFmt"].format(n=len(lifers_all))),
+                         _e(Le["lifeTotalFmt"].format(n=len(lifers_all)))),
+        "__YCHIPS__": life_chips,
+        "__LIFELIST__": life_list_html,
+    })
+    page("life.html", "life", life_body,
+         f"{Lf['life']} · BirdTrace", Lf["description"])
+
+    # ---- 404 ----
+    nf_body = _render_body("404.html", {
+        "__L_NOTFOUND__": _e(Lf["notFound"]),
+        "__L_BACKHOME__": _e(Lf["backHome"]),
+    })
+    page("404.html", "", nf_body, f"404 · BirdTrace",
+         Lf["notFound"], og=og_default)
+
+    # ---- SEO: favicon / robots / sitemap ----
+    logo = assets_dir() / "brand" / "logo.png"
+    if logo.is_file():
+        try:
+            from PIL import Image as _Img
+            im = _Img.open(logo).convert("RGBA")
+            for size, nm in ((32, "favicon-32.png"), (180, "favicon-180.png")):
+                im.resize((size, size), _Img.LANCZOS).save(dest / nm)
+        except Exception:
+            pass
+
+    # ---- PWA(收口与长远 WP-WEB 16.2): 192/512 图标 + manifest + sw ----
+    # 图标源图 = assets/brand/logo.png(505x520, 仓库无 >=512 正方源图):
+    # 贴到 max 边长方形透明画布居中再缩, 只缩不放。源图缺失则跳过,
+    # manifest 里相应条目一并省略。
+    icons_meta: list[dict] = []
+    if logo.is_file():
+        try:
+            from PIL import Image as _Img2
+            im2 = _Img2.open(logo).convert("RGBA")
+            side = max(im2.size)
+            canvas = _Img2.new("RGBA", (side, side), (0, 0, 0, 0))
+            canvas.paste(im2, ((side - im2.width) // 2,
+                               (side - im2.height) // 2))
+            written = []
+            for size, nm in ((192, "icon-192.png"), (512, "icon-512.png")):
+                canvas.resize((size, size), _Img2.LANCZOS).save(dest / nm)
+                written.append((size, nm))
+            icons_meta = [{"src": nm, "sizes": f"{s}x{s}",
+                           "type": "image/png"} for s, nm in written]
+        except Exception:
+            icons_meta = []
+
+    def _json_val(s: str) -> str:
+        """JSON 字符串值(去首尾引号), 填进 manifest 模板占位符。"""
+        return json.dumps(s, ensure_ascii=False)[1:-1]
+
+    m_title = site_title or "BirdTrace"
+    m_tmpl = (_TMPL / "manifest.webmanifest").read_text(encoding="utf-8")
+    (dest / "manifest.webmanifest").write_text(_fill(m_tmpl, {
+        "__LANG__": lang,
+        "__SITE_TITLE__": _json_val(m_title),
+        "__SITE_SHORT__": _json_val(m_title[:12]),
+        "__SITE_DESC__": _json_val(Lf["description"]),
+        "__ICONS__": json.dumps(icons_meta, ensure_ascii=False),
+    }), encoding="utf-8")
+    # sw 预缓存外壳: 全部页面 HTML + 样式/脚本/数据 + 图标 + manifest
+    # (gallery.json 为外部消费/调试副本, 页面不加载, 不预缓存省流量;
+    # 访问到仍会按 .json 规则缓存更新)
+    sw_ver = f"v{time.time_ns()}"
+    shell_files = sorted(pages) + ["style.css", "app.js", "gallery.js",
+                                   "manifest.webmanifest",
+                                   "favicon-32.png", "favicon-180.png",
+                                   "icon-192.png", "icon-512.png"]
+    shell_files = [f for f in shell_files if (dest / f).is_file()]
+    sw_tmpl = (_TMPL / "sw.js").read_text(encoding="utf-8")
+    (dest / "sw.js").write_text(_fill(sw_tmpl, {
+        "__SW_VERSION__": sw_ver,
+        "__PRECACHE__": json.dumps(shell_files, ensure_ascii=False),
+    }), encoding="utf-8")
+    (dest / "robots.txt").write_text(
+        f"User-agent: *\nAllow: /\nSitemap: {site_url}/sitemap.xml\n",
+        encoding="utf-8")
+    day = time.strftime("%Y-%m-%d")
+    locs = ["index.html", "gallery.html", "species.html", "timeline.html",
+            "regions.html", "life.html", "about.html"]
+    locs += [f"year.html?y={y['y']}" for y in data.get("years") or []]
+    locs += [f"collection.html?c={c['id']}"
+             for c in data.get("collections") or []]
+    urls = "".join(
+        f"<url><loc>{_e(site_url)}/{_e(quote(lo))}</loc>"
+        f"<lastmod>{day}</lastmod></url>" for lo in locs)
+    (dest / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"{urls}</urlset>", encoding="utf-8")
+    (dest / "_redirects").write_text("# no SPA fallback\n", encoding="utf-8")
+
+    # ---- 文件数与剔除统计(收口与长远 WP-M M4) ----
+    # files=站点目录文件总数, files_per_photo=每张照片平均文件数
+    # (site_sync 预检 Cloudflare Pages 2万上限用); excluded_* =按原因
+    # 被留在库里的张数(互斥计: 拒绝>待定>低星, 只算非视频且有指纹的)。
+    n_files = sum(1 for x in dest.rglob("*") if x.is_file())
+    excl = lib.conn.execute(
+        "SELECT "
+        "  SUM(CASE WHEN IFNULL(p.is_video,0)=0 AND p.file_hash IS NOT NULL "
+        "            AND p.pick='reject' THEN 1 ELSE 0 END) AS rej, "
+        "  SUM(CASE WHEN IFNULL(p.is_video,0)=0 AND p.file_hash IS NOT NULL "
+        "            AND IFNULL(p.pick,'')='pending' THEN 1 ELSE 0 END) AS pend, "
+        "  SUM(CASE WHEN IFNULL(p.is_video,0)=0 AND p.file_hash IS NOT NULL "
+        "            AND IFNULL(p.pick,'') NOT IN ('reject','pending') "
+        "            AND IFNULL(p.rating,0) IN (1,2) THEN 1 ELSE 0 END) AS low "
+        "FROM photos p").fetchone()
+    return {"species": n_species, "photos": m["photos"],
+            "thumb": n_thumb, "mid": n_mid, "web": n_web, "xl": n_xl,
+            "dest": str(dest), "pages": len(pages),
+            "months": len(data["months"]), "pruned": n_pruned,
+            "excluded_species": m.get("excluded_species", 0),
+            "files": n_files,
+            "files_per_photo": (round(n_files / m["photos"], 2)
+                                if m["photos"] else 0.0),
+            "excluded_pending": int(excl["pend"] or 0),
+            "excluded_low_star": int(excl["low"] or 0),
+            "excluded_reject": int(excl["rej"] or 0)}
+
+
+def _hero_pos(m: dict) -> tuple[int, int]:
+    hero = m.get("hero") or {}
+    fx, fy = hero.get("fx"), hero.get("fy")
+    hx = round(fx * 100) if isinstance(fx, (int, float)) else 62
+    hy = round(fy * 100) if isinstance(fy, (int, float)) else 50
+    return hx, hy
