@@ -2,6 +2,19 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-15 午后 · **1.0.0-test12 追补重建：临时识别页「框选识别」+ 前 5 名候选点选 + 预览方向修复；NOTICE 去掉 IUCN「未取得书面许可」；双包重打、自用包换新、公开上线**
+
+- **框选识别**（`app/ui/temp_id_page.py`、`app/core/temp_id.py`）：详情面板按钮行第一位加「框选识别」——在大图上按住拖拽框一只鸟，走识别子进程现成的第 5 列框协议（`app/ai/**` 未动），结果作为 `manual` 记录追加为新编号框（蓝色框线/编号；自动框红、选中绿）；Esc 取消；松手 <8px 轻拖不触发识别、不卡画框态；换卡/移除/清空/改地区/离页自动取消。
+- **候选点选**：前 5 名概率条可点选（蓝色竖条+加粗+蓝序号），「复制鸟名 / 复制学名 / 在鸟种库中查看」作用于选中候选；换卡/换框回第 1 行。
+- **预览修复**：① 预览超过 2200px 时编号框按原图坐标画偏（现按 k=预览宽/原图宽换算）；② 预览与卡片缩略图改用 PIL + `exif_transpose`（与识别侧 `pipeline.load_rgb` 同口径），竖拍带方向标签的照片预览/缩略图/框坐标一致；③ 同一张照片重渲染保持用户的滚轮缩放；④ 预览单张缓存、PIL draft 解码（6000×4000：111ms vs 无 draft 306ms），切走释放。
+- **NOTICE**：IUCN 一节删去「条款状态（如实说明）/未取得书面再分发许可/如权利方提出异议」等句（用户：「它本来就不给书面许可的，多此一举」），只留「用到的部分 / 来源与引用 / 用途 / 自行构建」。
+- **文档**：更新记录、使用指南四份（母本+使用说明+母本快照+应用内指南，逐字节同步）、应用内指南英文、帮助快捷键表（Esc 取消画框）、公开/私有发布说明、README 中英。
+- **验收**：`tools/verify_temp_id_page.py` 177 项（含 150% DPI、EXIF=6 图、真实子进程端到端、缓存/draft 断言）；定向回归 `verify_temp_id`、`verify_i18n`、`verify_shell_state`、`verify_guide`、`verify_public_docs`、`verify_culling`、`verify_culling_fix`、`verify_home`、`verify_iucn_optional` 全过；四项静态扫描全干净。页面验证脚本的 Esc 段：无人值守跑批时测试窗口拿不到前台则直接触发同一条快捷键并记一行 SKIP（`press_esc`）。
+- **打包**：自用包 759,373,789 字节、sha256 `a308e0ed…`（断言 250/0、冻结 14/14、冒烟过），已删旧资源并重传私有库发布 482472287（说明校验值同步更新）；公开包 759,372,765 字节、sha256 `5e7c2992…`（断言 251/0、冻结 14/14、冒烟过），`.public-ok` 已写，独立核对 21 PASS / 0 FAIL、主程序无凭据模块、NOTICE 与工作区一致。
+- **提交 / 公开**：`f0250bb`（16 文件，+1346/−80）；`internal` 备份 `history/dev-0.8.0`；`public-main` 重建为 `5dd877b`（310 文件，CI 模拟 5 步全绿，敏感串扫描全 0）→ 推送 `origin` `main` + tag `v1.0.0-test12`（默认分支 `main`）；公开上线 `_go_live.py ci → release → verify` 见本条目下方追加行。
+- **环境备注**：本机代理 7897 停着，GitHub 走直连：`BT_UPLOAD_NOPROXY=1`；Git 用 `GIT_CONFIG_COUNT` 设 `http.curloptResolve=github.com:443:<地址>` 和空的 `http.https://github.com:443.proxy`；匿名核对另设 `BT_PIN_GITHUB_IP=<同一地址>`。线路会漂，每次探活 `data/_accept/_probe_github_ips.sh`。
+- 查看器不认 EXIF 方向标签（竖拍会横躺）的问题用户说「还没遇到，遇到了再修」，未改。
+
 ## 2026-12-15 · **1.0.0-test12 双包完成：test11 反馈八条（时间线鸟种墙折叠 / 年度回顾四页重做 / 年鉴重做）+ IUCN 2026-2 官方数据与 AviList 对应表 + 查重取舍重做 + 临时识别独立成页；92 脚本全量回归全绿；自用包已传私有库，公开包就绪（公开上线待用户确认）**
 
 - **时间线鸟种墙折叠**（`app/ui/timeline/filters.py`、`month_view.py`）：年/月级默认折叠 3 行，「展开全部 N 种 ▾ / 收起 ▴」，展开最多占页面高度 45%；日级整墙平铺；点鸟种只在当前选中的年/月/日范围内筛选，顶部「正在只看：X ×N」+「显示全部」。验证 `tools/verify_timeline_wall.py`。
@@ -12,7 +25,7 @@
 - **临时识别独立成页**（`app/ui/temp_id_page.py`、`app/core/temp_id.py`）：从导入页的小对话框升级为侧栏「工具」组独立页面，批量拖入/选入/粘贴；页内可改识别地区（不写回设置，改后自动重新识别；默认地区选到省时，地区外鸟种会被先验丢成「无鸟」，这是加它的原因）；编号检测框屏幕恒定大小；详情面板小窗口可滚。旧对话框保留并共用纯函数。验证 `tools/verify_temp_id_page.py`（77 项，含 150% DPI）。
 - **侧栏与入口**：新增「工具」组（临时识别、查重取舍），导航项高度 34→30，16 项在 1280×820 的 100%/150% 下不滚动；首页「新功能导览」卡片同步；时间线 工具 ▸ 菜单改名「查重取舍…」；应用内帮助的快捷键表加三个场景。
 - **文档**：更新记录、使用指南中英（四份逐字节同步）、公开与私有发布说明、README 中英。
-- **回归与打包**：四项静态扫描全干净；92 脚本全量回归 90 干净 + 2 已知收尾噪声（`data/_accept/_regress_full_test12.log`）。自用包 `releases/BirdTrace-1.0.0-test12-portable-win64.zip` 759,361,369 字节、sha256 `d092bb56…`，断言 250/0、冻结 14/14、冒烟通过，已传私有库（发布 id 482472287，`_verify_private.py` ALL PASS）。公开包 `releases/public/BirdTrace-1.0.0-test12-portable-win64.zip` 759,360,627 字节、sha256 `2eb89338…`，断言 251/0，`.public-ok` 已写。**公开上线等用户确认后再跑 `_go_live.py push → ci → release → verify`。**
+- **回归与打包**：四项静态扫描全干净；92 脚本全量回归 90 干净 + 2 已知收尾噪声（`data/_accept/_regress_full_test12.log`）。自用包 `releases/BirdTrace-1.0.0-test12-portable-win64.zip` 759,361,369 字节、sha256 `d092bb56…`，断言 250/0、冻结 14/14、冒烟通过，已传私有库（发布 id 482472287，`_verify_private.py` ALL PASS）。公开包 `releases/public/BirdTrace-1.0.0-test12-portable-win64.zip` 759,360,627 字节、sha256 `2eb89338…`，断言 251/0，`.public-ok` 已写。**公开上线已于同日午后完成（见最新条目）：`_go_live.py push → ci → release → verify`。**
 
 ## 2026-12-14 晚 · **1.0.0-test11 收口：审计修复 A+B+C+F + README 7 张截图 + test10 反馈五条 + 软件更新检查全部落地（截图验收）；89 脚本全量回归全绿；版本号定 test11，待双打包**
 
