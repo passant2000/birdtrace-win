@@ -160,7 +160,7 @@ def symbols(code):
 # 版本
 v = code_of("app.version")
 syms = symbols(v) if v else set()
-check("版本=1.0.0-test11", "1.0.0-test11" in syms)
+check("版本=1.0.0-test12", "1.0.0-test12" in syms)
 
 # SP引擎
 e = code_of("app.ai.sp_engine")
@@ -883,6 +883,77 @@ check("导入小结过片入口与自动过片开关(test11)",
       _is11 is not None
       and {"_open_cull", "auto_cull_after_import"} <= _is11s)
 
+# ---- 2026-12-15 test12 守护锚点: 时间线鸟种墙折叠/正在只看、年度回顾四整屏
+# Tab(无滚动条)、足迹地图小省引线标签、年鉴v2(年度节奏/足迹标注/新种分组)、
+# 月度统计与最忙一天、IUCN 2026-2 元数据与 AviList 对照表 ----
+_tl12f = code_of("app.ui.timeline.filters")
+_tl12fs = symbols(_tl12f) if _tl12f else set()
+_yr12 = code_of("app.ui.year_review_page")
+_yr12s = symbols(_yr12) if _yr12 else set()
+_cm12 = code_of("app.ui.china_map_widget")
+_cm12s = symbols(_cm12) if _cm12 else set()
+_yb12 = code_of("app.core.yearbook")
+_yb12s = symbols(_yb12) if _yb12 else set()
+_db12 = code_of("app.db")
+_db12s = symbols(_db12) if _db12 else set()
+check("时间线鸟种墙折叠(test12)",
+      _tl12f is not None
+      and {"_toggle_chips_wall", "_chips_flow_fit"} <= _tl12fs)
+check("年度回顾四Tab无滚动条(test12)",
+      _yr12 is not None and "_NewSpeciesGrid" in _yr12s
+      and "QScrollArea" not in _yr12s)
+check("足迹地图小省引线标签(test12)",
+      _cm12 is not None and "_label_layout" in _cm12s)
+check("年鉴v2页序与年度节奏(test12)",
+      _yb12 is not None
+      and {"rhythm_row_rects", "new_layout", "map_labels"} <= _yb12s)
+check("月度统计与最忙一天(test12)",
+      _db12 is not None
+      and {"year_month_stats", "busiest_day"} <= _db12s)
+check("IUCN版本标签(test12)",
+      _db12 is not None and "iucn_version_label" in _db12s)
+_xw12 = PROJ / "assets/data/iucn_meta.json"
+_xw12_ok = False
+try:
+    _mj12 = json.loads(_xw12.read_text(encoding="utf-8"))
+    _xw12_ok = (_mj12.get("red_list_version") == "2026-2"
+                and _mj12.get("assessment_count") == 11185
+                and (PROJ / str(_mj12.get("crosswalk_file") or "")).is_file()
+                and (PROJ / "tools" / "build_avilist_crosswalk.py").is_file())
+except Exception:
+    _xw12_ok = False
+check("AviList×IUCN对照表与2026-2元数据(test12)", _xw12_ok)
+
+# ---- 2026-12-15 test12 守护锚点(补): 查重取舍/临时识别独立成页 ----
+_tp12 = code_of("app.ui.temp_id_page")
+_tp12s = symbols(_tp12) if _tp12 else set()
+_ti12 = code_of("app.core.temp_id")
+_ti12s = symbols(_ti12) if _ti12 else set()
+_dd12 = code_of("app.ui.dup_dialog")
+_dd12s = symbols(_dd12) if _dd12 else set()
+_dc12 = code_of("app.core.dup_cull")
+_dc12s = symbols(_dc12) if _dc12 else set()
+_mw12 = code_of("app.ui.main_window")
+_mw12s = symbols(_mw12) if _mw12 else set()
+_ta12 = code_of("app.ui.timeline.actions")
+_ta12s = symbols(_ta12) if _ta12 else set()
+check("临时识别页(test12)",
+      _tp12 is not None
+      and {"TempIdPage", "on_app_closing", "on_page_hidden"} <= _tp12s)
+check("临时识别核心(test12)",
+      _ti12 is not None
+      and {"parse_response", "decode_raw", "collect_images"} <= _ti12s)
+check("查重取舍对话框(test12)",
+      _dd12 is not None
+      and {"DupDialog", "PhotoTile", "GroupRow", "SyncView"} <= _dd12s)
+check("查重取舍行数据(test12)",
+      _dc12 is not None and "load_photo_rows" in _dc12s)
+check("侧栏工具组与两新页入口(test12)",
+      _mw12 is not None and {"tools", "dupcull", "tempid"} <= _mw12s)
+check("时间线工具菜单查重取舍(test12)",
+      _ta12 is not None
+      and any("查重取舍" in x for x in _ta12s if isinstance(x, str)))
+
 # 凭据模式(2026-12-02; 2026-12-13 WP-PUB 改为显式两模式):
 # 个人包(默认)=credentials_local.py / credentials_map_local.py(本机文件,
 # gitignored)必须真打进PYZ——源码树里有却没进包要 FAIL(旧版"不在PYZ也算过"
@@ -1030,8 +1101,20 @@ check("包根许可证文件与仓库根逐字节一致",
       and (DIST / "LICENSE.txt").read_bytes() == (PROJ / "LICENSE").read_bytes()
       and (DIST / "NOTICE.md").read_bytes() == (PROJ / "NOTICE.md").read_bytes())
 if PUBLIC:
-    check("公开包不含IUCN保护等级数据(iucn_status.json不在包内)",
-          not (DIST / "assets/data/iucn_status.json").exists())
+    check("公开包含IUCN保护等级数据(iucn_status.json在包内)",
+          (DIST / "assets/data/iucn_status.json").exists())
+    _dist_meta = DIST / "assets/data/iucn_meta.json"
+    _src_meta = PROJ / "assets/data/iucn_meta.json"
+    _meta_ver_ok = False
+    if _dist_meta.is_file() and _src_meta.is_file():
+        try:
+            _dv = json.loads(_dist_meta.read_text(encoding="utf-8")).get("red_list_version")
+            _sv = json.loads(_src_meta.read_text(encoding="utf-8")).get("red_list_version")
+            _meta_ver_ok = bool(_dv) and (_dv == _sv)
+        except Exception:
+            _meta_ver_ok = False
+    check("公开包含IUCN元数据(iucn_meta.json在包内且版本与源码一致)",
+          _meta_ver_ok)
 else:
     check("个人包含IUCN保护等级数据(iucn_status.json在包内)",
           (DIST / "assets/data/iucn_status.json").exists())

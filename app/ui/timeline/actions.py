@@ -79,7 +79,9 @@ class ActionsMixin:
         ExportDialog(self.lib, self.win).exec()
 
     def _open_dups(self):
-        """视觉查重(1.0冲刺③): 两层候选+人工确认移除。"""
+        """查重取舍(WP-DUPCULL, 2026-12-15 重做): 画面相近的照片一组一组
+        并排比较并快速取舍——标「不要」= 选片里的拒绝(立即写库可撤销,
+        原始文件绝不动); 关闭后整页强刷。"""
         from ..dup_dialog import DupDialog
         dlg = DupDialog(self.lib, self.win)
         dlg.exec()
@@ -397,13 +399,13 @@ class ActionsMixin:
             "(incremental); set the Account ID and API token in Settings "
             "first"))
         m.addSection(t("整理", "Organize"))
-        a_dup = m.addAction(t("查重…", "Find duplicates…"))
+        a_dup = m.addAction(t("查重取舍…", "Dedup && cull…"))
         a_dup.setToolTip(t(
-            "找重复/相似照片候选：完全相同文件（跨月）+画面相似（同月）；"
-            "是否移除由你逐组确认",
-            "Find duplicate/similar photo candidates (identical files "
-            "across months + visually similar within a month); you confirm "
-            "each group before removing"))
+            "把画面相近的照片一组一组并排比较并取舍；"
+            "标「不要」=选片里的拒绝，文件不动",
+            "Compare similar photos side by side, group by group, and cull "
+            "them; marking \u201cdrop\u201d = Reject in culling, files are "
+            "never touched"))
         a_rate = m.addAction(t("从照片文件读取星级…",
                                "Read star ratings from files…"))
         a_rate.setToolTip(t(

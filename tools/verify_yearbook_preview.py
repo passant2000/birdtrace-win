@@ -4,6 +4,9 @@ cap 分档、DPR 缩放缓存、今年新种页页序、PDF 路径不变、页�
 不跑模型, 约 10 秒。
 输出: 断言结果 + data/ui_shots/yearbook_ns_n*.png 供目检。
 
+页序(2026-12-14 重做): 封面→回顾→节奏→足迹→今年新种→档案→十八图,
+今年新种固定从第 5 页(下标 4)开始。
+
 用法: .venv/Scripts/python.exe -X utf8 tools/verify_yearbook_preview.py
 """
 from __future__ import annotations
@@ -58,8 +61,6 @@ def _render(doc, index, k=2.0):
 
 
 def main():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
     from PySide6.QtCore import QThreadPool
     from PySide6.QtGui import QColor, QImage, QPainter
     from PySide6.QtWidgets import QApplication
@@ -106,6 +107,12 @@ def main():
         made.append((pid, h, str(p)))
     lib.conn.commit()
     code_mall, code_heron = code_of("%mallard%"), code_of("%gray heron%")
+    # year_month_stats→pick_diverse(以及既有的 best_of_year)会经 phash_of
+    # 算 dHash(96px 小缩略图, 算一次落库)——先把夹具照片的 phash 算好,
+    # 下面补丁窗口里就不应再有任何 ensure_thumbnail 调用: 本节验证的正是
+    # 「预览 loader 层绝不解码原图」, 不含数据层一次性 96px 哈希缩略图
+    for pid, _h, _pth in made:
+        lib.phash_of(pid)
     orig_ensure = media.ensure_thumbnail
 
     # ---------- [1] 预览 loader: 绝不解码原图 + 降级 + forget 重取 ----------
@@ -180,21 +187,21 @@ def main():
     got_codes = [s["code"] for s in doc25b.new_species]
     check(got_codes == [code_mall, code_heron],
           f"2025 新种恰为绿头鸭+苍鹭且按首见日期升序 ({got_codes})")
-    check(doc25b.page_count == 2 + 1 + doc25b.sp_pages + 3,
-          f"2025 页数=封面+回顾+新种+档案+地图+时间线+十八图 "
+    check(doc25b.page_count == 5 + 1 + doc25b.sp_pages,
+          f"2025 页数=封面+回顾+节奏+足迹+新种+档案+十八图 "
           f"({doc25b.page_count})")
     ok = True
     try:
-        _render(doc25b, 2, 1.2)             # 第 3 页=今年新种
+        _render(doc25b, 4, 1.2)             # 第 5 页=今年新种(下标 4)
     except Exception as e:                  # noqa: BLE001
         ok = False
         print("   new species page render failed:", e)
-    check(ok, "2025 第 3 页(今年新种)可渲染")
+    check(ok, "2025 第 5 页(今年新种)可渲染")
     check(doc24.new_pages == 1
-          and doc24.page_count == 2 + 1 + doc24.sp_pages + 3,
+          and doc24.page_count == 5 + 1 + doc24.sp_pages,
           f"2024 有首录种同样有新种页 ({doc24.page_count})")
     check(doc26.new_species == []
-          and doc26.page_count == 2 + doc26.sp_pages + 3,
+          and doc26.page_count == 5 + doc26.sp_pages,
           f"2026 全是老鸟种: 无新种页 ({doc26.page_count})")
 
     # ---------- [5] PDF 路径不变 ----------
@@ -224,8 +231,8 @@ def main():
           f"后台补图完成后封面取到高清(最长边≥1024) "
           f"({max(got.width(), got.height()) if got else None})")
 
-    # ---------- [7] 新种页分档版式 ----------
-    print("[7] 新种页分档版式")
+    # ---------- [7] 今年新种文字清单分页 ----------
+    print("[7] 今年新种文字清单分页")
 
     def fake_new_doc(n):
         sp = [{"cn": f"测试新种{i + 1}", "en": f"Species {i + 1}",
@@ -235,9 +242,18 @@ def main():
         return YB.YearbookDoc({"best18": [], "monthly": [0] * 12}, sp,
                               {"provinces": [], "spots": []}, [], "2025")
 
-    docs = [fake_new_doc(n) for n in (1, 4, 10, 25, 40, 121)]
-    check([d.new_pages for d in docs] == [1, 1, 1, 1, 1, 2],
-          f"n=1/4/10/25/40/121 → 新种页数 1/1/1/1/1/2 "
+    docs = [fake_new_doc(n) for n in (1, 4, 10, 25, 40, 121, 200)]
+    check(all(d.new_pages == len(d.new_layout()) for d in docs),
+          "new_pages 与分页方案页数一致")
+    for d in docs:
+        n_entries = sum(1 for pg_ in d.new_layout() for c in pg_
+                        for b in c if b[0] == "e")
+        check(n_entries == len(d.new_species),
+              f"分页方案覆盖全部条目 (n={len(d.new_species)}, "
+              f"页数={d.new_pages}, 条目={n_entries})")
+    check(docs[0].new_pages == 1 and docs[5].new_pages >= 1
+          and docs[6].new_pages >= 2,
+          f"n=1 → 1 页; n=121 → ≥1 页; n=200 → ≥2 页 "
           f"({[d.new_pages for d in docs]})")
     ok = True
     for d in docs:
@@ -247,53 +263,50 @@ def main():
             except Exception as e:      # noqa: BLE001
                 ok = False
                 print("   render failed (n pages", d.page_count, "):", e)
-    check(ok, "六个分档文档全部页面可渲染")
-    DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+    check(ok, "七个分档文档全部页面可渲染")
+    DATE = re.compile(r"\d{2}-\d{2}")
     orig_text = YB.Pg.text
     counted = {"n": 0}
 
     def counting_text(self, rect, s, h_mm, color, *a, **k):
-        if DATE.search(s):              # 首见日期串=纯文字清单的每一条
+        if DATE.search(s):              # 「05-31 安徽」= 文字清单的每一条
             counted["n"] += 1
         return orig_text(self, rect, s, h_mm, color, *a, **k)
 
     YB.Pg.text = counting_text
     try:
+        big = docs[6]                   # n=200
+        expect0 = sum(1 for c in big.new_layout()[0]
+                      for b in c if b[0] == "e")
         counted["n"] = 0
-        _render(docs[5], 2, 1.2)        # n=121 第 1 页新种(文档第 3 页)
-        check(counted["n"] == 120, f"121 种第 1 页恰好画 120 条 "
-                                   f"({counted['n']})")
+        _render(big, 4, 1.2)            # 第 1 页新种(文档第 5 页)
+        check(counted["n"] == expect0,
+              f"第 1 新种页恰好画方案里的 {expect0} 条 ({counted['n']})")
+        expect1 = sum(1 for c in big.new_layout()[1]
+                      for b in c if b[0] == "e")
         counted["n"] = 0
-        _render(docs[5], 3, 1.2)        # 第 2 页新种(续页)
-        check(counted["n"] == 1, f"121 种第 2 页恰好画 1 条 ({counted['n']})")
+        _render(big, 5, 1.2)            # 第 2 页新种(续页)
+        check(counted["n"] == expect1,
+              f"第 2 新种页恰好画方案里的 {expect1} 条 ({counted['n']})")
     finally:
         YB.Pg.text = orig_text
 
     # ---------- [8] 分档版式离屏截图 ----------
     print("[8] 分档版式截图")
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QPixmap
-    shots = PROJ / "data/ui_shots"
-    shots.mkdir(parents=True, exist_ok=True)
 
     def direct_photo(h, path, px):
         if not path:
             return None
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtCore import Qt
         pm = QPixmap(str(path))
         if pm.isNull():
             return None
         return pm.scaled(px, px, Qt.KeepAspectRatio,
                          Qt.SmoothTransformation)
 
-    imgs = sorted((PROJ / "data/test_images").glob("*.jpg"))
-
-    def photo_doc(n):
-        d = fake_new_doc(n)
-        for i, s in enumerate(d.new_species):
-            s["hash"], s["path"] = "shot", str(imgs[i % len(imgs)])
-        d.photo = direct_photo
-        return d
-
+    shots = PROJ / "data/ui_shots"
+    shots.mkdir(parents=True, exist_ok=True)
     k = 900 / YB.PAGE_W                 # 页宽 900px
     for n in (1, 4, 10, 25, 40):
         img = QImage(int(YB.PAGE_W * k), int(YB.PAGE_H * k),
@@ -302,7 +315,9 @@ def main():
         p = QPainter(img)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        photo_doc(n).draw(p, 2, k)      # 第 3 页=今年新种
+        d = fake_new_doc(n)
+        d.photo = direct_photo
+        d.draw(p, 4, k)                 # 第 5 页=今年新种(文字清单)
         p.end()
         out = shots / f"yearbook_ns_n{n}.png"
         img.save(str(out))

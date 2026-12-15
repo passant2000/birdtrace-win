@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""临时识别共享逻辑: RAW解码 / 内嵌JPEG提取 / 请求行与响应解析(纯函数)。
+
+临时识别有两处入口——旧的单张对话框(app/ui/temp_id_dialog.py)与主窗口
+批量识别页(app/ui/temp_id_page.py)。两者走同一条识别链路(常驻子进程
+--recognize-worker, 协议见 app/ai/recognize_sub), 这里把与界面无关的
+纯函数抽到一处, 两个入口都从这里导入, 保证协议/解码行为不漂移。
+
+红线: 识别管线本体(app/ai/*)只读, 本模块只做调用侧拼装; 结果只在
+内存里展示, 绝不写 photos/records——落盘仅限 %TEMP%/birdtrace_tmpid/
+下的解码中间文件(与旧对话框同一做法)。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+# 相机RAW格式(rawpy/LibRaw解码): 索尼/佳能/尼康/富士/奥巴/松下/宾得/三星/DNG
+RAW_EXTS = (".arw", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2",
+            ".dng", ".pef", ".srw")
+# 普通图片格式(与旧对话框一致的口径)
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff")
+# 临时识别接受的全部后缀(拖放/选图/粘贴路径共用)
+ACCEPT_EXTS = IMAGE_EXTS + RAW_EXTS
+
+
+def tmp_dir() -> Path:
+    """临时识别工作目录(%TEMP%/birdtrace_tmpid): 剪贴板图与RAW解码的
+    中间JPG都放这里, 不进照片库。"""
+    import tempfile
+    d = Path(tempfile.gettempdir()) / "birdtrace_tmpid"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def collect_images(paths, max_depth: int = 1) -> list[Path]:
+    """拖入/选择的路径→可识别图片清单: 文件按后缀过滤; 文件夹取其中
+    图片(可递归 max_depth 层, 默认1层)。保持传入顺序, 文件夹内按名排序。"""
+    out: list[Path] = []
+
+    def scan_dir(d: Path, depth: int):
+        try:
+            children = sorted(d.iterdir())
+        except OSError:
+            return
+        for c in children:
+            if c.is_file() and c.suffix.lower() in ACCEPT_EXTS:
+                out.append(c)
+            elif c.is_dir() and depth < max_depth:
+                scan_dir(c, depth + 1)
+
+    for p in paths:
+        pp = Path(p)
+        if pp.is_dir():
+            scan_dir(pp, 0)
+        elif pp.is_file() and pp.suffix.lower() in ACCEPT_EXTS:
+            out.append(pp)
+    return out
+
+
+def region_param(region: str) -> str:
+    """请求行用的地区参数: GLOBAL/空 → 空串(协议约定)。"""
+    return "" if not region or region == "GLOBAL" else region
+
+
+def request_line(pid: int, path, region: str) -> bytes:
+    """拼一行子进程请求: pid\\t路径\\t地区\\t月(留空)\\n。"""
+    return f"{pid}\t{path}\t{region}\t\n".encode("utf-8")
+
+
+def parse_response(text: str) -> dict | None:
+    """解析子进程stdout一行: JSON→dict; EP告警等杂线/坏JSON→None。
+    过期pid的过滤由调用方做(各自有自己的当前pid)。"""
+    line = text.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        import json
+        return json.loads(line)
+    except ValueError:
+        return None
+
+
+def extract_embedded_jpeg(path: Path, tmp_dir: Path) -> Path | None:
+    """TIFF系RAW抠出相机内嵌的最大JPEG(FastStone同款思路)。
+
+    NEF/ARW/CR2/RAF/ORF/RW2等都是TIFF容器, 内嵌相机自己渲染的JPEG预览
+    (NEF含全尺寸约5MB)—— LibRaw追不上的新压缩档(尼康HE等)照样有预览可
+    用。CR3(ISO-BMFF容器)不适用, 但LibRaw本就支持CR3, 走不到这里。
+    成功返回临时JPG路径; 非TIFF/无内嵌JPEG/解析异常返回None。"""
+    import struct
+    try:
+        data = path.read_bytes()
+        if data[:2] not in (b"II", b"MM"):
+            return None
+        bo = "<" if data[:2] == b"II" else ">"
+
+        def parse_ifd(off):
+            n = struct.unpack_from(bo + "H", data, off)[0]
+            ent = {}
+            for i in range(n):
+                e = off + 2 + i * 12
+                tag, typ, cnt = struct.unpack_from(bo + "HHI", data, e)
+                nb = cnt * {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1,
+                            9: 4, 10: 8, 13: 4}.get(typ, 1)
+                if nb <= 4:
+                    raw = data[e + 8:e + 8 + nb]
+                else:
+                    o = struct.unpack_from(bo + "I", data, e + 8)[0]
+                    raw = data[o:o + nb]
+                if typ in (3, 8):
+                    vals = list(struct.unpack_from(bo + str(cnt) + "H",
+                                                   raw))
+                elif typ in (4, 9, 13):
+                    vals = list(struct.unpack_from(bo + str(cnt) + "I",
+                                                   raw))
+                else:
+                    vals = raw
+                ent[tag] = (typ, cnt, vals)
+            nxt = struct.unpack_from(bo + "I", data, off + 2 + n * 12)[0]
+            return ent, nxt
+
+        def embedded_blob(ent):
+            jif = ent.get(513, (0, 0, [0]))[2]
+            jifl = ent.get(514, (0, 0, [0]))[2]
+            if jif and jifl:
+                blob = data[jif[0]:jif[0] + jifl[0]]
+                if blob[:2] == b"\xff\xd8":
+                    return blob
+            so = ent.get(273, (0, 0, []))[2]
+            sbc = ent.get(279, (0, 0, []))[2]
+            if so and sbc and len(so) == len(sbc):
+                blob = b"".join(data[a:a + b] for a, b in zip(so, sbc))
+                if blob[:2] == b"\xff\xd8":
+                    return blob
+            return None
+
+        best = None
+        seen = set()
+        pending = [struct.unpack_from(bo + "I", data, 4)[0]]
+        while pending:
+            off = pending.pop(0)
+            if not off or off in seen:
+                continue
+            seen.add(off)
+            ent, nxt = parse_ifd(off)
+            blob = embedded_blob(ent)
+            if blob and (best is None or len(blob) > len(best)):
+                best = blob
+            pending.append(nxt)
+            pending.extend(ent.get(0x14A, (0, 0, []))[2])   # SubIFDs
+        if not best:
+            return None
+        tmp_dir.mkdir(exist_ok=True)
+        out = tmp_dir / (path.stem + "_emb.jpg")
+        out.write_bytes(best)
+        return out
+    except Exception:
+        return None
+
+
+def decode_raw(path: Path, tmp_dir: Path) -> tuple[Path | None, str | None]:
+    """相机RAW → 临时JPG(rawpy/LibRaw解码, camera白平衡, 半尺寸省内存)。
+
+    返回 (输出路径, 错误码): 成功=(路径, None);
+    LibRaw不支持的压缩档(如尼康「高效RAW HE/HE*」)先抠内嵌JPEG兜底,
+    抠不出=(None, "unsupported"); 其他解码异常=(None, 错误消息[:120])。
+    错误文案(双语)由界面层用 t() 拼装, 这里只回传事实。"""
+    import rawpy
+    try:
+        with rawpy.imread(str(path)) as rw:
+            rgb = rw.postprocess(use_camera_wb=True, half_size=True)
+    except rawpy.LibRawFileUnsupportedError:
+        # 压缩档位上游LibRaw不支持(如尼康Z8/Z9「高效RAW HE/HE*」):
+        # 元数据能读、像素解不开。兜底=FastStone同款思路, 抠相机内嵌的
+        # 全尺寸JPEG走识别(相机自己渲染的, 识别足够); 抠不出才报人话。
+        emb = extract_embedded_jpeg(path, tmp_dir)
+        if emb is not None:
+            return emb, None
+        return None, "unsupported"
+    except Exception as e:
+        return None, str(e)[:120]
+    from PIL import Image
+    tmp_dir.mkdir(exist_ok=True)
+    out = tmp_dir / (path.stem + "_raw.jpg")
+    Image.fromarray(rgb).save(str(out), "JPEG", quality=92)
+    return out, None

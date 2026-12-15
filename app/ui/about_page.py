@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
 from .. import theme
 from ..core import app_update
 from ..core.app_update import RELEASES_PAGE
-from ..db import load_iucn_status
+from ..db import load_iucn_meta, load_iucn_status
 from ..i18n import t
 from ..version import VERSION
 
@@ -326,14 +326,48 @@ class AboutPage(QWidget):
 
         # ---- 致谢 ----
         c4, v4 = _card(t("致谢 · 开源与数据", "Acknowledgments · Open source & data"))
-        # IUCN 数据是可选资产(公开构建不带): 没有数据时「保护等级」一项不出现
-        iucn_item = (t(" · 保护等级 IUCN Red List<br>",
-                       " · conservation status IUCN Red List<br>")
-                     if load_iucn_status() else "")
+        # IUCN 数据缺失时「保护等级数据」一项不出现
+        if load_iucn_status():
+            _im = load_iucn_meta()
+            _iver = str(_im.get("red_list_version") or "").strip()
+            _ifat = str(_im.get("fetched_at") or "").strip()
+            # 年份只取自版本号或抓取时间; 都没有就不写年份(不写死)
+            _iyr = (_iver[:4] if len(_iver) >= 4 and _iver[:4].isdigit()
+                    else (_ifat[:4] if len(_ifat) >= 4 and _ifat[:4].isdigit()
+                          else ""))
+            _icite = ((f"IUCN {_iyr}. " if _iyr else "IUCN. ")
+                      + "IUCN Red List of Threatened Species. "
+                      + (f"Version {_iver}. " if _iver else "")
+                      + "www.iucnredlist.org")
+            iucn_item = t(
+                f"· 保护等级数据：{_icite}（仅含各鸟种等级码；非商业使用，不代表 IUCN 认可本软件）<br>",
+                f"· Conservation status data: {_icite} (category codes only; non-commercial use; not an endorsement by IUCN)<br>",
+            )
+            # AviList 对应表署名(CC BY 4.0): 版本/引用取自 iucn_meta 的
+            # crosswalk 块, 不写死年份; meta 没带对应表(--no-crosswalk 构建)
+            # 时不显示这一行
+            _cx = _im.get("crosswalk")
+            _cx = _cx if isinstance(_cx, dict) else {}
+            _cver = str(_cx.get("version") or "").strip()
+            _ccite = str(_cx.get("citation") or "").strip()
+            _clic = str(_cx.get("license") or "").strip()
+            if _cx:
+                _cxname = "AviList" + (f" {_cver}" if _cver else "")
+                _cxpart_zh = "；".join(p for p in (_ccite, _clic) if p)
+                _cxpart_en = "; ".join(p for p in (_ccite, _clic) if p)
+                _cxtail_zh = f"（{_cxpart_zh}）" if _cxpart_zh else ""
+                _cxtail_en = f" ({_cxpart_en})" if _cxpart_en else ""
+                iucn_item += t(
+                    f"· 鸟种与 IUCN 评估的对应关系参考 {_cxname}{_cxtail_zh}<br>",
+                    f"· Species-to-assessment mapping refers to {_cxname}"
+                    f"{_cxtail_en}<br>",
+                )
+        else:
+            iucn_item = ""
         v4.addWidget(_body(
             t("· 鸟类识别模型 BirdTrace FastViT-MA36（10480类）· 鸟体检测模型"
               " —— <b>BirdTrace（by WarDen）</b><br>"
-              "· 分类体系 eBird/Clements v2025 · 地理先验 eBird Status &amp; Trends"
+              "· 分类体系 eBird/Clements v2025 · 地理先验 eBird Status &amp; Trends<br>"
               + iucn_item +
               "· 中文名《中国观鸟年报》（中国观鸟记录中心）<br>"
               "· 地图引擎 MapLibre GL JS（开源）· 底图 高德<br>"
@@ -345,7 +379,7 @@ class AboutPage(QWidget):
               "classes) · bird detection model — <b>BirdTrace (by "
               "WarDen)</b><br>"
               "· Taxonomy eBird/Clements v2025 · geographic prior eBird "
-              "Status &amp; Trends"
+              "Status &amp; Trends<br>"
               + iucn_item +
               "· Chinese names: China Bird Annual Report (China Bird Record Center)<br>"
               "· Map engine MapLibre GL JS (open source) · basemap Amap<br>"

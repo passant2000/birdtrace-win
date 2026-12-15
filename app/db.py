@@ -28,13 +28,30 @@ SPECIES_DATA_VERSION = "2026-11-04a"
 def load_iucn_status() -> dict:
     """IUCN 保护等级表(鸟种code -> 等级码)。
 
-    该数据文件是可选的: IUCN 条款要求再分发须事先书面许可, 公开
-    构建不带 assets/data/iucn_status.json。文件存在才读, 不存在
-    返回空字典——缺数据时程序照常运行, 只是界面不显示保护等级。"""
+    文件存在才读, 不存在返回空字典——缺数据时程序照常运行,
+    只是界面不显示保护等级。"""
     path = ASSETS / "data" / "iucn_status.json"
     if not path.exists():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_iucn_meta() -> dict:
+    """IUCN 保护等级元数据(assets/data/iucn_meta.json); 缺失返回空字典。"""
+    path = ASSETS / "data" / "iucn_meta.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def iucn_version_label() -> str:
+    """返回类似 'IUCN 2026-2' 的版本标签; 缺元数据时回退 'IUCN'。"""
+    ver = str(load_iucn_meta().get("red_list_version") or "").strip()
+    return f"IUCN {ver}" if ver else "IUCN"
 
 
 SCHEMA = """
@@ -167,6 +184,16 @@ def mark_tier(rating, pick: str = "") -> int:
 SITE_OK_SQL = ("IFNULL(p.is_video,0)=0 "
                "AND (p.pick IS NULL OR p.pick NOT IN ('reject','pending')) "
                "AND IFNULL(p.rating,0) NOT IN (1,2)")
+
+
+def _region_short(region_id, display: str) -> str:
+    """region_display() 的短版(年度回顾新种卡「05-31 · 安徽」一行用):
+    首录行空间窄, 中国省级区(region_id=CN-*)去掉「中国·」国家前缀只留
+    省名; 其他国家保留完整显示名(如「日本」)。display 为空原样返回。"""
+    if region_id and str(region_id).upper().startswith("CN-") \
+            and "·" in display:
+        return display.rsplit("·", 1)[-1]
+    return display
 
 
 class Library:
@@ -2235,7 +2262,13 @@ class Library:
         """年度鸟种档案: 每种=代表照+中英名+次数+首录标记+首末日期+地区,
         按该年首见升序(与设计稿一致)。代表照=标记档位最高, 同档美学×置信
         最高且非拒绝片(WP-M M1); 地区取代表照所在批次(无批次区域留空,
-        不虚构)。只读查询。"""
+        不虚构)。只读查询。
+
+        首录一组字段(2026-12-14 用户反馈: 此前「首录」行把最早照片的日期
+        和代表照的地区拼在一起, "首录 20260531 中国北京"其实是十月北京的
+        代表照地区): first_region/first_region_short/first_site/
+        first_taken_at/first_photo_id 一律取**该年该种最早一张**的照片
+        (同刻并列取 photo_id 最小), region 仍=代表照地区(含义不变)。"""
         from .core import regions as _regions
         rows = self.conn.execute(
             "SELECT v.eff_code AS code, COALESCE(s.cn, s.en, v.eff_code) cn, "
@@ -2259,6 +2292,23 @@ class Library:
             if cur is None or (r["tier"], r["score"]) > (cur["tier"],
                                                          cur["score"]):
                 cand[r["code"]] = dict(r)
+        # 首录照: 内层子查询先求每种该年 MIN(taken_at)(一次扫年内记录),
+        # 外层对同刻并列取 MIN(photo_id); SQLite 规定单 MIN 聚合时其余
+        # 裸列取自该最小行 —— rid/spot 即最早那张照片的批次区域/鸟点。
+        first: dict[str, dict] = {}
+        for r in self.conn.execute(
+                "SELECT v.eff_code code, MIN(v.photo_id) fpid, "
+                "  v.taken_at fat, b.region_id frid, sp.name fspot "
+                "FROM v_records v "
+                "JOIN (SELECT eff_code c2, MIN(taken_at) t2 FROM v_records "
+                "      WHERE substr(taken_at,1,4)=? GROUP BY eff_code) m "
+                "  ON m.c2=v.eff_code AND m.t2=v.taken_at "
+                "LEFT JOIN photos p ON p.id=v.photo_id "
+                "LEFT JOIN batches b ON b.id=p.batch_id "
+                "LEFT JOIN spots sp ON sp.id=p.spot_id "
+                "WHERE substr(v.taken_at,1,4)=? "
+                "GROUP BY v.eff_code", (year, year)):
+            first[r["code"]] = dict(r)
         lifer_year = {li["code"]: (li["first_at"] or "")[:4]
                       for li in self.lifers()}
         out = []
@@ -2270,32 +2320,113 @@ class Library:
             rid = c.get("rid")
             d["region"] = _regions.region_display(rid) if rid else ""
             d["first_record"] = lifer_year.get(d["code"]) == year
+            f = first.get(d["code"]) or {}
+            frid = f.get("frid")
+            fd = _regions.region_display(frid) if frid else ""
+            d["first_region"] = fd
+            d["first_region_short"] = _region_short(frid, fd)
+            d["first_site"] = f.get("fspot") or ""
+            d["first_taken_at"] = f.get("fat") or ""
+            d["first_photo_id"] = f.get("fpid")
             out.append(d)
         return out
 
     def year_geo(self, year: str) -> dict:
         """年度地理分布(年鉴地图页): 省级地区计数(按批次 region_id) +
-        有坐标的鸟点计数。无坐标鸟点不出现(不虚构位置)。只读查询。"""
+        有坐标的鸟点计数。无坐标鸟点不出现(不虚构位置)。只读查询。
+
+        province/spot 行各带 species=该年该省级地区/鸟点的不同鸟种数
+        (n 仍=照片数)——年度回顾省份排行「N 种 · M 张」同源取数。"""
         from .core import regions as _regions
         provs = []
         for r in self.conn.execute(
-                "SELECT b.region_id rid, COUNT(DISTINCT v.photo_id) n "
+                "SELECT b.region_id rid, COUNT(DISTINCT v.photo_id) n, "
+                "  COUNT(DISTINCT v.eff_code) species "
                 "FROM v_records v JOIN photos p ON p.id=v.photo_id "
                 "JOIN batches b ON b.id=p.batch_id "
                 "WHERE substr(v.taken_at,1,4)=? AND b.region_id IS NOT NULL "
                 "GROUP BY b.region_id ORDER BY n DESC", (year,)):
             provs.append({"rid": r["rid"],
                           "name": _regions.region_display(r["rid"]),
-                          "n": r["n"]})
+                          "n": r["n"], "species": r["species"]})
         spots = [dict(r) for r in self.conn.execute(
             "SELECT sp.id, sp.name, sp.lat, sp.lon, "
-            "  COUNT(DISTINCT v.photo_id) n "
+            "  COUNT(DISTINCT v.photo_id) n, "
+            "  COUNT(DISTINCT v.eff_code) species "
             "FROM v_records v JOIN photos p ON p.id=v.photo_id "
             "JOIN spots sp ON sp.id=p.spot_id "
             "WHERE substr(v.taken_at,1,4)=? "
             "  AND sp.lat IS NOT NULL AND sp.lon IS NOT NULL "
             "GROUP BY sp.id ORDER BY n DESC", (year,))]
         return {"provinces": provs, "spots": spots}
+
+    def year_month_stats(self, year: str) -> list[dict]:
+        """年度逐月小结(年度回顾「月度节奏」点击详情用, 2026-12-14):
+        恒 12 条(1~12月), 每条 ym="YYYY-MM"、photos=当月照片数、
+        species=当月鸟种数(与 yearly_report 月度柱同口径)、
+        new=生涯首见落在当月的鸟种 code 列表(lifers() 同口径)、
+        best=当月最佳照(最多3张): rank=1 主鸟、非拒绝片, 按标记档位
+        DESC+美学 DESC 取前若干候选后经 pick_diverse 去重(连拍/同构图
+        不重复出现, 每鸟种至多1张), 再取前3。只读查询。"""
+        out = [{"ym": f"{year}-{m:02d}", "photos": 0, "species": 0,
+                "new": [], "best": []} for m in range(1, 13)]
+        for r in self.conn.execute(
+                "SELECT substr(taken_at,6,2) m, "
+                "  COUNT(DISTINCT photo_id) np, COUNT(DISTINCT eff_code) ns "
+                "FROM v_records WHERE substr(taken_at,1,4)=? GROUP BY m",
+                (year,)):
+            try:
+                i = int(r["m"]) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < 12:
+                out[i]["photos"] = r["np"]
+                out[i]["species"] = r["ns"]
+        for li in self.lifers():
+            fa = li["first_at"] or ""
+            if fa[:4] != year:
+                continue
+            try:
+                i = int(fa[5:7]) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < 12:
+                out[i]["new"].append(li["code"])
+        for m in range(1, 13):
+            rows = self.conn.execute(
+                "SELECT v.photo_id, v.eff_code, p.file_hash hash, p.path, "
+                "  p.aesthetic, IFNULL(p.rating,0) rating, "
+                "  COALESCE(s.cn, s.en, v.eff_code) cn, s.en en, "
+                f"  {mark_tier_sql('p')} tier "
+                "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+                "LEFT JOIN species s ON s.code=v.eff_code "
+                "WHERE substr(v.taken_at,1,4)=? AND substr(v.taken_at,6,2)=? "
+                "  AND v.rank=1 AND (p.pick IS NULL OR p.pick<>'reject') "
+                f"ORDER BY {mark_tier_sql('p')} DESC, p.aesthetic DESC, "
+                "v.photo_id LIMIT 8", (year, f"{m:02d}")).fetchall()
+            if not rows:
+                continue
+            # pick_diverse 需要 photo_id/eff_code 两键; 每鸟种1张去连拍,
+            # 保持「档位 DESC, 美学 DESC」顺序取前3
+            got = self.pick_diverse(rows, per_species=1)[:3]
+            out[m - 1]["best"] = [
+                {"photo_id": r["photo_id"], "hash": r["hash"] or "",
+                 "path": r["path"], "code": r["eff_code"], "cn": r["cn"],
+                 "en": r["en"], "rating": r["rating"],
+                 "aesthetic": r["aesthetic"]} for r in got]
+        return out
+
+    def busiest_day(self, year: str) -> dict | None:
+        """该年真正最忙的「一天」(年度回顾总览卡用; yearly_report 里的
+        busiest 是最忙的「月」, 口径不同不互替)。同张数并列取日期较早
+        的一天。无记录返回 None。只读查询。"""
+        r = self.conn.execute(
+            "SELECT substr(taken_at,1,10) d, COUNT(DISTINCT photo_id) n "
+            "FROM v_records WHERE substr(taken_at,1,4)=? "
+            "GROUP BY d ORDER BY n DESC, d ASC LIMIT 1", (year,)).fetchone()
+        if not r or not r["n"]:
+            return None
+        return {"date": r["d"], "n": r["n"]}
 
     def year_timeline(self, year: str, per_month: int = 3) -> list[dict]:
         """年度时间线(年鉴时间线页): 每月按当月张数取前 N 种, 每种带

@@ -61,11 +61,16 @@ personal showcase website and a printable yearbook** with one click.
   prior re-ranking (503 optional regions); multiple birds in one photo
   become multiple records; low-confidence hits land in the **review
   queue**, where you confirm or correct them from the Top-5 candidates;
-  AI aesthetic scoring and automatic burst grouping are built in.
+  AI aesthetic scoring and automatic burst grouping are built in; photos
+  outside the library go through the **Quick ID** page — identified,
+  never imported.
 - **Culling**: step through photos one at a time with star ratings (1–5)
   and keep/pending/reject marks; batch marking and review-queue shortcuts;
   star ratings can be **written back to the photo files** (XMP/EXIF), or
   read in from them.
+- **Dedup & cull**: similar-looking photos side by side, group by group —
+  click to mark Drop, Enter keeps the rest and moves on; decided groups
+  stay out of the way and can be revisited.
 - **Life list**: browse your timeline by year and month (first-sighting
   badges), a field guide of 11,171 species (search by Chinese name /
   pinyin / scientific / English name), charts, a **year in review**
@@ -80,11 +85,17 @@ personal showcase website and a printable yearbook** with one click.
 - **Yearbook**: A4 PDF export (light/dark themes, two cover styles), with
   a cancellable progress dialog.
 
-> **About IUCN conservation status**: public release packages ship without
-> IUCN data (the IUCN terms of use require prior written permission for
-> redistribution — see [NOTICE.md](NOTICE.md)), so the field guide does not
-> show conservation status. Build from source with your own
-> `assets/data/iucn_status.json` and it will show up.
+> **About IUCN conservation status**: the package includes IUCN Red List
+> **category codes** per species (IUCN Red List **Version 2026-2**,
+> category codes only, obtained via the official API, non-commercial
+> use). Species are linked to assessments via the **AviList v2026**
+> crosswalk (eBird codes joined straight to IUCN assessment IDs, 97.8%
+> of the catalog; 9 more via a GBIF-verified name crosswalk in
+> `tools/iucn_name_aliases.json`; the rest — mostly recent eBird splits —
+> show no category). AviList is CC BY 4.0; attribution and terms are in
+> the About page and [NOTICE.md](NOTICE.md). When building from source,
+> generate the file with `tools/build_iucn_status.py` and your own free
+> IUCN account API token (`IUCN_API_TOKEN`).
 
 ## Screenshots
 
@@ -183,6 +194,15 @@ python -m venv .venv
 ```
 
 - Requires **Python 3.14**.
+- **Generate the conservation-status data yourself**: when building from
+  source, run `tools/build_iucn_status.py` with your own free IUCN
+  account API token (environment variable `IUCN_API_TOKEN`) to produce
+  `assets/data/iucn_status.json` and `iucn_meta.json` (see the `--api`
+  mode, or `--input` for an offline JSON). The species-to-assessment
+  mapping uses the in-repo AviList v2026 crosswalk
+  `tools/avilist_iucn_crosswalk.json` (CC BY 4.0; see that file's header
+  and `tools/build_avilist_crosswalk.py` for how to regenerate it), with
+  a few GBIF-verified name aliases from `tools/iucn_name_aliases.json`.
 - **Models and most data files are not in the repository**:
   `assets/models/**` (recognition / detection / aesthetic / keypoint onnx
   models) and most of `assets/data/**` are gitignored — extract them from
@@ -240,7 +260,7 @@ conventions and commit guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
   its author.
 - Third-party components and data sources (SuperPicky, the BirdTrace
   models, the eBird taxonomy and eBird Status and Trends, Chinese names
-  from the China Bird Report, IUCN, AMap, MapLibre, PySide6/Qt,
+  from the China Bird Report, IUCN, AviList, AMap, MapLibre, PySide6/Qt,
   onnxruntime, …) are listed one by one, with their license and
   attribution requirements, in [NOTICE.md](NOTICE.md); release packages
   carry the same file as `NOTICE.md`.

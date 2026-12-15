@@ -43,10 +43,18 @@ TOUR_ITEMS = [
      ("选择模式下「重新识别…」可选只跑未识别/待复核，人工确认永不覆盖",
       "Select mode → Re-identify can run only on unidentified/pending; "
       "manual verdicts are never overwritten"), "timeline"),
-    ("copy", "👀", ("视觉查重", "Visual duplicates"),
-     ("时间线「工具」菜单里的「查重…」找重复/相似照片，逐组确认才移除",
-      "Timeline → Tools → Find duplicates: review each group before "
-      "removing"), "timeline"),
+    ("layers", "🧩", ("查重取舍", "Dedup & cull"),
+     ("画面相近的照片一组一组并排比较：点照片标「不要」（=拒绝，文件不动），"
+      "回车保留其余并跳下一组。入口：左侧「工具」组或时间线 工具 ▸",
+      "Similar photos side by side, group by group: click to mark Drop "
+      "(= Reject, files untouched), Enter keeps the rest. Sidebar "
+      "“Tools” group or Timeline → Tools ▸"), "dupcull"),
+    ("sparkles", "✨", ("临时识别", "Quick ID"),
+     ("识别不在照片库里的照片：拖进来、选图或粘贴截图，一次多张。"
+      "结果只留在页面里，不导入。入口：左侧「工具」组",
+      "Identify photos that are not in the library — drop, choose or "
+      "paste several at once. Results stay on the page; nothing is "
+      "imported. Sidebar “Tools” group"), "tempid"),
     ("upload", "📤", ("记录中心导出", "Bird report export"),
      ("时间线「工具」菜单 →「记录中心…」导出 birdreport.cn 上报 CSV + "
       "每鸟种最美照归集",
@@ -342,7 +350,12 @@ class HomePage(QWidget):
                 self._tour_reset(detail)
             item.enterEvent = _enter
             item.leaveEvent = _leave
-            item.clicked.connect(lambda _=False, k=key: self.win.switch_to(k))
+            # R10: 路由优先走主窗 _nav_click(页面与动作项都处理, 例如
+            # "dupcull" 弹查重取舍对话框); 测试桩没有 _nav_click 再回落
+            item.clicked.connect(lambda _=False, k=key:
+                                 self.win._nav_click(k)
+                                 if hasattr(self.win, "_nav_click")
+                                 else self.win.switch_to(k))
             chips.addWidget(item)
         chips.invalidate()
         v.addLayout(chips)
@@ -611,7 +624,7 @@ class HomePage(QWidget):
             return lambda _=False: (self.win.switch_to("timeline"), fn())
         for text, fn, ic in (
                 (t("时间线", "Timeline"), None, "clock"),
-                (t("查重…", "Find duplicates…"), tl._open_dups, "copy"),
+                (t("查重取舍…", "Dedup && cull…"), tl._open_dups, "copy"),
                 (t("导出…", "Export…"), tl._export_wizard, "export"),
                 (t("记录中心…", "Bird report…"), tl._open_birdreport, "upload"),
                 (t("静态站…", "Static site…"), tl._open_site, "globe")):

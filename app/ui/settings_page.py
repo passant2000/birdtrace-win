@@ -700,10 +700,11 @@ class SettingsPage(QWidget):
         lay.addWidget(card_s)
 
         card4, form4 = make_card(t("关于", "About"))
-        from ..db import load_iucn_status
+        from ..db import iucn_version_label, load_iucn_status
         from ..version import VERSION
-        # IUCN 数据是可选资产(公开构建不带): 没有数据时这一项不出现
-        iucn_item = (t(" · 保护等级: IUCN 2026-1", " · Red list: IUCN 2026-1")
+        # IUCN 数据缺失时这一项不出现
+        _iucn_lbl = iucn_version_label()
+        iucn_item = (t(f" · 保护等级: {_iucn_lbl}", f" · Red list: {_iucn_lbl}")
                      if load_iucn_status() else "")
         about = QLabel(
             f"BirdTrace for Windows {VERSION}\n"

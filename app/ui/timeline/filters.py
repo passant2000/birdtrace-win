@@ -10,7 +10,7 @@ import json
 import sqlite3
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from ...i18n import t, sname
 from ... import theme
@@ -101,15 +101,22 @@ class FiltersMixin:
         self.spot_filter.blockSignals(False)
 
     def _rebuild_chips(self):
-        """重建胶囊行: 范围内鸟种(数量降序)+全部; 无范围且未筛选=隐藏。"""
+        """重建胶囊行(1.0鸟种墙折叠): 范围内鸟种(数量降序)+全部; 无范围
+        且未筛选=隐藏。年/月级(_group_level!="day")且超过3行→折叠为前
+        3行整枚胶囊(与布局同算法试排, 恰3整行绝不裁半行)+页脚「展开全部
+        N 种 ▾」; 展开时胶囊搬进QScrollArea(上限=页高45%, 树+照片流至少
+        留~55%), 页脚变「收起 ▴」且常驻滚动区外。日级=整墙平铺不设上限
+        (原行为); ≤3行时无切换钮、无滚动区。提示语在页脚(_build_ui建)。"""
         rows = self._scope_rows()
         if not rows and not self._tl_sp:
             self.chips_card.setVisible(False)
+            self._chips_capped = False
             return
         while self.chips_lay.count():
             it = self.chips_lay.takeAt(0)
             if it.widget():
-                it.widget().deleteLater()
+                it.widget().hide()       # 先摘出视区: 上一轮show过的胶囊等
+                it.widget().deleteLater()   # deleteLater落地前不许再画
 
         from PySide6.QtWidgets import QPushButton
         def _chip(text, code):
@@ -123,6 +130,10 @@ class FiltersMixin:
             c.setCursor(Qt.PointingHandCursor)
             c.mousePressEvent = lambda e, cd=code: self._pick_species(cd)
             self.chips_lay.addWidget(c)
+            # 立即show(同month_view._add_content的做法): 未show的控件在
+            # 布局里是"空项", QWidgetItem.sizeHint()报0——下面的折叠试排
+            # (_chips_flow_fit)会全测成1行, 折叠判定失灵
+            c.show()
 
         names: dict[str, str] = {}
         for v in self._raw.values():
@@ -136,19 +147,163 @@ class FiltersMixin:
             if mc:
                 agg[mc] = agg.get(mc, 0) + 1
         _chip(t(f"全部 {len(rows)}", f"All {len(rows)}"), None)
-        for code, n in sorted(agg.items(), key=lambda kv: (-kv[1], kv[0])):
+        ordered = sorted(agg.items(), key=lambda kv: (-kv[1], kv[0]))
+        for code, n in ordered:
             _chip(f"{names.get(code, code)} ×{n}", code)
-        self.chips_lay.addStretch(1)
-        tip = QLabel(t("点鸟种只看该种；再点一次恢复全部",
-                       "Click a species to filter; click again for all"))
-        tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
-                          "background:transparent;")
-        tip.setWordWrap(True)
-        self.chips_lay.addWidget(tip)
+        self._chips_total = len(ordered)
+        self._chips_tip.setText(t(
+            "点鸟种只看该种（当前范围内）；再点一次恢复全部",
+            "Click a species to filter within the current range; "
+            "click again for all"))
+        # 折叠形态判定: 日级永远整墙平铺; 年/月级按平铺宽度(卡片宽-左右
+        # margins)试排超过3行才可折叠——行数/前3行能放几枚都由
+        # _chips_flow_fit 与布局同算法得出, 宽度变化走 _refit_chips 重排
+        total_rows, fit_n, _h3 = self._chips_flow_fit(self._chips_flow_width())
+        capped = (getattr(self, "_group_level", "month") != "day"
+                  and total_rows > 3)
+        self._chips_capped = capped
+        if capped and not self._chips_open:
+            # 折叠: 只保留前3行放得下的整枚胶囊(数量降序=先见高产的), 其余删除
+            while self.chips_lay.count() > fit_n:
+                it = self.chips_lay.takeAt(self.chips_lay.count() - 1)
+                if it.widget():
+                    it.widget().hide()   # 同上: 防deleteLater落地前叠在左上角
+                    it.widget().deleteLater()
+            self._chips_toggle.setText(t(
+                f"展开全部 {self._chips_total} 种 ▾",
+                f"Show all {self._chips_total} species ▾"))
+        elif capped:
+            self._chips_toggle.setText(t("收起 ▴", "Collapse ▴"))
+        self._shape_chips_card(capped)
+        # 生效鸟种筛选行(1.0): 折叠时被选中的胶囊可能不在前3行, 这里常驻
+        # 一行「正在只看：X ×N [显示全部]」, ×N与胶囊同口径
+        self._update_chips_active(agg, names)
         self.chips_card.setVisible(True)
+        if capped and self._chips_open:
+            # 首帧滚动区viewport宽还没定: 布局稳一拍后按真实宽度校正上限
+            QTimer.singleShot(0, self._refit_chips)
+
+    def _chips_flow_width(self) -> int:
+        """胶囊墙平铺时的可用宽度=chips_inner实际能拿到的宽: 卡宽-卡
+        QSS边框(1px×2, 经contentsRect取)-卡v布局margins 16×2。卡片隐藏
+        时几何还是默认构造值(实测640), 不可信——按页宽-页面margins
+        28×2推算(卡横跨内容行, 两者相等)。试排宽度与实际排布同口径,
+        折叠前3行才不会因几px之差把胶囊挤到第4行。"""
+        if self.chips_card.isVisible():
+            w = self.chips_card.contentsRect().width()
+        else:
+            w = max(300, self.width() - 56) - 2   # -2: 卡QSS边框 1px×2
+        return max(200, w - 32)                   # -32: 卡v margins 16×2
+
+    def _chips_flow_fit(self, width: int) -> tuple:
+        """按FlowLayout._do_layout同一算法在width下试排当前胶囊,
+        返回(总行数, 前3行放得下的胶囊数, 前3行占高px)。折叠「只露3整
+        行」的上限由这里得出——与实际排布同口径, 保证绝不出现半行裁切。"""
+        m = self.chips_lay.contentsMargins()
+        sp = self.chips_lay.spacing()
+        x, y = m.left(), m.top()
+        line_h = 0
+        rows = 0
+        fit_n = 0                  # 前3行(行号0~2)放下的胶囊数
+        h3 = 0
+        for i in range(self.chips_lay.count()):
+            hint = self.chips_lay.itemAt(i).sizeHint()
+            nx = x + hint.width() + sp
+            if nx - sp > width - m.right() and line_h > 0:
+                rows += 1          # 第rows行(1基)排完折行
+                if rows == 3:
+                    h3 = y + line_h + m.bottom()
+                    fit_n = i      # item i起进入第4行: 前3行=i枚
+                x = m.left()
+                y = y + line_h + sp
+                line_h = 0
+                nx = x + hint.width() + sp
+            x = nx
+            line_h = max(line_h, hint.height())
+        rows += 1                  # 末行
+        if rows <= 3:              # 总共不超3行: 全放得下
+            h3 = y + line_h + m.bottom()
+            fit_n = self.chips_lay.count()
+        return rows, fit_n, h3
+
+    def _shape_chips_card(self, capped: bool):
+        """鸟种墙形态(1.0): chips_inner在card_v(平铺)与chips_scroll(年/
+        月级展开)之间搬运, 全程同一实例(setWidget/takeWidget只换父不销毁);
+        「正在只看」行与页脚(提示+切换钮)在滚动区外常驻——展开态也能随时
+        收起/清筛选。展开时滚动区钉在min(整墙自然高, 页高45%): 内容少
+        则恰好贴合不露滚动条, 多则滚动, 时间树+照片流始终留主体。"""
+        card_v = self.chips_card.layout()
+        want_scroll = capped and self._chips_open
+        in_scroll = (self.chips_inner.parentWidget()
+                     is self.chips_scroll.viewport())
+        if want_scroll and not in_scroll:
+            idx = card_v.indexOf(self.chips_inner)
+            if idx >= 0:
+                card_v.takeAt(idx)         # 只摘布局项, 控件不销毁
+            self.chips_scroll.setWidget(self.chips_inner)
+            self.chips_inner.show()
+        elif not want_scroll and in_scroll:
+            self.chips_scroll.takeWidget()   # 所有权归还(不deleteLater)
+            card_v.insertWidget(card_v.indexOf(self.chips_scroll),
+                                self.chips_inner)
+            self.chips_inner.show()
+        self.chips_scroll.setVisible(want_scroll)
+        self._chips_toggle.setVisible(capped)   # 日级/≤3行: 无切换钮
+        if want_scroll:
+            w = max(200, self.chips_scroll.viewport().width()
+                    or self._chips_flow_width())
+            nat = self.chips_lay.heightForWidth(w)
+            cap = max(160, int(self.height() * 0.45))
+            # 固定高=min(整墙自然高, 页高45%): 内容少则恰好贴合不留空洞,
+            # 多则钉在45%上限滚动——sizeHint不可靠(QScrollArea按内容放大),
+            # 必须显式钉住, 否则胶囊下方会留一大块空白
+            self.chips_scroll.setFixedHeight(min(nat + 2, cap))
+
+    def _toggle_chips_wall(self):
+        """鸟种墙展开/收起(1.0): 年/月级且胶囊超3行时页脚切换钮;
+        换树节点回折叠见 month_view._on_tree_click。"""
+        self._chips_open = not self._chips_open
+        self._rebuild_chips()
+
+    def _refit_chips(self):
+        """窗口尺寸变化→鸟种墙重排(1.0, 挂_resize_debounce防抖): 折叠态
+        按新宽度重算前3行放得下的胶囊(高度仍恰为3行); 展开态把滚动区
+        钉回min(整墙自然高, 页高45%)。"""
+        if not self.chips_card.isVisible() or not self._chips_capped:
+            return
+        if self._chips_open:
+            cap = max(160, int(self.height() * 0.45))
+            w = max(200, self.chips_scroll.viewport().width()
+                    or self._chips_flow_width())
+            self.chips_scroll.setFixedHeight(
+                min(self.chips_lay.heightForWidth(w) + 2, cap))
+        else:
+            self._rebuild_chips()      # 重建即按新宽度重排前3行
+
+    def _update_chips_active(self, agg: dict, names: dict):
+        """「正在只看」行(1.0): 鸟种筛选生效时显示 X ×N + [显示全部]。
+        筛选条的活性胶囊只管六维下拉(filters._rebuild_filter_chips),
+        鸟种筛选不在其中——折叠/滚走都仍可见、可一键清除。"""
+        if not self._tl_sp:
+            self._chips_active_row.setVisible(False)
+            return
+        name = names.get(self._tl_sp, self._tl_sp)
+        self._chips_active.setText(t(
+            f"正在只看：{name} ×{agg.get(self._tl_sp, 0)}",
+            f"Showing only: {name} ×{agg.get(self._tl_sp, 0)}"))
+        self._chips_active_clear.setText(t("显示全部", "Show all"))
+        self._chips_active_row.setVisible(True)
+
+    def _clear_species_filter(self):
+        """「正在只看」行的[显示全部]: 清掉鸟种筛选(_pick_species传当前
+        code即toggle回None, 与再点一次胶囊同语义)。"""
+        if self._tl_sp:
+            self._pick_species(self._tl_sp)
 
     def _pick_species(self, code):
-        """胶囊点击: 筛选/取消该鸟种(整库范围, 与连拍折叠叠加)。"""
+        """胶囊点击: 筛选/取消该鸟种。1.0鸟种墙改: 只在当前范围(树点击
+        的年/月/日)内生效(refresh按_chips_key收窄), ×N与所见照片同口径;
+        再点一次恢复全部; 换树节点筛选跟着换范围。"""
         self._tl_sp = None if self._tl_sp == code else code
         self.refresh(force=True)
 

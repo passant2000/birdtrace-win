@@ -188,7 +188,7 @@ QFrame#SidebarSep {{ color: {c["SEP"]}; background: {c["SEP"]}; max-height: 1px;
 
 QPushButton#NavItem {{
     color: {c["LABEL"]}; background: transparent; border: none;
-    border-radius: 10px; padding: 7px 14px; text-align: left;
+    border-radius: 10px; padding: 4px 14px; text-align: left;
     font-size: 14px;
 }}
 QPushButton#NavItem:hover {{ background: {c["NAV_HOVER"]}; }}

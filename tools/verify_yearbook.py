@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
-"""年度年鉴(2026-11-20 重做)验证: 统一 A4 页面模型 + 预览与 PDF 同版式
+"""年度年鉴(2026-12-14 二次重做)验证: 统一 A4 页面模型 + 预览与 PDF 同版式
 —— 页数/分页数学、深浅主题、封面满版/分栏、地图页像素、软件内 A4 预览
-(缩放)、PDF(页数/字体嵌入)、空库降级。不跑模型, 约 15 秒。"""
+(缩放)、PDF(页数/字体嵌入)、空库降级。不跑模型, 约 15 秒。
+页序: 封面 → 回顾 → 节奏 → 足迹 → 今年新种(有首录才有) → 档案 → 十八图。
+"""
 from __future__ import annotations
 
 import os
@@ -49,8 +51,6 @@ def doc_k_h(k):
 
 
 def main():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
     from PySide6.QtWidgets import QApplication
     from PySide6.QtCore import Qt
     app = QApplication(sys.argv)
@@ -110,15 +110,15 @@ def main():
     check(doc.sp_pages == max(1, (n_sp + YB.SP_PER_PAGE - 1) //
                               YB.SP_PER_PAGE),
           f"档案分页数学 ({doc.sp_pages} 页 / 每页 {YB.SP_PER_PAGE})")
-    check(doc.page_count == 2 + doc.new_pages + doc.sp_pages + 3,
-          f"总页数=封面+回顾+今年新种+档案+地图+时间线+十八图 "
+    check(doc.page_count == 5 + doc.new_pages + doc.sp_pages,
+          f"总页数=封面+回顾+节奏+足迹+今年新种+档案+十八图 "
           f"({doc.page_count}, 新种页 {doc.new_pages})")
     # 纯数学: 12 种 → 2 页档案
     fake = YB.YearbookDoc({"best18": [], "monthly": [0] * 12},
                           [{"cn": f"x{i}", "n": 1} for i in range(12)],
                           {"provinces": [], "spots": []}, [], "2026")
-    check(fake.sp_pages == 3 and fake.page_count == 8,
-          f"12 种=3 页档案(每页4张)/共 8 页 "
+    check(fake.sp_pages == 3 and fake.page_count == 5 + fake.new_pages + 3,
+          f"12 种=3 页档案(每页4张)/共 {fake.page_count} 页 "
           f"({fake.sp_pages}/{fake.page_count})")
     fake50 = YB.YearbookDoc({"best18": [], "monthly": [0] * 12},
                             [{"cn": f"x{i}", "n": 1} for i in range(50)],
@@ -150,18 +150,17 @@ def main():
     px_split = _pixel(img_split, 20, h - 20)
     check(sum(px_full) < 700, f"满版封面左下=照片压暗 ({px_full})")
     check(px_split == (255, 255, 255), f"分栏封面左下=白底 ({px_split})")
-    # 地图页: 应有强调色点位像素(倒数第 3 页, 与新种页有无无关)
-    map_i = doc.page_count - 3
+    # 地图页: 固定在第 4 页(下标 3, 与新种页有无无关), 应有强调色像素
+    # (深填色省份/鸟点点位); 框 14..196mm 宽 / 46..194mm 高 (k=2 → ×2 px)
+    map_i = 3
     img_map = _render(doc, map_i)
-    w, hh = img_map.width(), img_map.height()
     hits = 0
-    # 地图框: 14..196mm 宽 / 46..164mm 高 (k=2 → ×2 px)
-    for yy in range(int(46 * 2), int(164 * 2)):
-        for xx in range(int(14 * 2), int(196 * 2)):
+    for yy in range(int(46 * 2), int(194 * 2), 3):
+        for xx in range(int(14 * 2), int(196 * 2), 3):
             r, g, b = _pixel(img_map, xx, yy)
             if abs(r - 0x52) < 30 and abs(g - 0x7C) < 30 and abs(b - 0x70) < 30:
                 hits += 1
-    check(hits > 8, f"地图页含强调色点位(≥1 个点) ({hits} px)")
+    check(hits > 8, f"地图页含强调色(省份深填色/鸟点) ({hits} px)")
     # 全部页面可渲染(不抛异常)
     ok_all = True
     for i in range(doc.page_count):

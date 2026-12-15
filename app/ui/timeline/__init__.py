@@ -37,6 +37,13 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._group_day = None        # day级别下聚焦的日期(YYYY-MM-DD)
         self._tl_sp = None            # 鸟种筛选code(None=全部, 0.8.6胶囊)
         self._chips_key = None        # 鸟种胶囊范围=最近树点击(年/月/日)
+        # 鸟种墙折叠(1.0用户: 年/月级下鸟种墙把日期树挤出视野): 年/月级
+        # 且胶囊超过3行→折叠为前3行+「展开全部」切换钮, 展开时胶囊进
+        # QScrollArea(上限=页高45%, 树+照片流至少留~55%); 点树/启动都
+        # 回折叠态; 日级=整墙平铺(原行为)。见 filters._rebuild_chips。
+        self._chips_open = False      # 鸟种墙展开态(仅可折叠形态下有意义)
+        self._chips_capped = False    # 当前是否可折叠形态(年/月级且>3行)
+        self._chips_total = 0         # 范围内鸟种数(切换钮「展开全部 N 种」用)
         self._raw = {}                # 未过滤时间线数据(胶囊统计用)
         # 缩略图内存缓存是 LRU(2026-12-13 大图库首刷优化): 只保留最近用过
         # 的 _thumb_cap 张, 滚一遍大库不再把所有缩略图永久留在内存
@@ -92,6 +99,9 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._resize_debounce.setSingleShot(True)
         self._resize_debounce.setInterval(250)
         self._resize_debounce.timeout.connect(self._on_relayout)
+        # 鸟种墙折叠重排(1.0): 宽度变化→重算前3行放得下的胶囊/45%上限,
+        # 与列数重排共用同一防抖拍
+        self._resize_debounce.timeout.connect(self._refit_chips)
         self._build_ui()
         self._setup_shortcuts()
         # 上次的六维筛选(WP-Q1): 构造完成即恢复(动态下拉已填好), 之后
@@ -164,12 +174,67 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         lay.addWidget(self._build_sel_bar())
 
         # 鸟种胶囊行(0.8.6用户: 按选中月/日显示鸟种, 点击筛选):
-        # 默认隐藏, 点了时间树节点才出现; FlowLayout自动换行
+        # 默认隐藏, 点了时间树节点才出现; FlowLayout自动换行。
+        # 1.0鸟种墙折叠重构: 卡内三层——「正在只看」行(筛鸟种时给可见可
+        # 清除的常驻指示) + 胶囊墙主体 + 页脚(提示+展开/收起钮)。胶囊墙
+        # 主体同一个 chips_inner 实例, 平铺(日级/≤3行/折叠)时挂 card_v,
+        # 年/月级展开时搬进 chips_scroll(上限=页高45%, 树+照片流至少留
+        # ~55%); 页脚在滚动区外常驻, 展开态也能随时收起。
         from ...theme.widgets import FlowLayout
         self.chips_card = QFrame()
         self.chips_card.setObjectName("Card")
-        self.chips_lay = FlowLayout(self.chips_card, spacing=8)
-        self.chips_lay.setContentsMargins(16, 10, 16, 10)
+        card_v = QVBoxLayout(self.chips_card)
+        card_v.setContentsMargins(16, 10, 16, 10)
+        card_v.setSpacing(6)
+        self.chips_inner = QWidget(self.chips_card)
+        self.chips_lay = FlowLayout(self.chips_inner, spacing=8)
+        # 显式setSpacing: QLayout.spacing()不设时返回样式默认值(6), 而
+        # FlowLayout._do_layout实际用自持的_spacing(8)——两边同口径,
+        # filters._chips_flow_fit 的折叠试排才测得准
+        self.chips_lay.setSpacing(8)
+        self.chips_scroll = QScrollArea()
+        self.chips_scroll.setWidgetResizable(True)
+        self.chips_scroll.setFrameShape(QFrame.NoFrame)
+        self.chips_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.chips_scroll.hide()
+        # 生效鸟种筛选行(1.0): 筛选条的活性胶囊只管六维下拉(见
+        # filters._rebuild_filter_chips 注释), 鸟种筛选不在其中——被折叠
+        # 到前3行之外/展开后滚走时, 这里仍可见且可一键清除
+        act = QWidget(self.chips_card)
+        act_h = QHBoxLayout(act)
+        act_h.setContentsMargins(0, 0, 0, 0)
+        act_h.setSpacing(8)
+        self._chips_active = QLabel()
+        self._chips_active.setStyleSheet(
+            f"font-size:12px;color:{theme.ORANGE};background:transparent;")
+        self._chips_active_clear = QPushButton(t("显示全部", "Show all"))
+        self._chips_active_clear.setObjectName("Chip")
+        self._chips_active_clear.setCursor(Qt.PointingHandCursor)
+        self._chips_active_clear.clicked.connect(self._clear_species_filter)
+        act_h.addWidget(self._chips_active, 1)
+        act_h.addWidget(self._chips_active_clear)
+        act.setVisible(False)
+        self._chips_active_row = act
+        # 页脚: 提示(左)+展开/收起钮(右, 右对齐贴卡边)
+        foot = QWidget(self.chips_card)
+        foot_h = QHBoxLayout(foot)
+        foot_h.setContentsMargins(0, 0, 0, 0)
+        foot_h.setSpacing(8)
+        self._chips_tip = QLabel()
+        self._chips_tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+                                      "background:transparent;")
+        self._chips_tip.setWordWrap(True)
+        self._chips_toggle = QPushButton()
+        self._chips_toggle.setCursor(Qt.PointingHandCursor)
+        self._chips_toggle.clicked.connect(self._toggle_chips_wall)
+        self._chips_toggle.setVisible(False)
+        foot_h.addWidget(self._chips_tip, 1)
+        foot_h.addWidget(self._chips_toggle)
+        self.chips_foot = foot
+        card_v.addWidget(act)
+        card_v.addWidget(self.chips_inner)
+        card_v.addWidget(self.chips_scroll)
+        card_v.addWidget(foot)
         self.chips_card.setVisible(False)
         lay.addWidget(self.chips_card)
 
@@ -269,9 +334,25 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                 item.widget().deleteLater()
         raw = self.lib.timeline()
         self._raw = raw             # 未过滤数据(鸟种胶囊范围统计用)
-        if self._tl_sp:            # 鸟种筛选(0.8.6胶囊): 只动视图
-            raw = {ym: [p for p in v if p.get("main_code") == self._tl_sp]
-                   for ym, v in raw.items()}
+        if self._tl_sp:
+            # 鸟种筛选(0.8.6胶囊; 1.0鸟种墙改): 只在胶囊范围(树点击的
+            # 年/月/日)内过滤, 范围外月份/日期不出现——胶囊×N与所见照片
+            # 同口径; 未点过树=整库。仍只动视图, 与其余筛选叠加。
+            key = self._chips_key
+            if key and "|" in key:     # 日范围: ym收窄到当月再按ISO日期
+                day = "-".join(key.split("|", 1))
+                raw = {ym: [p for p in v
+                            if p.get("main_code") == self._tl_sp
+                            and self._iso_date(p.get("taken_at")) == day]
+                       for ym, v in raw.items() if ym.startswith(key[:7])}
+            elif key:                  # 月/年范围: ym前缀匹配(年"YYYY"含各月)
+                raw = {ym: [p for p in v
+                            if p.get("main_code") == self._tl_sp]
+                       for ym, v in raw.items() if ym.startswith(key)}
+            else:
+                raw = {ym: [p for p in v
+                            if p.get("main_code") == self._tl_sp]
+                       for ym, v in raw.items()}
             raw = {ym: v for ym, v in raw.items() if v}
         # 评分/选片筛选(1.0冲刺①+⑨): 只动视图, 与鸟种胶囊叠加
         ri = self.rating_filter.currentIndex() if hasattr(self, "rating_filter") else 0

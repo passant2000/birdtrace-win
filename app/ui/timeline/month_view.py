@@ -426,8 +426,15 @@ class MonthViewMixin:
         点具体日期=内容区改按**日**分组(各日小标题, 2026-11-04用户);
         点年/月=按月分组(默认)。级别变化时重建内容区。"""
         key = item.data(0, Qt.UserRole)
+        prev_key = getattr(self, "_chips_key", None)
         self._chips_key = key      # 鸟种胶囊范围跟树点击(0.8.6)
+        # 鸟种墙(1.0): 范围变了→鸟种墙回折叠态, 且重刷一次——胶囊计数按
+        # 新范围重算, 生效中的鸟种筛选跟着换范围(×N与所见照片同口径)
+        rescope = key != prev_key
+        if rescope:
+            self._chips_open = False
         target = None
+        level_chg = False
         if key and "|" in key:
             # key="YYYY-MM|DD"——_group_day必须存完整ISO日期"YYYY-MM-DD":
             # refresh的day模式按 iso==focus 与 ym==focus[:7] 过滤,
@@ -438,14 +445,16 @@ class MonthViewMixin:
                 # 级别切换: 按日分组并重建(重建后走下方滚动定位)
                 self._group_level = "day"
                 self._group_day = day
-                self.refresh(force=True)
-                self._retarget_tree_item(key)
+                level_chg = True
         elif key:
             if getattr(self, "_group_level", "month") != "month":
                 self._group_level = "month"
                 self._group_day = None
-                self.refresh(force=True)
-                self._retarget_tree_item(key)
+                level_chg = True
+        if level_chg or rescope:
+            self.refresh(force=True)
+        if level_chg:
+            self._retarget_tree_item(key)
         offset = 0
         if key and "|" in key:
             ent = self._day_item.get(key)

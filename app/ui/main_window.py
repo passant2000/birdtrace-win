@@ -38,6 +38,11 @@ def _nav() -> list[tuple[str, str, str]]:
         ("yearreview", t("年度回顾", "Year in review"), "archive"),
         ("review", t("待复核", "Pending review"), "tidy"),
         ("import", t("导入", "Import"), "tidy"),
+        # 工具组(2026-12-15): 临时识别独立成页 + 查重取舍入口——
+        # dupcull不是页面, _nav_click里拦截弹DupDialog(见下)
+        ("tempid", t("临时识别", "Quick ID"), "tools"),
+        # EN侧&&转义: 裸&会被QPushButton当助记符吞掉(显示成"Dedup cull")
+        ("dupcull", t("查重取舍", "Dedup && cull"), "tools"),
         ("settings", t("设置", "Settings"), "bottom"),
         ("about", t("关于", "About"), "bottom"),
         # 帮助(WP-Q4): 不是页面, 点击开对话框(_nav_click里拦截)
@@ -54,6 +59,7 @@ def _nav_group_label(group: str) -> str:
         "gallery": t("图库", "Gallery"),
         "archive": t("档案", "Archive"),
         "tidy": t("整理", "Organize"),
+        "tools": t("工具", "Tools"),
     }.get(group, "")
 
 
@@ -105,7 +111,7 @@ class MainWindow(QMainWindow):
                     and not self.isMaximized():
                 self.setWindowState(self.windowState() | Qt.WindowMaximized)
         last = self.lib.get_setting("last_page", "")
-        top_keys = {k for k, _l, _g in _nav()} - {"help", "sample"}
+        top_keys = {k for k, _l, _g in _nav()} - {"help", "sample", "dupcull"}
         self.switch_to(last if last in top_keys else "home")
         # 老库美学分回填: 延后到启动稳定后安静跑(导入/识别进行中会自动让路)
         from PySide6.QtCore import QTimer
@@ -218,6 +224,10 @@ class MainWindow(QMainWindow):
         if key == "sample":        # 示例库(WP-SAMPLE): 是动作不是页面
             self.open_sample_library()
             return
+        if key == "dupcull":       # 查重取舍(工具组): 是动作不是页面, 弹对话框
+            from .dup_dialog import DupDialog
+            DupDialog(self.lib, self).exec()   # 关闭时对话框自己发library_changed
+            return
         self.switch_to(key)
 
     # ---- 后台编排委托(c12): 同签名, 调用点零改动 ----
@@ -284,6 +294,9 @@ class MainWindow(QMainWindow):
         from .about_page import AboutPage
         self.pages["about"] = AboutPage(self.lib, self, self.assets)
         self.pages["settings"] = SettingsPage(self.lib, self)
+        # 临时识别(2026-12-15): 从导入页小对话框升级为侧栏独立页(工具组)
+        from .temp_id_page import TempIdPage
+        self.pages["tempid"] = TempIdPage(self.lib, self)
         for key, _l, _g in _nav():
             if self.pages.get(key) is not None:   # help(WP-Q4)不是页面
                 self.stack.addWidget(self.pages[key])
@@ -294,7 +307,9 @@ class MainWindow(QMainWindow):
         side.setObjectName("Sidebar")
         side.setFixedWidth(190)
         lay = QVBoxLayout(side)
-        lay.setContentsMargins(14, 14, 14, 12)
+        # 上下留白收一点(2026-12-15临时识别进侧栏后16个导航项, 1280×820
+        # 150%缩放下导航区再无富余——见 tools/verify_temp_id_page.py 断言)
+        lay.setContentsMargins(14, 12, 14, 10)
         lay.setSpacing(4)
 
         logo = QLabel()
@@ -317,11 +332,14 @@ class MainWindow(QMainWindow):
         sub.setAlignment(Qt.AlignHCenter)
         lay.addWidget(title)
         lay.addWidget(sub)
-        lay.addSpacing(10)
+        lay.addSpacing(6)
 
         # 导航区可滚动(2026-11-30审视): 11个导航项+组标题自然高约761px, 而
         # 窗口最小高540——窗口不够高时按钮被压扁、文字切成一条条(1366×768
         # 或1080p开150%缩放都会遇到)。现在放不下就在导航区内部滚动。
+        # (2026-12-15临时识别+查重取舍进侧栏后16项: NavItem收成30px高
+        # (padding 7→4), 1280×820 100%/150%缩放下导航区不滚动, 富余40+px
+        # ——断言在 tools/verify_temp_id_page.py。)
         from PySide6.QtWidgets import QScrollArea
         self.nav_scroll = QScrollArea()
         self.nav_scroll.setObjectName("SidebarScroll")
@@ -381,7 +399,7 @@ class MainWindow(QMainWindow):
                 b.setObjectName("NavItem")
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
-                b.setMinimumHeight(34)      # 不许被布局压到比一行文字还矮
+                b.setMinimumHeight(30)      # 不许被布局压到比一行文字还矮
                 b.clicked.connect(lambda _=False, k=key: self._nav_click(k))
                 nlay.addWidget(b)
                 self._nav_buttons[key] = b
@@ -457,6 +475,10 @@ class MainWindow(QMainWindow):
         if key == "map" and self.pages["map"] is None:
             self.pages["map"] = map_page.MapPage(self.lib, self)
             self.stack.addWidget(self.pages["map"])
+        if self.pages.get(key) is None:
+            # 非页面动作项(help/示例库/查重取舍——正常在_nav_click已被拦截,
+            # 这里兜底: 不切页不记last_page, 否则setCurrentWidget(None)崩)
+            return
         for k, b in self._nav_buttons.items():
             b.setChecked(k == key)
         # 选中的导航项滚入可视范围(侧栏放不下要滚时, 否则当前页对应的
@@ -473,8 +495,9 @@ class MainWindow(QMainWindow):
         page = self.pages[key]
         if page is not None and hasattr(page, "refresh"):
             page.refresh()
-        # 启动页记忆(WP-Q1): 顶层页面切换成功后写入(子页面态不单独记)
-        if key in self._nav_buttons and key != "help":
+        # 启动页记忆(WP-Q1): 顶层页面切换成功后写入(子页面态不单独记);
+        # 动作项(help/示例库/查重取舍)不是页面, 不写
+        if self.pages.get(key) is not None:
             self.lib.set_setting("last_page", key)
 
     def _refresh_pages(self):
@@ -625,6 +648,9 @@ class MainWindow(QMainWindow):
         mp = self.pages.get("map")
         if mp is not None and hasattr(mp, "on_page_hidden"):
             mp.on_page_hidden()     # 地图视角存 map_view_<引擎>
+        tp = self.pages.get("tempid")
+        if tp is not None and hasattr(tp, "on_app_closing"):
+            tp.on_app_closing()     # 临时识别: 杀常驻识别子进程(2026-12-15)
         super().closeEvent(e)
 
     def open_species(self, code: str):

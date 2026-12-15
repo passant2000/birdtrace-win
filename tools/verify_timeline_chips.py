@@ -118,7 +118,7 @@ app.processEvents()
 check(page._tl_sp is None and len(page._grid_items) == 3,
       "再点B→恢复当天全部3张")
 
-print("\n[4] 月份节点: 回月模式+胶囊=当月+整库筛选")
+print("\n[4] 月份节点: 回月模式+胶囊=当月+范围内筛选(1.0鸟种墙改)")
 m5 = find_item("2026-05")
 page._on_tree_click(m5, 0)
 app.processEvents()
@@ -127,10 +127,10 @@ texts3 = [page.chips_lay.itemAt(i).widget().text()
           for i in range(page.chips_lay.count())
           if page.chips_lay.itemAt(i).widget() is not None]
 check(any(x.startswith("全部 4") for x in texts3), f"点5月→胶囊=当月4张: {texts3[:2]}")
-page._pick_species(B)          # 月模式筛选=整库范围
+page._pick_species(B)          # 1.0鸟种墙改: 只筛当月(原为整库范围)
 app.processEvents()
-check(page._tl_sp == B and len(page._grid_items) == 2,
-      f"月模式筛B→整库2张B (实际{len(page._grid_items)})")
+check(page._tl_sp == B and len(page._grid_items) == 1,
+      f"月模式筛B→当月1张B (实际{len(page._grid_items)})")
 page._pick_species(B)
 app.processEvents()
 check(len(page._grid_items) == 5, "复位→整库5张")

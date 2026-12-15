@@ -46,13 +46,14 @@ BUILTIN_MANIFEST = "data_manifest.json"      # 内置清单(程序目录 assets/
 PACK_FORMAT = "birdtrace-data"
 USER_AGENT = f"BirdTrace-Win/{VERSION}"
 
-# 可以进包的数据文件(15.2 白名单); 白名单之外一律忽略并计数
+# 可以进包的数据文件(15.2 白名单, 含 IUCN 等级码与版本元数据); 白名单之外一律忽略并计数
 WHITELIST = (
     "sp_regions.json",
     "regions.json",
     "country_zh.json",
     "cn_name_overrides.json",
     "iucn_status.json",
+    "iucn_meta.json",
     "bird_culture.sqlite",
     "details_v2.btd",
     "details_index_v2.bin",

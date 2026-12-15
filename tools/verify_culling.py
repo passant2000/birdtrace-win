@@ -356,8 +356,8 @@ check(all(lib.conn.execute("SELECT COUNT(*) FROM records WHERE photo_id=?",
                            (p,)).fetchone()[0] == 0 for p in pids),
       "全量清空生效")
 
-# ---------- [9] 视觉查重(1.0冲刺③) ----------
-print("[9] 视觉查重")
+# ---------- [9] 查重取舍(WP-DUPCULL 重做) ----------
+print("[9] 查重取舍")
 # 造重复: 同一张图两份(同hash=层1) + 相似对(同图不同hash=层2)
 dup_src = PROJ / "data/test_images/Ardea_cinerea.jpg"
 bid = lib.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()["id"]
@@ -388,18 +388,120 @@ sim_ids = {i for g in res["similar"] for i in g}
 check(pa in exact_ids and pc in exact_ids, "层1: 同hash重导入入 exact 组")
 check(pa in sim_ids and pb in sim_ids, "层2: 重压缩副本(同月)入 similar 组")
 check(all(len(g) >= 2 for g in res["similar"]), "similar 组≥2张")
-# UI 冒烟
+# UI 冒烟(2026-12-15 查重取舍重做: 一组一组并排对比+快速取舍)
 from app.ui.dup_dialog import DupDialog
+import app.ui.dup_dialog as _dd_mod
+picks_before = {r["id"]: (r["pick"] or "") for r in
+                lib.conn.execute("SELECT id, pick FROM photos")}
 dd = DupDialog(lib, win)
-check(dd.summary.text() and "2" in dd.summary.text(), "查重对话框扫描+摘要(层1+层2)")
-ids_sel = dd._selected_ids()
-check(ids_sel == [], "默认无选中(人工确认原则)")
+app.processEvents()
+check("完全相同 2 组 · 画面相似 1 组" in dd.summary.text(),
+      f"查重对话框扫描+摘要(层1+层2) (got {dd.summary.text()})")
+check([g["kind"] for g in dd._groups] == ["exact", "exact", "similar"],
+      f"三组候选, exact 组在前 (got {[g['kind'] for g in dd._groups]})")
+g_ex = next(g for g in dd._groups
+            if g["kind"] == "exact" and len(g["ids"]) == 3)
+check(dd._eff_keep(g_ex) == min(g_ex["ids"]),
+      "完全相同组(b2/dup_a/dup_c)建议保留=最早导入(其余带「建议不要」提示)")
 dd.close()
+app.processEvents()
+picks_after = {r["id"]: (r["pick"] or "") for r in
+               lib.conn.execute("SELECT id, pick FROM photos")}
+check(picks_after == picks_before, "冒烟不写库(人工确认原则)")
 # 移除一条后重复消失
 lib.remove_photo(pb)
 res2 = lib.find_duplicates()
 check(pb not in {i for g in res2["similar"] for i in g} and
       pb not in {i for g in res2["exact"] for i in g}, "移除记录后不再列候选")
+
+# R10: 首页导览卡「查重取舍」→ 主窗 _nav_click("dupcull") → DupDialog
+import app.ui.home_page as HP
+from PySide6.QtWidgets import QPushButton as _QPB
+
+
+class _FakeTL:
+    def _open_dups(self):
+        pass
+
+    def _export_wizard(self):
+        pass
+
+    def _open_birdreport(self):
+        pass
+
+    def _open_site(self):
+        pass
+
+
+class _Pages(dict):
+    def __missing__(self, k):
+        w = _FakeTL()
+        self[k] = w
+        return w
+
+
+class _NavWin:
+    pages = _Pages()
+
+    def __init__(self):
+        self.nav_calls = []
+        self.dialogs = []
+
+    def _nav_click(self, k):
+        self.nav_calls.append(k)
+        if k == "dupcull":            # 与 main_window._nav_click 同语义
+            self.dialogs.append(_dd_mod.DupDialog(lib, self))
+
+
+class _DupStub:
+    last = None
+
+    def __init__(self, lib_, win_):
+        _DupStub.last = self
+
+
+_orig_dup = _dd_mod.DupDialog
+_dd_mod.DupDialog = _DupStub
+nw = _NavWin()
+hp = HP.HomePage(lib, nw)
+hp.refresh()          # 卡片在 refresh() 里构建(__init__ 只搭骨架)
+hp.resize(1200, 900)
+hp.show()
+app.processEvents()
+_tour_chips = [w for w in hp.findChildren(_QPB)
+               if w.text().endswith("查重取舍")]
+check(bool(_tour_chips), "R10: 导览区有「查重取舍」卡片")
+if _tour_chips:
+    _tour_chips[0].click()
+    app.processEvents()
+    check(nw.nav_calls == ["dupcull"] and _DupStub.last is not None,
+          "R10: 点卡片 → _nav_click('dupcull') → DupDialog 打开(打桩)")
+
+
+class _SwitchWin:
+    pages = _Pages()
+
+    def __init__(self):
+        self.sw = []
+
+    def switch_to(self, k):
+        self.sw.append(k)
+
+
+sw = _SwitchWin()
+hp2 = HP.HomePage(lib, sw)
+hp2.refresh()
+hp2.resize(1200, 900)
+hp2.show()
+app.processEvents()
+_chips2 = [w for w in hp2.findChildren(_QPB) if w.text().endswith("查重取舍")]
+_chips2[0].click()
+app.processEvents()
+check(sw.sw == ["dupcull"], "R10: 无 _nav_click 的桩回落 switch_to('dupcull')")
+hp.close()
+hp2.close()
+_dd_mod.DupDialog = _orig_dup
+app.processEvents()
 
 
 # ---------- [10] 记录中心导出(1.0冲刺④) ----------

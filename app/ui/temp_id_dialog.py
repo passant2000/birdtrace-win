@@ -3,12 +3,12 @@
 
 与库内识别同一条链路(检测→裁剪→分类→先验重排, 子进程 --recognize-worker,
 CPU推理与查看器画框识别同款), 但结果只在本对话框展示, 绝不写 photos/records。
-入口: 导入页来源卡「临时识别…」。
+入口: 主窗口侧栏「临时识别」页(批量); 导入页来源卡的「临时识别…」按钮
+现在是切到那个页的跳转入口——本对话框保留(单张场景/既有验证脚本仍用),
+纯函数(RAW解码/内嵌JPEG/请求行/响应解析)抽在 app/core/temp_id.py 两处共用。
 """
 from __future__ import annotations
 
-import json
-import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QProcess, QTimer
@@ -17,11 +17,10 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from .. import theme
+from ..core.temp_id import (RAW_EXTS as _RAW_EXTS, decode_raw,
+                            parse_response, region_param, request_line,
+                            tmp_dir as _shared_tmp_dir)
 from ..i18n import t, sname
-
-# 相机RAW格式(rawpy/LibRaw解码): 索尼/佳能/尼康/富士/奥巴/松下/宾得/三星/DNG
-_RAW_EXTS = (".arw", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2",
-             ".dng", ".pef", ".srw")
 
 
 class TempIdDialog(QDialog):
@@ -38,8 +37,7 @@ class TempIdDialog(QDialog):
         self._pending_pix: QPixmap | None = None
         self._annotated_pix: QPixmap | None = None
         self._pending_line: bytes | None = None
-        self._tmp_dir = Path(tempfile.gettempdir()) / "birdtrace_tmpid"
-        self._tmp_dir.mkdir(exist_ok=True)
+        self._tmp_dir = _shared_tmp_dir()   # %TEMP%/birdtrace_tmpid(共享)
 
         self.setWindowFlags(self.windowFlags() | Qt.WindowMinimizeButtonHint
                             | Qt.WindowMaximizeButtonHint)
@@ -136,18 +134,11 @@ class TempIdDialog(QDialog):
         self._recognize_file(Path(p))
 
     def _decode_raw(self, path: Path) -> Path | None:
-        """相机RAW → 临时JPG(rawpy/LibRaw解码, camera白平衡, 半尺寸省内存)。"""
-        import rawpy
-        try:
-            with rawpy.imread(str(path)) as rw:
-                rgb = rw.postprocess(use_camera_wb=True, half_size=True)
-        except rawpy.LibRawFileUnsupportedError:
-            # 压缩档位上游LibRaw不支持(如尼康Z8/Z9「高效RAW HE/HE*」):
-            # 元数据能读、像素解不开。兜底=FastStone同款思路, 抠相机内嵌的
-            # 全尺寸JPEG走识别(相机自己渲染的, 识别足够); 抠不出才报人话。
-            emb = self._extract_embedded_jpeg(path)
-            if emb is not None:
-                return emb
+        """相机RAW → 临时JPG(纯函数在 app/core/temp_id, 这里只拼文案)。"""
+        out, err = decode_raw(path, self._tmp_dir)
+        if out is not None:
+            return out
+        if err == "unsupported":
             self.status.setText(t(
                 "RAW 解码失败：该压缩格式内置解码器暂不支持，也未找到"
                 "内嵌预览（如尼康「高效RAW HE/HE*」等新格式）。可导出JPG后"
@@ -157,92 +148,16 @@ class TempIdDialog(QDialog):
                 "was found (e.g. Nikon High-Efficiency HE/HE* NEF). Export "
                 "a JPG, or convert to DNG with Adobe DNG Converter and try "
                 "again."))
-            return None
-        except Exception as e:
+        elif err:
             self.status.setText(t(
-                f"RAW 解码失败：{str(e)[:120]}",
-                f"RAW decode failed: {str(e)[:120]}"))
-            return None
-        from PIL import Image
-        out = self._tmp_dir / (path.stem + "_raw.jpg")
-        Image.fromarray(rgb).save(str(out), "JPEG", quality=92)
-        return out
+                f"RAW 解码失败：{err[:120]}",
+                f"RAW decode failed: {err[:120]}"))
+        return None
 
     def _extract_embedded_jpeg(self, path: Path) -> Path | None:
-        """TIFF系RAW抠出相机内嵌的最大JPEG(FastStone同款思路)。
-
-        NEF/ARW/CR2/RAF/ORF/RW2等都是TIFF容器, 内嵌相机自己渲染的JPEG预览
-        (NEF含全尺寸约5MB)—— LibRaw追不上的新压缩档(尼康HE等)照样有预览可
-        用。CR3(ISO-BMFF容器)不适用, 但LibRaw本就支持CR3, 走不到这里。
-        成功返回临时JPG路径; 非TIFF/无内嵌JPEG/解析异常返回None。"""
-        import struct
-        try:
-            data = path.read_bytes()
-            if data[:2] not in (b"II", b"MM"):
-                return None
-            bo = "<" if data[:2] == b"II" else ">"
-
-            def parse_ifd(off):
-                n = struct.unpack_from(bo + "H", data, off)[0]
-                ent = {}
-                for i in range(n):
-                    e = off + 2 + i * 12
-                    tag, typ, cnt = struct.unpack_from(bo + "HHI", data, e)
-                    nb = cnt * {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1,
-                                9: 4, 10: 8, 13: 4}.get(typ, 1)
-                    if nb <= 4:
-                        raw = data[e + 8:e + 8 + nb]
-                    else:
-                        o = struct.unpack_from(bo + "I", data, e + 8)[0]
-                        raw = data[o:o + nb]
-                    if typ in (3, 8):
-                        vals = list(struct.unpack_from(bo + str(cnt) + "H",
-                                                       raw))
-                    elif typ in (4, 9, 13):
-                        vals = list(struct.unpack_from(bo + str(cnt) + "I",
-                                                       raw))
-                    else:
-                        vals = raw
-                    ent[tag] = (typ, cnt, vals)
-                nxt = struct.unpack_from(bo + "I", data, off + 2 + n * 12)[0]
-                return ent, nxt
-
-            def embedded_blob(ent):
-                jif = ent.get(513, (0, 0, [0]))[2]
-                jifl = ent.get(514, (0, 0, [0]))[2]
-                if jif and jifl:
-                    blob = data[jif[0]:jif[0] + jifl[0]]
-                    if blob[:2] == b"\xff\xd8":
-                        return blob
-                so = ent.get(273, (0, 0, []))[2]
-                sbc = ent.get(279, (0, 0, []))[2]
-                if so and sbc and len(so) == len(sbc):
-                    blob = b"".join(data[a:a + b] for a, b in zip(so, sbc))
-                    if blob[:2] == b"\xff\xd8":
-                        return blob
-                return None
-
-            best = None
-            seen = set()
-            pending = [struct.unpack_from(bo + "I", data, 4)[0]]
-            while pending:
-                off = pending.pop(0)
-                if not off or off in seen:
-                    continue
-                seen.add(off)
-                ent, nxt = parse_ifd(off)
-                blob = embedded_blob(ent)
-                if blob and (best is None or len(blob) > len(best)):
-                    best = blob
-                pending.append(nxt)
-                pending.extend(ent.get(0x14A, (0, 0, []))[2])   # SubIFDs
-            if not best:
-                return None
-            out = self._tmp_dir / (path.stem + "_emb.jpg")
-            out.write_bytes(best)
-            return out
-        except Exception:
-            return None
+        """TIFF系RAW抠内嵌JPEG(纯函数在 app/core/temp_id, 保留方法兼容旧调用)。"""
+        from ..core.temp_id import extract_embedded_jpeg
+        return extract_embedded_jpeg(path, self._tmp_dir)
 
     # ---- 识别(QProcess常驻worker, 协议同库内识别) ----
     def _recognize_file(self, path: Path):
@@ -265,10 +180,9 @@ class TempIdDialog(QDialog):
         self._show_preview([])
         self.results.setText(t("识别中…", "Recognizing…"))
         self.status.setText(t(f"识别中: {path.name}", f"Recognizing: {path.name}"))
-        region = self.lib.get_setting("default_region", "GLOBAL") or ""
-        if region == "GLOBAL":
-            region = ""
-        line = f"{self._pid}\t{path}\t{region}\t\n".encode("utf-8")
+        line = request_line(self._pid, path,
+                            region_param(self.lib.get_setting(
+                                "default_region", "GLOBAL")))
         if self._proc.state() == QProcess.Starting:
             # 刚start还没起来: 直接write可能被丢, 挂到started信号再发
             self._pending_line = line
@@ -308,13 +222,9 @@ class TempIdDialog(QDialog):
             .decode("utf-8", "replace")
         while "\n" in self._buf:
             line, self._buf = self._buf.split("\n", 1)
-            line = line.strip()
-            if not line.startswith("{"):
+            res = parse_response(line)
+            if res is None:
                 continue    # EP告警等杂线
-            try:
-                res = json.loads(line)
-            except ValueError:
-                continue
             if int(res.get("pid", -1)) != self._pid:
                 continue    # 过期结果
             self._apply(res)

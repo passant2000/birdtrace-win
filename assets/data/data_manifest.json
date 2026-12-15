@@ -1,7 +1,7 @@
 {
  "format": "birdtrace-data",
- "data_version": "2026-12-14",
- "built_at": "2026-12-14T13:50:25",
+ "data_version": "2026-12-15",
+ "built_at": "2026-12-15T08:00:09",
  "notes": "",
  "files": [
   {
@@ -26,8 +26,13 @@
   },
   {
    "path": "iucn_status.json",
-   "sha256": "f0eaab9705d44431a067f57294bcab724749195c49e0ae9667aee39047a55589",
-   "size": 182731
+   "sha256": "279f81008b9f4ecfff674c4ceb732435c416e6a34d1dc663cffe2e0d2e972a07",
+   "size": 184738
+  },
+  {
+   "path": "iucn_meta.json",
+   "sha256": "a23d9b1a6e7f3ad413aa2eb89e48d070be65b895362876186c10c2bdeaf07008",
+   "size": 922
   },
   {
    "path": "bird_culture.sqlite",

@@ -9,8 +9,9 @@
       外部环境恰好带该变量也不会误打成公开包。
   公开包: .venv/Scripts/python.exe packaging/make_release.py --public
       给PyInstaller子进程env设 BT_PUBLIC_BUILD=1, birdtrace.spec 据此把
-      两个凭据模块加入 excludes——公开包不含任何凭据; 发布前必须跑
-      tools/assert_pkg_100.py --public。
+      两个凭据模块加入 excludes——公开包不含任何凭据, 随包包含 IUCN 保护
+      等级码与版本元数据(assets/data/iucn_status.json、iucn_meta.json);
+      发布前必须跑 tools/assert_pkg_100.py --public。
 产物: packaging/dist/birdtrace/ (含 鸟迹BirdTrace.exe 与 assets/)。
 两种包输出目录相同, 不能同时存在: 换打另一种前先删掉 packaging/dist。
 """
@@ -34,6 +35,7 @@ COPY_FILES = [
     "assets/data/sp_regions.json",
     "assets/data/country_zh.json",
     "assets/data/iucn_status.json",
+    "assets/data/iucn_meta.json",
     "assets/data/cn_name_overrides.json",
     "assets/data/model_manifest.properties",
     "assets/data/details_v2.btd",
@@ -238,8 +240,6 @@ def main():
                      DIST / "assets" / "models" / m)
         print("copy", m)
     for rel in COPY_FILES:
-        if public and rel == "assets/data/iucn_status.json":
-            continue  # IUCN 条款要求再分发须事先书面许可, 公开包不带
         dst = DIST / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(PROJ / rel, dst)
@@ -304,7 +304,17 @@ def main():
     print("RELEASE READY:", DIST)
     print("=" * 62)
     if public:
-        print("公开包：不含任何凭据，不含 IUCN 保护等级数据；"
+        _im_path = PROJ / "assets" / "data" / "iucn_meta.json"
+        _iver = ""
+        if _im_path.is_file():
+            try:
+                import json as _json
+                _iver = str(_json.loads(_im_path.read_text(encoding="utf-8"))
+                            .get("red_list_version") or "").strip()
+            except Exception:
+                _iver = ""
+        _iver_txt = f"（Version {_iver}）" if _iver else ""
+        print(f"公开包：不含任何凭据，含 IUCN 保护等级码{_iver_txt}；"
               "发布前必须跑 tools/assert_pkg_100.py --public")
     else:
         print("个人包：已内置本机凭据，只能自用，不得公开")

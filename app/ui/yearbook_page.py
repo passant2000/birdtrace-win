@@ -3,9 +3,13 @@
 ——与导出的 PDF 同一套排版(app/core/yearbook.py, 规范 §3.4 单一边界),
 支持适应宽度/缩放预览; 页头选年份与导出(导出可选深浅主题+封面样式)。
 
-数据全部真实: yearly_report / year_species / year_geo / year_timeline,
+数据全部真实: yearly_report / year_species / year_geo / year_timeline
+/ year_month_stats / busiest_day(老库缺哪个字段/方法就降级省略),
 不虚构位置、不重复照片填格。预览按窗口实际尺寸×DPR 取高清图, 缺的
 大图后台线程补(绝不卡界面解码原图), 高分屏不再发糊。
+
+页序与导出 PDF 完全一致(见 app/core/yearbook.py 模块头):
+封面 → 年度回顾 → 年度节奏 → 年度足迹 → 今年新种 → 鸟种档案 → 十八图。
 """
 from __future__ import annotations
 

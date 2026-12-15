@@ -159,6 +159,34 @@ def main() -> int:
         finally:
             close(lib)
 
+    # ---- [5] load_iucn_meta & iucn_version_label ----
+    print("[5] load_iucn_meta & iucn_version_label")
+    with tempfile.TemporaryDirectory(prefix="bt_iucn_meta_empty_") as td:
+        saved = db.ASSETS
+        db.ASSETS = Path(td)
+        try:
+            check(db.load_iucn_meta() == {},
+                  "缺 iucn_meta.json → load_iucn_meta() 返回空字典")
+            check(db.iucn_version_label() == "IUCN",
+                  "缺 iucn_meta.json → iucn_version_label() 返回 'IUCN'")
+        finally:
+            db.ASSETS = saved
+    with tempfile.TemporaryDirectory(prefix="bt_iucn_meta_ok_") as td:
+        saved = db.ASSETS
+        db.ASSETS = Path(td)
+        try:
+            (Path(td) / "data").mkdir()
+            (Path(td) / "data" / "iucn_meta.json").write_text(
+                json.dumps({"red_list_version": "2026-2", "source": "IUCN Red List"}),
+                encoding="utf-8")
+            meta = db.load_iucn_meta()
+            check(meta.get("red_list_version") == "2026-2",
+                  "有 iucn_meta.json → load_iucn_meta() 读出版本号")
+            check(db.iucn_version_label() == "IUCN 2026-2",
+                  "有 iucn_meta.json → iucn_version_label() 返回 'IUCN 2026-2'")
+        finally:
+            db.ASSETS = saved
+
     print()
     print(f"===== PASS={OK['n']} =====")
     if FAILED["v"]:

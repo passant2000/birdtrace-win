@@ -942,7 +942,7 @@ def run(app):
     items = [(a.isSeparator(), a.text()) for a in acts]
     seq = [txt for sep, txt in items if not sep]
     # WP-P 六项的相对顺序(其他 WP 可能往各组里加新项, 用"子序列"断言)
-    mine = ["导出…", "记录中心…", "静态站…", "同步到云端…", "查重…",
+    mine = ["导出…", "记录中心…", "静态站…", "同步到云端…", "查重取舍…",
             "从照片文件读取星级…"]
     pos = [seq.index(x) if x in seq else -1 for x in mine]
     check(all(p >= 0 for p in pos)
@@ -955,7 +955,7 @@ def run(app):
     check(len(sep_pos) == 3
           and sep_pos[0] < items.index((False, "导出…"))
           and sep_pos[1] < items.index((False, "同步到云端…"))
-          and sep_pos[2] < items.index((False, "查重…")),
+          and sep_pos[2] < items.index((False, "查重取舍…")),
           "组名位置: 导出组在前/发布组在前/整理组在前")
     check(all(a.toolTip() for a in m.actions() if not a.isSeparator()),
           "各项提示文字保持非空(槽与提示不变)")

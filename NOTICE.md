@@ -78,16 +78,43 @@
   https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.zh-Hans
 
 ### IUCN 红色名录保护等级
-- **用到的部分**：鸟种受威胁等级（`iucn_status.json`）。
-- **现状**：**公开发布包不随包分发该文件**，公开包中因此不显示 IUCN 保护等级；
-  程序缺该文件时照常运行，只是不显示这一项。
-- **许可/条款**：IUCN Red List Terms and Conditions of Use——数据仅限保护/教育/
-  科研等非商业用途；**任何形式的再分发须经 IUCN 事先书面许可**（免费非商业
-  不构成例外）；使用须完整致谢并注明所用的 Red List 版本。项目所有者将向
-  IUCN 申请再分发书面许可，取得后再随数据包提供该文件；自行构建的包若带
-  该文件，许可合规由构建者自行负责。署名格式： IUCN Red List of Threatened
-  Species（注明版本年份， https://www.iucnredlist.org ）。
-- 来源： https://www.iucnredlist.org/terms/terms-of-use
+- **用到的部分**：鸟种受威胁等级码（`iucn_status.json`，每个鸟种一个
+  2 字母 Red List 等级码，如 EN/VU/LC；不包含种群趋势等其它数据）。
+  所用版本见 `iucn_meta.json`（当前为 **Version 2026-2**），「关于」页
+  与设置页也注明版本与出处。等级数据全部取自官方 IUCN 发布；与 eBird
+  鸟种库的对应关系以 **AviList v2026 对应表**为准（见下节，eBird 物种
+  代码直连 IUCN 评估条目编号），其余 9 条用仓库里的学名对照表
+  `tools/iucn_name_aliases.json`（每条都用 GBIF 物种名录核对过）补充，
+  仍无法对应的鸟种（约 2%，多为 eBird 新拆分种）不显示等级。
+- **来源与引用**：通过 **IUCN Red List 官方 API**
+  （ https://api.iucnredlist.org/api/v4 ）取得，引用格式：
+  IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2.
+  https://www.iucnredlist.org
+- **用途**：免费、非商业的开源软件，用于展示用户所拍鸟种的保护等级
+  （保护/教育用途）。
+- **条款状态（如实说明）**：IUCN Red List Terms and Conditions of Use
+  第 3 条对 Red List 等级（categories）的使用**没有限制**；第 4 条要求
+  再分发 Red List 数据须事先取得书面许可——**本项目未就
+  `iucn_status.json` 这份查询表单独取得书面再分发许可**；如权利方提出
+  异议，后续版本将停止随包分发该文件。使用该数据不构成 IUCN 对本软件
+  的认可。自行从源码构建者须按上文方式自行生成该文件（见 README
+  「从源码构建」）。
+- 来源： https://www.iucnredlist.org/terms/terms-of-use 、
+  https://api.iucnredlist.org/
+
+### AviList v2026（鸟种代码 ↔ IUCN 评估条目对应表）
+- **用到的部分**：仅「对应关系」——从 AviList v2026 官方表格的 species
+  行提取 Cornell（eBird）物种代码 → BirdLife DataZone 资料页编号
+  （= IUCN `sis_taxon_id`）的子集，存为仓库内构建工具数据
+  `tools/avilist_iucn_crosswalk.json`，由
+  `tools/build_iucn_status.py` 在构建等级表时使用；**不含 AviList 的
+  分类学内容，也不含保护等级**（等级一律取官方 IUCN 数据）。对应表
+  本身不随发布包分发，仅存在于源码仓库。
+- **许可/条款**：**CC BY 4.0**。衍生数据（上述对应表子集）按许可要求
+  署名如下；「关于」页在显示保护等级时也一并注明。
+- **署名**：AviList Core Team. 2026. AviList: The Global Avian
+  Checklist, v2026. https://doi.org/10.2173/avilist.v2026
+- 来源： https://www.avilist.org/checklist/v2026/
 
 ### 高德开放平台（AMap，在线服务，不随包分发）
 - **用到的部分**：地图底图栅格瓦片（webst01–04.is.autonavi.com，程序默认
@@ -187,8 +214,8 @@ https://pypi.org/project/PySide6/ 。
 
 - `assets/models/**` 与大部分 `assets/data/**`、`assets/map/china_provinces.json`：
   由构建者自备（见 README「从源码构建」），发布包外置于 `assets/`。
-  其中 `assets/data/iucn_status.json`（IUCN 等级）的条款见上文——**公开包
-  不随包分发该文件**，取得 IUCN 书面许可后可经数据包更新提供；
+  其中 `assets/data/iucn_status.json`（IUCN 等级码）随发布包分发，
+  条款状态见上文 IUCN 条目；
   `china_provinces.json`（DataV/高德边界数据）随包分发、条款状态已如实披露。
 - `app/core/credentials_local.py`（高德 / Cloudflare 等个人凭据）：
   gitignore 排除，只存在于构建者本机；**公开构建一律不带内置凭据**

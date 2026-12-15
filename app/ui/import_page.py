@@ -744,7 +744,13 @@ class ImportPage(QWidget):
 
     # ---------- 来源选择 ----------
     def _open_temp_id(self):
-        # 局部import: 识别子进程QProcess在对话框内自管, 非模态(可边导入边用)
+        # 临时识别已升级为主窗口侧栏独立页(工具组, 2026-12-15): 按钮
+        # 改为跳页(批量识别在那边); win没有switch_to(个别测试桩)时回落
+        # 开旧的单张对话框(temp_id_dialog保留可用)。
+        sw = getattr(self.win, "switch_to", None)
+        if callable(sw):
+            sw("tempid")
+            return
         from .temp_id_dialog import TempIdDialog
         if getattr(self, "_tempid", None) is not None \
                 and self._tempid.isVisible():

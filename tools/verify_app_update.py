@@ -4,11 +4,11 @@
 [0] 常量: RELEASES_API / RELEASES_PAGE / USER_AGENT 与仓库/版本一致;
     AppUpdateError 是 RuntimeError 且带 kind/message。
 [1] parse_version / is_prerelease_version / is_newer: 全序链
-    0.8.6 < 1.0.0-test9 < 1.0.0-test10 < 1.0.0-test11 < 1.0.0-rc1 <
+    0.8.6 < 1.0.0-test9 < 1.0.0-test10 < 1.0.0-test12 < 1.0.0-rc1 <
     1.0.0 < 1.0.1-test1 < 1.0.1; v前导/首尾空白/test.9·test-9 连写;
     data-latest / data-2026-12-20 / 1.0 / 1.0.0.0 等一律 None。
 [2] select_latest_release(纯函数): 跳过 draft / data-latest / 非dict;
-    预发布当前版(1.0.0-test10)看到 test11 与 1.0.0; 正式版当前(1.0.0)
+    预发布当前版(1.0.0-test10)看到 test12 与 1.0.0; 正式版当前(1.0.0)
     忽略 1.0.1-test1 只认 1.0.1; 显式 include_prerelease 两档;
     空候选 → 空结果(html_url 回退 RELEASES_PAGE); .zip 资产三件套。
 [3] check_app_update 对本地 http.server: 200 正常列表(请求头 UA/Accept
@@ -78,7 +78,7 @@ def sec_parse():
     from app.core.app_update import is_newer, is_prerelease_version, \
         parse_version
 
-    chain = ["0.8.6", "1.0.0-test9", "1.0.0-test10", "1.0.0-test11",
+    chain = ["0.8.6", "1.0.0-test9", "1.0.0-test10", "1.0.0-test12",
              "1.0.0-rc1", "1.0.0", "1.0.1-test1", "1.0.1"]
     check(all(parse_version(v) is not None for v in chain),
           "链上全部版本号均可解析")
@@ -112,8 +112,8 @@ def sec_parse():
           and not is_prerelease_version("data-latest"),
           "is_prerelease_version: 正式版/解析失败 → False")
     check(is_newer("1.0.0", "1.0.0-test10"), "1.0.0 > 1.0.0-test10")
-    check(is_newer("1.0.0-test11", "1.0.0-test10"),
-          "1.0.0-test11 > 1.0.0-test10")
+    check(is_newer("1.0.0-test12", "1.0.0-test10"),
+          "1.0.0-test12 > 1.0.0-test10")
     check(is_newer("1.0.1-test1", "1.0.0"), "1.0.1-test1 > 1.0.0")
     check(is_newer("1.0.1", "1.0.1-test1"), "1.0.1 > 1.0.1-test1")
     check(not is_newer("1.0.0", "1.0.0"), "同版本 → False")
@@ -137,7 +137,7 @@ def sec_select():
         _rel("not-a-version"),
         {"nope": 1},
         _rel("1.0.0-test9", pre=True),
-        _rel("v1.0.0-test11", pre=True),
+        _rel("v1.0.0-test12", pre=True),
         _rel("1.0.0", name="BirdTrace 1.0.0 正式版",
              assets=[{"name": "checksums.txt", "size": 12}, zip1],
              body="## 更新内容\n- 修复若干问题",
@@ -147,7 +147,7 @@ def sec_select():
     ]
     r = select_latest_release(rels, "1.0.0-test10")   # 预发布当前版
     check(r["latest"] == "1.0.0" and r["has_update"],
-          "test10 当前 → test11 与 1.0.0 都可见, 取最高 1.0.0")
+          "test10 当前 → test12 与 1.0.0 都可见, 取最高 1.0.0")
     check(not r["prerelease"] and r["name"] == "BirdTrace 1.0.0 正式版",
           "1.0.0 是正式版: prerelease=False, name 带出")
     check(r["asset_name"] == zip1["name"]
@@ -177,10 +177,10 @@ def sec_select():
     check(r5["latest"] == "1.0.1-test1" and r5["has_update"]
           and r5["prerelease"],
           "预发布当前: 1.0.1-test1 可见且标记 prerelease")
-    r6 = select_latest_release([_rel("1.0.0-test11", pre=True)],
+    r6 = select_latest_release([_rel("1.0.0-test12", pre=True)],
                                "1.0.0-test10")
-    check(r6["latest"] == "1.0.0-test11" and r6["has_update"],
-          "预发布当前: 同通道 test11 检出")
+    check(r6["latest"] == "1.0.0-test12" and r6["has_update"],
+          "预发布当前: 同通道 test12 检出")
     r7 = select_latest_release([_rel("1.0.1-test1", pre=True),
                                 _rel("1.0.1")], "1.0.0",
                                include_prerelease=True)
@@ -247,7 +247,7 @@ def sec_http():
     zip1 = {"name": "BirdTrace-1.0.0-portable-win64.zip",
             "browser_download_url": "https://example.com/bt.zip",
             "size": 120586240}
-    rels = [_rel("1.0.0-test11", pre=True),
+    rels = [_rel("1.0.0-test12", pre=True),
             _rel("1.0.0",
                  assets=[{"name": "checksums.txt", "size": 12}, zip1],
                  url="https://github.com/passant2000/birdtrace-win/releases"

@@ -10,7 +10,7 @@
 版本号规则: 主.次.修订[-预发布标签[编号]] —— 1.0.0 / 1.0.0-test10 /
 1.0.0-rc.1 / v1.2.3-beta-2。可比较六元组 (major, minor, patch,
 正式版=1/预发布=0, 标签序, 编号) 保证
-0.8.6 < 1.0.0-test9 < 1.0.0-test10 < 1.0.0-test11 < 1.0.0-rc1 <
+0.8.6 < 1.0.0-test9 < 1.0.0-test10 < 1.0.0-test12 < 1.0.0-rc1 <
 1.0.0 < 1.0.1-test1 < 1.0.1。仓库里 data-latest / data-YYYY-MM-DD
 这类数据发布 tag 解析不出版本号, 一律跳过。
 """
@@ -97,7 +97,7 @@ def select_latest_release(releases: list[dict],
 
     · 跳过: 非dict / draft / tag_name 解析不出版本号的(data-latest 等);
     · include_prerelease 缺省跟随当前版本: 测试版用户看得到预发布更新
-      (1.0.0-test10 → 1.0.0-test11 与 1.0.0 均可见), 正式版用户只看正式版
+      (1.0.0-test10 → 1.0.0-test12 与 1.0.0 均可见), 正式版用户只看正式版
       (1.0.0 → 1.0.1, 忽略 1.0.1-test1), 除非显式传 True/False;
     · 取版本号最高的候选, 并抽出 .zip 资产(文件名/直链/字节数)。
     """

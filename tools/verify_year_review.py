@@ -4,6 +4,12 @@
 导航注册。不跑模型, 约 20 秒。
 输出: 断言结果 + data/ui_shots/year_review_{light,dark}.png 供目检。
 
+2026-12-14 四整屏Tab改版同步: 统计卡 4→5 张(照片/鸟种/今年新种/鸟点/
+拍摄天数), 新种列表改为分页卡片网格(_new_rows=全量卡片, 顺序不变),
+十八图挪进第4个Tab —— 断言只随行为有意变化处调整(先 set_tab 再读对应
+Tab 的控件); 分页/翻页/整屏不裁的专项验证在 verify_year_review_tabs.py。
+另: 真实 Windows 平台跑(截图/绘制不再用 offscreen)。
+
 用法: .venv/Scripts/python.exe -X utf8 tools/verify_year_review.py
 """
 from __future__ import annotations
@@ -184,7 +190,6 @@ def _settle_before_exit():
 
 
 def main():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
     from PySide6.QtWidgets import QApplication
     from PySide6.QtCore import Qt
@@ -219,26 +224,34 @@ def main():
     check(page._year == "2025", f"默认年份=最新一年 ({page._year})")
     check("2025" in page.title.title_label.text(),
           f"标题含年份 ({page.title.title_label.text()})")
-    exp_stats = (rep25["photos"], len(sp25), rep25["new"], rep25["days"])
+    n_spots25 = len(lib.year_geo("2025")["spots"])
+    exp_stats = (rep25["photos"], len(sp25), rep25["new"],
+                 n_spots25, rep25["days"])
     got_stats = tuple(int(l.text()) for l in page._stat_labels)
-    check(len(got_stats) == 4 and got_stats == exp_stats,
-          f"四张统计卡={got_stats} 期望={exp_stats}")
+    check(len(got_stats) == 5 and got_stats == exp_stats,
+          f"五张统计卡={got_stats} 期望={exp_stats}")
 
     _shot(app, lib, PROJ / "data/ui_shots/year_review_light.png")
 
-    # ---------- [2] 今年新种列表 ----------
+    # ---------- [2] 今年新种列表(Tab2, 分页卡片网格) ----------
     print("[2] 今年新种列表")
+    page.set_tab(1)
+    for _ in range(4):
+        app.processEvents()
     exp_rows = [s for s in sp25 if s.get("first_record")]
     check(len(page._new_rows) == len(exp_rows),
-          f"新种行数={len(page._new_rows)} 期望={len(exp_rows)}")
+          f"新种卡片数={len(page._new_rows)} 期望={len(exp_rows)}")
     ok_rows = all(
         r.code == e["code"]
         and r.first_date == (e.get("first") or "")[:10]
         for r, e in zip(page._new_rows, exp_rows))
-    check(ok_rows, "每行 code 与首见日期(前10位)一致")
+    check(ok_rows, "每张卡 code 与首见日期(前10位)一致")
 
-    # ---------- [3] 年度十八图网格 ----------
+    # ---------- [3] 年度十八图网格(Tab4) ----------
     print("[3] 年度十八图网格")
+    page.set_tab(3)
+    for _ in range(4):
+        app.processEvents()
     n_tiles = len(page._best_grid._tiles) if page._best_grid else 0
     check(n_tiles == len(rep25["best18"]),
           f"格子数={n_tiles} 期望={len(rep25['best18'])}")
@@ -278,10 +291,14 @@ def main():
         app.processEvents()
     check(pg._year == "2024" and "2024" in pg.title.title_label.text(),
           f"标题随年份切换 ({pg.title.title_label.text()})")
-    exp_stats24 = (rep24["photos"], len(sp24), rep24["new"], rep24["days"])
+    exp_stats24 = (rep24["photos"], len(sp24), rep24["new"], 0,
+                   rep24["days"])
     got_stats24 = tuple(int(l.text()) for l in pg._stat_labels)
     check(got_stats24 == exp_stats24,
           f"统计卡切到 2024: {got_stats24} 期望={exp_stats24}")
+    pg.set_tab(1)
+    for _ in range(4):
+        app.processEvents()
     exp_rows24 = [s for s in sp24 if s.get("first_record")]
     ok24 = len(pg._new_rows) == len(exp_rows24) and all(
         r.code == e["code"] and r.first_date == (e.get("first") or "")[:10]

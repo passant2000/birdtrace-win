@@ -1,0 +1,1539 @@
+{
+ "_about": "eBird 种码 → IUCN 官方评估所用学名对照表。eBird 与 BirdLife/IUCN 的分类并不一致，两套学名不同、按学名无法直接对应的鸟种逐条列在这里。rule 只表示候选是怎么找到的（B=同科+同种加词，C=同属+近似拼写，D=同科+种加词仅词尾性属变化，H=人工查出的候选）；每条是否成立以 evidence 为准——全部条目都用 GBIF Backbone Taxonomy（api.gbif.org，2026-12-14 查询）做了客观核对：gbif-same-taxon=两个名字落到同一物种条目；gbif-synonym=异名表互指；gbif-same-authorship=命名人与年份相同（同一命名的不同组合或拼写）；gbif-same-english-name=IUCN 物种的英文俗名与 eBird 英文名一致。两套分类对物种划分本身有分歧（eBird 新拆分种、IUCN 合并处理）的鸟种不在此表，不显示等级。不要添加未经核对的条目。\neBird species code → scientific name used by the official IUCN assessment (IUCN Red List Version 2026-2). rule = how the candidate was found; evidence = how it was verified (GBIF Backbone Taxonomy, 2026-12-14): gbif-same-taxon, gbif-synonym, gbif-same-authorship, gbif-same-english-name. Species whose species limits differ between eBird and BirdLife/IUCN are not listed and show no category. Do not add unverified entries.",
+ "_source": {
+  "iucn": "IUCN Red List API v4, Version 2026-2, fetched 2026-12-14",
+  "verification": "GBIF Backbone Taxonomy https://api.gbif.org/species/match (CC BY 4.0 reference only; no GBIF data is redistributed)"
+ },
+ "aliases": {
+  "affeag1": {
+   "iucn": "Haliaeetus vocifer",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "akeowl1": {
+   "iucn": "Bubo leucostictus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "alepar2": {
+   "iucn": "Palaeornis eupatria",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "amsduc1": {
+   "iucn": "Anas marecula",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "amtspa": {
+   "iucn": "Passerella arborea",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "andeme1": {
+   "iucn": "Amazilia franciae",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "andgoo1": {
+   "iucn": "Chloephaga melanoptera",
+   "rule": "D",
+   "evidence": "gbif-same-taxon"
+  },
+  "andgul1": {
+   "iucn": "Larus serranus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "anglar1": {
+   "iucn": "Mirafra angolensis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "anteup2": {
+   "iucn": "Euphonia musica",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "anteup3": {
+   "iucn": "Euphonia sclateri",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "anteup4": {
+   "iucn": "Euphonia flavifrons",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "araman1": {
+   "iucn": "Antilophia bokermanni",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "arawoo1": {
+   "iucn": "Dendropicos dorae",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "ashtyr1": {
+   "iucn": "Phyllomyias cinereiceps",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "audgul1": {
+   "iucn": "Larus audouinii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "ausibi1": {
+   "iucn": "Threskiornis moluccus",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "auspra1": {
+   "iucn": "Stiltia isabella",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "azujay1": {
+   "iucn": "Cyanocorax coeruleus",
+   "rule": "C",
+   "evidence": "gbif-same-authorship"
+  },
+  "baeowl1": {
+   "iucn": "Bubo sumatranus",
+   "rule": "H",
+   "evidence": "gbif-same-authorship"
+  },
+  "baispa": {
+   "iucn": "Passerculus bairdii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bawmon3": {
+   "iucn": "Xolmis dominicanus",
+   "rule": "D",
+   "evidence": "gbif-same-taxon"
+  },
+  "bawnig3": {
+   "iucn": "Systellura decussata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "bawowl1": {
+   "iucn": "Ciccaba nigrolineata",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "beawoo1": {
+   "iucn": "Dendropicos namaquus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "benbus1": {
+   "iucn": "Mirafra assamica",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "bfgbir1": {
+   "iucn": "Corythaixoides personatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bkbbit1": {
+   "iucn": "Ixobrychus dubius",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "bkbowl1": {
+   "iucn": "Ciccaba huhula",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bkcmon1": {
+   "iucn": "Xolmis coronatus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "bkhgul": {
+   "iucn": "Larus ridibundus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "blabit1": {
+   "iucn": "Ixobrychus flavicollis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "blbgul1": {
+   "iucn": "Larus bulleri",
+   "rule": "B",
+   "evidence": "gbif-synonym"
+  },
+  "blbwoo3": {
+   "iucn": "Hylatomus schulzii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "blcrob1": {
+   "iucn": "Poecilodryas brachyura",
+   "rule": "D",
+   "evidence": "gbif-same-english-name"
+  },
+  "blctyr1": {
+   "iucn": "Phyllomyias nigrocapillus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "blflor1": {
+   "iucn": "Charmosyna toxopei",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "blfowl1": {
+   "iucn": "Bubo blakistoni",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "blhpar3": {
+   "iucn": "Himalayapsitta roseata",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "blucra2": {
+   "iucn": "Anthropoides paradiseus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "blwmin1": {
+   "iucn": "Siva cyanouroptera",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bncwoo2": {
+   "iucn": "Picoides moluccensis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bncwoo3": {
+   "iucn": "Picoides nanus",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "bnhgul1": {
+   "iucn": "Larus brunnicephalus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bnweye1": {
+   "iucn": "Dyaphorophyia chalybea",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "boclon2": {
+   "iucn": "Amaurocichla bocagii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bongul": {
+   "iucn": "Larus philadelphia",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "brbflo1": {
+   "iucn": "Dicaeum everetti",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "brfwoo1": {
+   "iucn": "Leiopicus auriceps",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "brhgul2": {
+   "iucn": "Larus maculipennis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "brolga1": {
+   "iucn": "Grus rubicunda",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bryfin1": {
+   "iucn": "Sicalis uropigyalis",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "bucpar": {
+   "iucn": "Psittacara acuticaudatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "bugrob1": {
+   "iucn": "Peneothello cyanus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "bulori": {
+   "iucn": "Icterus bullockiorum",
+   "rule": "H",
+   "evidence": "gbif-same-authorship"
+  },
+  "burbus1": {
+   "iucn": "Mirafra microptera",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "caaant1": {
+   "iucn": "Herpsilochmus sellowi",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "caclar1": {
+   "iucn": "Mirafra apiata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "capbab1": {
+   "iucn": "Phyllanthus atripennis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "carcar1": {
+   "iucn": "Phalcoboenus carunculatus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "chafly3": {
+   "iucn": "Guyramemua affinis",
+   "rule": "H",
+   "evidence": "gbif-same-authorship"
+  },
+  "chcpuf1": {
+   "iucn": "Cyphos macrodactylus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "chicar1": {
+   "iucn": "Phalcoboenus chimango",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "chiswa1": {
+   "iucn": "Tachycineta meyeni",
+   "rule": "H",
+   "evidence": "gbif-synonym-link"
+  },
+  "chithr2": {
+   "iucn": "Otocichla mupinensis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "chmbab1": {
+   "iucn": "Kupeornis chapini",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "chtmin1": {
+   "iucn": "Chrysominla strigula",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "cinbit1": {
+   "iucn": "Ixobrychus cinnamomeus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "clfdov1": {
+   "iucn": "Drepanoptila holosericea",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "colcro1": {
+   "iucn": "Corvus pectoralis",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "collar1": {
+   "iucn": "Mirafra collaris",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "collor1": {
+   "iucn": "Phigys solitarius",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "colowl1": {
+   "iucn": "Glaucidium brodiei",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "colowl3": {
+   "iucn": "Glaucidium sylvaticum",
+   "rule": "D",
+   "evidence": "gbif-same-taxon"
+  },
+  "crcgro": {
+   "iucn": "Caryothraustes celaeno",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "croslf1": {
+   "iucn": "Griseotyrannus aurantioatrocristatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "demcra1": {
+   "iucn": "Anthropoides virgo",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "demwir1": {
+   "iucn": "Sylviorthorhynchus desmurii",
+   "rule": "C",
+   "evidence": "gbif-same-english-name"
+  },
+  "dobfin1": {
+   "iucn": "Taeniopygia bichenovii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "dolgul2": {
+   "iucn": "Larus scoresbii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "dowcra1": {
+   "iucn": "Laterallus spilopterus",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "dstkne": {
+   "iucn": "Burhinus bistriatus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "duclor1": {
+   "iucn": "Charmosyna margarethae",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "dueowl1": {
+   "iucn": "Bubo coromandus",
+   "rule": "H",
+   "evidence": "gbif-same-authorship"
+  },
+  "duslor1": {
+   "iucn": "Pseudeos fuscata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "dwabit1": {
+   "iucn": "Ixobrychus sturmii",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "eaclar1": {
+   "iucn": "Mirafra fasciolata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "edfpar1": {
+   "iucn": "Psittaculirostris edwardsii",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "eleeup1": {
+   "iucn": "Euphonia elegantissima",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "eletit2": {
+   "iucn": "Pardaliparus elegans",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "failor1": {
+   "iucn": "Charmosyna pulchella",
+   "rule": "H",
+   "evidence": "gbif-same-authorship"
+  },
+  "fatwar": {
+   "iucn": "Basileuterus lachrymosus",
+   "rule": "D",
+   "evidence": "gbif-same-taxon"
+  },
+  "feaowl1": {
+   "iucn": "Nesasio solomonensis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "fibwoo1": {
+   "iucn": "Dendropicos pyrrhogaster",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "fiediu1": {
+   "iucn": "Xolmis pyrope",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "fisspa": {
+   "iucn": "Amphispiza quinquestriata",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "flalar1": {
+   "iucn": "Mirafra rufocinnamomea",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "forhon1": {
+   "iucn": "Microptilotis montanus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "fraeao1": {
+   "iucn": "Bubo poensis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "fragul": {
+   "iucn": "Larus pipixcan",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "gbhgul2": {
+   "iucn": "Larus ichthyaetus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "giaibi1": {
+   "iucn": "Thaumatibis gigantea",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "gocwoo3": {
+   "iucn": "Dendropicos xantholophus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "goldov1": {
+   "iucn": "Chrysoena luteovirens",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "gollor1": {
+   "iucn": "Psitteuteles goldiei",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "golvir1": {
+   "iucn": "Pachysylvia hypochrysea",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "goreup1": {
+   "iucn": "Euphonia cyanocephala",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "grahon2": {
+   "iucn": "Microptilotis gracilis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "grahon3": {
+   "iucn": "Microptilotis cinereifrons",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "grahon5": {
+   "iucn": "Microptilotis imitatrix",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "grepar1": {
+   "iucn": "Paradoxornis aemodium",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "grhgul": {
+   "iucn": "Larus cirrocephalus",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "grothr1": {
+   "iucn": "Psophocichla litsitsirupa",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "grothr2": {
+   "iucn": "Psophocichla simensis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "grygab1": {
+   "iucn": "Corythaixoides concolor",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "grygul": {
+   "iucn": "Larus modestus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "grymon1": {
+   "iucn": "Xolmis cinereus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "grynod1": {
+   "iucn": "Anous albivittus",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "gycwoo1": {
+   "iucn": "Picoides canicapillus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "gyhpar2": {
+   "iucn": "Himalayapsitta finschii",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "gyhwar1": {
+   "iucn": "Basileuterus griseiceps",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "hargul1": {
+   "iucn": "Larus hartlaubii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "hawcre": {
+   "iucn": "Manucerthia mana",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "helman1": {
+   "iucn": "Antilophia galeata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "henspa": {
+   "iucn": "Passerculus henslowii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "histro1": {
+   "iucn": "Temnotrogon roseigaster",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "hotbar1": {
+   "iucn": "Sibia nipalensis",
+   "rule": "H",
+   "evidence": "gbif-same-authorship"
+  },
+  "inchum1": {
+   "iucn": "Amazilia cyanifrons",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "indbus2": {
+   "iucn": "Mirafra erythroptera",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "indbus3": {
+   "iucn": "Mirafra erythrocephala",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "jamowl1": {
+   "iucn": "Pseudoscops grammicus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "jaweye1": {
+   "iucn": "Dyaphorophyia jamesoni",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "jerbus2": {
+   "iucn": "Mirafra affinis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "kimhon1": {
+   "iucn": "Microptilotis fordianus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "lafpar1": {
+   "iucn": "Psittaculirostris desmarestii",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "laugul": {
+   "iucn": "Larus atricilla",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "lavgul1": {
+   "iucn": "Larus fuliginosus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "lavwax": {
+   "iucn": "Glaucestrilda coerulescens",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "laypar1": {
+   "iucn": "Nicopsitta calthrapae",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "leabit": {
+   "iucn": "Ixobrychus exilis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "ligtyr1": {
+   "iucn": "Muscisaxicola fluviatilis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "linwoo1": {
+   "iucn": "Hylatomus lineatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "litbit1": {
+   "iucn": "Ixobrychus minutus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "litlor1": {
+   "iucn": "Glossopsitta pusilla",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "lotnig2": {
+   "iucn": "Macropsalis forcipata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "lotpar2": {
+   "iucn": "Belocercus longicaudus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "mafeag1": {
+   "iucn": "Haliaeetus vociferoides",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "magpar1": {
+   "iucn": "Lophopsittacus bensoni",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "magrif2": {
+   "iucn": "Lophorina intercedens",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "magrif3": {
+   "iucn": "Lophorina magnifica",
+   "rule": "H",
+   "evidence": "gbif-synonym-link"
+  },
+  "magshr1": {
+   "iucn": "Lanius melanoleucus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "malpar1": {
+   "iucn": "Nicopsitta columboides",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "manhum1": {
+   "iucn": "Amazilia boucardi",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "manrob1": {
+   "iucn": "Peneoenanthe pulverulenta",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "maspar1": {
+   "iucn": "Mascarinus mascarin",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "maupar1": {
+   "iucn": "Alexandrinus eques",
+   "rule": "B",
+   "evidence": "gbif-synonym"
+  },
+  "mausco1": {
+   "iucn": "Mascarenotus sauzieri",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "mbopar2": {
+   "iucn": "Cicinnurus magnificus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "medgul1": {
+   "iucn": "Larus melanocephalus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "meelor1": {
+   "iucn": "Charmosyna meeki",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "miswoo1": {
+   "iucn": "Leiopicus medius",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "mocsun2": {
+   "iucn": "Cyanomitra verreauxii",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "moctyr6": {
+   "iucn": "Phaeomyias tumbezana",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "motowl": {
+   "iucn": "Ciccaba virgata",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "moucar1": {
+   "iucn": "Phalcoboenus megalopterus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "moumel1": {
+   "iucn": "Microptilotis orientalis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "muslor1": {
+   "iucn": "Glossopsitta concinna",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "neclor1": {
+   "iucn": "Charmosyna diadema",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "newpar2": {
+   "iucn": "Alexandrinus exsul",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "nezbit1": {
+   "iucn": "Ixobrychus novaezelandiae",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "olbflo1": {
+   "iucn": "Prionochilus olivaceus",
+   "rule": "D",
+   "evidence": "gbif-same-english-name"
+  },
+  "olbwoo2": {
+   "iucn": "Chloropicoides rafflesii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "olyrob1": {
+   "iucn": "Gennaeodryas placens",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "oradov1": {
+   "iucn": "Chrysoena victor",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "orbfip1": {
+   "iucn": "Cyclopsitta melanogenia",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "orbfip2": {
+   "iucn": "Cyclopsitta gulielmitertii",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "orchon1": {
+   "iucn": "Oreornis chrysogenys",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "origoo1": {
+   "iucn": "Neochen jubata",
+   "rule": "H",
+   "evidence": "gbif-synonym"
+  },
+  "pallor1": {
+   "iucn": "Charmosyna palmarum",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "palowl2": {
+   "iucn": "Pyrroglaux podargina",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "paltit2": {
+   "iucn": "Pardaliparus amabilis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "parrif1": {
+   "iucn": "Lophorina paradisea",
+   "rule": "D",
+   "evidence": "gbif-same-taxon"
+  },
+  "payrob1": {
+   "iucn": "Tregellasia capito",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "petkne1": {
+   "iucn": "Burhinus superciliaris",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "pheowl2": {
+   "iucn": "Bubo philippensis",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "phiwoo1": {
+   "iucn": "Picoides maculatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "phiwoo3": {
+   "iucn": "Picoides ramsayi",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "pilwoo": {
+   "iucn": "Hylatomus pileatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "plhpar1": {
+   "iucn": "Himalayapsitta cyanocephala",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "prrtur1": {
+   "iucn": "Tauraco ruspolii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "puclor1": {
+   "iucn": "Glossopsitta porphyrocephala",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "punsun1": {
+   "iucn": "Kurochkinegramma hypogrammica",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "purgal2": {
+   "iucn": "Porphyrio martinicus",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "pyglor1": {
+   "iucn": "Charmosyna wilhelminae",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "pygwoo1": {
+   "iucn": "Picoides kizuki",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "rabgro1": {
+   "iucn": "Caryothraustes erythromelas",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "rablor1": {
+   "iucn": "Eos histrio",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "rbwbab1": {
+   "iucn": "Gypsophila rufipecta",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "rcmbab1": {
+   "iucn": "Kupeornis rufocinctus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "rcweye1": {
+   "iucn": "Dyaphorophyia blissetti",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "reboxp1": {
+   "iucn": "Buphagus erythrorynchus",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "reclor1": {
+   "iucn": "Charmosyna rubrigularis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "reflor1": {
+   "iucn": "Charmosyna placentis",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "reflor2": {
+   "iucn": "Charmosyna rubronotata",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "relgul2": {
+   "iucn": "Larus relictus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "retlor1": {
+   "iucn": "Charmosyna amabilis",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "reusco1": {
+   "iucn": "Mascarenotus grucheti",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "rewlar1": {
+   "iucn": "Mirafra hypermetra",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "rodsco1": {
+   "iucn": "Mascarenotus murivorus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "roltyr1": {
+   "iucn": "Phyllomyias zeledoni",
+   "rule": "B",
+   "evidence": "earlier eBird English name"
+  },
+  "roltyr3": {
+   "iucn": "Phyllomyias burmeisteri",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "rornig1": {
+   "iucn": "Setopagis whitelyi",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "rorpar": {
+   "iucn": "Alexandrinus krameri",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "rostur1": {
+   "iucn": "Musophaga rossae",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "rswfin1": {
+   "iucn": "Poospizopsis hypocondria",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "rtweye1": {
+   "iucn": "Madanga ruficollis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "rubmon1": {
+   "iucn": "Xolmis rubetra",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "rubowl3": {
+   "iucn": "Ciccaba albitarsis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "runlar1": {
+   "iucn": "Mirafra africana",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "runlar2": {
+   "iucn": "Mirafra sharpii",
+   "rule": "B",
+   "evidence": "earlier eBird English name"
+  },
+  "rurfog1": {
+   "iucn": "Philydor erythrocercum",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "rwbtyr1": {
+   "iucn": "Polioxolmis rufipennis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sacmoo1": {
+   "iucn": "Pareudiastes silvestris",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "safpar1": {
+   "iucn": "Psittaculirostris salvadorii",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "salmon1": {
+   "iucn": "Xolmis salinarum",
+   "rule": "B",
+   "evidence": "gbif-synonym"
+  },
+  "sammoo1": {
+   "iucn": "Pareudiastes pacificus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "sancra": {
+   "iucn": "Grus canadensis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "saptyr1": {
+   "iucn": "Phylloscartes paulista",
+   "rule": "B",
+   "evidence": "earlier eBird English name"
+  },
+  "sarcra1": {
+   "iucn": "Grus antigone",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sbeowl1": {
+   "iucn": "Bubo nipalensis",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "scfmal1": {
+   "iucn": "Lepidogrammus cumingi",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "schbit1": {
+   "iucn": "Ixobrychus eurhythmus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "scrhon1": {
+   "iucn": "Microptilotis albonotatus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "sdmman1": {
+   "iucn": "Neopelma chrysolophum",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "sdmtyr2": {
+   "iucn": "Phylloscartes difficilis",
+   "rule": "H",
+   "evidence": "earlier eBird English name"
+  },
+  "seypar2": {
+   "iucn": "Palaeornis wardi",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sheowl1": {
+   "iucn": "Bubo shelleyi",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sicant1": {
+   "iucn": "Sakesphorus cristatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "silgul2": {
+   "iucn": "Larus novaehollandiae",
+   "rule": "B",
+   "evidence": "gbif-synonym"
+  },
+  "slbgul1": {
+   "iucn": "Larus genei",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "slblar1": {
+   "iucn": "Mirafra somalica",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "slhpar1": {
+   "iucn": "Himalayapsitta himalayana",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "smorob2": {
+   "iucn": "Peneothello cryptoleuca",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "snmqua2": {
+   "iucn": "Anurophasis monorthonyx",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "socpuf1": {
+   "iucn": "Nystactes noanamae",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "solsee1": {
+   "iucn": "Haliaeetus sanfordi",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "soogul2": {
+   "iucn": "Larus hemprichii",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "spbmel1": {
+   "iucn": "Microptilotis mimikae",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "spibab1": {
+   "iucn": "Acanthoptila nipalensis",
+   "rule": "H",
+   "evidence": "gbif-same-authorship"
+  },
+  "spober1": {
+   "iucn": "Rhamphocharis crassirostris",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "spopuf1": {
+   "iucn": "Nystactes tamatia",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sptnig1": {
+   "iucn": "Hydropsalis maculicaudus",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "stafin1": {
+   "iucn": "Neochmia ruficauda",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "stbbit1": {
+   "iucn": "Ixobrychus involucris",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "stbhon3": {
+   "iucn": "Microptilotis reticulatus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "sthmun2": {
+   "iucn": "Lonchura tristissima",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sthmun3": {
+   "iucn": "Lonchura leucosticta",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "strbar1": {
+   "iucn": "Sibia souliei",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "strcar1": {
+   "iucn": "Phalcoboenus australis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "strtuf1": {
+   "iucn": "Pseudocolaptes boissonneauii",
+   "rule": "C",
+   "evidence": "gbif-same-authorship"
+  },
+  "sttbar1": {
+   "iucn": "Sibia waldeni",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sulthr1": {
+   "iucn": "Cataponera turdoides",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "sulwoo2": {
+   "iucn": "Picoides temminckii",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "swagoo1": {
+   "iucn": "Anser cygnoid",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "swfgle": {
+   "iucn": "Philydor fuscipenne",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "taghon1": {
+   "iucn": "Microptilotis vicina",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "taibar1": {
+   "iucn": "Sibia morrisoniana",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "tartyr1": {
+   "iucn": "Phyllomyias uropygialis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "thbflo1": {
+   "iucn": "Dicaeum agile",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "tinmon1": {
+   "iucn": "Metabolus takatsukasae",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "veeowl1": {
+   "iucn": "Bubo lacteus",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "veldov1": {
+   "iucn": "Chrysoena viridis",
+   "rule": "H",
+   "evidence": "gbif-synonym-link"
+  },
+  "vicrif1": {
+   "iucn": "Lophorina victoriae",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "viotur1": {
+   "iucn": "Musophaga violacea",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "watcra2": {
+   "iucn": "Bugeranus carunculatus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "wbgbir1": {
+   "iucn": "Criniferoides leucogaster",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "wbopar1": {
+   "iucn": "Cicinnurus respublica",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "wbseag1": {
+   "iucn": "Haliaeetus leucogaster",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "wermar2": {
+   "iucn": "Eurochelidon sirintarae",
+   "rule": "B",
+   "evidence": "gbif-synonym"
+  },
+  "whbrob1": {
+   "iucn": "Quoyornis georgianus",
+   "rule": "H",
+   "evidence": "gbif-same-english-name"
+  },
+  "whbwoo4": {
+   "iucn": "Artamus leucoryn",
+   "rule": "C",
+   "evidence": "gbif-same-english-name"
+  },
+  "whctur1": {
+   "iucn": "Tauraco leucotis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "whegul2": {
+   "iucn": "Larus leucophthalmus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "whfrob1": {
+   "iucn": "Tregellasia leucops",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "whiflo1": {
+   "iucn": "Dicaeum proprium",
+   "rule": "D",
+   "evidence": "gbif-same-english-name"
+  },
+  "whlhon1": {
+   "iucn": "Microptilotis albilineatus",
+   "rule": "H",
+   "evidence": "gbif-synonym-link"
+  },
+  "whncra1": {
+   "iucn": "Grus vipio",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "whrrob2": {
+   "iucn": "Peneothello bimaculata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "whtcar1": {
+   "iucn": "Phalcoboenus albogularis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "whtflo1": {
+   "iucn": "Dicaeum vincens",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "whtfly2": {
+   "iucn": "Cyornis concretus",
+   "rule": "D",
+   "evidence": "gbif-same-taxon"
+  },
+  "whwrob2": {
+   "iucn": "Peneothello sigillata",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "wtmbab1": {
+   "iucn": "Kupeornis gilberti",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "y01204": {
+   "iucn": "Phaeomyias murina",
+   "rule": "H",
+   "evidence": "gbif-same-taxon"
+  },
+  "yapmon1": {
+   "iucn": "Metabolus godeffroyi",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "ybweye1": {
+   "iucn": "Dyaphorophyia concreta",
+   "rule": "B",
+   "evidence": "gbif-same-authorship"
+  },
+  "yebflo1": {
+   "iucn": "Dicaeum melanozanthum",
+   "rule": "D",
+   "evidence": "gbif-same-english-name"
+  },
+  "yebmag": {
+   "iucn": "Pica nutalli",
+   "rule": "C",
+   "evidence": "gbif-same-taxon"
+  },
+  "yebshr1": {
+   "iucn": "Lanius corvinus",
+   "rule": "D",
+   "evidence": "gbif-same-taxon"
+  },
+  "yebtit4": {
+   "iucn": "Pardaliparus venustulus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "yegfin1": {
+   "iucn": "Pselliophorus luteoviridis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "yeghon1": {
+   "iucn": "Microptilotis flavirictus",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "yehcar1": {
+   "iucn": "Milvago chimachima",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "yelbit": {
+   "iucn": "Ixobrychus sinensis",
+   "rule": "B",
+   "evidence": "gbif-same-english-name"
+  },
+  "yetfin1": {
+   "iucn": "Pselliophorus tibialis",
+   "rule": "B",
+   "evidence": "gbif-same-taxon"
+  },
+  "yevflo1": {
+   "iucn": "Dicaeum chrysorrheum",
+   "rule": "D",
+   "evidence": "gbif-same-english-name"
+  }
+ }
+}

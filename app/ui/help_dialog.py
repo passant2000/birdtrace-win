@@ -3,7 +3,7 @@
 
 内容来自 assets/data/help_guide.txt(中文界面)/help_guide_en.txt(英文界面,
 文件不存在时退回中文), 章节按「行首是 ## 」切分; 末尾固定追加一节
-「快捷键」(五种场景全表, 与 packaging/使用指南.txt 一致)。两个内容文件
+「快捷键」(八种场景全表, 与 packaging/使用指南.txt 一致)。两个内容文件
 都不存在时显示「使用指南尚未随包提供」。入口: 侧栏「帮助」/ 主窗口 F1 /
 关于页「使用指南」, 三处共用主窗口 show_help() 里的同一个非模态实例;
 设置页「申请方法详见使用说明」链接经 show_help(chapter="申请") 定位
@@ -285,7 +285,7 @@ class HelpDialog(QDialog):
         return chapters
 
     def _shortcut_rows(self) -> list[tuple[str, list[tuple[str, str]]]]:
-        """快捷键全表(五场景, 与 packaging/使用指南.txt 一致):
+        """快捷键全表(八场景, 与 packaging/使用指南.txt 一致):
         [(场景, [(按键, 说明), …]), …]。"""
         return [
             (t("查看器", "Photo viewer"), [
@@ -322,6 +322,35 @@ class HelpDialog(QDialog):
                 ("1~9", t("选第 n 个候选", "Pick the n-th candidate")),
                 ("Enter", t("确认", "Confirm")),
                 ("Esc", t("取消高亮", "Clear the highlight")),
+            ]),
+            (t("查重取舍", "Dedup & cull"), [
+                ("Click / 1~8", t("标「不要」，再点一次撤回",
+                                  "Mark Drop; click again to undo")),
+                ("Enter", t("没标记的全部保留并跳下一组",
+                            "Keep the unmarked, go to the next group")),
+                ("← →", t("选图", "Move between photos")),
+                ("C", t("择优对比（两两比）", "Pairwise compare")),
+                ("D", t("只留建议那张", "Keep only the suggested photo")),
+                ("K", t("撤回本组「不要」", "Clear this group’s Drop marks")),
+                ("PgUp / PgDn", t("上一组 / 下一组", "Previous / next group")),
+                ("V", t("用查看器打开", "Open in the viewer")),
+                ("Tab", t("收起 / 展开组列表", "Hide / show the group list")),
+                ("Ctrl+Z", t("撤销上一步", "Undo the last step")),
+                ("Esc", t("关闭", "Close")),
+            ]),
+            (t("择优对比", "Pairwise compare"), [
+                ("→ / K", t("右边更好", "Right is better")),
+                ("X", t("右边不要", "Drop the right one")),
+                ("Space", t("跳过", "Skip")),
+                ("←", t("回退一步", "Undo a step")),
+                ("Enter", t("完成", "Finish")),
+                ("Esc", t("退出对比", "Exit compare")),
+            ]),
+            (t("临时识别页", "Quick ID page"), [
+                ("← → ↑ ↓", t("选卡片", "Move between cards")),
+                ("Delete", t("从列表移除（不删文件）",
+                            "Remove from the list (never the file)")),
+                ("Ctrl+V", t("粘贴截图或路径", "Paste a screenshot or paths")),
             ]),
             (t("全局", "Global"), [
                 ("F1", t("打开使用指南", "Open this guide")),

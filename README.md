@@ -48,9 +48,12 @@ them. Full English documentation: [README_EN.md](README_EN.md).
 
 - **本地识别**：检测 → 裁剪 → 分类 → 地区×月份先验重排（503 个可选拍摄
   地区）；一张照片多只鸟生成多条鸟种记录；把握度低自动进**待复核**，
-  从 Top5 候选里确认或纠正；另有 **AI 美学评分**与连拍自动分组。
+  从 Top5 候选里确认或纠正；另有 **AI 美学评分**与连拍自动分组；
+  不在库里的照片用**临时识别**页直接识别，不导入。
 - **选片**：过片模式逐张打标记（星级 1–5、保留/待定/拒绝），批量标记、
   待复核快捷键；星级可**写回照片文件**（XMP/EXIF），也可从照片读入。
+- **查重取舍**：画面相近的照片成组并排比较，点一下标「不要」、回车
+  留下其余并跳下一组；已取舍的组不再打扰，随时回头再改。
 - **观鸟生涯**：时间线按年月浏览（首见角标）、鸟种库图鉴（11171 种，
   中文名/拼音/学名/英文搜索）、统计图表、年度回顾（逐月柱图 /
   今年新种 / 年度十八图 / 足迹地图）、鸟点地图。
@@ -60,9 +63,15 @@ them. Full English documentation: [README_EN.md](README_EN.md).
   凭据「同步到云端」发布）。
 - **年度年鉴**：A4 PDF 导出（浅/深主题、两种封面样式），带进度可取消。
 
-> 关于 **IUCN 保护等级**：公开发布包不含 IUCN 数据（IUCN 条款要求
-> 再分发须事先书面许可，见 [NOTICE.md](NOTICE.md)），图鉴因此不显示
-> 保护等级；从源码构建并自备 `assets/data/iucn_status.json` 后即可显示。
+> 关于 **IUCN 保护等级**：发布包包含 IUCN 红色名录各鸟种的**等级码**
+> （IUCN Red List **Version 2026-2**，仅等级码，经官方 API 取得，
+> 非商业使用）。与鸟种库的对应关系以 **AviList v2026** 对应表为准
+> （eBird 代码直连 IUCN 评估条目，97.8%；其余 9 条用 GBIF 物种名录
+> 核对的学名对照表 `tools/iucn_name_aliases.json` 补充；仍对不上的
+> 多为 eBird 新拆分种，暂不显示等级）。AviList 为 CC BY 4.0，署名见
+> 「关于」页与 [NOTICE.md](NOTICE.md)；从源码构建时用
+> `tools/build_iucn_status.py` 和你自己的免费 IUCN 账号
+> API token（环境变量 `IUCN_API_TOKEN`）生成该文件。
 
 ## 截图
 
@@ -143,6 +152,14 @@ python -m venv .venv
 ```
 
 - 需要 **Python 3.14**。
+- **保护等级数据自行生成**：从源码构建时，用
+  `tools/build_iucn_status.py` 和你自己的免费 IUCN 账号 API token
+  （环境变量 `IUCN_API_TOKEN`）生成 `assets/data/iucn_status.json` 与
+  `iucn_meta.json`（见 `--api` 模式，或 `--input` 离线 JSON）。鸟种与
+  IUCN 评估的对应关系用仓库内的 AviList v2026 对应表
+  `tools/avilist_iucn_crosswalk.json`（CC BY 4.0，生成办法见该文件头注
+  与 `tools/build_avilist_crosswalk.py`），其余少数用
+  `tools/iucn_name_aliases.json` 补充。
 - **模型与数据不在仓库**：`assets/models/**`（识别/检测/美学/关键点等
   onnx）与大部分 `assets/data/**` 被 gitignore，需要用
   `python tools/extract_assets.py <birdtrace.apk路径>` 从 **BirdTrace
@@ -186,7 +203,7 @@ python -m venv .venv
 - 识别 / 检测模型与名录数据来自 BirdTrace 安卓版，经其作者同意随本
   软件公开分发。
 - 第三方组件与数据来源（SuperPicky、BirdTrace 模型、eBird 分类体系与
-  Status & Trends、《中国观鸟年报》中文名、IUCN、高德、MapLibre、
+  Status & Trends、《中国观鸟年报》中文名、IUCN、AviList、高德、MapLibre、
   PySide6/Qt、onnxruntime 等）的许可与署名要求逐项列在
   [NOTICE.md](NOTICE.md)；发布包根同带 `NOTICE.md`。
 
