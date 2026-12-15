@@ -68,7 +68,10 @@ personal showcase website and a printable yearbook** with one click.
 - **Culling**: step through photos one at a time with star ratings (1–5)
   and keep/pending/reject marks; batch marking and review-queue shortcuts;
   star ratings can be **written back to the photo files** (XMP/EXIF), or
-  read in from them.
+  read in from them. The culling window also offers “Auto preselect”:
+  quota-based keep / pending / reject for unstarred, unmarked photos
+  (near-duplicate same-pose shots keep only the best, other poses are
+  ranked independently, one Ctrl+Z undoes the whole batch).
 - **Dedup & cull**: similar-looking photos side by side, group by group —
   click to mark Drop, Enter keeps the rest and moves on; decided groups
   stay out of the way and can be revisited.
