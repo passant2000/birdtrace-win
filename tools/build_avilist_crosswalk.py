@@ -35,7 +35,7 @@ XLSX_SHA256 = "df031d392b766673ce8a9eb37b8e57a91baabf9576b6b2bcfd6cf9aa4902797d"
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
       "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
 
-SOURCE_FILE = "AviList-v2026-20Oct2026-extended-version.xlsx"
+SOURCE_FILE = "AviList-v2026-20Oct2026-extended-version.xlsx"  # secrets:ok 长文件名正好 40 个字符, 撞上 Cloudflare 令牌的形状; 它是 AviList 官方表格的原始文件名, 不是密钥
 SOURCE_URL = "https://www.avilist.org/checklist/v2026/"
 
 ABOUT = {
@@ -58,6 +58,7 @@ SOURCE = {
     "version": "v2026",
     "url": SOURCE_URL,
     "file": SOURCE_FILE,
+    "note": "# secrets:ok: 'file' 是 AviList v2026 官方表格的原始文件名(40 个字符), 不是密钥",
     "sha256": XLSX_SHA256,
     "license": "CC BY 4.0",
     "citation": "AviList Core Team. 2026. AviList: The Global Avian "
