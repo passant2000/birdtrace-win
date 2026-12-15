@@ -139,6 +139,19 @@ class CullDialog(QDialog):
         self.scope_combo.currentIndexChanged.connect(self._scope_changed)
         ctl.addWidget(self.scope_combo)
         ctl.addStretch(1)
+        # 自动预选(2026-12-15): 批内配额分档+同姿态去重, 见 auto_cull_dialog
+        self.btn_auto = QPushButton(t("自动预选…", "Auto preselect…"))
+        self.btn_auto.setAutoDefault(False)
+        self.btn_auto.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_auto.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_auto.setToolTip(t(
+            "按本批相对排名的配额给没打星、没标记的照片分保留/待定/不要"
+            "(同一姿态的近重复只留最优); 应用后可 Ctrl+Z 一次还原",
+            "Assign keep/pending/reject by in-batch rank quotas to unrated, "
+            "unmarked photos (near-duplicate same-pose shots keep only the "
+            "best); Ctrl+Z undoes the whole batch"))
+        self.btn_auto.clicked.connect(self._auto_preselect)
+        ctl.addWidget(self.btn_auto)
         root.addLayout(ctl)
 
         # 中部: 大图(可缩放) ⇄ 小结页
@@ -553,6 +566,19 @@ class CullDialog(QDialog):
         ExportDialog(self.lib, self.win).exec()   # 向导不支持选片预设: 只打开
 
     # ---------- 控件回调 ----------
+    def _auto_preselect(self):
+        """自动预选: 打开 AutoCullDialog; 应用后重读范围(当前范围选择
+        保留), 状态行提示 2 秒。已进小结页后不再打开。"""
+        if self._ended:
+            return
+        from .auto_cull_dialog import AutoCullDialog
+        dlg = AutoCullDialog(self.lib, self.win, list(self._ids), self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._rebuild_scope()      # 保留 _scope: 只重过滤+回到第一张
+            self.status_lab.setText(t("自动预选已应用",
+                                      "Auto preselect applied"))
+            self._status_timer.start(2000)
+
     def _auto_toggled(self, on: bool):
         self._auto_adv = bool(on)
 

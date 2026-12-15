@@ -67,14 +67,18 @@ class MarkUndo:
                             "old": self._snapshot(ids)})
 
     def push_pick(self, ids: list[int], new_pick: str,
-                  new_note: str | None = None) -> None:
-        """打标记之前调用(new_note 只是记在步子里备查, 还原靠旧值快照)。"""
+                  new_note: str | None = None,
+                  label: str | None = None) -> None:
+        """打标记之前调用(new_note 只是记在步子里备查, 还原靠旧值快照;
+        label 覆盖撤销时的短词——批量自动预选整批只入栈一步, 撤销时
+        显示「自动预选」而不是按 new_pick 推出的「清除标记」)。"""
         ids = [int(i) for i in (ids or [])]
         if not ids:
             return
         self._steps.append({"kind": "pick", "ids": ids,
                             "new_pick": str(new_pick),
                             "new_note": new_note,
+                            "label": label,
                             "old": self._snapshot(ids)})
 
     # ---------- 撤销 ----------
@@ -116,8 +120,9 @@ class MarkUndo:
             for (pick, note), pids in groups.items():
                 self._lib.set_pick(pids, pick, note)
             new = step["new_pick"]
-            label = {"keep": t("保留", "Keep"),
-                     "pending": t("待定", "Pending"),
-                     "reject": t("拒绝", "Reject")}.get(
-                new, t("清除标记", "Clear marks"))
+            label = (step.get("label")          # 显式短词(自动预选等)优先
+                     or {"keep": t("保留", "Keep"),
+                         "pending": t("待定", "Pending"),
+                         "reject": t("拒绝", "Reject")}.get(
+                             new, t("清除标记", "Clear marks")))
         return {"kind": kind, "n": len(ids), "label": label, "ids": ids}

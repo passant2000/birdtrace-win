@@ -15,7 +15,9 @@
 ### SuperPicky（慧眼选鸟）
 - **用到的部分**：识别管线的移植来源——检测→方形裁剪→分类→关键点→地区先验
   重排各环节做法、连拍分组（burst grouping）思路；`assets/models/cub200_keypoint.onnx`
-  关键点模型来自 SuperPicky 作者（`app/ai/keypoints.py`）。
+  关键点模型来自 SuperPicky 作者（`app/ai/keypoints.py`）。选片清晰度评分算法
+  （头部锐度 Tenengrad + 尺寸补偿 + ISO 折算，`app/core/sharpness.py`）移植自
+  SuperPicky `core/keypoint_detector.py` 与 `core/iso_sharpness.py`。
 - **许可**：AGPL-3.0（仓库 LICENSE 原文，GitHub 已归档，归档不影响许可效力）。
   本项目对其衍生（管线移植部分）因此以 AGPL-3.0 发布；分发须保留许可与来源声明。
 - **落实方式**：本文件与「关于」对话框署名；随包的 `cub200_keypoint.onnx` 在其来源处

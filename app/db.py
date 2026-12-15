@@ -252,6 +252,10 @@ class Library:
             self.conn.execute("ALTER TABLE photos ADD COLUMN aesthetic REAL")
         self.conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_photos_aesthetic ON photos(aesthetic)")
+        # 清晰度分(过片自动预选, 2026-12-15): 头部锐度Tenengrad×ISO折算,
+        # sharpness_worker后台补算, NULL=未算(自动预选按待定处理)
+        if "sharpness" not in cols:
+            self.conn.execute("ALTER TABLE photos ADD COLUMN sharpness REAL")
         if "cand_json" not in cols:
             self.conn.execute("ALTER TABLE photos ADD COLUMN cand_json TEXT")
         if "phash" not in cols:
@@ -2481,6 +2485,65 @@ class Library:
             "  AND p.id IN (SELECT DISTINCT photo_id FROM records) "
             "ORDER BY p.id").fetchall()
         return [dict(r) for r in rows]
+
+    def set_sharpness(self, photo_id: int, score: float):
+        """写清晰度分并提交(照 set_aesthetic: worker 线程连接的延迟
+        事务不提交会在退出时回滚丢分)。"""
+        self.conn.execute("UPDATE photos SET sharpness=? WHERE id=?",
+                          (score, photo_id))
+        self.conn.commit()
+
+    def pending_sharpness(self, ids: list[int]) -> list[dict]:
+        """待算清晰度的照片(过片自动预选用): 传入 id 里 sharpness IS NULL、
+        未标原图离线、有 rank=1 识别记录且框可用的(视频/无框跳过)。"""
+        out: list[dict] = []
+        ids = list(ids)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                "SELECT p.id, p.path, e.iso AS iso, v.box_json AS box_json "
+                "FROM photos p "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
+                "                   WHERE v2.photo_id=p.id AND v2.rank=1) "
+                "WHERE p.sharpness IS NULL "
+                "  AND (p.missing IS NULL OR p.missing=0) "
+                "  AND p.id IN (" + q + ") "
+                "ORDER BY p.id", list(chunk)).fetchall()
+            out.extend(dict(r) for r in rows)
+        return out
+
+    def cull_candidates(self, ids: list[int]) -> list[dict]:
+        """过片自动预选的行数据(只查传入 id, 分批 500): 基本列 + rank=1
+        识别记录的鸟种/把握/框(rank=1 历史脏数据多行时取 record_id 最小
+        的一条)。is_video/missing 由调用方过滤(这里一并查出便于判断)。"""
+        out: list[dict] = []
+        ids = list(ids)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                "SELECT p.id, p.path, p.rating, p.pick, p.is_video, "
+                "       p.missing, p.rec_fail, p.aesthetic, p.sharpness, "
+                "       p.phash, "
+                "       COALESCE(e.dt_original, p.added_at) AS taken_at, "
+                "       e.iso AS iso, "
+                "       v.eff_code AS species_code, "
+                "       v.confidence AS confidence, "
+                "       v.box_json AS box_json "
+                "FROM photos p "
+                "LEFT JOIN exif e ON e.photo_id=p.id "
+                "LEFT JOIN (SELECT photo_id, MIN(record_id) rid "
+                "           FROM v_records WHERE rank=1 "
+                "           AND photo_id IN (" + q + ") "
+                "           GROUP BY photo_id) m ON m.photo_id=p.id "
+                "LEFT JOIN v_records v ON v.record_id=m.rid "
+                "WHERE p.id IN (" + q + ") ORDER BY p.id",
+                list(chunk) + list(chunk)).fetchall()
+            out.extend(dict(r) for r in rows)
+        return out
 
     def find_duplicates(self, similar_threshold: int = 8) -> dict:
         """视觉查重(1.0冲刺③, 六专题专题4结论=两层+人工确认, 不做第三层):
