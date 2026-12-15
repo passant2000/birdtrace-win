@@ -2,6 +2,16 @@
 
 > 进展以本文件为准；规格与踩坑清单见 PLAN.md；后续路线见 后续开发方案.md。新会话从这里接手即可开工。
 
+## 2026-12-15 晚 · **过片自动预选：批内相对排名配额分档 + 同姿态簇去重（不同姿态都留）+ 清晰度分（SuperPicky 算法移植）**
+
+- **用户需求**：「过片模块自己一张张看有点慢，有没有办法自动过片选片」；三轮问答定下：阈值按**本批相对排名**的配额（非绝对分）；**不同姿态好的都留、同一姿态近重复只留最优**（「别让我自己查重」）；清晰度参考 **SuperPicky** 移植。
+- **清晰度评分**（`app/core/sharpness.py`，numpy 移植自 `/d/tmp2/study/SuperPicky/core/keypoint_detector.py` 与 `core/iso_sharpness.py`，AGPL-3.0，NOTICE 已补）：眼心圆 mask Tenengrad（Sobel 3×3 反射 pad，MIN 100/MAX 154016 log 归一 0–1000）→ `size_compensation`（K=87.4, REF=300）→ `iso_sharpness_factor`（≤800 不折、每翻倍扣 5%、下限 0.5）。`photo_sharpness`：主鸟框外扩 15% → 调 `app.ai.keypoints.KeyPointDetector`（只调不改）得眼/喙 → 头部锐度；无眼点回退整框 Tenengrad。
+- **DB/线程**（`app/db.py` 迁移 `photos.sharpness REAL`、`set_sharpness`/`pending_sharpness`/`cull_candidates`；`app/core/sharpness_worker.py` `SharpnessWorker(QThread)` + `ThreadPoolExecutor(4)` 解码+推理并行、每 20 张 commit）：按需给本次范围缺清晰度的照片补分，存库缓存。
+- **纯逻辑**（`app/core/auto_cull.py` `plan_auto_cull`）：门档 → 无鸟→不要；识别失败/低把握(<50%)/缺美学/缺清晰度→待定；美学<3.5 或清晰度<100→不要；其余 pool 内百分位 Q=0.65×清晰度分位+0.35×美学分位，按配额（默认 30% 保留 / 30% 不要 / 中间待定）分档；**同姿态簇**：同鸟种 + 时间 ≤120s + dHash 汉距 ≤6 并查集连边，每簇只留排序最优、其余 same_pose 不要（不同姿态各自参与分档）。
+- **界面**：`app/ui/cull_dialog.py` 控制条右侧「自动预选…」→ `app/ui/auto_cull_dialog.py`：说明 N 张未处理/已处理不动、保留/不要比例（默认 30/30，prefs 记忆 `auto_cull`）、实时「预计：保留/待定/不要」、和>100% 红字+禁用应用、「计算清晰度」进度条、应用=一步 `MarkUndo.push_pick(..., label="自动预选")` 整批可一次 Ctrl+Z 还原（只写 pick 不动星级）。`app/core/mark_undo.py` `push_pick` 加可选 `label`。
+- **验证**：`tools/verify_auto_cull.py` 77 项 ALL PASS（清晰度数值/门档/配额/簇/确定性/UI 真窗口/撤销/截图）；回归 `verify_cull_mode`/`verify_culling`/`verify_culling_fix`/`verify_marks_value`/`verify_i18n` 全过；静态 4 扫描全 0；CRLF 核对。截图 `data/_accept/shots/autocull_*.png` 9 张（100%/150%×浅/深）。
+- **提交**：`a96512a`（5 个新文件 + db/mark_undo/cull_dialog/NOTICE）。
+
 ## 2026-12-15 午后 · **1.0.0-test12 追补重建：临时识别页「框选识别」+ 前 5 名候选点选 + 预览方向修复；NOTICE 去掉 IUCN「未取得书面许可」；双包重打、自用包换新、公开上线**
 
 - **框选识别**（`app/ui/temp_id_page.py`、`app/core/temp_id.py`）：详情面板按钮行第一位加「框选识别」——在大图上按住拖拽框一只鸟，走识别子进程现成的第 5 列框协议（`app/ai/**` 未动），结果作为 `manual` 记录追加为新编号框（蓝色框线/编号；自动框红、选中绿）；Esc 取消；松手 <8px 轻拖不触发识别、不卡画框态；换卡/移除/清空/改地区/离页自动取消。
