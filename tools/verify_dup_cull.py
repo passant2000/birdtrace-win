@@ -567,7 +567,13 @@ def run(app, win, emitted):
           "←: 回退一步, 恢复最优与挑战者, X 的「不要」也撤销")
     # 同步缩放: 左边滚轮放大 2 倍 → 右边同样缩放、停在同一相对位置
     dlg.gv.view_l._zoom_by(2.0)
-    app.processEvents()
+    # 缩放后滚动条出现→视口 resize→另一边回同步是一串排队的异步事件:
+    # 只调一次 processEvents 在机器忙时可能还没轮到(右视口尚未缩, 相对位置
+    # 差 1 个场景像素就会误报, 2026-12-15 回归偶发), 这里给事件循环约
+    # 0.25s 稳定后再断言——断言本身不放宽。
+    for _ in range(12):
+        app.processEvents()
+        time.sleep(0.02)
     m11_l = dlg.gv.view_l.transform().m11()
     m11_r = dlg.gv.view_r.transform().m11()
     check(abs(m11_l - m11_r) <= 1e-6,
