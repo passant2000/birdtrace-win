@@ -63,7 +63,8 @@ personal showcase website and a printable yearbook** with one click.
   queue**, where you confirm or correct them from the Top-5 candidates;
   AI aesthetic scoring and automatic burst grouping are built in; photos
   outside the library go through the **Quick ID** page — identified,
-  never imported.
+  never imported, with “Box & recognize” to drag a box around one bird
+  when several share a frame or the detector misses one.
 - **Culling**: step through photos one at a time with star ratings (1–5)
   and keep/pending/reject marks; batch marking and review-queue shortcuts;
   star ratings can be **written back to the photo files** (XMP/EXIF), or

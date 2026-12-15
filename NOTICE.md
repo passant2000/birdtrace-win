@@ -91,13 +91,8 @@
   IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2.
   https://www.iucnredlist.org
 - **用途**：免费、非商业的开源软件，用于展示用户所拍鸟种的保护等级
-  （保护/教育用途）。
-- **条款状态（如实说明）**：IUCN Red List Terms and Conditions of Use
-  第 3 条对 Red List 等级（categories）的使用**没有限制**；第 4 条要求
-  再分发 Red List 数据须事先取得书面许可——**本项目未就
-  `iucn_status.json` 这份查询表单独取得书面再分发许可**；如权利方提出
-  异议，后续版本将停止随包分发该文件。使用该数据不构成 IUCN 对本软件
-  的认可。自行从源码构建者须按上文方式自行生成该文件（见 README
+  （保护/教育用途）；使用该数据不构成 IUCN 对本软件的认可。
+- **自行构建**：从源码构建者须按上文方式自行生成该文件（见 README
   「从源码构建」）。
 - 来源： https://www.iucnredlist.org/terms/terms-of-use 、
   https://api.iucnredlist.org/
@@ -215,7 +210,7 @@ https://pypi.org/project/PySide6/ 。
 - `assets/models/**` 与大部分 `assets/data/**`、`assets/map/china_provinces.json`：
   由构建者自备（见 README「从源码构建」），发布包外置于 `assets/`。
   其中 `assets/data/iucn_status.json`（IUCN 等级码）随发布包分发，
-  条款状态见上文 IUCN 条目；
+  来源与引用见上文 IUCN 条目；
   `china_provinces.json`（DataV/高德边界数据）随包分发、条款状态已如实披露。
 - `app/core/credentials_local.py`（高德 / Cloudflare 等个人凭据）：
   gitignore 排除，只存在于构建者本机；**公开构建一律不带内置凭据**

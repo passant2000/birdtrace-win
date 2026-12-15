@@ -184,3 +184,85 @@ def decode_raw(path: Path, tmp_dir: Path) -> tuple[Path | None, str | None]:
     out = tmp_dir / (path.stem + "_raw.jpg")
     Image.fromarray(rgb).save(str(out), "JPEG", quality=92)
     return out, None
+
+
+def box_request_line(pid: int, path, region: str, box) -> bytes:
+    """拼一行框选识别请求: pid\\t路径\\t地区\\t(月留空)\\tx1,y1,x2,y2\\n。
+
+    与 request_line 同一条子进程协议, 但带上可选第5列=原图像素坐标的
+    检测框(见 app/ai/recognize_sub)——worker 只识别这个框, 回0或1条记录。
+    供临时识别页「框选识别」使用(box 为 image_box 的换算结果)。"""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    return f"{pid}\t{path}\t{region}\t\t{x0},{y0},{x1},{y1}\n".encode("utf-8")
+
+
+def image_box(rect, k: float, width: int, height: int) -> tuple[int, int, int, int]:
+    """预览坐标矩形→原图像素坐标(k=预览宽/原图宽; k<=0按1处理)。
+
+    临时识别页画框松手回调拿到的是预览(QPixmap)坐标, 这里除以k还原到
+    原图坐标系, 四舍五入取整, clamp进图内, 并保证宽高≥1(x1>x0且y1>y0)
+    ——识别子进程不接受退化/越界框。rect 接受 QRectF(x/y/width/height)
+    或 (x0, y0, x1, y1) 四元组。"""
+    if callable(getattr(rect, "width", None)):
+        x0 = float(rect.x())
+        y0 = float(rect.y())
+        x1 = x0 + float(rect.width())
+        y1 = y0 + float(rect.height())
+    else:
+        x0, y0, x1, y1 = (float(v) for v in rect)
+    kk = float(k) if k and float(k) > 0 else 1.0
+    w = max(1, int(width))
+    h = max(1, int(height))
+    x0 = max(0, min(w - 1, int(round(x0 / kk))))
+    y0 = max(0, min(h - 1, int(round(y0 / kk))))
+    x1 = max(0, min(w, int(round(x1 / kk))))
+    y1 = max(0, min(h, int(round(y1 / kk))))
+    if x1 <= x0:
+        x1 = min(w, x0 + 1)
+        x0 = x1 - 1
+    if y1 <= y0:
+        y1 = min(h, y0 + 1)
+        y0 = y1 - 1
+    return x0, y0, x1, y1
+
+
+def load_preview(path, max_side: int):
+    """识别预览加载(PIL, 纯函数不依赖Qt): JPEG先draft降采样加速解码,
+    EXIF方向转正(与识别侧 app/ai/pipeline.load_rgb 的 exif_transpose 同一
+    口径——检测框坐标在转正后的坐标系, 预览必须同向框才画得对),
+    长边缩到 max_side。
+
+    draft目标尺寸按长宽比折算(存储方向下算): s=长边/max_side,
+    目标=(ceil(w/s), ceil(h/s))——PIL的draft按 min(w//tw, h//th) 取降采样
+    倍数, 直接给(max_side, max_side)时短边整除出1, 横幅大图一次都不降
+    (如6000×4000配(2200,2200)), 等于全尺寸解码。
+
+    文件句柄用with关闭; 返回的图是convert出来的新对象(不挂fp),
+    Windows上文件立刻可改名/删除。
+
+    返回 (RGB PIL图 | None, 转正后原图宽ow, 原图高oh)。ow/oh由文件头
+    尺寸加EXIF方向推出(draft降采样不改变该值; 方向5~8宽高互换, 与
+    exif_transpose同一规则)。打不开/解码失败返回 (None, 0, 0)。"""
+    try:
+        import math
+        from PIL import Image, ImageOps
+        with Image.open(str(path)) as src:
+            try:
+                orientation = src.getexif().get(0x0112) or 1
+            except Exception:
+                orientation = 1
+            w, h = src.size                 # 文件头尺寸(未解码/未转正)
+            if orientation in (5, 6, 7, 8):
+                ow, oh = h, w
+            else:
+                ow, oh = w, h
+            if max_side and max(w, h) > max_side:
+                s = max(w, h) / max_side
+                src.draft("RGB", (math.ceil(w / s), math.ceil(h / s)))
+            im = ImageOps.exif_transpose(src.convert("RGB"))
+        if max_side and max(im.size) > max_side:
+            resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+            im.thumbnail((max_side, max_side), resample)
+        return im, int(ow), int(oh)
+    except Exception:
+        return None, 0, 0

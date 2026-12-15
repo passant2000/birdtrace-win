@@ -9,8 +9,15 @@
 · 拖放/选图/粘贴(截图或路径文本)一次多张, 文件夹递归一层;
 · 队列逐张发给常驻子进程(子进程一次一问一答), RAW 先线程解码;
 · 左侧卡片网格(缩略图+状态角标), 右侧详情面板(大图带编号检测框可点
-  切框 / 前5名概率条 / 文件信息 / 地区 / 操作按钮);
-· 键盘 ←/→/↑/↓ 移动选择, Delete 移除卡片, Ctrl+V 页面任意处粘贴;
+  切框 / 前5名概率条 / 文件信息 / 地区 / 操作按钮); 大图预览走 PIL 的
+  EXIF 转正(temp_id.load_preview), 与识别子进程读图同口径——旋转照片
+  的框才画得对, 缓存只留当前选中一张;
+· 框选识别: 详情大图上拖拽框一只鸟, 走同一子进程的框识别协议(第5列),
+  结果追加为 manual 记录; 轻拖(<8px)不触发识别并恢复界面; 同一张照片
+  重渲染保持用户缩放(F2); 候选点选: 点概率条行选中候选, 复制/查看作用
+  于选中候选;
+· 键盘 ←/→/↑/↓ 移动选择, Delete 移除卡片, Ctrl+V 页面任意处粘贴,
+  Esc 取消画框;
 · 停止=清掉未开始的队列(在途结果照常显示); 结果不落库不写文件。
 """
 from __future__ import annotations
@@ -19,8 +26,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QProcess, QThread, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication,
-                           QKeySequence, QPainter, QPainterPath, QPen,
-                           QPixmap, QShortcut)
+                           QImage, QKeySequence, QPainter, QPainterPath,
+                           QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame,
                                QGraphicsRectItem, QGraphicsSimpleTextItem,
                                QHBoxLayout, QLabel, QPushButton, QScrollArea,
@@ -29,8 +36,9 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame,
 
 from .. import theme
 from ..core import regions
-from ..core.temp_id import (ACCEPT_EXTS, RAW_EXTS, collect_images,
-                            decode_raw, parse_response, region_param,
+from ..core.temp_id import (ACCEPT_EXTS, RAW_EXTS, box_request_line,
+                            collect_images, decode_raw, image_box,
+                            load_preview, parse_response, region_param,
                             request_line, tmp_dir)
 from ..i18n import sname, t
 from ..theme.widgets import FlowLayout, PageHeader
@@ -43,13 +51,28 @@ THUMB_W, THUMB_H = CARD_W - 16, 106
 PREVIEW_MAX = 2200
 
 
+def _pil_to_pixmap(im) -> QPixmap:
+    """PIL RGB图→QPixmap(RGB888)。bytesPerLine必须显式给(=宽×3, PIL的
+    raw RGB无行填充), 否则宽非4倍数时会错位/灰条; fromImage拷贝脱离
+    Python bytes 的生命周期。"""
+    if im is None:
+        return QPixmap()
+    w, h = im.size
+    if w <= 0 or h <= 0:
+        return QPixmap()
+    data = im.tobytes("raw", "RGB")
+    qimg = QImage(data, w, h, w * 3, QImage.Format.Format_RGB888)
+    return QPixmap.fromImage(qimg.copy())
+
+
 def _badge_of(state: str) -> tuple[str, str]:
     """状态→(角标文案, 角标底色)。文案走t()现取(语言切换整窗重建后跟新)。"""
     color = {"queued": None, "decoding": "blue", "recognizing": "blue",
-             "done": "green", "nobird": "orange", "failed": "red"}.get(
-        state, None)
+             "boxrec": "blue", "done": "green", "nobird": "orange",
+             "failed": "red"}.get(state, None)
     txt = {"queued": t("排队中", "Queued"), "decoding": t("解码中", "Decoding"),
-           "recognizing": t("识别中", "Working"), "done": t("完成", "Done"),
+           "recognizing": t("识别中", "Working"),
+           "boxrec": t("识别中", "Working"), "done": t("完成", "Done"),
            "nobird": t("无鸟", "No bird"), "failed": t("失败", "Failed")}.get(
         state, state)
     return txt, color
@@ -66,16 +89,25 @@ class _Item:
         self.error = ""
         self.region = ""            # 本次识别用的地区(请求行里的)
         self.pid = 0
+        self.box_pending = False    # 在途的是框选识别请求(响应按追加处理)
         self.thumb: QPixmap | None = None
+        # 预览缓存(单张): PIL+EXIF转正解码一次; 只给当前选中项保留
+        # (select切走时置None), work变了(_preview_src不同)重解码
+        self.preview: QPixmap | None = None
+        self.img_wh: tuple[int, int] = (0, 0)   # 转正后原图宽高(画框换算用)
+        self._preview_src = ""
 
     def load_thumb(self):
-        """缩略图(懒加载, 只存卡片尺寸的小图省内存; RAW先占位)。"""
+        """缩略图(懒加载, 只存卡片尺寸的小图省内存; RAW先占位)。
+        走 load_preview(PIL+EXIF转正): 与详情预览同一口径——竖拍照片
+        在卡片里也是正的, 不会和点开后的预览方向打架(R3-1)。"""
         src = self.work if self.state not in ("queued", "decoding") \
             else (self.path if self.path.suffix.lower() not in RAW_EXTS
                   else None)
         if src is None or not Path(src).is_file():
             return
-        pm = QPixmap(str(src))
+        im, _ow, _oh = load_preview(src, max(THUMB_W * 2, THUMB_H * 2))
+        pm = _pil_to_pixmap(im)
         if not pm.isNull():
             self.thumb = pm.scaled(
                 round(THUMB_W * 2), round(THUMB_H * 2),
@@ -100,6 +132,8 @@ class _Item:
             return t("没有检测到鸟", "No bird detected")
         if self.state == "failed":
             return (self.error or t("识别失败", "Failed"))[:60]
+        if self.state == "boxrec":
+            return t("框选识别中…", "Recognizing box…")
         if self.state == "recognizing":
             return t("识别中…", "Recognizing…")
         if self.state == "decoding":
@@ -240,6 +274,7 @@ class _BoxView(ZoomableView):
     resizeEvent/showEvent 后 _relabel() 重算(变换无效或未显示时跳过)。
     """
     box_clicked = Signal(int)
+    draw_ended = Signal()       # 画框松手(无论是否触发回调; 轻拖恢复UI用)
 
     _TEXT_PT = 10.0      # 编号文字(10pt粗体, YaHei下行高≈16逻辑px ∈ [12,18])
     _PEN_W = 2.0         # 框线逻辑宽(屏幕像素)
@@ -266,7 +301,18 @@ class _BoxView(ZoomableView):
         """视图缩放(变换无效返回0, 调用方跳过重算)。"""
         return self.transform().m11() if self.transform().isAffine() else 0.0
 
-    def set_annotated(self, pm: QPixmap, records: list, sel_box: int):
+    def set_annotated(self, pm: QPixmap, records: list, sel_box: int,
+                      k: float = 1.0, refit: bool = True):
+        """设置预览图与检测框记录。records 的 box 是原图像素坐标(EXIF转正
+        后的坐标系), k=预览宽/原图宽——框坐标先乘k换算到预览坐标系再画
+        (_box_rects 存预览坐标, 点击命中沿用); 预览未缩小时 k=1 行为与旧版
+        一致。rec["manual"]=True 的手工框: 未选中时框线/编号底色用
+        theme.BLUE(自动框未选中=红)。
+
+        refit=False: 同一张照片重渲染(点框/点候选/画框后), 保持用户的
+        滚轮缩放与平移——只换pixmap/重画框项并_relabel; refit=True(换了
+        照片或首次渲染): 重新适配整图(与旧版一致)。双击复位/窗口拉伸
+        跟随的既有行为不受影响。"""
         self._sel_box = sel_box
         self._pm_w, self._pm_h = float(pm.width()), float(pm.height())
         for it in list(self._scene.items()):
@@ -277,31 +323,39 @@ class _BoxView(ZoomableView):
         self._box_rects = []
         self._item.setPixmap(pm)
         self._scene.setSceneRect(QRectF(pm.rect()))
-        self._need_fit = True
-        self._user_zoomed = False
-        self._fit_if_ready()
+        if refit:
+            self._need_fit = True
+            self._user_zoomed = False
+            self._fit_if_ready()
+        kk = float(k) if k and float(k) > 0 else 1.0
+        col_sel = QColor("#12B76A")
+        col_hit = QColor("#E5484D")
+        col_man = QColor(theme.BLUE)
         for i, rec in enumerate(records):
             box = rec.get("box")
             if not box or len(box) != 4:
                 continue
-            r = QRectF(float(box[0]), float(box[1]),
-                       float(box[2] - box[0]), float(box[3] - box[1]))
+            manual = bool(rec.get("manual"))
+            r = QRectF(float(box[0]) * kk, float(box[1]) * kk,
+                       float(box[2] - box[0]) * kk,
+                       float(box[3] - box[1]) * kk)
             self._box_rects.append(r)
             ri = QGraphicsRectItem(r)
             ri.setBrush(Qt.BrushStyle.NoBrush)
             self._scene.addItem(ri)
-            self._box_items.append([ri, r, i])
+            self._box_items.append([ri, r, i, manual])
             ti = QGraphicsSimpleTextItem(f"#{i + 1}")
             ti.setFont(self._label_font())
             ti.setBrush(QColor("white"))
             self._scene.addItem(ti)
             bg = QGraphicsRectItem(QRectF(0, 0, 1, 1))
             bg.setPen(QPen(Qt.PenStyle.NoPen))
-            bg.setBrush(QColor("#12B76A" if i == sel_box else "#E5484D"))
+            bg.setBrush(col_sel if i == sel_box
+                        else (col_man if manual else col_hit))
             self._scene.addItem(bg)
             ti.setZValue(2)      # 文字必须压住同层的底色块(插入序在bg前)
             bg.setZValue(1)
-            self._label_items.append([ti, bg, r])
+            self._label_items.append([ti, bg, r, manual])
         self._relabel()
 
     def _relabel(self):
@@ -318,10 +372,12 @@ class _BoxView(ZoomableView):
         pad = self._PAD * k
         col_sel = QColor("#12B76A")
         col_hit = QColor("#E5484D")
+        col_man = QColor(theme.BLUE)
         # 框线: widthF * m11 == 2(±0.3)
-        for ri, r, i in self._box_items:
-            ri.setPen(QPen(col_sel if i == self._sel_box else col_hit, pen_w))
-        for ti, bi, r in self._label_items:
+        for ri, r, i, man in self._box_items:
+            ri.setPen(QPen(col_sel if i == self._sel_box
+                           else (col_man if man else col_hit), pen_w))
+        for ti, bi, r, man in self._label_items:
             tw = float(fm.horizontalAdvance(ti.text()))
             bg_w = (tw + self._PAD * 2.0) * k
             bg_h = (th + self._PAD * 2.0) * k
@@ -358,6 +414,9 @@ class _BoxView(ZoomableView):
         self._relabel()
 
     def mousePressEvent(self, ev):
+        if self.drawing():
+            super().mousePressEvent(ev)   # 画框中: 不做框命中(框内也能起笔)
+            return
         pos = self.mapToScene(ev.position().toPoint())
         s = self._scale()
         pad = self._HIT_PAD / s if s > 0 else self._HIT_PAD   # 逻辑px→场景
@@ -367,6 +426,14 @@ class _BoxView(ZoomableView):
                 return      # 命中框: 不进入拖拽平移
         super().mousePressEvent(ev)
 
+    def mouseReleaseEvent(self, ev):
+        was_drawing = self.drawing()
+        super().mouseReleaseEvent(ev)     # ZoomableView结束画框(可能带回调)
+        if was_drawing and not self.drawing():
+            # 松手结束画框。回调是否触发(框≥8px)由页面按状态判断:
+            # 轻拖(<8px)被忽略时界面不能卡在画框提示态(F3)
+            self.draw_ended.emit()
+
     def label_viewport_rect(self, idx: int = 0):
         """第idx个编号标签映射到视口后的包围盒(逻辑px, 供验证断言)。"""
         ti = self._label_items[idx][0]
@@ -375,18 +442,26 @@ class _BoxView(ZoomableView):
 
 
 class _ProbBar(QWidget):
-    """前5名单行的概率条(自绘: 轨道+蓝色填充+百分比文字)。"""
+    """前5名单行的概率条(自绘: 轨道+蓝色填充+百分比文字)。
+
+    候选点选: 点击整行发出 clicked(0起的行号), 页面据此切换选中候选;
+    选中行=左侧3px蓝色竖条+名称加粗+序号用主题蓝。"""
+
+    clicked = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.prob = 0.0
-        self.label = ""
         self.setFixedHeight(22)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(t("点击选中；复制与查看用选中的这条",
+                          "Click to select; copy and view act on the "
+                          "selected row"))
         # 防御: 没调set_data就被设为可见时paintEvent不炸(正常流程走不到)
         self.rank = 0
         self.name = ""
         self.prob = 0.0
         self.label = ""
+        self._selected = False
 
     def set_data(self, rank: int, name: str, prob: float):
         self.rank = rank
@@ -395,11 +470,28 @@ class _ProbBar(QWidget):
         self.label = f"{rank}  {name}"
         self.update()
 
+    def set_selected(self, on: bool):
+        """切换选中态(状态变化才重绘, 换卡片整组刷新时不出多余重绘)。"""
+        on = bool(on)
+        if self._selected != on:
+            self._selected = on
+            self.update()
+
+    @property
+    def selected(self) -> bool:
+        """本行是否为选中候选(只读)。"""
+        return self._selected
+
+    def mousePressEvent(self, e):
+        self.clicked.emit(self.rank - 1)    # rank从1起 → 行号0起
+        super().mousePressEvent(e)
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         f = QFont(self.font())
         f.setPointSize(12)
+        f.setBold(self._selected)           # 选中行名称加粗
         p.setFont(f)
         fm = QFontMetrics(f)
         rank_w = 20   # 序号列固定20px, 名字紧跟其后(不空一大段)
@@ -410,8 +502,15 @@ class _ProbBar(QWidget):
                      fm.horizontalAdvance(self.name) + 8)
         nm = fm.elidedText(self.name, Qt.TextElideMode.ElideRight,
                            max(0, name_w))
-        p.setPen(QColor(theme.LABEL_2))
-        p.drawText(QRectF(0, 0, rank_w - 4, self.height()),
+        rx = 0.0
+        if self._selected:
+            # 选中行: 左侧3px蓝色竖条, 序号右移让位并用主题蓝
+            rx = 6.0
+            p.setPen(QPen(QColor(theme.BLUE), 0))
+            p.setBrush(QColor(theme.BLUE))
+            p.drawRoundedRect(QRectF(0, 2, 3, self.height() - 4), 1.5, 1.5)
+        p.setPen(QColor(theme.BLUE if self._selected else theme.LABEL_2))
+        p.drawText(QRectF(rx, 0, rank_w - 4, self.height()),
                    Qt.AlignVCenter | Qt.AlignLeft, str(self.rank))
         p.setPen(QColor(theme.LABEL))
         p.drawText(QRectF(rank_w, 0, name_w, self.height()),
@@ -489,7 +588,14 @@ class TempIdPage(QWidget):
         self._items: list[_Item] = []
         self._sel: _Item | None = None
         self._sel_box = 0
+        self._sel_cand = 0                  # 选中的候选行(0起, 候选点选)
         self._cur: _Item | None = None      # 在途(解码中/识别中)的那张
+        self._box_queue: list[tuple[_Item, tuple]] = []   # 等发的框选请求
+        self._preview_k = 1.0               # 预览宽/原图宽(详情渲染时更新)
+        self._img_wh = (0, 0)               # 原图宽高(画框换算/clamp用)
+        self._last_detail_item: _Item | None = None   # 上次渲染详情的那张
+        self._last_preview_src = ""         # (F2)同张同src重渲染→保持缩放
+        self._box_hint = ""                 # 框选提示(渲染时应用, 粘到清除点)
         self._proc: QProcess | None = None
         self._buf = ""
         self._pid = 0
@@ -712,6 +818,7 @@ class TempIdPage(QWidget):
         self.view = _BoxView()
         self.view.setMinimumHeight(200)   # 竖图时更高: 预览吃掉剩余高度
         self.view.box_clicked.connect(self._on_box_clicked)
+        self.view.draw_ended.connect(self._on_draw_ended)
         # 预览stretch=1吃掉全部剩余高度; 候选/文件信息/按钮按自然高度
         # 排在下方——不再给候选区留固定比例的空白, 5行候选也不会把底部
         # 按钮挤出面板(1280×820 100%/150%实测, 见verify_temp_id_page)
@@ -729,6 +836,7 @@ class TempIdPage(QWidget):
         self.prob_rows: list[_ProbBar] = []
         for _i in range(5):
             row = _ProbBar()
+            row.clicked.connect(self._on_cand_clicked)
             row.setVisible(False)   # 最多5行, 没有数据不占位
             self.prob_rows.append(row)
             t5.addWidget(row)
@@ -752,16 +860,19 @@ class TempIdPage(QWidget):
 
         btns = QWidget()
         flow = FlowLayout(btns, spacing=8, compact_hint=True)
+        # 框选识别=按钮行第一位(在详情大图上拖框补识别, 见 _start_box_draw)
+        self.b_box = QPushButton(t("框选识别", "Box && recognize"))
         self.b_copy_name = QPushButton(t("复制鸟名", "Copy name"))
         self.b_copy_sci = QPushButton(t("复制学名", "Copy sci name"))
         self.b_reveal = QPushButton(t("打开文件位置", "Reveal in folder"))
         self.b_species = QPushButton(t("在鸟种库中查看", "View in Species"))
         self.b_remove = QPushButton(t("移除这条", "Remove"))
         self.b_remove.setObjectName("Danger")
-        for b in (self.b_copy_name, self.b_copy_sci, self.b_reveal,
-                  self.b_species, self.b_remove):
+        for b in (self.b_box, self.b_copy_name, self.b_copy_sci,
+                  self.b_reveal, self.b_species, self.b_remove):
             b.setCursor(Qt.PointingHandCursor)
             flow.addWidget(b)
+        self.b_box.clicked.connect(self._start_box_draw)
         self.b_copy_name.clicked.connect(self._copy_name)
         self.b_copy_sci.clicked.connect(self._copy_sci)
         self.b_reveal.clicked.connect(self._reveal)
@@ -779,8 +890,9 @@ class TempIdPage(QWidget):
         return self.detail_scroll
 
     def _build_shortcuts(self):
-        """页面内快捷键: ←/→/↑/↓ 移动选择, Delete 移除, Ctrl+V 粘贴。
-        WidgetWithChildren=焦点在页内才生效, 不干扰其他页面。"""
+        """页面内快捷键: ←/→/↑/↓ 移动选择, Delete 移除, Ctrl+V 粘贴,
+        Esc 取消画框(仅画框中)。WidgetWithChildren=焦点在页内才生效,
+        不干扰其他页面。"""
         for seq, fn in ((QKeySequence.MoveToNextChar, lambda: self._move(1)),
                         (QKeySequence.MoveToPreviousChar, lambda: self._move(-1)),
                         (QKeySequence.MoveToNextLine, lambda: self._move(1)),
@@ -790,6 +902,9 @@ class TempIdPage(QWidget):
             sc = QShortcut(seq, self)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
+        sc = QShortcut(QKeySequence("Esc"), self)
+        sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        sc.activated.connect(self._on_esc)
 
     # ---------- 数据入口 ----------
     def add_paths(self, paths):
@@ -904,14 +1019,19 @@ class TempIdPage(QWidget):
         ——不卡死、不重复排队。"""
         if not self._items:
             return
+        self._cancel_box_draw()
         for it in self._items:
             it.state = "queued"
             it.records = []
             it.error = ""
             it.pid = 0
+            it.box_pending = False   # 在途框选请求同样作废(响应按过期丢弃)
             # it.work保留: RAW已解码的临时JPG仍有效, 未解码的_pump会重解
+        self._box_queue = []   # 等发的框选请求一并作废
         self._cur = None       # 在途响应到达时按过期pid丢弃
         self._sel_box = 0
+        self._sel_cand = 0
+        self._box_hint = ""
         self._rebuild_cards()
         if self._sel is not None:
             self._render_detail()
@@ -920,7 +1040,14 @@ class TempIdPage(QWidget):
 
     # ---------- 队列 ----------
     def _pump(self):
-        """出队下一张(一次只有一张在途; 子进程一问一答)。"""
+        """出队下一张(一次只有一张在途; 子进程一问一答)。
+        框选识别请求优先: 用户刚画的框排在整图批量队列前面。"""
+        while self._cur is None and self._box_queue:
+            it, box = self._box_queue.pop(0)
+            if it not in self._items or it.state not in ("done", "nobird"):
+                continue      # 已移除/被重排: 丢弃
+            self._send_box(it, box)
+            return
         if self._cur is not None:
             return
         nxt = next((it for it in self._items if it.state == "queued"), None)
@@ -989,6 +1116,34 @@ class TempIdPage(QWidget):
         else:
             self._proc.write(line)
 
+    def _send_box(self, item: _Item, box):
+        """发送框选识别请求(协议第5列=原图坐标框, 见 temp_id.box_request_line)。
+        与整图识别同一条子进程、同一个「一次一问一答」: _cur 占住直到响应。"""
+        if not self._ensure_proc():
+            item.state = "done" if item.records else "nobird"
+            # 提示走 _box_hint(渲染时应用): 画框松手后还有一次 draw_ended
+            # 重渲染, 直接setText会被它覆盖掉
+            self._box_hint = t("识别失败：识别组件不可用(缺少模型资产)",
+                               "Failed: Recognition unavailable "
+                               "(model assets missing)")
+            self._refresh_card(item)
+            self._refresh_detail_if(item, force=True)
+            self._pump()
+            return
+        self._pid += 1
+        item.pid = self._pid
+        item.region = region_param(self._applied_region)
+        item.box_pending = True
+        item.state = "boxrec"
+        self._cur = item
+        self._refresh_card(item)
+        self._refresh_detail_if(item)
+        line = box_request_line(item.pid, item.work, item.region, box)
+        if self._proc.state() == QProcess.Starting:
+            self._pending_line = line
+        else:
+            self._proc.write(line)
+
     def _ensure_proc(self) -> bool:
         if self._proc is not None:
             return self._proc.state() != QProcess.NotRunning
@@ -1028,7 +1183,9 @@ class TempIdPage(QWidget):
             cur = self._cur
             if cur is None or int(res.get("pid", -1)) != cur.pid:
                 continue    # 过期结果(已移除/清空的那张等)
-            if not res.get("ok"):
+            if getattr(cur, "box_pending", False):
+                self._apply_box_response(cur, res)
+            elif not res.get("ok"):
                 cur.state = "failed"
                 cur.error = str(res.get("error", ""))[:120]
             else:
@@ -1038,6 +1195,8 @@ class TempIdPage(QWidget):
                     cur.records = recs
                 else:
                     cur.state = "nobird"
+                if self._sel is cur:
+                    self._sel_cand = 0    # 新结果到达: 候选选择回0
             cur.load_thumb()
             self._cur = None
             self._refresh_card(cur)
@@ -1047,6 +1206,33 @@ class TempIdPage(QWidget):
         # 这里也要把队列推起来(否则卡在排队不动)
         if self._cur is None:
             self._pump()
+
+    def _apply_box_response(self, item: _Item, res: dict) -> None:
+        """框选识别响应: 有鸟→追加一条manual记录并选中新框; 无鸟/失败→
+        原有记录保持不变, 状态回done/nobird。提示文案记入 _box_hint,
+        由 _render_detail 应用(粘到下次画框/切卡/新结果, 免得被
+        draw_ended 等后续渲染覆盖掉)。"""
+        item.box_pending = False
+        if res.get("ok"):
+            recs = res.get("records") or []
+            if recs:
+                rec = dict(recs[0])
+                rec["manual"] = True
+                item.records.append(rec)
+                item.state = "done"
+                self._box_hint = ""     # 新框已加入: 清掉旧提示
+                if self._sel is item:
+                    self._sel_box = len(item.records) - 1   # 自动选中新框
+                    self._sel_cand = 0
+                return
+            item.state = "done" if item.records else "nobird"
+            self._box_hint = t("这个框里没认出鸟，请把框对准鸟身再试一次",
+                               "No bird recognized in this box — try "
+                               "framing the bird more tightly")
+            return
+        item.state = "done" if item.records else "nobird"
+        self._box_hint = t(f"识别失败：{str(res.get('error', ''))[:80]}",
+                           f"Failed: {str(res.get('error', ''))[:80]}")
 
     def _stop_queue(self):
         """停止: 清掉未开始的队列; 在途的那张结果来了照常显示。"""
@@ -1059,19 +1245,85 @@ class TempIdPage(QWidget):
 
     def _clear_all(self):
         """清空全部(内存里的结果; 文件不动, 子进程保留下次接着用)。"""
+        self._cancel_box_draw()
         self._items = []
         self._sel = None
         self._sel_box = 0
+        self._sel_cand = 0
+        self._box_hint = ""
+        self._box_queue = []
         self._cur = None        # 在途响应到达时按过期pid丢弃
         self._sync_empty()
         self._rebuild_cards()
         self._refresh_detail_if(None, force=True)
 
+    # ---------- 框选识别(B2) / 候选点选(B3) ----------
+    def _start_box_draw(self):
+        """「框选识别」: 详情大图进入画框模式, 松手自动识别这个框。"""
+        it = self._sel
+        if it is None or it.state not in ("done", "nobird") \
+                or self.view.drawing():
+            return
+        self._box_hint = ""     # 新画框: 上一条的提示让位给画框提示
+        self.view.begin_draw(self._on_drawn)
+        self._render_detail()   # 末尾统一刷新(画框中→按钮禁用)
+        self.top5_title.setText(t("在图上拖拽框出一只鸟 · Esc 取消",
+                                  "Drag a box around a bird · Esc to cancel"))
+
+    def _on_drawn(self, rect: QRectF):
+        """画框松手(预览场景坐标)→换算原图坐标→发框选识别请求。
+        子进程一次一问一答: 空闲立即发, 在途则先入 _box_queue 等(_pump发)。"""
+        it = self._sel
+        ow, oh = self._img_wh
+        if it is None or ow <= 0 or oh <= 0 \
+                or it.state not in ("done", "nobird"):
+            return
+        box = image_box(rect, self._preview_k, ow, oh)
+        if self._cur is None:
+            self._send_box(it, box)
+        else:
+            self._box_queue.append((it, box))
+
+    def _on_draw_ended(self):
+        """画框松手但未触发识别(轻拖<8px被忽略, 或请求入队还没发):
+        恢复常规标题与按钮。回调已发请求时状态是boxrec, 这里直接返回
+        (渲染已由 _send_box 做过, 不多刷一次)。"""
+        it = self._sel
+        if it is None or it.state not in ("done", "nobird"):
+            return
+        self._render_detail()   # _box_hint 若有会在此重新应用(失败提示不丢)
+
+    def _cancel_box_draw(self):
+        """若在画框中→取消并恢复详情标题/按钮(切卡/移除/清空/重排/离页共用)。"""
+        if self.view.drawing():
+            self.view.cancel_draw()
+            self._refresh_detail_if(self._sel, force=True)
+
+    def _on_esc(self):
+        """Esc: 仅在画框中取消画框并恢复提示, 其余情况什么都不做。"""
+        if self.view.drawing():
+            self.view.cancel_draw()
+            self._render_detail()
+
+    def _on_cand_clicked(self, idx: int):
+        """候选点选: 第idx行(0起)成为选中候选, 复制/查看作用于它。"""
+        if idx < 0 or not self._sel:
+            return
+        self._sel_cand = idx
+        for i, row in enumerate(self.prob_rows):
+            row.set_selected(i == idx)
+
     # ---------- 选择与详情 ----------
     def select(self, item: _Item | None, box: int | None = None):
-        """选中卡片(以及可选的第几个框); 换卡时框号回0。"""
+        """选中卡片(以及可选的第几个框); 换卡时框号/候选选择回0。"""
+        self._cancel_box_draw()
+        prev = self._sel
+        if prev is not None and prev is not item:
+            prev.preview = None    # 预览缓存只给当前选中项(每张≈2200宽)
         self._sel = item
         self._sel_box = box if (item is not None and box is not None) else 0
+        self._sel_cand = 0
+        self._box_hint = ""        # 换卡: 上一条的框选提示不再跟过来
         for w in self._card_widgets:
             w.update()
         self._render_detail()
@@ -1079,6 +1331,7 @@ class TempIdPage(QWidget):
     def _on_box_clicked(self, idx: int):
         if self._sel is not None and idx < len(self._sel.records):
             self._sel_box = idx
+            self._sel_cand = 0     # 换框: 候选选择回0
             self._render_detail()
 
     def _move(self, delta: int):
@@ -1095,6 +1348,7 @@ class TempIdPage(QWidget):
         """Delete: 只移除这条结果(卡片), 不删文件。"""
         if self._sel is None:
             return
+        self._cancel_box_draw()
         i = self._items.index(self._sel)
         was_cur = self._sel is self._cur
         self._items.remove(self._sel)
@@ -1115,6 +1369,8 @@ class TempIdPage(QWidget):
         it = self._sel
         if it is None:
             self.detail_stack.setCurrentIndex(0)
+            self.b_box.setEnabled(False)
+            self._last_detail_item = None
             return
         self.detail_stack.setCurrentIndex(1)
         self.f_name.setText(it.path.name)
@@ -1122,32 +1378,44 @@ class TempIdPage(QWidget):
         self.f_region.setText(t(
             f"识别地区：{regions.region_display(it.region or 'GLOBAL')}",
             f"Region: {regions.region_display(it.region or 'GLOBAL')}"))
-        # 预览(带编号框)
-        pm = QPixmap(str(it.work)) if Path(it.work).is_file() else QPixmap()
-        if not pm.isNull() and max(pm.width(), pm.height()) > PREVIEW_MAX:
-            pm = pm.scaled(PREVIEW_MAX, PREVIEW_MAX,
-                           Qt.AspectRatioMode.KeepAspectRatio,
-                           Qt.TransformationMode.SmoothTransformation)
+        # 预览(带编号框): PIL加载+EXIF方向转正——识别子进程读图走
+        # pipeline.load_rgb 的 exif_transpose, 框坐标在转正后的坐标系;
+        # QPixmap/QImageReader都不应用EXIF方向, 旋转照片的框会整体错位。
+        # 原图宽高取转正后的, k=预览宽/原图宽(画框松手按它还原坐标)。
+        # 预览缓存在_Item上(每张只解码一次), 只给当前选中项保留。
+        pm = self._load_preview(it)
+        k = 1.0
+        if not pm.isNull() and it.img_wh[0] > 0:
+            k = pm.width() / float(it.img_wh[0])
+        self._preview_k = k
+        self._img_wh = it.img_wh if not pm.isNull() else (0, 0)
+        # (F2)同一张照片(同work)重渲染: 保持用户缩放; 换照片才重新适配
+        same_photo = (it is self._last_detail_item
+                      and self._last_preview_src == str(it.work))
         if pm.isNull():
             self.view.set_placeholder(t(
                 "RAW 解码中，稍等片刻…" if it.state == "decoding"
                 else "排队等待识别…",
                 "Decoding RAW, please wait…" if it.state == "decoding"
                 else "Waiting in queue…"))
+            self._last_detail_item = None   # 无图: 下次有图必须重新适配
         else:
             self.view.set_placeholder(None)
-            self.view.set_annotated(pm, it.records, self._sel_box)
+            self.view.set_annotated(pm, it.records, self._sel_box, k=k,
+                                    refit=not same_photo)
+            self._last_detail_item = it
+            self._last_preview_src = str(it.work)
         # 前5名(选中框)
         recs = it.records
-        top5 = recs[self._sel_box].get("top5") if recs else None
+        top5 = recs[min(self._sel_box, len(recs) - 1)].get("top5") \
+            if recs else None
         rows = (top5 or [])[:5] if isinstance(top5, list) else []
+        sel_cand = self._sel_cand if 0 <= self._sel_cand < len(rows) else 0
         for i, row in enumerate(self.prob_rows):
             if i < len(rows) and isinstance(rows[i], dict):
                 a = rows[i]
-                name = _species_text(self.lib, {"species_code": a.get("code", "")})
-                if not name or name == (a.get("code") or "?"):
-                    name = (a.get("en") or a.get("code") or "?").replace("_", " ")
-                row.set_data(i + 1, name, a.get("prob", 0))
+                row.set_data(i + 1, self._cand_name(a), a.get("prob", 0))
+                row.set_selected(i == sel_cand)
                 row.setVisible(True)
             else:
                 row.setVisible(False)
@@ -1161,15 +1429,54 @@ class TempIdPage(QWidget):
         elif it.state == "failed":
             self.top5_title.setText(t(f"识别失败：{it.error[:80]}",
                                       f"Failed: {it.error[:80]}"))
-        elif it.state in ("queued", "decoding", "recognizing"):
+        elif it.state in ("queued", "decoding", "recognizing", "boxrec"):
             self.top5_title.setText(t("识别中…", "Recognizing…"))
-        # 按钮可用性
+        # 按钮可用性(框选识别: 有选中项、已到终态、不在画框中才可用)
         has_rec = bool(recs)
         self.b_copy_name.setEnabled(has_rec)
         self.b_copy_sci.setEnabled(has_rec)
         self.b_species.setEnabled(has_rec
                                   and hasattr(self.win, "open_species"))
         self.b_reveal.setEnabled(Path(it.path).is_file())
+        self.b_box.setEnabled(it.state in ("done", "nobird")
+                              and not self.view.drawing())
+        # 框选提示(空框/失败/组件不可用): 渲染完应用, 粘到清除点
+        # (select/新画框/新结果/重排/清空), 免得被 draw_ended 等重渲染覆盖
+        if (self._box_hint and self._sel is it
+                and it.state in ("done", "nobird")):
+            self.top5_title.setText(self._box_hint)
+
+    def _load_preview(self, it: _Item) -> QPixmap:
+        """当前项预览QPixmap(带单张缓存): PIL+EXIF转正只解码一次;
+        work变了(RAW解码后)重解码; preview被select清掉后也重解码。"""
+        src = str(it.work)
+        if it._preview_src != src or it.preview is None:
+            im, ow, oh = load_preview(src, PREVIEW_MAX)
+            it.img_wh = (int(ow), int(oh))
+            it.preview = _pil_to_pixmap(im)
+            it._preview_src = src
+        pm = it.preview
+        return pm if pm is not None else QPixmap()
+
+    def _cand_name(self, a: dict) -> str:
+        """候选dict(code/en)→展示名(库内中/英文名优先, 库外回退候选自带)。"""
+        name = _species_text(self.lib, {"species_code": a.get("code", "")})
+        if not name or name == (a.get("code") or "?"):
+            name = (a.get("en") or a.get("code") or "?").replace("_", " ")
+        return name
+
+    def _sel_cand_of(self, it: _Item) -> dict | None:
+        """当前选中框的选中候选(top5[_sel_cand]); 无top5/空→None。
+        候选点选(B3): 复制鸟名/复制学名/在鸟种库中查看都作用于这条。"""
+        if not it.records:
+            return None
+        rec = it.records[min(self._sel_box, len(it.records) - 1)]
+        t5 = rec.get("top5") or []
+        if isinstance(t5, list) and t5:
+            a = t5[min(self._sel_cand, len(t5) - 1)]
+            if isinstance(a, dict):
+                return a
+        return None
 
     def _refresh_detail_if(self, item, force: bool = False):
         """item是当前选中(或强制)时重渲染详情。"""
@@ -1178,22 +1485,29 @@ class TempIdPage(QWidget):
 
     # ---------- 其他动作 ----------
     def _copy_name(self):
+        """复制鸟名(候选点选): 作用域=选中候选的code; 无top5回退主记录。"""
         it = self._sel
         if it is None or not it.records:
+            return
+        a = self._sel_cand_of(it)
+        if a is not None:
+            QGuiApplication.clipboard().setText(self._cand_name(a))
             return
         rec = it.records[min(self._sel_box, len(it.records) - 1)]
         QGuiApplication.clipboard().setText(_species_text(self.lib, rec))
 
     def _copy_sci(self):
+        """复制学名(候选点选): 选中候选的sci; 没有再回退库内species_info。"""
         it = self._sel
         if it is None or not it.records:
             return
         rec = it.records[min(self._sel_box, len(it.records) - 1)]
-        sci = ""
-        for a in (rec.get("top5") or []):
-            if isinstance(a, dict) and a.get("sci"):
-                sci = a["sci"]
-                break
+        sci = (self._sel_cand_of(it) or {}).get("sci", "")
+        if not sci:
+            for a in (rec.get("top5") or []):
+                if isinstance(a, dict) and a.get("sci"):
+                    sci = a["sci"]
+                    break
         if not sci:
             try:
                 info = self.lib.species_info(rec.get("species_code", ""))
@@ -1212,11 +1526,14 @@ class TempIdPage(QWidget):
         subprocess.Popen(["explorer", "/select,", str(it.path)])
 
     def _open_in_species(self):
+        """在鸟种库中查看(候选点选): 作用域=选中候选的code。"""
         it = self._sel
         if it is None or not it.records:
             return
-        code = it.records[min(self._sel_box, len(it.records) - 1)].get(
-            "species_code", "")
+        code = (self._sel_cand_of(it) or {}).get("code", "")
+        if not code:
+            code = it.records[min(self._sel_box, len(it.records) - 1)].get(
+                "species_code", "")
         if code and hasattr(self.win, "open_species"):
             self.win.open_species(code)
 
@@ -1252,7 +1569,7 @@ class TempIdPage(QWidget):
     def _refresh_counts(self):
         n = len(self._items)
         doing = sum(1 for it in self._items
-                    if it.state in ("decoding", "recognizing"))
+                    if it.state in ("decoding", "recognizing", "boxrec"))
         done = sum(1 for it in self._items if it.state == "done")
         nobird = sum(1 for it in self._items if it.state == "nobird")
         failed = sum(1 for it in self._items if it.state == "failed")
@@ -1287,7 +1604,9 @@ class TempIdPage(QWidget):
 
     def on_page_hidden(self):
         """离开页面: 队列与常驻子进程照常在后台跑(回来结果已在卡片上),
-        不杀进程——主窗口关闭时由 on_app_closing 统一收尾。"""
+        不杀进程——主窗口关闭时由 on_app_closing 统一收尾。
+        画框中先取消(回来时详情是常规的标题/按钮态)。"""
+        self._cancel_box_draw()
 
     def on_app_closing(self):
         """主窗口closeEvent钩子: 杀常驻识别子进程, 收掉RAW解码线程。"""

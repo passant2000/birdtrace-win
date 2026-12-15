@@ -351,6 +351,7 @@ class HelpDialog(QDialog):
                 ("Delete", t("从列表移除（不删文件）",
                             "Remove from the list (never the file)")),
                 ("Ctrl+V", t("粘贴截图或路径", "Paste a screenshot or paths")),
+                ("Esc", t("取消画框（框选识别时）", "Cancel drawing a box")),
             ]),
             (t("全局", "Global"), [
                 ("F1", t("打开使用指南", "Open this guide")),

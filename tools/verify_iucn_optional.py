@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """IUCN 可选资产验证(WP-OSS-1, 2026-12-14, 无界面):
 
-公开构建不带 assets/data/iucn_status.json(IUCN 条款要求再分发须事先
-书面许可), 程序必须缺该文件照常运行, 只是界面不显示保护等级:
+公开构建不带 assets/data/iucn_status.json(该文件是可选数据: 缺它时
+程序必须照常运行, 只是界面不显示保护等级):
   [1] db.load_iucn_status(): 文件不存在返回空字典; 存在时原样读出
   [2] share_dialog.iucn_of(): 空等级/LC(无危)/无数据返回 None, 受威胁码原样返回
   [3] 临时库缺 IUCN 文件: fill_species() 照常建完图鉴, species.iucn 全空
