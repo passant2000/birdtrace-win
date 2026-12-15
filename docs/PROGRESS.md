@@ -12,6 +12,7 @@
 - **验收**：`tools/verify_temp_id_page.py` 177 项（含 150% DPI、EXIF=6 图、真实子进程端到端、缓存/draft 断言）；定向回归 `verify_temp_id`、`verify_i18n`、`verify_shell_state`、`verify_guide`、`verify_public_docs`、`verify_culling`、`verify_culling_fix`、`verify_home`、`verify_iucn_optional` 全过；四项静态扫描全干净。页面验证脚本的 Esc 段：无人值守跑批时测试窗口拿不到前台则直接触发同一条快捷键并记一行 SKIP（`press_esc`）。
 - **打包**：自用包 759,373,789 字节、sha256 `a308e0ed…`（断言 250/0、冻结 14/14、冒烟过），已删旧资源并重传私有库发布 482472287（说明校验值同步更新）；公开包 759,372,765 字节、sha256 `5e7c2992…`（断言 251/0、冻结 14/14、冒烟过），`.public-ok` 已写，独立核对 21 PASS / 0 FAIL、主程序无凭据模块、NOTICE 与工作区一致。
 - **提交 / 公开**：`f0250bb`（16 文件，+1346/−80）；`internal` 备份 `history/dev-0.8.0`；`public-main` 重建为 `5dd877b`（310 文件，CI 模拟 5 步全绿，敏感串扫描全 0）→ 推送 `origin` `main` + tag `v1.0.0-test12`（默认分支 `main`）；公开上线 `_go_live.py ci → release → verify` 见本条目下方追加行。
+- **公开 Release 改为正式发布（用户：「Release 去掉预发布标记」）**：公开发布 482675000 PATCH 为名称「鸟迹 BirdTrace v1.0.0-test12」、`prerelease=false`，发布说明正文同步去掉「预发布 / Pre-release」措辞（`347a415`）；公开仓库 `main` 经 API 追加文档提交 `48d6c00`（树与本地 `public-main` 的 `93450bc` 相同）；`_gh_public_release.py` 以后建公开发布用 `prerelease=False`，`_verify_public.py` 改验「正式发布（非预发布）」。匿名 API 复核：公开仓库默认分支 `main`、1 个发布、非草稿非预发布、附件 759,372,765 字节、GitHub 给出的 sha256 与本地一致、说明含本地校验值且无残留占位符。
 - **环境备注**：本机代理 7897 停着，GitHub 走直连：`BT_UPLOAD_NOPROXY=1`；Git 用 `GIT_CONFIG_COUNT` 设 `http.curloptResolve=github.com:443:<地址>` 和空的 `http.https://github.com:443.proxy`；匿名核对另设 `BT_PIN_GITHUB_IP=<同一地址>`。线路会漂，每次探活 `data/_accept/_probe_github_ips.sh`。
 - 查看器不认 EXIF 方向标签（竖拍会横躺）的问题用户说「还没遇到，遇到了再修」，未改。
 
