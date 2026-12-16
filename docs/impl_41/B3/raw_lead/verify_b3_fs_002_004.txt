@@ -1,0 +1,11 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_fs_002_004.py /d/tmp2/_b3_lead_run/verify_b3_fs_002_004
+PASS relink_one hash 校验通过
+PASS relink_one 失效文件状态缓存(代数增长)
+PASS relink_one 后 Sidecar 标脏
+PASS 附属 RAW 随主文件重链并更新 raw_path
+PASS 视频可重链
+PASS MPO 可重链
+PASS 孤立纯 RAW 不在重链范围（保留原记录）
+FS_002_004 SUMMARY: 0 failed
+FS_002_004 RESULT: PASS
+EXIT_CODE=0

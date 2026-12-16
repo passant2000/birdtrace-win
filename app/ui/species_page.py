@@ -1071,6 +1071,13 @@ class SpeciesPage(QWidget):
             "name": name,
             "en": sp["en"] if sp else code,
         }
+        try:
+            from ..core.mark_undo import MarkUndo
+            MarkUndo.get(self.lib).push_annotate(
+                self._last_batch_annotate["record_ids"], ok_ids,
+                label=t("批量标注", "Batch annotate"))
+        except Exception:
+            pass
         self.win.library_changed.emit()
         self.refresh()
         try:
@@ -1097,18 +1104,21 @@ class SpeciesPage(QWidget):
             pass
 
     def _undo_last_annotate(self) -> bool:
-        """BT-REV-001 单步撤销：整批一步撤销最近一次批量人工标注。"""
+        """BT-REV-001 单步撤销：复用 MarkUndo 撤销最近一次批量人工标注。"""
         state = getattr(self, "_last_batch_annotate", None)
         if not state or not state.get("record_ids"):
             return False
-        res = self.lib.remove_manual_records(state.get("record_ids"))
-        if not res.get("ok"):
+        from ..core.mark_undo import MarkUndo
+        mu = MarkUndo.get(self.lib)
+        if mu.last_kind() != "annotate":
+            return False
+        res = mu.undo()
+        if not res or res.get("kind") != "annotate":
             try:
                 QMessageBox.warning(
                     self, t("撤销失败", "Undo failed"),
-                    t(f"撤销刚才的批量标注失败：{res.get('reason')}",
-                      f"Failed to undo the batch annotation: "
-                      f"{res.get('reason')}"))
+                    t("撤销刚才的批量标注失败（记录可能已变化）",
+                      "Failed to undo the batch annotation (records may have changed)"))
             except Exception:
                 pass
             return False

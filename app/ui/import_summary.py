@@ -24,11 +24,12 @@ class ImportSummaryDialog(QDialog):
     """数字卡 + 生涯新种列表(中文名/首见日期/缩略图); 按钮按需出现。"""
 
     def __init__(self, lib, batch_id: int, new_ids=None, win=None,
-                 parent=None):
+                 parent=None, stats: dict | None = None):
         super().__init__(parent or win)
         self.lib = lib
         self.win = win
         self.batch_id = batch_id
+        self.stats = dict(stats or {})
         # WP-CARD: 「生成今日收获卡」用的这批照片 id(调用方没给就按批次兜底)
         self.new_ids = list(new_ids) if new_ids else []
         self.day_card_date = self._latest_day()
@@ -85,6 +86,34 @@ class ImportSummaryDialog(QDialog):
             g.addWidget(l1, i // 2, (i % 2) * 2)
             g.addWidget(l2, i // 2, (i % 2) * 2 + 1)
         lay.addWidget(card)
+
+        # 导入失败/警告/纯RAW跳过明细(IMP-004 / 拍板 6.3)；没有则不加控件
+        issue_lines = []
+        for it in (self.stats.get("failures") or [])[:8]:
+            issue_lines.append(t(
+                f"未入库：{it.get('path', '')}（{it.get('stage', '')}：{it.get('reason') or it.get('error', '')}）",
+                f"Failed: {it.get('path', '')} ({it.get('stage', '')}: {it.get('reason') or it.get('error', '')})"))
+        for it in (self.stats.get("warnings") or [])[:8]:
+            issue_lines.append(t(
+                f"已入库后处理警告：{it.get('path', '')}（{it.get('stage', '')}：{it.get('reason') or it.get('error', '')}）",
+                f"Post-import warning: {it.get('path', '')} ({it.get('stage', '')}: {it.get('reason') or it.get('error', '')})"))
+        for p in (self.stats.get("pure_raw_skipped") or [])[:8]:
+            issue_lines.append(t(
+                f"纯 RAW 未入库（请用临时识别或先导出 JPG）：{p}",
+                f"Pure RAW not cataloged (use Temporary ID or export JPG first): {p}"))
+        if issue_lines:
+            total = (len(self.stats.get("failures") or [])
+                     + len(self.stats.get("warnings") or [])
+                     + len(self.stats.get("pure_raw_skipped") or []))
+            if total > len(issue_lines):
+                issue_lines.append(t(f"…另有 {total - len(issue_lines)} 条",
+                                     f"...and {total - len(issue_lines)} more"))
+            self.issue_label = QLabel("\n".join(issue_lines))
+            self.issue_label.setObjectName("Hint")
+            self.issue_label.setWordWrap(True)
+            self.issue_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse)
+            lay.addWidget(self.issue_label)
 
         # 生涯新种
         lab = QLabel(t("生涯新种", "Life species"))

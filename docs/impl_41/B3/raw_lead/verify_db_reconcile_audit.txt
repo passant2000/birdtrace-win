@@ -1,0 +1,21 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_db_reconcile_audit.py /d/tmp2/_b3_lead_run/verify_db_reconcile_audit
+[PASS] set_setting removed (class & instance)
+[PASS] RecoveryDB public methods == authorized minimal set -- public=['batch_exists', 'close', 'get_setting', 'insert_photo', 'photo_by_hash', 'photo_by_id', 'photo_by_path', 'update_missing', 'update_path', 'update_raw_path']
+[PASS] instance has no set_setting
+[PASS] reads work (photo_by_path/id/hash, batch_exists, get_setting)
+[PASS] old-value-condition UPDATEs: match=1, stale old value=0 -- (1, 0, 1, 0, 1, 0)
+[PASS] restricted INSERT: success; duplicate path rejected; batch missing rejected -- ((True, 4, ''), (False, None, 'path_exists'), (False, None, 'batch_missing'))
+[PASS] trace has NO DELETE/REPLACE/SCHEMA/settings-write statements -- []
+[PASS] trace has NO writes to settings -- []
+[PASS] trace touches only allowed tables (photos/batches/settings/sqlite_master) -- []
+[PASS] SELECTs use minimal photos columns only (no SELECT * / extra cols) -- []
+[PASS] all UPDATEs are the 3 authorized old-value-condition shapes (6 statements) -- updates=["UPDATE photos SET path='D:/photos/NEW_0.CR3', missing=0 WHERE id=1 AND path='D:/photos/IMG_0.CR3'", "UPDATE photos SET path='D:/photos/STALE.CR3', missing=0 WHERE id=1 AND path='D:/photos/IMG_0.CR3'", "UPDATE photos SET missing=1 WHERE id=1 AND path='D:/photos/NEW_0.CR3'", "UPDATE photos SET missing=1 WHERE id=1 AND path='D:/photos/WRONG.CR3'", "UPDATE photos SET raw_path='D:/raw/NEW_1.CR3' WHERE id=2 AND raw_path='D:/raw/IMG_1.CR3'", "UPDATE photos SET raw_path='D:/raw/STALE_1.CR3' WHERE id=2 AND raw_path='D:/raw/IMG_1.CR3'"]
+[PASS] all INSERTs are the single authorized restricted photos INSERT (no id) -- inserts=["INSERT INTO photos(path,file_hash,size,mtime,width,height,batch_id) VALUES('D:/photos/ADDED.jpg','ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',10,1.0,100,200,1)"]
+[PASS] ro connection rejects writes (readonly) -- attempt to write a readonly database
+[PASS] source SQL literals have NO forbidden DDL/DELETE/REPLACE (static scan) -- []
+[PASS] source SQL literals only reference allowed tables (static scan) -- ['batches', 'photos', 'settings', 'sqlite_master']
+[PASS] source SQL write literals == exactly the 4 authorized statements -- ['INSERT INTO photos(path,file_hash,size,mtime,width,height,batch_id) VALUES(?,?,?,?,?,?,?)', 'UPDATE photos SET missing=1 WHERE id=? AND path=?', 'UPDATE photos SET path=?, missing=? WHERE id=? AND path=?', 'UPDATE photos SET raw_path=? WHERE id=? AND raw_path=?']
+------------------------------------------------------------------------
+RECONCILE_AUDIT SUMMARY: 16 passed, 0 failed
+RECONCILE_AUDIT RESULT: PASS
+EXIT_CODE=0

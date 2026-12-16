@@ -80,6 +80,13 @@ class _RootsScanThread(QThread):
 
     def run(self):
         from .core.scan import scan_increment
+        import inspect
+        try:
+            _params = inspect.signature(scan_increment).parameters
+            _accepts_stop = ("should_stop" in _params or any(
+                p.kind == p.VAR_KEYWORD for p in _params.values()))
+        except Exception:
+            _accepts_stop = True
         n = 0
         first_root = ""
         try:
@@ -87,7 +94,14 @@ class _RootsScanThread(QThread):
                 if self._stop_event.is_set():
                     break
                 try:
-                    res = scan_increment(self.lib, r)
+                    if _accepts_stop:
+                        res = scan_increment(
+                            self.lib, r,
+                            should_stop=self._stop_event.is_set)
+                    else:
+                        res = scan_increment(self.lib, r)
+                    if res.get("cancelled"):
+                        break
                     cnt = len(res.get("new") or [])
                 except Exception:
                     cnt = 0   # 单个目录出错不拖垮其余目录(错误只弃本次计数)

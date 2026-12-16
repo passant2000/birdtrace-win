@@ -593,7 +593,7 @@ class SelectBarMixin:
               f"Identified {ok} · no bird found {fail}"))
 
     def _batch_write_xmp(self):
-        from ..core.xmp_write import maybe_write_for_photo
+        from ..core.xmp_write import maybe_write_for_photo_detail
         from PySide6.QtWidgets import QMessageBox, QProgressDialog
         if self.lib.get_setting("xmp_writeback", "0") != "1":
             QMessageBox.information(
@@ -610,24 +610,37 @@ class SelectBarMixin:
                                t("取消", "Cancel"), 0, len(ids), self.win)
         prog.setWindowModality(Qt.WindowModal)
         ok = skip = fail = 0
+        reasons: dict[str, int] = {}
         for i, pid in enumerate(ids):
             if prog.wasCanceled():
                 break
-            r = self.lib.conn.execute(
-                "SELECT path FROM photos WHERE id=?", (pid,)).fetchone()
-            if r and r["path"] and not str(r["path"]).lower().endswith(
-                    (".jpg", ".jpeg")):
-                skip += 1
-            elif maybe_write_for_photo(self.lib, pid):
+            res = maybe_write_for_photo_detail(self.lib, pid)
+            if res.get("ok"):
                 ok += 1
+            elif res.get("reason") in ("disabled", "not_jpeg", "no_species"):
+                skip += 1
+                reasons[res.get("reason")] = reasons.get(res.get("reason"), 0) + 1
             else:
                 fail += 1
+                rs = res.get("reason") or "error"
+                reasons[rs] = reasons.get(rs, 0) + 1
             prog.setValue(i + 1)
         prog.close()
+        reason_names = {
+            "disabled": t("未开启", "disabled"),
+            "not_jpeg": t("非JPEG", "non-JPEG"),
+            "no_species": t("无生效鸟种", "no species"),
+        }
+        detail = ""
+        if reasons:
+            detail = "\n" + t("跳过/失败原因：", "Skipped/failed reasons: ") + \
+                " · ".join(f"{reason_names.get(k, k)} {v}"
+                           for k, v in sorted(reasons.items()))
         QMessageBox.information(
             self.win, t("XMP 写回完成", "XMP write-back done"),
-            t(f"成功 {ok} · 跳过(非JPEG) {skip} · 失败 {fail}",
-              f"Written {ok} · skipped (non-JPEG) {skip} · failed {fail}"))
+            t(f"成功 {ok} · 跳过(非JPEG等) {skip} · 失败 {fail}",
+              f"Written {ok} · skipped (non-JPEG etc.) {skip} · failed {fail}")
+            + detail)
 
     def _batch_set_spot(self):
         self._batch_set_spot_ids(self._valid_selected_ids())

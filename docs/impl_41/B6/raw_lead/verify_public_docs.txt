@@ -1,0 +1,44 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_public_docs.py /d/tmp2/_final_lead_run/verify_public_docs
+[1] 文件存在与行尾
+  ✓ README.md 存在
+  ✓ README.md 行尾为 LF(不含 CR)
+  ✓ README_EN.md 存在
+  ✓ README_EN.md 行尾为 LF(不含 CR)
+  ✓ NOTICE.md 存在
+  ✓ NOTICE.md 行尾为 LF(不含 CR)
+  ✓ docs/PRIVACY.md 存在
+  ✓ docs/PRIVACY.md 行尾为 LF(不含 CR)
+  ✓ CONTRIBUTING.md 存在
+  ✓ CONTRIBUTING.md 行尾为 LF(不含 CR)
+  ✓ SECURITY.md 存在
+  ✓ SECURITY.md 行尾为 LF(不含 CR)
+[2] 相对链接与图片路径
+  ✓ README.md: 相对链接全部存在
+  ✓ README_EN.md: 相对链接全部存在
+  ✓ NOTICE.md: 相对链接全部存在
+  ✓ docs/PRIVACY.md: 相对链接全部存在
+  ✓ CONTRIBUTING.md: 相对链接全部存在
+  ✓ SECURITY.md: 相对链接全部存在
+[3] 禁用字样
+  [SKIP] 本机专用字样表不存在(data\_accept\_privacy_terms.txt)——只查通用字样
+  ✓ README.md: 无禁用字样
+  ✓ README_EN.md: 无禁用字样
+  ✓ NOTICE.md: 无禁用字样
+  ✓ docs/PRIVACY.md: 无禁用字样
+  ✓ CONTRIBUTING.md: 无禁用字样
+  ✓ SECURITY.md: 无禁用字样
+[4] 中英 README 结构
+  ✓ README_EN.md 二级标题数量与 README.md 一致(中 10 / 英 10)
+[5] NOTICE.md 关键字样
+  ✓ NOTICE.md 含「AGPL-3.0」
+  ✓ NOTICE.md 含「eBird」
+  ✓ NOTICE.md 含「IUCN」
+  ✓ NOTICE.md 含「data-latest」
+  ✓ NOTICE.md 含「示例库」
+[6] PRIVACY.md 主机名
+  ✓ PRIVACY.md 含「birdtrace.pages.dev」
+  ✓ PRIVACY.md 含「github.com」
+  ✓ PRIVACY.md 含数据包更新主机(release-assets.githubusercontent.com 或 data-latest)
+
+ALL PASS
+EXIT_CODE=0

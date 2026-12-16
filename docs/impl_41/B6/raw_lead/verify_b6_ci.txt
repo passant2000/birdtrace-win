@@ -1,0 +1,29 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b6_ci.py /d/tmp2/_final_lead_run/verify_b6_ci
+  PASS ci.yml 无制表符
+  PASS 触发条件 push/pull_request 保留
+  PASS jobs: static-checks + functional-checks 结构存在
+  PASS 保留/包含: compileall
+  PASS 保留/包含: check_undef_names.py
+  PASS 保留/包含: check_dead_code.py
+  PASS 保留/包含: check_i18n_static.py
+  PASS 保留/包含: check_secrets.py --tracked-only
+  PASS 保留/包含: windows-latest
+  PASS 保留/包含: actions/checkout@v4
+  PASS 保留/包含: actions/setup-python@v5
+  PASS 保留/包含: python-version: "3.13"
+  PASS ci.yml 引用的 tools 脚本均存在（20 个，缺 []）
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_priv_001.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_xmp_001.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_pack_001_002.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_pkg_001.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_lic_001_002.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_config_sec.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_placeholder_smoke.py
+  PASS CI 安装轻量依赖 pillow/blake3
+  PASS 占位模型冒烟纳入 CI
+  PASS 注释说明真实模型/冻结包单独验收与各批合并后核对脚本清单
+  PASS 无引用不存在脚本的 run 行([])
+
+NOTE: 本机无 PyYAML，未做 YAML 解析器级校验；已做结构/引用检查。 各批合并后需由 lead 最终核对 CI 精选脚本清单（B4/B5）。
+ALL PASS
+EXIT_CODE=0

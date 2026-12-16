@@ -1,0 +1,239 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_ops_journal_recovery.py /d/tmp2/_b3_lead_run/verify_ops_journal_recovery
+[PASS] R1 import_copy copy-complete crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R1 import_copy copy-complete crash: journal removed after convergence
+[PASS] R1: tmp landed to dst with identity preserved; DB registered; src intact
+[PASS] R2 identity written before copy complete: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R2 identity written before copy complete: Library factory NOT called (no T11/migration)
+[PASS] R2 identity written before copy complete: no T10 normal backup; T3 protect retained
+[PASS] R2 identity written before copy complete: forced marker retained; no recovery marker
+[PASS] R2 identity written before copy complete: original DB unchanged; schema unchanged
+[PASS] R2 identity written before copy complete: unrelated files & media (sha+identity) unchanged
+[PASS] R2 identity written before copy complete: journal preserved byte-identical (no delete/rewrite)
+[PASS] R2 identity written before copy complete: _needs_attention.json recorded needs_user
+[PASS] R2 identity written before copy complete: blocked_action kind t10_restricted
+[PASS] R2: partial tmp preserved with identity; src untouched; dst absent
+[PASS] R2b new log crash before tmp_identity persisted: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R2b new log crash before tmp_identity persisted: Library factory NOT called (no T11/migration)
+[PASS] R2b new log crash before tmp_identity persisted: no T10 normal backup; T3 protect retained
+[PASS] R2b new log crash before tmp_identity persisted: forced marker retained; no recovery marker
+[PASS] R2b new log crash before tmp_identity persisted: original DB unchanged; schema unchanged
+[PASS] R2b new log crash before tmp_identity persisted: unrelated files & media (sha+identity) unchanged
+[PASS] R2b new log crash before tmp_identity persisted: journal preserved byte-identical (no delete/rewrite)
+[PASS] R2b new log crash before tmp_identity persisted: _needs_attention.json recorded needs_user
+[PASS] R2b new log crash before tmp_identity persisted: blocked_action kind t10_restricted
+[PASS] R2b: tmp with full hash but no recorded identity preserved; dst absent
+[PASS] R3 import_move copy-complete crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R3 import_move copy-complete crash: journal removed after convergence
+[PASS] R3: import_move landed, DB registered, verified src deleted, tmp gone
+[PASS] R4 import_move rename-complete crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R4 import_move rename-complete crash: journal removed after convergence
+[PASS] R4: dst identity matches tmp_identity; DB registered; src deleted after verify
+[PASS] R5 import_copy rename-complete crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R5 import_copy rename-complete crash: journal removed after convergence
+[PASS] R5: dst identity matches tmp_identity; DB registered; src intact (copy mode)
+[PASS] R6 copy_export part_ready crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R6 copy_export part_ready crash: journal removed after convergence
+[PASS] R6: part landed to final with same identity; src unchanged
+[PASS] R7 copy_export rename-complete crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R7 copy_export rename-complete crash: journal removed after convergence
+[PASS] R7: final verified via part_identity+hash; src unchanged; part gone
+[PASS] R8 rename_batch rename-complete crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R8 rename_batch rename-complete crash: journal removed after convergence
+[PASS] R8: dst identity matches src_identity; DB path updated to dst; src gone
+[PASS] R8b rename_batch two-phase tmp crash: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R8b rename_batch two-phase tmp crash: journal removed after convergence
+[PASS] R8b: tmp verified against src_identity then landed; DB path updated
+[PASS] R9 rename dst occupied by same-hash other file: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R9 rename dst occupied by same-hash other file: Library factory NOT called (no T11/migration)
+[PASS] R9 rename dst occupied by same-hash other file: no T10 normal backup; T3 protect retained
+[PASS] R9 rename dst occupied by same-hash other file: forced marker retained; no recovery marker
+[PASS] R9 rename dst occupied by same-hash other file: original DB unchanged; schema unchanged
+[PASS] R9 rename dst occupied by same-hash other file: unrelated files & media (sha+identity) unchanged
+[PASS] R9 rename dst occupied by same-hash other file: journal preserved byte-identical (no delete/rewrite)
+[PASS] R9 rename dst occupied by same-hash other file: _needs_attention.json recorded needs_user
+[PASS] R9 rename dst occupied by same-hash other file: blocked_action kind t10_restricted
+[PASS] R9: DB path unchanged; occupied dst preserved (do not claim rename success)
+[PASS] R9b import_copy dst occupied by other content: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R9b import_copy dst occupied by other content: Library factory NOT called (no T11/migration)
+[PASS] R9b import_copy dst occupied by other content: no T10 normal backup; T3 protect retained
+[PASS] R9b import_copy dst occupied by other content: forced marker retained; no recovery marker
+[PASS] R9b import_copy dst occupied by other content: original DB unchanged; schema unchanged
+[PASS] R9b import_copy dst occupied by other content: unrelated files & media (sha+identity) unchanged
+[PASS] R9b import_copy dst occupied by other content: journal preserved byte-identical (no delete/rewrite)
+[PASS] R9b import_copy dst occupied by other content: _needs_attention.json recorded needs_user
+[PASS] R9b import_copy dst occupied by other content: blocked_action kind t10_restricted
+[PASS] R9b: occupied dst and owned tmp both preserved (no overwrite/delete)
+[PASS] R10 identity fields mismatch actual file: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R10 identity fields mismatch actual file: Library factory NOT called (no T11/migration)
+[PASS] R10 identity fields mismatch actual file: no T10 normal backup; T3 protect retained
+[PASS] R10 identity fields mismatch actual file: forced marker retained; no recovery marker
+[PASS] R10 identity fields mismatch actual file: original DB unchanged; schema unchanged
+[PASS] R10 identity fields mismatch actual file: unrelated files & media (sha+identity) unchanged
+[PASS] R10 identity fields mismatch actual file: journal preserved byte-identical (no delete/rewrite)
+[PASS] R10 identity fields mismatch actual file: _needs_attention.json recorded needs_user
+[PASS] R10 identity fields mismatch actual file: blocked_action kind t10_restricted
+[PASS] R10: mismatched tmp preserved (same content+identity); dst not created; src preserved
+[PASS] R11 copy_export part identity mismatch: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R11 copy_export part identity mismatch: Library factory NOT called (no T11/migration)
+[PASS] R11 copy_export part identity mismatch: no T10 normal backup; T3 protect retained
+[PASS] R11 copy_export part identity mismatch: forced marker retained; no recovery marker
+[PASS] R11 copy_export part identity mismatch: original DB unchanged; schema unchanged
+[PASS] R11 copy_export part identity mismatch: unrelated files & media (sha+identity) unchanged
+[PASS] R11 copy_export part identity mismatch: journal preserved byte-identical (no delete/rewrite)
+[PASS] R11 copy_export part identity mismatch: _needs_attention.json recorded needs_user
+[PASS] R11 copy_export part identity mismatch: blocked_action kind t10_restricted
+[PASS] R11: part preserved; final not created
+[PASS] R12a old import_copy missing identity: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R12a old import_copy missing identity: Library factory NOT called (no T11/migration)
+[PASS] R12a old import_copy missing identity: no T10 normal backup; T3 protect retained
+[PASS] R12a old import_copy missing identity: forced marker retained; no recovery marker
+[PASS] R12a old import_copy missing identity: original DB unchanged; schema unchanged
+[PASS] R12a old import_copy missing identity: unrelated files & media (sha+identity) unchanged
+[PASS] R12a old import_copy missing identity: journal preserved byte-identical (no delete/rewrite)
+[PASS] R12a old import_copy missing identity: _needs_attention.json recorded needs_user
+[PASS] R12a old import_copy missing identity: blocked_action kind t10_restricted
+[PASS] R12a: old tmp preserved (no ownership guess), src preserved, dst absent
+[PASS] R12b old rename_batch missing identity: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R12b old rename_batch missing identity: Library factory NOT called (no T11/migration)
+[PASS] R12b old rename_batch missing identity: no T10 normal backup; T3 protect retained
+[PASS] R12b old rename_batch missing identity: forced marker retained; no recovery marker
+[PASS] R12b old rename_batch missing identity: original DB unchanged; schema unchanged
+[PASS] R12b old rename_batch missing identity: unrelated files & media (sha+identity) unchanged
+[PASS] R12b old rename_batch missing identity: journal preserved byte-identical (no delete/rewrite)
+[PASS] R12b old rename_batch missing identity: _needs_attention.json recorded needs_user
+[PASS] R12b old rename_batch missing identity: blocked_action kind t10_restricted
+[PASS] R12b: old rename NOT accepted by path alone; DB path unchanged; dst preserved
+[PASS] R12c old copy_export missing identity: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R12c old copy_export missing identity: Library factory NOT called (no T11/migration)
+[PASS] R12c old copy_export missing identity: no T10 normal backup; T3 protect retained
+[PASS] R12c old copy_export missing identity: forced marker retained; no recovery marker
+[PASS] R12c old copy_export missing identity: original DB unchanged; schema unchanged
+[PASS] R12c old copy_export missing identity: unrelated files & media (sha+identity) unchanged
+[PASS] R12c old copy_export missing identity: journal preserved byte-identical (no delete/rewrite)
+[PASS] R12c old copy_export missing identity: _needs_attention.json recorded needs_user
+[PASS] R12c old copy_export missing identity: blocked_action kind t10_restricted
+[PASS] R12c: final & part both preserved (no blind part delete)
+[PASS] R12d old terminal log: accepted/cleaned without identity; startup ready -- ready/
+[PASS] R12e old relink (kind/hash aliases) still recovers DB path -- ready/
+[PASS] R12f old planned no-op: safely closed without file action; src untouched -- ready/
+[PASS] R13a entry needs_user blocks whole journal: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R13a entry needs_user blocks whole journal: Library factory NOT called (no T11/migration)
+[PASS] R13a entry needs_user blocks whole journal: no T10 normal backup; T3 protect retained
+[PASS] R13a entry needs_user blocks whole journal: forced marker retained; no recovery marker
+[PASS] R13a entry needs_user blocks whole journal: original DB unchanged; schema unchanged
+[PASS] R13a entry needs_user blocks whole journal: unrelated files & media (sha+identity) unchanged
+[PASS] R13a entry needs_user blocks whole journal: journal preserved byte-identical (no delete/rewrite)
+[PASS] R13a entry needs_user blocks whole journal: _needs_attention.json recorded needs_user
+[PASS] R13a entry needs_user blocks whole journal: blocked_action kind t10_restricted
+[PASS] R13a: recoverable second entry NOT processed (tmp not landed, no DB row)
+[PASS] R13b op needs_user blocks automatic recovery: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R13b op needs_user blocks automatic recovery: Library factory NOT called (no T11/migration)
+[PASS] R13b op needs_user blocks automatic recovery: no T10 normal backup; T3 protect retained
+[PASS] R13b op needs_user blocks automatic recovery: forced marker retained; no recovery marker
+[PASS] R13b op needs_user blocks automatic recovery: original DB unchanged; schema unchanged
+[PASS] R13b op needs_user blocks automatic recovery: unrelated files & media (sha+identity) unchanged
+[PASS] R13b op needs_user blocks automatic recovery: journal preserved byte-identical (no delete/rewrite)
+[PASS] R13b op needs_user blocks automatic recovery: _needs_attention.json recorded needs_user
+[PASS] R13b op needs_user blocks automatic recovery: blocked_action kind t10_restricted
+[PASS] R13b: no file/DB action when op state needs_user
+[PASS] R14a: first recovery completes
+[PASS] R14a: repeated recovery no-op/idempotent (converged True processed 0; ready; files unchanged)
+[PASS] R14b first failure blocked: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R14b first failure blocked: Library factory NOT called (no T11/migration)
+[PASS] R14b first failure blocked: no T10 normal backup; T3 protect retained
+[PASS] R14b first failure blocked: forced marker retained; no recovery marker
+[PASS] R14b first failure blocked: original DB unchanged; schema unchanged
+[PASS] R14b first failure blocked: unrelated files & media (sha+identity) unchanged
+[PASS] R14b first failure blocked: journal preserved byte-identical (no delete/rewrite)
+[PASS] R14b first failure blocked: _needs_attention.json recorded needs_user
+[PASS] R14b first failure blocked: blocked_action kind t10_restricted
+[PASS] R14b: protect backup exists & quick_check ok before repeat
+[PASS] R14b second recovery still blocked: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R14b second recovery still blocked: Library factory NOT called (no T11/migration)
+[PASS] R14b second recovery still blocked: no T10 normal backup; T3 protect retained
+[PASS] R14b second recovery still blocked: forced marker retained; no recovery marker
+[PASS] R14b second recovery still blocked: original DB unchanged; schema unchanged
+[PASS] R14b second recovery still blocked: unrelated files & media (sha+identity) unchanged
+[PASS] R14b second recovery still blocked: journal preserved byte-identical (no delete/rewrite)
+[PASS] R14b second recovery still blocked: _needs_attention.json recorded needs_user
+[PASS] R14b second recovery still blocked: blocked_action kind t10_restricted
+[PASS] R14b: original source/tmp preserved; protect backup unchanged; forced marker kept
+[PASS] R15a db_file_hash 40hex (trimmed) recovery: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R15a db_file_hash 40hex (trimmed) recovery: journal removed after convergence
+[PASS] R15a: restricted INSERT uses trimmed db_file_hash (40hex), not expected_hash
+[PASS] R15b missing db_file_hash fallback recovery: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R15b missing db_file_hash fallback recovery: journal removed after convergence
+[PASS] R15b: no db_file_hash falls back to expected_hash for DB row
+[PASS] R15c db_file_hash conflicts with DB row hash: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R15c db_file_hash conflicts with DB row hash: Library factory NOT called (no T11/migration)
+[PASS] R15c db_file_hash conflicts with DB row hash: no T10 normal backup; T3 protect retained
+[PASS] R15c db_file_hash conflicts with DB row hash: forced marker retained; no recovery marker
+[PASS] R15c db_file_hash conflicts with DB row hash: original DB unchanged; schema unchanged
+[PASS] R15c db_file_hash conflicts with DB row hash: unrelated files & media (sha+identity) unchanged
+[PASS] R15c db_file_hash conflicts with DB row hash: journal preserved byte-identical (no delete/rewrite)
+[PASS] R15c db_file_hash conflicts with DB row hash: _needs_attention.json recorded needs_user
+[PASS] R15c db_file_hash conflicts with DB row hash: blocked_action kind t10_restricted
+[PASS] R15c: conflicting DB row hash preserved; dst preserved; not silently accepted
+[PASS] R15d invalid db_file_hash journal rejected: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R15d invalid db_file_hash journal rejected: Library factory NOT called (no T11/migration)
+[PASS] R15d invalid db_file_hash journal rejected: no T10 normal backup; T3 protect retained
+[PASS] R15d invalid db_file_hash journal rejected: forced marker retained; no recovery marker
+[PASS] R15d invalid db_file_hash journal rejected: original DB unchanged; schema unchanged
+[PASS] R15d invalid db_file_hash journal rejected: unrelated files & media (sha+identity) unchanged
+[PASS] R15d invalid db_file_hash journal rejected: journal preserved byte-identical (no delete/rewrite)
+[PASS] R15d invalid db_file_hash journal rejected: _needs_attention.json recorded needs_user
+[PASS] R15d invalid db_file_hash journal rejected: blocked_action kind t10_restricted
+[PASS] R15d: invalid db_file_hash journal preserved byte-identical; files untouched
+[PASS] R16a paired photo_id=null dst verified + raw_path sync: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R16a paired photo_id=null dst verified + raw_path sync: journal removed after convergence
+[PASS] R16a: raw_path updated old->new via main_photo_id; dst preserved; journal removed
+[PASS] R16b paired photo_id=null DB row still at src: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R16b paired photo_id=null DB row still at src: Library factory NOT called (no T11/migration)
+[PASS] R16b paired photo_id=null DB row still at src: no T10 normal backup; T3 protect retained
+[PASS] R16b paired photo_id=null DB row still at src: forced marker retained; no recovery marker
+[PASS] R16b paired photo_id=null DB row still at src: original DB unchanged; schema unchanged
+[PASS] R16b paired photo_id=null DB row still at src: unrelated files & media (sha+identity) unchanged
+[PASS] R16b paired photo_id=null DB row still at src: journal preserved byte-identical (no delete/rewrite)
+[PASS] R16b paired photo_id=null DB row still at src: _needs_attention.json recorded needs_user
+[PASS] R16b paired photo_id=null DB row still at src: blocked_action kind t10_restricted
+[PASS] R16b: DB row at raw src preserved; raw_path unchanged; dst preserved
+[PASS] R16c paired photo_id=null DB row still at dst: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R16c paired photo_id=null DB row still at dst: Library factory NOT called (no T11/migration)
+[PASS] R16c paired photo_id=null DB row still at dst: no T10 normal backup; T3 protect retained
+[PASS] R16c paired photo_id=null DB row still at dst: forced marker retained; no recovery marker
+[PASS] R16c paired photo_id=null DB row still at dst: original DB unchanged; schema unchanged
+[PASS] R16c paired photo_id=null DB row still at dst: unrelated files & media (sha+identity) unchanged
+[PASS] R16c paired photo_id=null DB row still at dst: journal preserved byte-identical (no delete/rewrite)
+[PASS] R16c paired photo_id=null DB row still at dst: _needs_attention.json recorded needs_user
+[PASS] R16c paired photo_id=null DB row still at dst: blocked_action kind t10_restricted
+[PASS] R16c: DB row at raw dst preserved; raw_path unchanged; journal preserved
+[PASS] R16d paired src->dst recovery + raw_path sync: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R16d paired src->dst recovery + raw_path sync: journal removed after convergence
+[PASS] R16d: raw renamed with identity/hash verified; DB raw_path updated; src gone
+[PASS] R16e paired tmp branch DB row still at src: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R16e paired tmp branch DB row still at src: Library factory NOT called (no T11/migration)
+[PASS] R16e paired tmp branch DB row still at src: no T10 normal backup; T3 protect retained
+[PASS] R16e paired tmp branch DB row still at src: forced marker retained; no recovery marker
+[PASS] R16e paired tmp branch DB row still at src: original DB unchanged; schema unchanged
+[PASS] R16e paired tmp branch DB row still at src: unrelated files & media (sha+identity) unchanged
+[PASS] R16e paired tmp branch DB row still at src: journal preserved byte-identical (no delete/rewrite)
+[PASS] R16e paired tmp branch DB row still at src: _needs_attention.json recorded needs_user
+[PASS] R16e paired tmp branch DB row still at src: blocked_action kind t10_restricted
+[PASS] R16e: tmp not renamed to dst when paired DB row remains; tmp preserved
+[PASS] R17a paired file with unrelated historical raw_path: startup_gate ready, factory called once, forced marker removed -- ready/ called=1
+[PASS] R17a paired file with unrelated historical raw_path: journal removed after convergence
+[PASS] R17a: historical raw_path preserved unchanged; paired file done
+[PASS] R17b paired main_photo_id row missing: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] R17b paired main_photo_id row missing: Library factory NOT called (no T11/migration)
+[PASS] R17b paired main_photo_id row missing: no T10 normal backup; T3 protect retained
+[PASS] R17b paired main_photo_id row missing: forced marker retained; no recovery marker
+[PASS] R17b paired main_photo_id row missing: original DB unchanged; schema unchanged
+[PASS] R17b paired main_photo_id row missing: unrelated files & media (sha+identity) unchanged
+[PASS] R17b paired main_photo_id row missing: journal preserved byte-identical (no delete/rewrite)
+[PASS] R17b paired main_photo_id row missing: _needs_attention.json recorded needs_user
+[PASS] R17b paired main_photo_id row missing: blocked_action kind t10_restricted
+[PASS] R17b: paired dst preserved; no rows modified
+------------------------------------------------------------------------
+OPS_JOURNAL_RECOVERY SUMMARY: 234 passed, 0 failed
+OPS_JOURNAL_RECOVERY RESULT: PASS
+EXIT_CODE=0

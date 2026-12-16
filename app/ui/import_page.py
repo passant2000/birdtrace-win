@@ -151,6 +151,7 @@ class ImportPage(QWidget):
         # WP-T T4 导入小结: 有新入库的批次等识别收尾信号来了再弹(每批一次)
         self._pending_summary = None
         self._pending_summary_batch = None
+        self._last_import_stats = None
         self.setAcceptDrops(True)   # WP-T T2: 文件/文件夹拖进导入页
         self._build_ui()
         # WP-T T4: 识别收尾(controller信号)→有待小结批次就弹导入小结
@@ -1045,7 +1046,19 @@ class ImportPage(QWidget):
         if stats.get("spots_created"):
             txt += t(f"，自动新建 {stats['spots_created']} 个鸟点",
                      f", auto-created {stats['spots_created']} spot(s)")
+        fails = stats.get("failures") or []
+        warns = stats.get("warnings") or []
+        raw_skips = stats.get("pure_raw_skipped") or []
+        if fails:
+            txt += t(f"，未入库失败 {len(fails)}", f", {len(fails)} failed")
+        if warns:
+            txt += t(f"，已入库后处理警告 {len(warns)}",
+                     f", {len(warns)} post-import warning(s)")
+        if raw_skips:
+            txt += t(f"，纯RAW未入库 {len(raw_skips)}",
+                     f", {len(raw_skips)} pure RAW skipped")
         self.status.setText(txt)
+        self._last_import_stats = dict(stats)
         self.files = []
         # 用户导入过后清掉常用目录新照片提示(WP-T T3, 角标/首页数字一并清)
         ctl = getattr(self.win, "_ctl", None)
@@ -1126,5 +1139,6 @@ class ImportPage(QWidget):
                 return
         from .import_summary import ImportSummaryDialog
         dlg = ImportSummaryDialog(self.lib, batch_id, new_ids,
-                                  win=self.win, parent=self.win)
+                                  win=self.win, parent=self.win,
+                                  stats=getattr(self, "_last_import_stats", None))
         dlg.exec()

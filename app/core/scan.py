@@ -35,13 +35,14 @@ def scan_roots_set(lib, roots: list[str]):
     lib.set_setting("scan_roots", json.dumps(list(roots), ensure_ascii=False))
 
 
-def scan_increment(lib, root: str | Path) -> dict:
+def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
     """扫描一个目录 → 候选清单(不写库)。分层判定省SHA-256:
-    同路径+同size+同mtime=跳过(连hash都不算)。"""
+    同路径+同size+同mtime=跳过(连hash都不算)。
+    should_stop: 可选无参回调；退出/取消时在文件边界协作停止（已处理文件结果保留）。"""
     rootp = Path(root)
     res = {"root": str(rootp), "ok": False, "error": "",
            "new": [], "moved": [], "changed": [], "meta_only": 0,
-           "unchanged": 0, "skipped_hash": 0}
+           "unchanged": 0, "skipped_hash": 0, "cancelled": False}
     if not rootp.is_dir():
         res["error"] = t("目录不存在", "Folder not found")
         return res
@@ -57,12 +58,19 @@ def scan_increment(lib, root: str | Path) -> dict:
         by_path[os.path.normcase(os.path.normpath(
             os.path.abspath(r["path"])))] = r
         by_hash.setdefault(r["file_hash"], []).append(r)
+    it = []
     try:
-        it = list(rootp.rglob("*"))
+        for f in rootp.rglob("*"):
+            if should_stop is not None and should_stop():
+                res["cancelled"] = True
+                break
+            it.append(f)
     except OSError as e:
         res["error"] = t(f"枚举失败: {e}", f"Enum failed: {e}")
         return res
     res["ok"] = True
+    if res["cancelled"]:
+        return res
     # 拍板 6.3/FS-005: RAW 只有在同目录存在同名 JPG/JPEG（盘上或库内）
     # 时才作为配对候选；孤立纯 RAW 永不进入扫描候选。
     paired_keys: set[tuple[str, str]] = set()
@@ -79,6 +87,9 @@ def scan_increment(lib, root: str | Path) -> dict:
             paired_keys.add((os.path.normcase(os.path.normpath(
                 os.path.abspath(str(p.parent)))), p.stem.lower()))
     for f in it:
+        if should_stop is not None and should_stop():
+            res["cancelled"] = True
+            break
         if not f.is_file():
             continue
         ext = f.suffix.lower()

@@ -161,9 +161,21 @@ class _RawDecodeThread(QThread):
         super().__init__(parent)
         self.item = item
         self.tmp = tmp
+        self._stop = False
+
+    def stop(self):
+        """协作停止：仅检查解码开始/结束边界（rawpy 单次解码本身无法中断）。"""
+        self._stop = True
+
+    def is_stop_requested(self) -> bool:
+        return self._stop
 
     def run(self):
+        if self._stop:
+            return
         out, err = decode_raw(self.item.path, self.tmp)
+        if self._stop:
+            return
         self.done.emit(self.item, out, err or "")
 
 
@@ -1611,6 +1623,9 @@ class TempIdPage(QWidget):
     def on_app_closing(self):
         """主窗口closeEvent钩子: 杀常驻识别子进程, 收掉RAW解码线程。"""
         for th in list(self._decode_all):
+            stop_fn = getattr(th, "stop", None)
+            if callable(stop_fn):
+                stop_fn()
             if th.isRunning():
                 th.wait(1500)
         if self._proc is not None \

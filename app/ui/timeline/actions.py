@@ -52,15 +52,19 @@ def site_sync_done_text(res: dict, out: dict) -> str:
         "\n\nThe site includes a life-list page. On your phone, open "
         "it in the browser and choose Add to Home Screen — pages you "
         "have opened keep working offline.")
+    cleanup_note = ""
+    if out.get("cleanup"):
+        from ...core.site_sync import cleanup_summary_text
+        cleanup_note = "\n\n" + cleanup_summary_text(out)
     return t(
         f"已部署 {res['species']} 个鸟种 / {res['thumb']} 张图。\n\n"
         f"正式网址：{out['project_url']}\n"
         f"本次部署：{out['url'] or out['project_url']}"
-        + tip + exc_note + extra,
+        + cleanup_note + tip + exc_note + extra,
         f"Deployed {res['species']} species / "
         f"{res['thumb']} images.\n\nSite: "
         f"{out['project_url']}\nThis deployment: "
-        f"{out['url'] or out['project_url']}" + tip + exc_note + extra)
+        f"{out['url'] or out['project_url']}" + cleanup_note + tip + exc_note + extra)
 
 
 class ActionsMixin:
@@ -208,7 +212,8 @@ class ActionsMixin:
                     out = site_sync.deploy_folder(
                         self.cfg["account"], self.cfg["token"],
                         self.cfg["project"], tmp, progress=cb,
-                        cancel_check=self._cancel.is_set)
+                        cancel_check=self._cancel.is_set,
+                        state_dir=self.lib.root)
                     body = site_sync_done_text(res, out)
                     self.finished.emit(True, t("同步完成", "Sync complete"),
                                        body, out["project_url"])

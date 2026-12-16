@@ -67,16 +67,36 @@ class BurstWorker(QThread):
         super().__init__(parent)
         self.lib = lib
         self.unify = unify   # 识别完成后顺带做连拍组鸟种统一(0.8学SP)
+        self._stop = False
+
+    def stop(self):
+        """协作停止：在两个 DB 步骤间检查；单次 DB 调用内部不可中断。"""
+        self._stop = True
+
+    def is_stop_requested(self) -> bool:
+        return self._stop
 
     def run(self):
+        if self._stop:
+            self.finished_all.emit({"groups": 0, "photos": 0, "changed": 0,
+                                    "stopped": True})
+            return
         try:
             res = self.lib.regroup_bursts()
         except Exception as e:          # 分组失败不影响任何现有功能
             res = {"groups": 0, "photos": 0, "changed": 0, "error": str(e)}
+        if self._stop:
+            res["stopped"] = True
+            self.finished_all.emit(res)
+            return
         if self.unify:
             try:
                 uni = self.lib.unify_burst_species()
                 res["unified"] = uni["changed"]
+                if self._stop:
+                    res["stopped"] = True
+                    self.finished_all.emit(res)
+                    return
                 # 统一改了识别记录 → 按新鸟种重算折叠分组
                 res = self.lib.regroup_bursts()
                 res["unified"] = uni["changed"]

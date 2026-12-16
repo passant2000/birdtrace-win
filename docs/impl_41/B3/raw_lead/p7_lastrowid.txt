@@ -1,0 +1,9 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/precheck/p7_lastrowid.py /d/tmp2/_b3_lead_run/p7_lastrowid
+PASS 单条 execute INSERT 后 lastrowid == 实际 id (1/1)
+PASS AUTOINCREMENT 不复用已删 id (old=1 new=2)
+PASS 显式 id 推进 sqlite_sequence (seq=100)
+PASS 显式 id 后自动 id > 显式值 (got 101)
+P7 SUMMARY: 0 failed
+P7 RESULT: PASS
+EXIT_CODE=0
+EXIT_CODE=0

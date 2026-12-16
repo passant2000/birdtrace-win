@@ -1,0 +1,132 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b4_exit.py /d/tmp2/_final_lead_run/verify_b4_exit
+Qt platform: windows
+PASS 真平台运行 (platform=windows)
+
+[A] 统一退出状态机（假 worker，顺序/超时/强制标记）
+  [A1] 正常退出顺序: 通知全部停止 → 全部停止后 flush → close
+PASS 退出前有持久 dirty 且 sidecar 尚未写出
+PASS 有 worker 时 begin_shutdown 返回 waiting
+PASS 退出中 start_* 不再创建/替换 worker（禁止新任务）
+PASS 退出中定时器已停且视频重试队列不再接新项
+PASS 退出中自动扫描不再启动
+PASS 退出中定时 flush 不越过铁律提前写 sidecar
+PASS begin 时已向全部 worker 发出停止请求 ([('scan', 1), ('import', 1), ('recognize', 1), ('aesthetic', 1), ('burst', 1)])
+PASS 全部停止通知在同一轮发出
+PASS 所有 worker 停止后 shutdown_finished 触发
+PASS 正常路径无超时信号
+PASS 先 flush_sidecars
+PASS flush 后关闭 SQLite 连接
+PASS flush 时所有 worker 已停止 ({'scan': False, 'import': False, 'recognize': False, 'aesthetic': False, 'burst': False})
+PASS flush 发生在最后 worker 停止之后 (Δ=0.010s)
+PASS flush 后 sidecar 写出且持久 dirty 清空
+PASS 等待期间进度文案含「正在停止后台任务」 (['正在停止后台任务：常用目录扫描线程、导入线程、识别线程、美学评分线程、连拍分组线程', '正在停止后台任务：常用目录扫描线程'])
+PASS controller 标记 shutdown_completed
+PASS 退出报告记录 flush 结果 ({'flushed_dirs': 1, 'dirty_left': 0, 'flush_ok': True, 'flush_error': '', 'closed': True})
+  [A2] 总顺序/单 worker 超时 → 超时对话框 → 继续等待完成
+PASS 超时信号触发
+PASS 超时列表只含仍在运行的扫描线程 ([(['常用目录扫描线程'], 0.18935339991003275)])
+PASS 超时包含已等待秒数 (0.18935339991003275)
+PASS 超时后不 flush/不关库/不丢 dirty/不写 sidecar
+PASS 超时后仍未退出
+PASS 继续等待后 worker 停止 → 完成
+PASS 继续等待完成后才 flush + close + sidecar 落盘
+PASS 继续等待后 shutdown_completed
+  [A3] 重试等待：再次请求停止并完成
+PASS 未停 worker 触发超时
+PASS 首次停止请求已发
+PASS 重试等待重新发出停止请求 (calls=2)
+PASS 重试后 worker 停止完成
+PASS 重试等待后退出完成
+  [A4] 强制退出标记: 独立原子文件/不经 SQLite/失败不退出
+PASS 无 SQLite 也能写标记 ()
+PASS 标记内容含时间戳/pid/workers ({'library': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_exit_3tixw3fe\\marker_root', 'pid': 46928, 'test': 'marker', 'time': 1797427727.9646087, 'timestamp': '2026-12-16T21:28:47+0800', 'version': 1, 'workers': ['识别线程', '导入线程']})
+PASS 标记落定后无 tmp 残留
+PASS 标记成功后调用 exit(1)（stub）
+PASS 标记写失败不退出 ([WinError 5] 拒绝访问。: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_exit_3tixw)
+PASS 标记写失败不破坏既有目标
+PASS 标记写失败清理本次 tmp
+PASS controller.force_exit 失败时不 flush/不关 SQLite
+PASS 真实子进程 force_exit 退出码=1 (got 1, err=)
+PASS 子进程强制退出写出标记文件
+
+[B] 真实线程/子进程停止
+  [B1] _RootsScanThread.stop（当前目录结束后停，不继续下一目录）
+PASS 扫描线程开始扫描第一个目录
+PASS 扫描线程在超时内停止
+PASS 停止后不再扫描剩余目录 (calls=['r1'])
+PASS 扫描线程 done 信号回传 (got=[(0, '')])
+  [B2] ImportThread.request_stop（协作停止：当前照片后停）
+PASS 导入线程运行中
+PASS 导入线程请求停止后在有限时间内结束
+PASS 导入线程 done 带 cancelled ([{'added': 8, 'cancelled': True, 'failed': 0, 'skipped_dup': 0}])
+  [B3] RecognizeWorker 真实子进程（正常停止 + 强制终止策略）
+PASS RecognizeWorker 子进程策略默认 3s 宽限 / 2s terminate 等待
+PASS 识别子进程已启动并开始处理任务
+PASS 识别线程在停止策略内结束（正常停止路径）
+PASS 识别汇总 stopped=True ([{'child_exit_code': 0, 'done': 1, 'missing_files': 0, 'ok': 1, 'stopped': True, 'total': 1}])
+PASS 子进程正常退出退出码记录为 0 (got=0)
+PASS 当前照片识别结果在停止前完成落库
+PASS 人工标注未被停止流程影响
+PASS 正常停止在宽限内完成
+PASS 强制终止场景: 识别子进程已收到任务
+PASS 识别线程强制停止后结束
+PASS 未在宽限前强杀，遵循子进程宽限策略 (0.41s)
+PASS 子进程被终止并记录退出码 ([{'child_exit_code': 1, 'done': 0, 'missing_files': 0, 'ok': 0, 'stopped': True, 'total': 0}])
+PASS 强制停止不把在飞照片记失败、不删文件（下次继续待识别）
+
+[C] 真实 MainWindow closeEvent 退出流（真平台）
+PASS 超时对话框提供三按钮 (['继续等待', '重试等待', '强制退出'])
+PASS 超时对话框列出剩余 worker 与已等待时长 (后台任务尚未停止，暂时不能安全退出。
+
+仍在运行：识别线程、导入线程
+已等待：5.2s
+
+此时不会写入标注文件，也不会关闭数据库；继续等待可让任务安全结束。若选)
+PASS 真实超时对话框按钮点击返回 retry (retry, ['重试等待'])
+PASS closeEvent 首次被拦截并启动异步退出
+PASS worker 未停时不放行关闭
+PASS 状态栏显示停止进度或进入超时提示 ('正在停止后台任务：识别线程')
+PASS 强制退出前有二次确认 ({'ask': 2, 'confirm': 1, 'marker_fail': ["[WinError 5] 拒绝访问。: 'C:\\\\Users\\\\zhaohp2116\\\\AppData\\\\Local\\\\Temp\\\\bt_b4_exit_3tixw3fe\\\\lib_ui\\\\.forced_exit.marker.bf6f77883b52.tmp' -> 'C:\\\\Users\\\\zhaohp2116\\\\AppData\\\\Local\\\\Temp\\\\bt_b4_exit_3tixw3fe\\\\lib_ui\\\\.forced_exit.marker'"], 'flush': [], 'close': []})
+PASS 标记写失败提示用户 (["[WinError 5] 拒绝访问。: 'C:\\\\Users\\\\zhaohp2116\\\\AppData\\\\Local\\\\Temp\\\\bt_b4_exit_3tixw3fe\\\\lib_ui\\\\.forced_exit.marker.bf6f77883b52.tmp' -> 'C:\\\\Users\\\\zhaohp2116\\\\AppData\\\\Local\\\\Temp\\\\bt_b4_exit_3tixw3fe\\\\lib_ui\\\\.forced_exit.marker'"])
+PASS 标记写失败不退出/不 flush/不关库，worker 仍受控
+PASS 标记失败不破坏目录占位
+PASS 继续等待后 worker 停止 → 完成并放行关闭
+PASS 放行关闭前完成 flush 再关库
+PASS 关闭流程写出 sidecar 并清 dirty
+PASS 标记失败后回到等待对话框 (2)
+  [C2] 无 worker 时同步完成关闭（兼容现有 close() 调用）
+PASS 无后台 worker 时 close 同步完成并放行
+PASS 无 worker 时 shutdown_completed
+PASS 关闭后 Library.conn 可懒重连查询 (1)
+
+[D] 联合验证: 强制退出 → 下次启动 B1 startup_gate + B3 dirty/ops_journal
+PASS 子进程强制退出 os._exit(1) (got 1, stderr=)
+PASS 强制退出后 .forced_exit.marker 存在
+PASS 无标记 tmp 残留
+PASS 强制退出标记内容完整 ({'from': 'joint-child', 'library': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_exit_3tixw3fe\\joint_root', 'pid': 50936, 'time': 1797427732.8479857, 'timestamp': '2026-12-16T21:28:52+0800', 'version': 1, 'workers': ['识别线程', '导入线程', '常用目录扫描线程']})
+PASS 强制退出前未 flush sidecar
+PASS 强制退出前持久 dirty 已落库 (['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_exit_3tixw3fe\\joint_root\\photos'])
+PASS 强制退出时 3 个进行中 ops_journal 保留 (['copy-export-20261216-212852-dcfeecdf.json', 'import-copy-20261216-212852-b3e4a3aa.json', 'rename-batch-20261216-212852-9117ccbb.json'])
+PASS 强制退出后各类源/临时文件仍在
+PASS 下次启动 startup_gate ready (ready/, blocked=[])
+PASS T14 恢复完成后删除 .forced_exit.marker
+PASS 无残留恢复标记
+PASS ops_journal 全部对账收敛删除 ([])
+PASS 无 needs_attention 人工项
+PASS import_copy: src 未被误删、dst 保留
+PASS import_copy: 受限 INSERT 补登记照片 (row={'id': 3, 'file_hash': 'dc29c8be8a79ea3d815911522cb0572e6fb9982236d2808b8cd6b586d0fb4f8a'})
+PASS copy_export: part 落定 final、part 清理
+PASS rename_batch: 文件从 src 改名为 dst（未复制/丢失）
+PASS rename_batch: DB path 同步到 dst ({'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_exit_3tixw3fe\\joint_root\\photos\\ren_new.jpg', 'file_hash': '3a35ec109ca784eadce577a472ce3bdd560959b548a681786149de43ea8f4924'})
+PASS 照片 A 记录/评分/文件保留 ({'id': 1, 'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_exit_3tixw3fe\\joint_root\\photos\\a.jpg', 'file_hash': 'fde0bbf26e246136cc6424aa4307a60fe3b35292', 'rating': 4})
+PASS 人工确认记录保留 ({'source': 'manual', 'confirmed_code': 'TSP1'})
+PASS T12 持久 dirty flush 写出 sidecar
+PASS sidecar 含人工标注/评分/鸟点 ({'name': '退出时改点名', 'lat': 30.1, 'lon': 121.1, 'note': '备注', 'city': '上海市'})
+PASS T12 成功后持久 dirty 清空 (left=0)
+PASS 图库文件保留: a.jpg
+PASS 图库文件保留: imp_dst.jpg
+PASS 图库文件保留: ren_new.jpg
+
+EXIT SUMMARY: 0 failed
+EXIT RESULT: PASS
+EXIT_CODE=0

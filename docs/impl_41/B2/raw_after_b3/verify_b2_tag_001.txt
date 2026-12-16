@@ -1,0 +1,9 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/verify_b2_tag_001.py /d/tmp2/_b2_after_b3/verify_b2_tag_001
+PASS 初始 sidecar 已写出
+PASS 初始 sidecar 含旧标签
+PASS 删除标签后关联目录被标脏 (dirty=1)
+PASS flush 后 sidecar 不再含旧标签
+PASS 其他库读取 sidecar 不再回填旧标签
+TAG_001 SUMMARY: 0 failed
+TAG_001 RESULT: PASS
+EXIT_CODE=0

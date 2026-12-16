@@ -81,6 +81,19 @@ class MarkUndo:
                             "label": label,
                             "old": self._snapshot(ids)})
 
+    def push_annotate(self, record_ids, photo_ids=None, label=None) -> None:
+        """BT-REV-001: 批量人工标注成功后入栈（整批一步）；撤销走
+        Library.remove_manual_records 仅删除 manual 记录。"""
+        rids = [int(i) for i in (record_ids or [])]
+        if not rids:
+            return
+        self._steps.append({"kind": "annotate", "record_ids": rids,
+                            "photo_ids": [int(i) for i in (photo_ids or [])],
+                            "label": label})
+
+    def last_kind(self) -> str | None:
+        return self._steps[-1]["kind"] if self._steps else None
+
     # ---------- 撤销 ----------
     def can_undo(self) -> bool:
         return bool(self._steps)
@@ -97,6 +110,16 @@ class MarkUndo:
             return None
         step = self._steps.pop()
         kind = step["kind"]
+        if kind == "annotate":
+            res = self._lib.remove_manual_records(step.get("record_ids"))
+            if not res.get("ok"):
+                self._steps.append(step)
+                return None
+            pids = list(step.get("photo_ids") or [])
+            return {"kind": "annotate", "n": len(pids),
+                    "label": step.get("label") or t("批量标注", "Batch annotate"),
+                    "ids": pids,
+                    "record_ids": list(step.get("record_ids") or [])}
         ids = step["ids"]
         old = step["old"]
         # 同旧值归成一组, 一条 UPDATE 搞定一组(批量还原与打标同型)
