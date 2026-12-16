@@ -71,9 +71,10 @@ jobs:
         with:
           python-version: "3.13"
 
-      # 轻量依赖：XMP 合成 JPEG 校验/缩略图需要 pillow；静态站同步哈希需要 blake3
+      # 轻量依赖：缩略图/JPEG 校验需 pillow；HEIC 扩展需 pillow-heif；
+      # 鸟种拼音迁移需 pypinyin；静态站同步哈希需 blake3（均不含 Qt/模型）。
       - name: Install lightweight test deps
-        run: python -m pip install --disable-pip-version-check pillow blake3
+        run: python -m pip install --disable-pip-version-check pillow pillow-heif pypinyin blake3
 
       - name: 静态站清单/原子重建/旧部署清理保护 (PRIV-001)
         if: ${{ !cancelled() }}
