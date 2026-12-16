@@ -1,0 +1,39 @@
+========================================================================
+TEST P-8: 50,000-photo synthetic library backup baseline
+time_utc   : 2026-12-16T02:44:04Z
+python     : 3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]
+platform   : Windows-11-10.0.26200-SP0
+windows    : 10.0 build 26200 (11)
+workdir    : D:\tmp2\_b1_precheck_run\p8_backup_baseline_50k_raw
+volume     : root=D:\ drive_type=DRIVE_FIXED filesystem=NTFS serial=0xCC2478A5
+========================================================================
+synthetic library: 50000 photos; schema = test13 app/db.py SCHEMA + _migrate columns; sqlite 3.50.4
+build synthetic library: 3.8s
+  rows photos         50000
+  rows exif           50000
+  rows records        54546
+  rows batches        100
+  rows species        250
+  rows photo_tags     5000
+  journal_mode=wal
+after clean close: files=['catalog.db']
+1 catalog.db size = 40693760 bytes (38.8 MiB)
+2 with uncheckpointed WAL: -wal=2290752 bytes(2.18 MiB) -shm=32768 bytes
+3 cold backup #1: 0.860s -> 41975808 bytes
+3 cold backup #2: 0.710s -> 41975808 bytes
+3 cold backup #3: 0.863s -> 41975808 bytes
+3 hot  backup #1: 0.640s -> 41975808 bytes
+3 hot  backup #2: 0.676s -> 41975808 bytes
+3 hot  backup #3: 0.731s -> 41975808 bytes
+4 backup file size = 41975808 bytes (40.0 MiB)
+5 backup quick_check: 0.083s result=[('ok',)]
+[PASS] 5 backup quick_check == ok -- [('ok',)]
+6 backups dir: 7 kept files = 545685504 bytes (520.4 MiB); with 1 in-progress .part peak = 587661312 bytes (560.4 MiB)
+7 latency: cold backup avg=0.811s, hot avg=0.682s, verify=0.083s; 1x(backup+verify)=0.894s; T3+T10 estimate=1.789s
+   -> below 2s line on this synthetic library
+[PASS] 1-6 measurements recorded -- db=38.8MiB wal=2.18MiB backup=40.0MiB
+NOTE: synthetic 50k library, local NTFS; real-library numbers must be re-measured (P-8 is a baseline, B1 acceptance re-runs it).
+------------------------------------------------------------------------
+P-8 SUMMARY: 2 assertions, 2 passed, 0 failed
+P-8 RESULT: PASS
+EXIT_CODE=0

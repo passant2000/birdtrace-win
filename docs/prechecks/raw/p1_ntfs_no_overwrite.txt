@@ -1,0 +1,20 @@
+========================================================================
+TEST P-1: NTFS no-overwrite landing (os.rename)
+time_utc   : 2026-12-16T02:43:44Z
+python     : 3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]
+platform   : Windows-11-10.0.26200-SP0
+windows    : 10.0 build 26200 (11)
+workdir    : D:\tmp2\_b1_precheck_run\p1_ntfs_no_overwrite_raw
+volume     : root=D:\ drive_type=DRIVE_FIXED filesystem=NTFS serial=0xCC2478A5
+========================================================================
+[PASS] 1 target-exists -> os.rename fails (20 iters) -- last exception: FileExistsError: [WinError 183] 当文件已存在时，无法创建该文件。: 'D:/tmp2/_b1_precheck_run/p1_ntfs_no_overwrite_raw\\landing.tmp' -> 'D:/tmp2/_b1_precheck_run/p1_ntfs_no_overwrite_raw\\landing.dst'
+[PASS] 2 original target bytes unchanged after failed rename
+[PASS] 3 tmp still exists with unchanged content after failed rename
+[PASS] 4 target-absent -> rename succeeds, dst==A, tmp gone -- dst sha256=fea1c569dc4cb098
+[PASS] 5 interruption mid-write: no incomplete dst (20 iters) -- dst absent=20, dst present(full)=0, partial_dst=0
+info: after final interruption tmp exists=True size=2097152 (partial tmp allowed)
+NOTE: FAT32 / exFAT / SMB variants: NOT EXECUTED on this machine (no such volume available); NTFS result must not be extrapolated.
+------------------------------------------------------------------------
+P-1 SUMMARY: 5 assertions, 5 passed, 0 failed
+P-1 RESULT: PASS
+EXIT_CODE=0

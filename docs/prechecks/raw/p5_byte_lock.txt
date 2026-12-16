@@ -1,0 +1,16 @@
+========================================================================
+TEST P-5: byte-lock primitive (.birdtrace.lock via msvcrt)
+time_utc   : 2026-12-16T02:43:48Z
+python     : 3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]
+platform   : Windows-11-10.0.26200-SP0
+windows    : 10.0 build 26200 (11)
+workdir    : D:\tmp2\_b1_precheck_run\p5_byte_lock_raw
+volume     : root=D:\ drive_type=DRIVE_FIXED filesystem=NTFS serial=0xCC2478A5
+========================================================================
+[PASS] 1 second process fails to lock while holder alive -- holder_started=True second_lock_exception=PermissionError errno=13 winerror=None
+[PASS] 2 lock auto-released after holder process is killed -- exception=None
+[PASS] 3 residual lock file does not block a new lock -- file_exists=True size=0 exception=None
+------------------------------------------------------------------------
+P-5 SUMMARY: 3 assertions, 3 passed, 0 failed
+P-5 RESULT: PASS
+EXIT_CODE=0

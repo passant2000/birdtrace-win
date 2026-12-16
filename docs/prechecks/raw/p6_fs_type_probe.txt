@@ -1,0 +1,23 @@
+========================================================================
+TEST P-6: volume filesystem type probe
+time_utc   : 2026-12-16T02:43:49Z
+python     : 3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]
+platform   : Windows-11-10.0.26200-SP0
+windows    : 10.0 build 26200 (11)
+workdir    : D:\tmp2\_b1_precheck_run\p6_fs_type_probe_raw
+volume     : root=D:\ drive_type=DRIVE_FIXED filesystem=NTFS serial=0xCC2478A5
+========================================================================
+probe(workdir) = {'path': 'D:\\tmp2\\_b1_precheck_run\\p6_fs_type_probe_raw', 'root': 'D:\\', 'drive_type': 3, 'drive_type_name': 'DRIVE_FIXED', 'filesystem': 'NTFS', 'volume_serial': 3424942245, 'supported_for_auto_recovery': True}
+[PASS] 1 workdir volume -> NTFS + DRIVE_FIXED + supported -- root=D:\ fs=NTFS type=DRIVE_FIXED supported=True
+probe(C:/) = {'path': 'C:\\', 'root': 'C:\\', 'drive_type': 3, 'drive_type_name': 'DRIVE_FIXED', 'filesystem': 'NTFS', 'volume_serial': 1981840752, 'supported_for_auto_recovery': True}
+[PASS] 2 volume C:/ -> filesystem=NTFS drive_type=DRIVE_FIXED supported=True
+probe(D:/) = {'path': 'D:\\', 'root': 'D:\\', 'drive_type': 3, 'drive_type_name': 'DRIVE_FIXED', 'filesystem': 'NTFS', 'volume_serial': 3424942245, 'supported_for_auto_recovery': True}
+[PASS] 2 volume D:/ -> filesystem=NTFS drive_type=DRIVE_FIXED supported=True
+probe(Q:/nonexistent_bt_path) = {'path': 'Q:\\nonexistent_bt_path', 'root': 'Q:\\', 'drive_type': 1, 'drive_type_name': 'DRIVE_NO_ROOT_DIR', 'filesystem': None, 'volume_serial': None, 'supported_for_auto_recovery': False}
+[PASS] 3 unreadable/nonexistent volume -> no exception, filesystem None, supported=False -- drive_type=DRIVE_NO_ROOT_DIR fs=None supported=False
+[PASS] 4 deep path resolves to the same root -- root=D:\ fs=NTFS
+NOTE: FAT32 / exFAT / removable / SMB volumes: NOT EXECUTED on this machine (no such volume); not inferred from NTFS.
+------------------------------------------------------------------------
+P-6 SUMMARY: 5 assertions, 5 passed, 0 failed
+P-6 RESULT: PASS
+EXIT_CODE=0

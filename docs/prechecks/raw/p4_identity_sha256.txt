@@ -1,0 +1,37 @@
+========================================================================
+TEST P-4: file identity + SHA-256 + WAL read-only SHM effect
+time_utc   : 2026-12-16T02:43:53Z
+python     : 3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]
+platform   : Windows-11-10.0.26200-SP0
+windows    : 10.0 build 26200 (11)
+workdir    : D:\tmp2\_b1_precheck_run\p4_identity_sha256_raw
+volume     : root=D:\ drive_type=DRIVE_FIXED filesystem=NTFS serial=0xCC2478A5
+========================================================================
+identity A: st_dev=11730791436791347365 (0xA2CC24A8CC2478A5) st_ino=27303072741226016 (0x61000000047620)
+identity B (after rename): st_dev=11730791436791347365 st_ino=27303072741226016
+identity C (another file): st_dev=11730791436791347365 st_ino=25051272927540769
+[PASS] A1 identity readable (st_dev != 0 and st_ino != 0) -- st_dev=0xA2CC24A8CC2478A5 st_ino=0x61000000047620
+[PASS] A2 identity unchanged across same-dir rename
+[PASS] A3 different file has a different file index -- A.ino=0x61000000047620 C.ino=0x59000000047621
+[PASS] B0 free space for 1 GiB temp file (>1.5 GiB) -- free=81396449280 bytes
+  progress: 128 MiB  (0.17s)
+  progress: 256 MiB  (0.34s)
+  progress: 384 MiB  (0.49s)
+  progress: 512 MiB  (0.68s)
+  progress: 640 MiB  (0.86s)
+  progress: 768 MiB  (1.02s)
+  progress: 896 MiB  (1.17s)
+  progress: 1024 MiB  (1.31s)
+[PASS] B1 1 GiB file created -- size=1073741824 write=8.60s
+[PASS] B2 SHA-256 over 1 GiB matches expected -- sha256=2c06ade942ee3f17a048dd1064b2fab046a4bb95386d8bb41b68dc6711ac2af3 elapsed=1.31s (782 MiB/s)
+[PASS] B3 progress callbacks delivered (>=8) -- callbacks at MiB: [128, 256, 384, 512, 640, 768, 896, 1024]
+after crash-like exit: D=(True, True, True) W=4096 S=453232 sizes=32768
+read-only open: quick_check=[('ok',)] count=(2000,)
+S before (size, mtime_ns)=(32768, 1797389044395748600)  after=(32768, 1797389044551775300)
+[PASS] C1 D (main db) unchanged by read-only open -- sha=5c9dec1886cc01f5
+[PASS] C2 W (-wal) unchanged by read-only open -- sha=2abe301500811cfa
+[PASS] C3 S (-shm) changed (size or mtime_ns) by read-only open -- before=(32768, 1797389044395748600) after=(32768, 1797389044551775300)
+------------------------------------------------------------------------
+P-4 SUMMARY: 10 assertions, 10 passed, 0 failed
+P-4 RESULT: PASS
+EXIT_CODE=0
