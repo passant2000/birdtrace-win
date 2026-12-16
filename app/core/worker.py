@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -18,6 +20,11 @@ class RecognizeWorker(QThread):
     photo_done = Signal(int)             # photo_id
     finished_all = Signal(dict)          # 汇总
 
+    # V12 §3.9 子进程策略（识别子进程只读不写库，可强杀）
+    STOP_GRACE_S = 3.0                   # 关 stdin 后宽限
+    TERM_WAIT_S = 2.0                    # terminate 后等待
+    FINISH_WAIT_S = 10.0                 # 正常完成时等子进程自行退出
+
     def __init__(self, lib: Library, assets_dir: Path, use_gpu: bool = True,
                  parent=None):
         super().__init__(parent)
@@ -25,10 +32,77 @@ class RecognizeWorker(QThread):
         self.assets = Path(assets_dir)
         self.use_gpu = use_gpu
         self._stop = False
+        self._stop_event = threading.Event()
+        self._proc_lock = threading.Lock()
+        self._child_proc = None
+        self._stop_reaper_thread = None
+        self.child_exit_code = None
         self.pipe = None
 
     def stop(self):
+        """协作停止: 置停止标志，并按 §3.9 子进程策略收尾。
+
+        停止派发新任务 → 关闭 stdin（子进程做完当前任务自行退出）→ 宽限 3s
+        → terminate → 等 2s → kill；最终退出码记录到 child_exit_code。
+        """
         self._stop = True
+        self._stop_event.set()
+        with self._proc_lock:
+            p = self._child_proc
+        if p is not None:
+            self._ensure_stop_reaper(p)
+
+    def is_stop_requested(self) -> bool:
+        return self._stop_event.is_set()
+
+    def _record_child_exit(self, rc):
+        if rc is not None:
+            with self._proc_lock:
+                self.child_exit_code = int(rc)
+
+    def _ensure_stop_reaper(self, proc):
+        with self._proc_lock:
+            if self._stop_reaper_thread is not None:
+                return
+            th = threading.Thread(
+                target=self._stop_reap_child, args=(proc,),
+                name="bt-recognize-stop", daemon=True)
+            self._stop_reaper_thread = th
+        th.start()
+
+    def _stop_reap_child(self, proc):
+        """§3.9: 关 stdin → 宽限 3s → terminate → 等 2s → kill → 记录退出码。"""
+        with self._proc_lock:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            except Exception:
+                pass
+        deadline = time.monotonic() + self.STOP_GRACE_S
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            deadline = time.monotonic() + self.TERM_WAIT_S
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        try:
+            rc = proc.wait(timeout=2.0)
+        except Exception:
+            rc = proc.poll()
+        self._record_child_exit(rc)
 
     def _ensure_pipeline(self):
         if self.pipe is not None:
@@ -71,19 +145,29 @@ class RecognizeWorker(QThread):
             pid = next(tasks, None)
             if pid is None:
                 return False
-            if self._stop:
+            if self._stop_event.is_set():
                 return False
             path, region, month = meta[pid]
             self.progress.emit(wave_done["n"], total, Path(path).name)
-            proc.stdin.write(f"{pid}\t{path}\t{region}\t{month}\n")
-            proc.stdin.flush()
+            with self._proc_lock:
+                if self._stop_event.is_set() or proc is None \
+                        or proc.stdin is None:
+                    return False
+                try:
+                    proc.stdin.write(f"{pid}\t{path}\t{region}\t{month}\n")
+                    proc.stdin.flush()
+                except (OSError, ValueError):
+                    return False
             window.append(pid)
             return True
 
         def read_result():
             """读一条JSON结果; 子进程死亡返回None。"""
             while True:
-                line = proc.stdout.readline()
+                try:
+                    line = proc.stdout.readline()
+                except (OSError, ValueError):
+                    return None
                 if not line:
                     return None
                 line = line.strip()
@@ -95,7 +179,7 @@ class RecognizeWorker(QThread):
                         continue
 
         try:
-            while not self._stop:
+            while not self._stop_event.is_set():
                 ids = self.lib.pending_photo_ids()
                 if not ids:
                     break
@@ -126,6 +210,10 @@ class RecognizeWorker(QThread):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True,
                             encoding="utf-8")
+                        with self._proc_lock:
+                            self._child_proc = proc
+                        if self._stop_event.is_set():
+                            self._ensure_stop_reaper(proc)
                     if not window:
                         # 预发窗口(每波开始都要填——proc复用的后续波次
                         # 也走这里, 不能只在新建进程时预发)
@@ -136,11 +224,23 @@ class RecognizeWorker(QThread):
                         break
                     res = read_result()
                     if res is None:
+                        if self._stop_event.is_set():
+                            # 协作停止: 在飞任务保持 pending 交下次识别，
+                            # 不记失败、不动人工标注；保留 proc 交给
+                            # finally join 收尾线程并记录退出码
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                            window.clear()
+                            break
                         # 子进程崩溃: 在飞的全部记失败, 重启后从下一张继续
                         try:
                             proc.kill()
                         except Exception:
                             pass
+                        with self._proc_lock:
+                            self._child_proc = None
                         proc = None
                         for pid in list(window):
                             self.lib.bump_rec_fail(pid)
@@ -173,15 +273,59 @@ class RecognizeWorker(QThread):
                 # 循环回顶部: 再查pending(导入并行中新增的照片在此拾取)
         finally:
             if proc:
+                if self._stop_event.is_set():
+                    # §3.9 子进程策略: 等收尾线程完成 3s 宽限 + 2s terminate
+                    # 等待；仍未退出则 kill；记录退出码
+                    with self._proc_lock:
+                        reaper = self._stop_reaper_thread
+                    if reaper is None:
+                        self._ensure_stop_reaper(proc)
+                        with self._proc_lock:
+                            reaper = self._stop_reaper_thread
+                    if reaper is not None \
+                            and reaper is not threading.current_thread():
+                        reaper.join(timeout=self.STOP_GRACE_S
+                                    + self.TERM_WAIT_S + 3.0)
+                    if proc.poll() is None:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                        try:
+                            proc.wait(timeout=1.0)
+                        except Exception:
+                            pass
+                    self._record_child_exit(proc.poll())
+                else:
+                    try:
+                        with self._proc_lock:
+                            if proc.stdin is not None:
+                                proc.stdin.close()
+                        try:
+                            rc = proc.wait(timeout=self.FINISH_WAIT_S)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                            rc = proc.poll()
+                        self._record_child_exit(rc)
+                    except Exception:
+                        pass
+                with self._proc_lock:
+                    self._child_proc = None
+            # 本线程的 SQLite 线程本地连接随线程结束收掉（不碰主线程连接）
+            if threading.current_thread() is not threading.main_thread():
                 try:
-                    proc.stdin.close()
-                    proc.wait(timeout=10)
+                    self.lib.conn.close()
                 except Exception:
-                    proc.kill()
+                    pass
         self.progress.emit(grand_done, grand_done, "")
         self.finished_all.emit({"done": grand_done, "total": grand_done,
                                 "ok": grand_ok,
-                                "missing_files": self._fail_missing})
+                                "missing_files": self._fail_missing,
+                                "stopped": self._stop_event.is_set(),
+                                "child_exit_code": self.child_exit_code})
 
 
 class GroupRescueWorker(QThread):
@@ -203,6 +347,9 @@ class GroupRescueWorker(QThread):
     MAX_FRAMES = 8      # 识别预算: 最多8帧×(1检测+4取景分类)
     EARLY_CONF = 0.85   # 达到即收(再高接近模型上限, 省时间)
 
+    STOP_GRACE_S = 3.0
+    TERM_WAIT_S = 2.0
+
     def __init__(self, lib: Library, assets_dir: Path, photo_ids: list[int],
                  parent=None):
         super().__init__(parent)
@@ -210,9 +357,21 @@ class GroupRescueWorker(QThread):
         self.assets = Path(assets_dir)
         self.photo_ids = list(photo_ids)
         self._stop = False
+        self._stop_event = threading.Event()
+        self._proc_lock = threading.Lock()
+        self._child_proc = None
+        self.child_exit_code = None
 
     def stop(self):
         self._stop = True
+        self._stop_event.set()
+        with self._proc_lock:
+            p = self._child_proc
+            if p is not None and p.stdin is not None:
+                try:
+                    p.stdin.close()   # 子进程做完当前帧后自行退出
+                except Exception:
+                    pass
 
     def run(self):
         import json as _json
@@ -265,10 +424,12 @@ class GroupRescueWorker(QThread):
         best, best_conf, err = None, -1.0, ""
         try:
             for i, pid in enumerate(frames):
-                if self._stop:
+                if self._stop_event.is_set():
                     break
                 self.progress.emit(i, total, Path(meta[pid][0]).name)
                 recs = ask(pid)                     # ①标准: 拿主框+基线
+                if self._stop_event.is_set():
+                    break
                 box = ""
                 if recs and recs[0].get("box"):
                     b = recs[0]["box"]
@@ -280,14 +441,43 @@ class GroupRescueWorker(QThread):
                 if best_conf >= self.EARLY_CONF:
                     break
         finally:
+            if self._stop_event.is_set():
+                # §3.9 子进程策略: 宽限 3s → terminate 等 2s → kill
+                deadline = time.monotonic() + self.STOP_GRACE_S
+                while time.monotonic() < deadline and proc.poll() is None:
+                    time.sleep(0.05)
+                if proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+                    deadline = time.monotonic() + self.TERM_WAIT_S
+                    while time.monotonic() < deadline and proc.poll() is None:
+                        time.sleep(0.05)
+                if proc.poll() is None:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
             try:
-                proc.stdin.close()
-                proc.kill()
-            except OSError:
-                pass
-        if self._stop:
+                with self._proc_lock:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                rc = proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                rc = proc.poll()
+            if rc is not None:
+                self.child_exit_code = int(rc)
+            with self._proc_lock:
+                self._child_proc = None
+        if self._stop_event.is_set():
             self.finished_group.emit({"ok": False, "changed": 0,
-                                      "error": "cancelled"})
+                                      "error": "cancelled",
+                                      "child_exit_code": self.child_exit_code})
             return
         if best is None:
             # 各帧各种取景都没认出鸟: 与批量重识别同语义(确认过覆盖)
@@ -308,4 +498,5 @@ class GroupRescueWorker(QThread):
         self.progress.emit(total, total, "")
         self.finished_group.emit({"ok": True, "changed": len(self.photo_ids),
                                   "species": rec["species_code"],
-                                  "confidence": rec["confidence"]})
+                                  "confidence": rec["confidence"],
+                                  "child_exit_code": self.child_exit_code})

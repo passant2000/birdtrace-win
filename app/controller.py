@@ -8,11 +8,55 @@ _rec_last_summary/_rec_done_at/_skipped_pages)随迁到本类, MainWindow
 经 property 只读转发。"""
 from __future__ import annotations
 
+import json
+import os
+import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 
 from .i18n import t
+
+
+# ============================================================ forced exit marker
+def write_forced_exit_marker(root, workers, extra=None):
+    """V12 §3.9: 写独立原子标记文件 <库>/.forced_exit.marker（不经 SQLite）。
+
+    同目录独占临时文件 → write + fsync → os.replace 到正式名。
+    返回 (ok: bool, error: str, path)。任何失败都不抛出、不删除原文件。
+    """
+    from .core import db_safety as S
+    root = Path(root)
+    path = S.lib_paths(root)["forced"]
+    payload = {
+        "version": 1,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "time": time.time(),
+        "pid": os.getpid(),
+        "workers": list(workers or []),
+        "library": str(root),
+    }
+    if extra:
+        payload.update(extra)
+    data = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    try:
+        S.write_replace_atomic(path, data)
+        return True, "", path
+    except Exception as e:
+        return False, str(e), path
+
+
+def force_exit_with_marker(root, workers, *, exit_func=os._exit, extra=None):
+    """强制退出兜底: 仅在标记写入成功后才调用 exit_func(1)，绝不 flush/关库。
+
+    标记写失败返回 (False, error) 且不退出（保守策略，由调用方回到等待对话框）。
+    """
+    ok, err, _path = write_forced_exit_marker(root, workers, extra=extra)
+    if not ok:
+        return False, err
+    exit_func(1)
+    return True, ""
 
 
 class _RootsScanThread(QThread):
@@ -25,22 +69,41 @@ class _RootsScanThread(QThread):
         super().__init__(parent)
         self.lib = lib
         self.roots = roots
+        self._stop_event = threading.Event()
+
+    def stop(self):
+        """协作停止标志：当前目录扫描完/当前文件结束后不再继续。"""
+        self._stop_event.set()
+
+    def is_stop_requested(self) -> bool:
+        return self._stop_event.is_set()
 
     def run(self):
         from .core.scan import scan_increment
         n = 0
         first_root = ""
-        for r in self.roots:
-            try:
-                res = scan_increment(self.lib, r)
-                cnt = len(res.get("new") or [])
-            except Exception:
-                cnt = 0   # 单个目录出错不拖垮其余目录(错误只弃本次计数)
-            if cnt:
-                n += cnt
-                if not first_root:
-                    first_root = r
-        self.done.emit(n, first_root)
+        try:
+            for r in self.roots:
+                if self._stop_event.is_set():
+                    break
+                try:
+                    res = scan_increment(self.lib, r)
+                    cnt = len(res.get("new") or [])
+                except Exception:
+                    cnt = 0   # 单个目录出错不拖垮其余目录(错误只弃本次计数)
+                if cnt:
+                    n += cnt
+                    if not first_root:
+                        first_root = r
+                if self._stop_event.is_set():
+                    break
+            self.done.emit(n, first_root)
+        finally:
+            if threading.current_thread() is not threading.main_thread():
+                try:
+                    self.lib.conn.close()
+                except Exception:
+                    pass
 
 
 class AppController(QObject):
@@ -48,6 +111,10 @@ class AppController(QObject):
     # (信号本体仍在 MainWindow, controller 经 win.library_changed.emit 触发)
     # 一轮识别收尾且导入已结束(WP-T T4): 导入页据此弹导入小结
     recognition_finished = Signal()
+    # V12 §3.9 统一退出流程
+    shutdown_progress = Signal(str, list, float)  # 状态文案, 剩余项名称, 已等待秒
+    shutdown_timeout = Signal(list, float)        # 超时: 剩余项名称, 已等待秒
+    shutdown_finished = Signal()                  # 全部停止 + flush + 关闭完成
 
     def __init__(self, win):
         super().__init__(win)
@@ -57,6 +124,22 @@ class AppController(QObject):
         self.burst_worker = None
         self._regroup_pending = False   # 识别刚完成: 新照片待分组
         self._regroup_unify = False     # 该次分组是否附带鸟种统一
+        # V12 §3.9 退出统一停止状态机（可配置超时；默认单线程 5s / 总 15s）
+        self.stop_wait_per_worker = 5.0
+        self.stop_wait_total = 15.0
+        self._shutting_down = False
+        self._shutdown_completed = False
+        self._shutdown_phase = "idle"      # idle | waiting | timeout | completed
+        self._shutdown_items = []
+        self._shutdown_stage_idx = 0
+        self._shutdown_round_start = 0.0
+        self._shutdown_stage_start = 0.0
+        self._shutdown_last_text = ""
+        self._shutdown_timer = QTimer(self)
+        self._shutdown_timer.setInterval(50)
+        self._shutdown_timer.timeout.connect(self._poll_shutdown)
+        self.shutdown_trace = []          # 退出顺序/请求时刻（测试/诊断用）
+        self.last_shutdown_report = {}
         # 标注随文件夹走(0.8-①): 标注变更→库标脏目录, 定时flush(识别进行中不动)
         self._sc_timer = QTimer(self)
         self._sc_timer.setInterval(3000)
@@ -85,6 +168,9 @@ class AppController(QObject):
         """队列式补视频元数据: duration + 首帧缩略图(webp进缩略图缓存)。
         BT-QUEUE-001: duration 已成功但首帧失败/缺失的视频，由
         queue_video_thumb_retry() 显式重新入队；普通队列仍只取 duration NULL。"""
+        if self._shutting_down or self._shutdown_completed:
+            self._vid_timer.stop()
+            return
         lib = self.win.lib
         row = None
         is_retry = False
@@ -142,6 +228,8 @@ class AppController(QObject):
     def queue_video_thumb_retry(self, photo_ids=None) -> int:
         """BT-QUEUE-001: 把 duration 已成功但首帧缩略图缺失/失败过的视频
         重新加入队列；返回实际入队数量。可由设置页入口或调用方显式触发。"""
+        if self._shutting_down or self._shutdown_completed:
+            return 0
         lib = self.win.lib
         from .media import thumb_path
         if photo_ids is None:
@@ -174,6 +262,8 @@ class AppController(QObject):
         return len(queued)
 
     def wake_video_queue(self):
+        if self._shutting_down or self._shutdown_completed:
+            return
         if not self._vid_timer.isActive():
             self._vid_timer.start()
 
@@ -181,6 +271,8 @@ class AppController(QObject):
     def _auto_scan_roots(self):
         """到点先排下一次(10分钟后, 同一次运行里10分钟内不重复扫描);
         没有导入/识别在跑且常用目录非空才真正扫。"""
+        if self._shutting_down or self._shutdown_completed:
+            return
         QTimer.singleShot(600000, self._auto_scan_roots)
         if self._roots_thread is not None and self._roots_thread.isRunning():
             return
@@ -203,6 +295,8 @@ class AppController(QObject):
 
     def _roots_scan_done(self, n: int, root: str):
         self._roots_thread = None
+        if self._shutting_down or self._shutdown_completed:
+            return
         if n > 0:
             self.set_new_in_roots(n, root)
 
@@ -234,6 +328,8 @@ class AppController(QObject):
     # ---------- 识别(自 main_window 纯搬家) ----------
     def start_recognition(self):
         """后台识别所有待处理照片(导入后自动调用)。"""
+        if self._shutting_down or self._shutdown_completed:
+            return
         if self.worker and self.worker.isRunning():
             return  # 已在跑, 会自动拾取新增
         # 防御: species表空会让识别结果"查无此鸟"(鸟种库/成就全0)
@@ -251,15 +347,21 @@ class AppController(QObject):
 
     def _recognition_progress(self, done: int, total: int, name: str):
         # 波次循环下done/total每波归零会闪烁——统一展示"已识别N"(累计)
+        if self._shutting_down:
+            return
         self._update_status()
 
     def _import_progress_tick(self, done: int, total: int):
         """导入进度上报(并行识别时状态栏双计数用)。"""
+        if self._shutting_down:
+            return
         self._imp_prog = (done, total)
         self._update_status()
 
     def _recognition_done(self, summary: dict):
         self.worker = None
+        if self._shutting_down:
+            return
         # 导入仍在进行(并行识别的一波结束): 静默收尾, 不抢导入的状态显示,
         # 文件丢失弹窗也等导入结束后由最后一波给出
         imp = self.win.pages.get("import")
@@ -343,6 +445,8 @@ class AppController(QObject):
     # ---------- 美学评分回填(自 main_window 纯搬家) ----------
     def start_aesthetic_backfill(self):
         """给未评分照片补美学分(单线程后台; 导入/识别进行中自动让路)。"""
+        if self._shutting_down or self._shutdown_completed:
+            return
         if self.aes_worker and self.aes_worker.isRunning():
             return
         imp = self.win.pages.get("import")
@@ -363,12 +467,16 @@ class AppController(QObject):
         self._update_status()
 
     def _aes_progress(self, done: int, total: int):
+        if self._shutting_down:
+            return
         self._aes_prog = (done, total)
         self._update_status()
 
     def _aes_done(self, summary: dict):
         self.aes_worker = None
         self._aes_last = summary
+        if self._shutting_down:
+            return
         # 排序变了(封面/详情/报告): 刷新相关页
         self._refresh_skipped()
         sp = self.win.pages.get("species")
@@ -383,6 +491,8 @@ class AppController(QObject):
     # ---------- 连拍分组(0.8-③, 自 main_window 纯搬家) ----------
     def start_burst_regroup(self, force: bool = False):
         """后台重算连拍分组: 识别/美学回填完成后(force)或规则版本变化。"""
+        if self._shutting_down or self._shutdown_completed:
+            return
         if self.burst_worker and self.burst_worker.isRunning():
             return
         imp = self.win.pages.get("import")
@@ -403,6 +513,8 @@ class AppController(QObject):
     def _burst_done(self, res: dict):
         self.burst_worker = None
         self._regroup_pending = False
+        if self._shutting_down:
+            return
         if res.get("changed"):
             for key in ("timeline", "species"):
                 page = self.win.pages.get(key)
@@ -411,6 +523,8 @@ class AppController(QObject):
 
     def _flush_sidecars_tick(self):
         """定时写 .birdtrace.json; 识别/导入运行中让路(避免与worker抢库)。"""
+        if self._shutting_down or self._shutdown_completed:
+            return
         if not self.win.lib.sidecar_dirty_count():
             return
         if self.worker and self.worker.isRunning():
@@ -421,17 +535,412 @@ class AppController(QObject):
             return
         self.win.lib.flush_sidecars()
 
-    def stop_bg_workers(self):
-        """退出前让后台QThread有机会收尾, 避免线程销毁告警。"""
-        if self.aes_worker and self.aes_worker.isRunning():
-            self.aes_worker.stop()
-            self.aes_worker.wait(3000)
-        if self.burst_worker and self.burst_worker.isRunning():
-            self.burst_worker.wait(3000)
+    # ---------- V12 §3.9 统一退出流程 ----------
+    def is_shutting_down(self) -> bool:
+        return self._shutting_down or self._shutdown_completed
+
+    def is_shutdown_completed(self) -> bool:
+        return self._shutdown_completed
+
+    def _is_running_obj(self, obj) -> bool:
+        if obj is None:
+            return False
         try:
-            self.win.lib.flush_sidecars()   # 退出前把标注写进各文件夹
+            fn = getattr(obj, "isRunning", None)
+            if callable(fn):
+                return bool(fn())
+            return bool(getattr(obj, "_running", False))
+        except Exception:
+            return False
+
+    def _temp_id_active(self, tp) -> bool:
+        """临时识别页是否有常驻解码线程/识别子进程在跑。"""
+        if tp is None:
+            return False
+        for th in list(getattr(tp, "_decode_all", []) or []):
+            if self._is_running_obj(th):
+                return True
+        proc = getattr(tp, "_proc", None)
+        if proc is not None:
+            try:
+                from PySide6.QtCore import QProcess
+                if proc.state() != QProcess.NotRunning:
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _collect_shutdown_items(self):
+        """收集全部需停止的后台 worker（按等待阶段分组）。
+
+        阶段顺序（§3.9）: 0 扫描 → 1 导入 → 2 识别 → 3 其他
+        （美学/连拍/清晰度/临时识别页）。
+        """
+        items = []
+        try:
+            imp = self.win.pages.get("import")
+        except Exception:
+            imp = None
+
+        def add(key, name, stage, getter, stop_fn):
+            try:
+                obj = getter()
+            except Exception:
+                obj = None
+            if obj is None:
+                return
+            if key == "tempid":
+                if not self._temp_id_active(obj):
+                    return
+            elif not self._is_running_obj(obj):
+                return
+            items.append({
+                "key": key, "name": name, "stage": stage,
+                "get": getter, "stop_fn": stop_fn,
+                "stop_requested": False, "stop_at": None, "obj": obj,
+            })
+
+        add("scan", t("常用目录扫描线程", "Folder scan"), 0,
+            lambda: self._roots_thread,
+            lambda th: th.stop())
+        add("import", t("导入线程", "Import thread"), 1,
+            lambda: getattr(imp, "import_thread", None),
+            lambda th: (th.request_stop() if hasattr(th, "request_stop")
+                        else th.stop()))
+        add("import_preview", t("导入预览线程", "Import preview"), 1,
+            lambda: getattr(imp, "preview_thread", None),
+            lambda th: th.stop())
+        add("recognize", t("识别线程", "Recognition thread"), 2,
+            lambda: self.worker, lambda th: th.stop())
+        add("aesthetic", t("美学评分线程", "Aesthetic worker"), 3,
+            lambda: self.aes_worker, lambda th: th.stop())
+
+        def _stop_burst(th):
+            fn = getattr(th, "stop", None)
+            if callable(fn):
+                return fn()
+            return False
+
+        add("burst", t("连拍分组线程", "Burst grouping"), 3,
+            lambda: self.burst_worker, _stop_burst)
+        try:
+            from .ui import auto_cull_dialog as _acd
+            for w in list(getattr(_acd, "_LIVE", []) or []):
+                if self._is_running_obj(w):
+                    items.append({
+                        "key": "sharpness_%d" % id(w),
+                        "name": t("清晰度计算线程", "Sharpness worker"),
+                        "stage": 3, "get": (lambda w=w: w),
+                        "stop_fn": (lambda th: th.stop()),
+                        "stop_requested": False, "stop_at": None, "obj": w,
+                    })
         except Exception:
             pass
+        try:
+            tp = self.win.pages.get("tempid")
+        except Exception:
+            tp = None
+        if tp is not None and callable(getattr(tp, "on_app_closing", None)) \
+                and self._temp_id_active(tp):
+            items.append({
+                "key": "tempid",
+                "name": t("临时识别页后台进程/解码线程", "Quick ID worker"),
+                "stage": 3, "get": (lambda: tp),
+                "stop_fn": (lambda th: th.on_app_closing()),
+                "stop_requested": False, "stop_at": None, "obj": tp,
+            })
+        return items
+
+    def _stop_item(self, item, *, reissue: bool = False):
+        if item["stop_requested"] and not reissue:
+            return
+        try:
+            obj = item["get"]()
+        except Exception:
+            obj = None
+        if obj is None:
+            return
+        status = "requested"
+        try:
+            fn = item.get("stop_fn")
+            if fn is None:
+                status = "no_stop_api"
+            else:
+                res = fn(obj)
+                if res is False:
+                    status = "no_stop_api"
+        except Exception as e:
+            status = "error:%s" % e
+        item["stop_requested"] = True
+        item["stop_at"] = time.monotonic()
+        self.shutdown_trace.append(
+            ("stop_requested", item["key"], item["stop_at"], status))
+
+    def _is_item_running(self, item) -> bool:
+        if item["key"] == "tempid":
+            return self._temp_id_active(item.get("obj"))
+        try:
+            obj = item["get"]()
+        except Exception:
+            return False
+        return self._is_running_obj(obj)
+
+    def _remaining_items(self):
+        return [it for it in self._shutdown_items
+                if self._is_item_running(it)]
+
+    def _names_of(self, items) -> list[str]:
+        out = []
+        for it in items:
+            if it["name"] not in out:
+                out.append(it["name"])
+        return out
+
+    def _set_shutdown_status(self, text: str):
+        self._shutdown_last_text = text
+        chip = getattr(self.win, "status_chip", None)
+        if chip is not None:
+            try:
+                chip.setText(text)
+            except Exception:
+                pass
+
+    def _emit_progress(self, remaining=None, elapsed=None):
+        if remaining is None:
+            remaining = self._remaining_items()
+        if elapsed is None:
+            elapsed = self.shutdown_elapsed()
+        names = self._names_of(remaining)
+        if names:
+            text = t(f"正在停止后台任务：{'、'.join(names)}",
+                     f"Stopping background tasks: {', '.join(names)}")
+        else:
+            text = ""
+        if text != self._shutdown_last_text:
+            self._set_shutdown_status(text)
+        self.shutdown_progress.emit(text, names, float(elapsed))
+
+    def _request_stop_items(self, *, reissue: bool = False):
+        for item in list(self._shutdown_items):
+            if item["stop_requested"] and not reissue:
+                continue
+            if reissue and not self._is_item_running(item):
+                continue
+            self._stop_item(item, reissue=reissue)
+
+    def request_stop_all(self):
+        """步骤 1+2: 禁止新任务、清队列、通知全部 worker 协作停止（幂等）。"""
+        if self._shutdown_completed:
+            return list(self._shutdown_items)
+        if not self._shutting_down:
+            self._shutting_down = True
+            self._sc_timer.stop()
+            self._vid_timer.stop()
+            self._vid_retry.clear()
+            self.shutdown_trace.append(("block_new_tasks", time.monotonic()))
+            self._shutdown_items = self._collect_shutdown_items()
+        self._request_stop_items()
+        return list(self._shutdown_items)
+
+    def shutdown_elapsed(self) -> float:
+        if not self._shutdown_round_start:
+            return 0.0
+        return max(0.0, time.monotonic() - self._shutdown_round_start)
+
+    def remaining_names(self) -> list[str]:
+        return self._names_of(self._remaining_items())
+
+    def _reset_round(self):
+        now = time.monotonic()
+        self._shutdown_round_start = now
+        self._shutdown_stage_idx = 0
+        self._shutdown_stage_start = now
+
+    def begin_shutdown(self):
+        """开始统一退出（同步路径仅当没有后台 worker 时直接完成）。
+
+        返回 "done"（已 flush + 关连接，可立即放行关闭）或 "waiting"（异步
+        轮询等待，超时发 shutdown_timeout 信号；全部停止后发 shutdown_finished）。
+        """
+        if self._shutdown_completed:
+            return "done"
+        if self._shutdown_phase in ("waiting", "timeout"):
+            return "waiting"
+        self.request_stop_all()
+        remaining = self._remaining_items()
+        if not remaining:
+            self._finish_shutdown(notify=False)
+            return "done"
+        self._reset_round()
+        self._shutdown_phase = "waiting"
+        self._shutdown_timer.start()
+        self._emit_progress(remaining, 0.0)
+        return "waiting"
+
+    def _advance_stages(self, now: float):
+        stages = (0, 1, 2, 3)
+        while self._shutdown_stage_idx < len(stages):
+            stage = stages[self._shutdown_stage_idx]
+            stage_items = [it for it in self._shutdown_items
+                           if it["stage"] == stage]
+            for it in stage_items:
+                if not it["stop_requested"]:
+                    self._stop_item(it)
+            running = [it for it in stage_items if self._is_item_running(it)]
+            if not running:
+                self._shutdown_stage_idx += 1
+                self._shutdown_stage_start = now
+                continue
+            if now - self._shutdown_stage_start >= self.stop_wait_per_worker:
+                self._shutdown_stage_idx += 1
+                self._shutdown_stage_start = now
+                continue
+            break
+
+    def _poll_shutdown(self):
+        if self._shutdown_phase != "waiting":
+            return
+        now = time.monotonic()
+        self._advance_stages(now)
+        remaining = self._remaining_items()
+        elapsed = self.shutdown_elapsed()
+        if not remaining:
+            self._finish_shutdown(notify=True)
+            return
+        if elapsed >= self.stop_wait_total or self._shutdown_stage_idx >= 4:
+            self._enter_timeout(remaining, elapsed)
+            return
+        self._emit_progress(remaining, elapsed)
+
+    def _enter_timeout(self, remaining, elapsed):
+        self._shutdown_phase = "timeout"
+        self._shutdown_timer.stop()
+        names = self._names_of(remaining)
+        self.shutdown_trace.append(("timeout", tuple(names), float(elapsed)))
+        self._emit_progress(remaining, elapsed)
+        self.shutdown_timeout.emit(names, float(elapsed))
+
+    def continue_waiting(self):
+        """超时对话框「继续等待」: 再等一轮（不退、不 flush、不关库）。"""
+        if self._shutdown_completed or not self._shutting_down:
+            return
+        self._reset_round()
+        self._shutdown_phase = "waiting"
+        self._shutdown_timer.start()
+        self._emit_progress(self._remaining_items(), 0.0)
+        self._poll_shutdown()
+
+    def retry_waiting(self):
+        """超时对话框「重试等待」: 重新请求停止 + 再等一轮。"""
+        if self._shutdown_completed or not self._shutting_down:
+            return
+        self.shutdown_trace.append(("retry_requested", time.monotonic()))
+        self._request_stop_items(reissue=True)
+        self._reset_round()
+        self._shutdown_phase = "waiting"
+        self._shutdown_timer.start()
+        self._emit_progress(self._remaining_items(), 0.0)
+        self._poll_shutdown()
+
+    def _close_library_connections(self):
+        """关闭主线程 SQLite 连接（工作线程均已停止；各线程本地连接随
+        线程结束释放）。重置主线程 _local.conn 允许非进程退出场景重连。"""
+        lib = getattr(self.win, "lib", None)
+        if lib is None:
+            return
+        try:
+            lib.close()
+        except Exception:
+            pass
+        try:
+            local = getattr(lib, "_local", None)
+            if local is not None and hasattr(local, "conn"):
+                local.conn = None
+        except Exception:
+            pass
+
+    def _finish_shutdown(self, *, notify: bool = True):
+        if self._shutdown_completed:
+            return
+        self._shutdown_timer.stop()
+        self._shutdown_phase = "completed"
+        lib = getattr(self.win, "lib", None)
+        flushed, dirty_left, flush_ok, flush_error = 0, None, True, ""
+        if lib is not None:
+            try:
+                flushed = int(lib.flush_sidecars() or 0)
+            except Exception as e:
+                flush_ok = False
+                flush_error = str(e)
+            try:
+                dirty_left = int(lib.sidecar_dirty_count())
+            except Exception:
+                dirty_left = None
+        self.shutdown_trace.append(
+            ("flush_sidecars", time.monotonic(), flushed, dirty_left, flush_ok))
+        self._close_library_connections()
+        self.shutdown_trace.append(("close_connections", time.monotonic()))
+        self._set_shutdown_status("")
+        self._shutdown_completed = True
+        self.last_shutdown_report = {
+            "flushed_dirs": flushed, "dirty_left": dirty_left,
+            "flush_ok": flush_ok, "flush_error": flush_error,
+            "closed": True,
+        }
+        if notify:
+            self.shutdown_finished.emit()
+
+    def force_exit(self, workers=None):
+        """V12 §3.9「强制退出」: 仅写独立原子标记后 os._exit(1)。
+
+        不经 SQLite、不 flush Sidecar、不关闭任何连接；标记写失败返回
+        (False, error) 且绝不退出（调用方必须回到等待对话框告知用户）。
+        """
+        names = list(workers or [])
+        if not names:
+            names = self.remaining_names()
+        root = getattr(getattr(self.win, "lib", None), "root", None)
+        if root is None:
+            return False, "library root unavailable"
+        return force_exit_with_marker(root, names)
+
+    def stop_bg_workers(self):
+        """旧入口兼容/应用 quit 兜底: 同步请求停止并按序等待（不弹对话框）。
+
+        遵循铁律：全部停止后才 flush；有 worker 未停则不 flush、不关库，
+        返回 False（主关闭流程走 begin_shutdown 的异步超时对话框）。
+        """
+        if self._shutdown_completed:
+            return True
+        if not self._shutting_down:
+            self.request_stop_all()
+        items = list(self._shutdown_items)
+        per = max(0.0, float(self.stop_wait_per_worker))
+        total_deadline = time.monotonic() + max(0.0, float(self.stop_wait_total))
+        for stage in (0, 1, 2, 3):
+            if time.monotonic() >= total_deadline:
+                break
+            stage_items = [it for it in items if it["stage"] == stage]
+            for it in stage_items:
+                if not it["stop_requested"]:
+                    self._stop_item(it)
+            stage_deadline = min(time.monotonic() + per, total_deadline)
+            while time.monotonic() < stage_deadline:
+                if not any(self._is_item_running(it) for it in stage_items):
+                    break
+                time.sleep(0.02)
+        if self._remaining_items():
+            self._set_shutdown_status("")
+            return False
+        self._shutdown_timer.stop()
+        self._finish_shutdown(notify=False)
+        return True
+
+    def handle_app_quit(self):
+        """aboutToQuit 兜底: 若正常 closeEvent 流程尚未收尾，同步尽力收尾。"""
+        if self._shutdown_completed:
+            return True
+        return self.stop_bg_workers()
 
     # ---------- 状态文案(自 main_window 纯搬家) ----------
     def _update_status(self):

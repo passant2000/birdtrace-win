@@ -85,10 +85,17 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.lib = lib
         self.assets = assets_dir
+        # V12 §3.9 统一退出状态
+        self._allow_close = False
+        self._closing_started = False
+        self._close_state_saved = False
         # 后台编排(UI重设计c12): 识别/美学/连拍/sidecar定时/状态文案
         # 迁入 AppController(纯搬家); 同名方法/property 委托, 调用点零改动
         from ..controller import AppController
         self._ctl = AppController(self)
+        self._ctl.shutdown_progress.connect(self._on_shutdown_progress)
+        self._ctl.shutdown_timeout.connect(self._on_shutdown_timeout)
+        self._ctl.shutdown_finished.connect(self._on_shutdown_finished)
         self.setWindowTitle(t("鸟迹 · 鸟类照片管理", "BirdTrace · Bird photo manager"))
         self.setWindowIcon(QIcon(str(assets_dir / "brand" / "logo.png")))
         self.setMinimumSize(860, 540)
@@ -117,7 +124,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QTimer
         QTimer.singleShot(8000, self.start_aesthetic_backfill)
         from PySide6.QtGui import QGuiApplication
-        QGuiApplication.instance().aboutToQuit.connect(self._stop_bg_workers)
+        QGuiApplication.instance().aboutToQuit.connect(self._on_about_to_quit)
 
     def eventFilter(self, obj, ev):
         # 侧边栏导航按钮拖动重排(2026-11-06重做): 光标拖到哪就插到哪——
@@ -263,6 +270,10 @@ class MainWindow(QMainWindow):
 
     def _stop_bg_workers(self):
         self._ctl.stop_bg_workers()
+
+    def _on_about_to_quit(self):
+        # aboutToQuit 兜底：正常 closeEvent 流程已完成时为空操作
+        self._ctl.handle_app_quit()
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -637,8 +648,11 @@ class MainWindow(QMainWindow):
                 t("请到导入页选择文件夹",
                   "Please pick a folder on the Import page"))
 
-    def closeEvent(self, e):
-        # 状态记忆(WP-Q1): 几何/最大化 + 时间线筛选与地图视角落库后关闭
+    def _save_close_state(self):
+        """状态记忆(WP-Q1): 几何/最大化 + 时间线筛选与地图视角落库（仅一次）。"""
+        if self._close_state_saved:
+            return
+        self._close_state_saved = True
         self.lib.set_setting(
             "win_geometry", self.saveGeometry().toHex().data().decode("ascii"))
         self.lib.set_setting("win_max", "1" if self.isMaximized() else "0")
@@ -647,11 +661,152 @@ class MainWindow(QMainWindow):
             tl.on_page_hidden()     # 筛选值不等300ms防抖, 立即落库
         mp = self.pages.get("map")
         if mp is not None and hasattr(mp, "on_page_hidden"):
-            mp.on_page_hidden()     # 地图视角存 map_view_<引擎>
-        tp = self.pages.get("tempid")
-        if tp is not None and hasattr(tp, "on_app_closing"):
-            tp.on_app_closing()     # 临时识别: 杀常驻识别子进程(2026-12-15)
-        super().closeEvent(e)
+            mp.on_page_hidden()     # 地图视角存 map_view_<引擎>，并取消在飞搜索
+
+    # ---------- V12 §3.9 统一退出流程 ----------
+    @staticmethod
+    def _format_stop_elapsed(elapsed: float) -> str:
+        try:
+            return f"{float(elapsed):.1f}s"
+        except (TypeError, ValueError):
+            return "0.0s"
+
+    def _on_shutdown_progress(self, text: str, remaining: list, elapsed: float):
+        if text:
+            self.status_chip.setText(text)
+
+    def _on_shutdown_finished(self):
+        if self._allow_close:
+            return
+        self._allow_close = True
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self.close)
+
+    def _build_timeout_box(self, remaining, elapsed):
+        """构建超时对话框（列出仍在运行的 worker、已等待时长 + 三按钮）。"""
+        from PySide6.QtWidgets import QMessageBox
+        names = list(remaining or [])
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(t("正在退出", "Exiting"))
+        box.setText(t(
+            "后台任务尚未停止，暂时不能安全退出。\n\n"
+            f"仍在运行：{'、'.join(names) if names else '—'}\n"
+            f"已等待：{self._format_stop_elapsed(elapsed)}\n\n"
+            "此时不会写入标注文件，也不会关闭数据库；"
+            "继续等待可让任务安全结束。若选择强制退出，"
+            "将在图库目录写独立退出标记，下次启动会自动对账恢复。",
+            "Background tasks are still running; exiting is not safe yet.\n\n"
+            f"Still running: {', '.join(names) if names else '—'}\n"
+            f"Elapsed: {self._format_stop_elapsed(elapsed)}\n\n"
+            "Sidecars are not flushed and the database is not closed while "
+            "tasks run. Keep waiting to let them finish. Force exit writes "
+            "an independent marker into the library folder, and the next "
+            "startup will reconcile automatically."))
+        b_cont = box.addButton(t("继续等待", "Keep waiting"),
+                               QMessageBox.ButtonRole.AcceptRole)
+        b_retry = box.addButton(t("重试等待", "Retry wait"),
+                                QMessageBox.ButtonRole.ActionRole)
+        b_force = box.addButton(t("强制退出", "Force exit"),
+                                QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(b_cont)
+        box.setEscapeButton(b_cont)
+        return box, b_cont, b_retry, b_force
+
+    def _ask_timeout_action(self, remaining, elapsed) -> str:
+        """弹超时对话框并返回 'continue' | 'retry' | 'force'。测试可替换。"""
+        box, b_cont, b_retry, b_force = self._build_timeout_box(remaining, elapsed)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is b_force:
+            return "force"
+        if clicked is b_retry:
+            return "retry"
+        return "continue"
+
+    def _confirm_force_exit(self, remaining) -> bool:
+        """强制退出二次确认（说明风险与下次启动自动对账）。测试可替换。"""
+        from PySide6.QtWidgets import QMessageBox
+        names = "、".join(remaining or [])
+        ans = QMessageBox.question(
+            self, t("确认强制退出", "Confirm force exit"),
+            t(
+                "强制退出会立即终止进程，不写入尚未落盘的标注，也不关闭数据库连接；"
+                "程序会在图库目录写一个独立退出标记，下次启动时按启动恢复流程"
+                "自动对账（可能提示人工处理未完成操作）。\n\n"
+                f"仍在运行：{names or '—'}\n\n确定要强制退出吗？",
+                "Force exit terminates the process immediately without "
+                "flushing pending sidecars or closing database connections. "
+                "An independent exit marker will be written to the library "
+                "folder so the next startup can reconcile automatically "
+                "(unfinished operations may require manual attention).\n\n"
+                f"Still running: {names or '—'}\n\nForce exit now?"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        return ans == QMessageBox.StandardButton.Yes
+
+    def _show_marker_write_failed(self, err: str):
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.warning(
+            self, t("无法写入退出标记", "Cannot write exit marker"),
+            t("无法写入退出标记，为保护数据请等待后台任务结束后再关闭。\n\n"
+              f"原因：{err}",
+              "Cannot write the exit marker. To protect your data, please "
+              "wait for background tasks to finish before closing.\n\n"
+              f"Reason: {err}"))
+
+    def _on_shutdown_timeout(self, remaining, elapsed):
+        """超时对话框流程：继续等待 / 重试等待 / 强制退出（仅确认后）。"""
+        if self._allow_close:
+            return
+        ctl = self._ctl
+        names = list(remaining or [])
+        wait_elapsed = float(elapsed or 0.0)
+        while True:
+            action = self._ask_timeout_action(names, wait_elapsed)
+            if action == "retry":
+                ctl.retry_waiting()
+                return
+            if action == "force":
+                if not self._confirm_force_exit(names):
+                    continue        # 回到等待对话框（不退出）
+                ok, err = ctl.force_exit(names)
+                if ok:
+                    return          # 生产路径 os._exit(1) 已终止进程
+                # 标记写入失败：保守策略，不强制退出，提示后回到等待对话框
+                self._show_marker_write_failed(err)
+                names = ctl.remaining_names() or names
+                wait_elapsed = ctl.shutdown_elapsed()
+                if not names:
+                    ctl.continue_waiting()
+                    return
+                continue
+            ctl.continue_waiting()
+            return
+
+    def closeEvent(self, e):
+        """V12 §3.9: 先拦截关闭，全部后台 worker 停止后才 flush/关库放行。"""
+        if self._allow_close:
+            super().closeEvent(e)
+            return
+        ctl = self._ctl
+        if ctl.is_shutdown_completed():
+            self._allow_close = True
+            super().closeEvent(e)
+            return
+        if self._closing_started or ctl.is_shutting_down():
+            e.ignore()          # 退出中：不允许重复关闭打断等待/对话框
+            return
+        self._save_close_state()
+        self._closing_started = True
+        res = ctl.begin_shutdown()
+        if res == "done":
+            # 无后台 worker：同步完成 flush+关连接，直接放行
+            self._allow_close = True
+            super().closeEvent(e)
+            return
+        e.ignore()
+
 
     def open_species(self, code: str):
         """从时间线/每日一鸟跳转到鸟种详情。"""
