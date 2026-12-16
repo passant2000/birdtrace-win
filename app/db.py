@@ -346,13 +346,19 @@ class Library:
         self._refresh_species_pinyin_if_stale()
 
     def _assoc_specs(self):
-        """DB-008: 关联表标准结构与约束规格。"""
+        """DB-008: 关联表标准结构规格（列名/类型/NOT NULL/PK 顺序/UNIQUE/FK/ON DELETE/默认值）。"""
         return [
             {"name": "tags",
              "ddl": "CREATE TABLE tags(id INTEGER PRIMARY KEY AUTOINCREMENT, "
                     "name TEXT NOT NULL UNIQUE)",
+             "columns": [
+                 {"name": "id", "type": "INTEGER", "notnull": 0, "pk": 1,
+                  "default": None},
+                 {"name": "name", "type": "TEXT", "notnull": 1, "pk": 0,
+                  "default": None},
+             ],
              "key_cols": ["id", "name"], "addable": [],
-             "pk": ["id"], "fks": [],
+             "pk": ["id"], "uniques": [["name"]], "fks": [],
              "copy_cols": ["id", "name"]},
             {"name": "photo_tags",
              "ddl": "CREATE TABLE photo_tags("
@@ -361,20 +367,34 @@ class Library:
                     "tag_id INTEGER NOT NULL REFERENCES tags(id) "
                     "  ON DELETE CASCADE,"
                     "PRIMARY KEY(photo_id, tag_id))",
+             "columns": [
+                 {"name": "photo_id", "type": "INTEGER", "notnull": 1, "pk": 1,
+                  "default": None},
+                 {"name": "tag_id", "type": "INTEGER", "notnull": 1, "pk": 2,
+                  "default": None},
+             ],
              "key_cols": ["photo_id", "tag_id"], "addable": [],
-             "pk": ["photo_id", "tag_id"],
-             "fks": [("photo_id", "photos", "CASCADE"),
-                     ("tag_id", "tags", "CASCADE")],
+             "pk": ["photo_id", "tag_id"], "uniques": [],
+             "fks": [("photo_id", "photos", "id", "CASCADE", "NO ACTION"),
+                     ("tag_id", "tags", "id", "CASCADE", "NO ACTION")],
              "copy_cols": ["photo_id", "tag_id"]},
             {"name": "collections",
              "ddl": "CREATE TABLE collections("
                     "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                     "name TEXT NOT NULL UNIQUE,"
                     "created_at TEXT DEFAULT (datetime('now','localtime')))",
+             "columns": [
+                 {"name": "id", "type": "INTEGER", "notnull": 0, "pk": 1,
+                  "default": None},
+                 {"name": "name", "type": "TEXT", "notnull": 1, "pk": 0,
+                  "default": None},
+                 {"name": "created_at", "type": "TEXT", "notnull": 0, "pk": 0,
+                  "default": "datetime('now','localtime')"},
+             ],
              "key_cols": ["id", "name"],
              "addable": [("created_at",
                           "TEXT DEFAULT (datetime('now','localtime'))")],
-             "pk": ["id"], "fks": [],
+             "pk": ["id"], "uniques": [["name"]], "fks": [],
              "copy_cols": ["id", "name", "created_at"]},
             {"name": "collection_photos",
              "ddl": "CREATE TABLE collection_photos("
@@ -385,51 +405,136 @@ class Library:
                     "sort_order INTEGER DEFAULT 0,"
                     "added_at TEXT DEFAULT (datetime('now','localtime')),"
                     "PRIMARY KEY(collection_id, photo_id))",
+             "columns": [
+                 {"name": "collection_id", "type": "INTEGER", "notnull": 1,
+                  "pk": 1, "default": None},
+                 {"name": "photo_id", "type": "INTEGER", "notnull": 1,
+                  "pk": 2, "default": None},
+                 {"name": "sort_order", "type": "INTEGER", "notnull": 0,
+                  "pk": 0, "default": "0"},
+                 {"name": "added_at", "type": "TEXT", "notnull": 0, "pk": 0,
+                  "default": "datetime('now','localtime')"},
+             ],
              "key_cols": ["collection_id", "photo_id"],
              "addable": [("sort_order", "INTEGER DEFAULT 0"),
                          ("added_at",
                           "TEXT DEFAULT (datetime('now','localtime'))")],
-             "pk": ["collection_id", "photo_id"],
-             "fks": [("collection_id", "collections", "CASCADE"),
-                     ("photo_id", "photos", "CASCADE")],
+             "pk": ["collection_id", "photo_id"], "uniques": [],
+             "fks": [("collection_id", "collections", "id", "CASCADE",
+                      "NO ACTION"),
+                     ("photo_id", "photos", "id", "CASCADE", "NO ACTION")],
              "copy_cols": ["collection_id", "photo_id", "sort_order",
                            "added_at"]},
         ]
 
     def _assoc_status(self, spec):
-        """单表结构状态：'missing' | 'ok' | 'addable' | 'rebuild' | 'manual'。"""
+        """单表结构状态：'missing' | 'ok' | 'addable' | 'rebuild' | 'manual'。
+
+        核对列名 / 字段类型 / NOT NULL / 主键及顺序 / UNIQUE 约束 / 外键引用
+        （表、列、ON DELETE、ON UPDATE）/ 默认值；不能只查 PK 与 FK。
+        - 缺关键列或存在标准结构之外的额外列（无法安全映射）→ manual（原表不动）
+        - 类型/NOT NULL/PK/UNIQUE/FK/默认值异常但关键列齐全 → rebuild（先备份，
+          旧表 legacy 留证，旧数据拷回）
+        - 仅缺可补列 → addable（增量 ALTER ADD COLUMN）
+        """
+        name = spec["name"]
         row = self.conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-            (spec["name"],)).fetchone()
+            (name,)).fetchone()
         if not row:
             return "missing", ""
         info = self.conn.execute(
-            'PRAGMA table_info("%s")' % spec["name"]).fetchall()
-        cols = [r["name"] for r in info]
-        miss_key = [c for c in spec["key_cols"] if c not in cols]
+            'PRAGMA table_info("%s")' % name).fetchall()
+        info_by_name = {r["name"]: r for r in info}
+        actual_names = [r["name"] for r in info]
+        spec_cols = [c["name"] for c in spec["columns"]]
+        spec_col_set = set(spec_cols)
+        miss_key = [c for c in spec["key_cols"] if c not in actual_names]
         if miss_key:
             return "manual", ("missing key columns: %s (existing: %s)"
-                              % (",".join(miss_key), ",".join(cols)))
+                              % (",".join(miss_key), ",".join(actual_names)))
+        extra = [c for c in actual_names if c not in spec_col_set]
+        if extra:
+            return "manual", ("unexpected columns not in standard schema: %s"
+                              % ",".join(extra))
+        addable_names = {c for c, _ in spec["addable"]}
+        missing = [c for c in spec_cols if c not in actual_names]
+        non_addable_missing = [c for c in missing if c not in addable_names]
+        if non_addable_missing:
+            return "manual", ("missing non-repairable columns: %s"
+                              % ",".join(non_addable_missing))
+        problems = []
+        for c in spec["columns"]:
+            r = info_by_name.get(c["name"])
+            if r is None:
+                continue          # 缺可补列，稍后按 addable 处理
+            typ = (r["type"] or "").strip().upper()
+            if typ != c["type"].upper():
+                problems.append("column %s type %r != %s"
+                                % (c["name"], r["type"], c["type"]))
+            if int(r["notnull"] or 0) != int(c["notnull"]):
+                problems.append("column %s notnull %s != %s"
+                                % (c["name"], r["notnull"], c["notnull"]))
+            if int(r["pk"] or 0) != int(c["pk"]):
+                problems.append("column %s pk-order %s != %s"
+                                % (c["name"], r["pk"], c["pk"]))
+            dflt = "" if r["dflt_value"] is None else str(r["dflt_value"]).strip()
+            want_dflt = "" if c.get("default") is None else str(c["default"]).strip()
+            if dflt != want_dflt:
+                problems.append("column %s default %r != %r"
+                                % (c["name"], r["dflt_value"], c.get("default")))
         pk_actual = [r["name"] for r in sorted(
             [x for x in info if x["pk"]], key=lambda r: r["pk"])]
-        pk_ok = pk_actual == list(spec["pk"])
-        fks = self.conn.execute(
-            'PRAGMA foreign_key_list("%s")' % spec["name"]).fetchall()
+        if pk_actual != list(spec["pk"]):
+            problems.append("primary key order/columns %s != %s"
+                            % (pk_actual, list(spec["pk"])))
+        # UNIQUE 约束（origin 'u'；忽略 PK 自身索引）
+        actual_uniques = []
+        idx_rows = self.conn.execute(
+            'PRAGMA index_list("%s")' % name).fetchall()
+        for ix in idx_rows:
+            if not ix["unique"]:
+                continue
+            if (ix["origin"] or "").upper() == "PK":
+                continue
+            cols = [x["name"] for x in sorted(
+                self.conn.execute(
+                    'PRAGMA index_info("%s")' % ix["name"]).fetchall(),
+                key=lambda r: r["seqno"])]
+            actual_uniques.append(cols)
+        want_uniques = sorted([list(u) for u in spec.get("uniques", [])])
+        if sorted(actual_uniques) != want_uniques:
+            problems.append("unique constraints %s != %s"
+                            % (sorted(actual_uniques), want_uniques))
+        # 外键：引用表 + 引用列(to) + ON DELETE + ON UPDATE
+        fk_rows = self.conn.execute(
+            'PRAGMA foreign_key_list("%s")' % name).fetchall()
         actual_fk = sorted(
-            (r["from"], r["table"], (r["on_delete"] or "").upper()) for r in fks)
-        want_fk = sorted((a, b, d.upper()) for a, b, d in spec["fks"])
-        fk_ok = actual_fk == want_fk
-        if not pk_ok or not fk_ok:
-            return "rebuild", ("schema constraints abnormal (pk_ok=%s fk_ok=%s)"
-                               % (pk_ok, fk_ok))
-        missing_add = [c for c, _ in spec["addable"] if c not in cols]
-        if missing_add:
-            return "addable", ",".join(missing_add)
+            (r["from"], r["table"], r["to"],
+             (r["on_delete"] or "").upper(),
+             (r["on_update"] or "").upper()) for r in fk_rows)
+        want_fk = sorted(
+            (a, b, t, d.upper(), u.upper()) for a, b, t, d, u in spec["fks"])
+        if actual_fk != want_fk:
+            problems.append("foreign keys %s != %s" % (actual_fk, want_fk))
+        if problems:
+            return "rebuild", "; ".join(problems)
+        if missing:
+            return "addable", ",".join(missing)
         return "ok", ""
 
     def _backup_before_migration(self):
-        """DB-008: 结构修改前整库备份（<库>/backups/catalog-pre-migration-*.db，不覆盖）。"""
+        """DB-008: 结构修改前整库备份（<库>/backups/catalog-pre-migration-*.db）。
+
+        第三轮加固：
+        - `.part` 用 O_CREAT|O_EXCL 独占创建（绝不 sqlite3.connect 打开可能已存在
+          的未知临时文件），记录 fstat 身份；
+        - Backup API 复制后核身份 → quick_check → 核身份 → os.rename 无覆盖落定
+          （目标并发出现/已存在时换唯一名重试，不覆盖）；
+        - 失败只清理身份仍一致的自有 .part（绝不按路径盲删）。
+        """
         import time as _t
+        from .core import db_safety as _S
         try:
             self.conn.commit()
         except Exception:
@@ -438,37 +543,39 @@ class Library:
         bdir.mkdir(parents=True, exist_ok=True)
         base = "catalog-pre-migration-%s-%d.db" % (
             _t.strftime("%Y%m%d-%H%M%S"), os.getpid())
+        part = None
+        part_ident = None
         try:
-            from .core.db_safety import _unique_backup_name
-            name = _unique_backup_name(bdir, base)
-        except Exception:
-            name = base
-        part = bdir / (name + ".%s.part" % uuid.uuid4().hex[:8])
-        final = bdir / name
-        try:
+            part, part_ident = _S._exclusive_make_part(bdir, base)
+            if not _S.identity_matches(part, part_ident):
+                raise RuntimeError("pre-migration backup part identity mismatch")
             dst = sqlite3.connect(str(part))
             try:
                 self.conn.backup(dst)
             finally:
                 dst.close()
+            if not _S.identity_matches(part, part_ident):
+                raise RuntimeError(
+                    "pre-migration backup part identity changed after copy")
             c = sqlite3.connect(str(part))
             try:
                 qc = [tuple(r) for r in c.execute("PRAGMA quick_check").fetchall()]
             finally:
                 c.close()
+            if not _S.identity_matches(part, part_ident):
+                raise RuntimeError(
+                    "pre-migration backup part identity changed before landing")
             if qc != [("ok",)]:
                 raise RuntimeError("pre-migration backup quick_check failed: %r"
                                    % (qc[:2],))
-            os.rename(str(part), str(final))
+            final = _S._land_backup_noverwrite(part, part_ident, bdir, base)
+            part = None                # 已落定（改名离开），不再清理
+            self._pre_migration_backup_path = final
+            return final
         except Exception:
-            try:
-                if part.exists():
-                    os.remove(str(part))
-            except OSError:
-                pass
+            if part is not None and part_ident is not None:
+                _S._discard_own_tmp(part, part_ident)   # 只删身份一致的自有 part
             raise
-        self._pre_migration_backup_path = final
-        return final
 
     def _record_schema_attention(self, table, reason):
         """DB-008: 登记「人工处理」项（内存 + <库>/_needs_attention_schema.json）。"""
