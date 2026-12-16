@@ -139,8 +139,8 @@
 2. **国际化静态检查 98 处**：`app/main.py` 18 处用户可见文案接 `t()`（启动保护阻断对话框、涉及文件、重新检查/重试回退/重试/退出、日常/保护备份、损坏提示、可用备份、确认恢复、schema 异常提示），并增加启动前只读语言 peek；`db_recovery.py` 54 处用户可见 outcome/notice 接 `t()`，7 处 `ui.notify` 控制台诊断改为稳定错误码英文诊断（不污染用户对话框文案）；`db_reconcile.py` 18 处接 `t()`；`db_safety.py:827` 为恢复报告 JSON 数据字段，保留中文并注明契约数据依据后单处 `# i18n:ok -- JSON data field`。未批量加豁免；`tools/check_i18n_static.py` 输出 `I18N_STATIC CLEAN`。
 3. **check_secrets 被跳过与误报**：`.github/workflows/ci.yml` 新增独立 `security-checks` job（`check_secrets --tracked-only` 必跑，不受其他 job 失败影响）；static/functional 步骤加 `if: ${{ !cancelled() }}`，多脚本步骤用 `fail=0/|| fail=1` 累计确保每个脚本都执行。`tools/check_secrets.py` 精确排除 SQL `WHERE/AND key='...'` 列名比较误报；`SECRET_HITS=0 FILES=965`。
 4. **functional 环境依赖**：run #34 暴露 CI 仅装 pillow/blake3，缺少应用模块的 `pypinyin`（拼音迁移）与 `pillow-heif`（exif 导入）；已把 `pillow pillow-heif pypinyin blake3` 加入 functional-checks 安装步骤（均为轻量 wheel，不引入 Qt/模型），不跳过任何测试。
-5. CI 运行结果：**GitHub Actions run #35（run id 49921595834，提交 `db1739a`）已完成且全部成功：static-checks = success，security-checks = success，functional-checks = success**（https://github.com/passant2000/birdtrace-win/actions/runs/49921595834）。
-   - 相关提交：`0c5353f`（主要修复，run #34 部分通过后暴露缺失依赖）、`db1739a`（补依赖，run #35）。
+5. CI 运行结果：**GitHub Actions run #35（run id 49921595834，提交 `db1739a`）已完成且全部成功：static-checks = success，security-checks = success，functional-checks = success**（https://github.com/passant2000/birdtrace-win/actions/runs/49921595834）。**最终验收提交 `4b29424` 的 CI run #36（run id 49932084063）同样 static-checks/security-checks/functional-checks 全部 success**（https://github.com/passant2000/birdtrace-win/actions/runs/49932084063）。
+   - 相关提交：`0c5353f`（主要修复，run #34 部分通过后暴露缺失依赖）、`db1739a`（补依赖，run #35）、`4b29424`（最终报告+连接关闭优化，run #36 全绿）。
    - 完整日志与失败步骤证据已核对（run #34 functional step 9 占位冒烟 failed：ModuleNotFoundError pypinyin；step 11 B2/B3/B5 failed：pypinyin/pillow_heif）。
 
 ### A5. 真实环境验证结果（与分类）
