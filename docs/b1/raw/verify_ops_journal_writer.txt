@@ -1,0 +1,37 @@
+[PASS] W1 import_copy: create writes planned log with op_type/expected_hash/timestamps
+[PASS] W1 import_copy: no identity fields fabricated before acquisition
+[PASS] W1 import_copy: src_identity persisted from real file + state verified
+[PASS] W1 import_copy: tmp_identity from exclusive create; state tmp_ready; created_at immutable, updated_at present
+[PASS] W1 import_copy: rename verified new path identity==tmp identity; final_identity read from dst; hash ok
+[PASS] W1 import_copy: entry done but op state still planned
+[PASS] W1 import_copy: delete refused before op terminal state
+[PASS] W1 import_copy: finish sets completed
+[PASS] W1 import_copy: terminal journal deleted; no tmp residue
+[PASS] W1 import_move: full two-phase writer flow persists all identities
+[PASS] W1 copy_export: part/final identities persisted; final identity from dst stat
+[PASS] W1 rename_batch: src_identity recorded; rename verifies new path; final_identity from dst
+[PASS] W1 rename_batch: persisted JSON has op_type/expected_hash/identities
+[PASS] W2 src hash mismatch -> IdentityError; journal unchanged; no fake identity
+[PASS] W2 exclusive_create_temp existing path -> JournalError, unknown file untouched
+[PASS] W2 record_file_identity expected identity mismatch -> IdentityError; no write
+[PASS] W2 verify_copy_complete wrong hash -> IdentityError; state unchanged
+[PASS] W2 rename_file_verified destination exists -> JournalError; both files untouched
+[PASS] W2 verify_and_record_final wrong object -> IdentityError; state/identity not overwritten
+[PASS] W3 create interrupted -> JournalError; no journal file/partial tmp left -- []
+[PASS] W3 update interrupted during write -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261216-130713-f0989703.json']
+[PASS] W3 update interrupted at replace -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261216-130713-f0989703.json']
+[PASS] W3 retry after interruption succeeds; journal valid JSON
+[PASS] W4 writer rejects invalid contract (missing expected_hash)
+[PASS] W4 writer rejects invalid contract (bad hash format)
+[PASS] W4 writer rejects invalid contract (missing batch_id)
+[PASS] W4 writer rejects invalid contract (identity field wrong type)
+[PASS] W4 invalid writes left no journal files
+[PASS] W5: planned -> running persisted
+[PASS] W5: exclusive create -> fstat identity persisted before content copy
+[PASS] W5: record tmp_identity without exclusive-creation expected_identity refused
+[PASS] W5: verify_and_record_final without expected_identity refused
+------------------------------------------------------------------------
+OPS_JOURNAL_WRITER SUMMARY: 32 passed, 0 failed
+OPS_JOURNAL_WRITER RESULT: PASS
+
+EXIT_CODE=0

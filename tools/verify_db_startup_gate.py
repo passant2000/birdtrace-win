@@ -197,7 +197,8 @@ def main():
     (jdir / "op1.json").write_text(json.dumps({
         "op_id": "op1", "kind": "rename_batch", "state": "files_done",
         "entries": [{"idx": 0, "photo_id": 1, "src": old_p, "dst": new_p,
-                     "hash": h, "state": "dst_renamed"}]}), encoding="utf-8")
+                     "hash": h, "state": "dst_renamed",
+                     "final_identity": S.current_identity(media / "IMG_0_renamed.jpg")}]}), encoding="utf-8")
     P = S.lib_paths(root)
     P["forced"].write_bytes(b"forced-exit test")
     export_log = []
