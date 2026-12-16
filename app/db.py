@@ -1017,8 +1017,8 @@ class Library:
         if recs:
             self.conn.execute("UPDATE photos SET cand_json=NULL WHERE id=?",
                               (photo_id,))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def pending_photo_ids(self) -> list[int]:
         rows = self.conn.execute(
@@ -1041,8 +1041,8 @@ class Library:
         self.conn.execute(
             "UPDATE photos SET rec_fail=3, cand_json=NULL WHERE id=?",
             (photo_id,))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def mark_not_bird(self, photo_id: int):
         """待复核「不是鸟」: 撤回该照片的识别记录并标为无鸟(未识别)。
@@ -1052,8 +1052,8 @@ class Library:
         self.conn.execute(
             "UPDATE photos SET rec_fail=3, cand_json=NULL WHERE id=?",
             (photo_id,))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def reset_recognition(self, photo_ids: list[int], scope: str = "all"):
         """批量重新识别前清记录。scope='all'=全量(人工确认一并清除,
@@ -1069,8 +1069,8 @@ class Library:
                 "UPDATE photos SET rec_fail=0, cand_json=NULL WHERE id=?",
                 (pid,))
         if ids:
+            self._mark_dirty_tx(photo_ids=ids)
             self.conn.commit()
-            self._sidecar_touch(photo_ids=ids)
         return ids
 
     def _has_human_edit(self, photo_id: int) -> bool:
@@ -1093,13 +1093,14 @@ class Library:
             "GROUP BY t.id ORDER BY t.name").fetchall()
         return [dict(r) for r in rows]
 
-    def tag_create(self, name: str) -> int:
-        """建标签(同名幂等, 返回tag_id)。"""
+    def tag_create(self, name: str, commit: bool = True) -> int:
+        """建标签(同名幂等, 返回tag_id)。commit=False 供同事务调用方使用。"""
         name = (name or "").strip()
         if not name:
             raise ValueError("empty tag name")
         self.conn.execute("INSERT OR IGNORE INTO tags(name) VALUES(?)", (name,))
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
         return self.conn.execute(
             "SELECT id FROM tags WHERE name=?", (name,)).fetchone()["id"]
 
@@ -1112,9 +1113,9 @@ class Library:
             "WHERE pt.tag_id=?", (tag_id,)).fetchall()]
         self.conn.execute("DELETE FROM photo_tags WHERE tag_id=?", (tag_id,))
         self.conn.execute("DELETE FROM tags WHERE id=?", (tag_id,))
-        self.conn.commit()
         if paths:
-            self._sidecar_touch(paths=paths)
+            self._mark_dirty_tx(paths=paths)
+        self.conn.commit()
 
     def tags_of(self, photo_id: int) -> list[str]:
         rows = self.conn.execute(
@@ -1130,7 +1131,7 @@ class Library:
             "JOIN photo_tags pt ON pt.tag_id=t.id WHERE pt.photo_id=?",
             (photo_id,)).fetchall()}
         for name in want:
-            tid = self.tag_create(name)
+            tid = self.tag_create(name, commit=False)
             if tid not in have:
                 self.conn.execute(
                     "INSERT OR IGNORE INTO photo_tags(photo_id, tag_id) "
@@ -1141,8 +1142,8 @@ class Library:
                 self.conn.execute(
                     "DELETE FROM photo_tags WHERE photo_id=? AND tag_id=?",
                     (photo_id, tid))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def collections_list(self) -> list[dict]:
         rows = self.conn.execute(
@@ -1395,8 +1396,8 @@ class Library:
         self.conn.execute("UPDATE photos SET cp_json=? WHERE id=?",
                           (json.dumps(overrides or {}, ensure_ascii=False),
                            photo_id))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def effective_copyright(self, photo_id: int) -> dict:
         """统一有效版权(单源): 照片级覆盖>照片级清空>库级默认。
@@ -1421,8 +1422,8 @@ class Library:
         self.conn.execute(
             "UPDATE records SET confirmed_code=?, reviewed=1 WHERE id=?",
             (code, record_id))
+        self._mark_dirty_tx(record_id=record_id)
         self.conn.commit()
-        self._sidecar_touch(record_id=record_id)
         self._xmp_touch(record_id=record_id)   # ⑪可选写回(设置默认关)
 
     def _xmp_touch(self, record_id: int):
@@ -1461,8 +1462,8 @@ class Library:
                     "UPDATE records SET confirmed_code=?, reviewed=1 "
                     "WHERE id=?", (to_code, r["id"]))
                 n += 1
+        self._mark_dirty_tx(photo_ids=list(photo_ids))
         self.conn.commit()
-        self._sidecar_touch(photo_ids=list(photo_ids))
         if n and self.get_setting("xmp_writeback", "0") == "1":
             for pid in photo_ids:   # ⑪批量改判同样写回(失败静默)
                 try:
@@ -1484,8 +1485,8 @@ class Library:
         q = ",".join("?" * len(ids))
         cur = self.conn.execute(
             f"UPDATE photos SET rating=? WHERE id IN ({q})", [rating] + ids)
+        self._mark_dirty_tx(photo_ids=ids)
         self.conn.commit()
-        self._sidecar_touch(photo_ids=ids)
         return cur.rowcount
 
     def set_pick(self, photo_ids, pick: str, note: str | None = None) -> int:
@@ -1512,8 +1513,8 @@ class Library:
             cur = self.conn.execute(
                 f"UPDATE photos SET pick='', pick_note='' WHERE id IN ({q})",
                 ids)
+        self._mark_dirty_tx(photo_ids=ids)
         self.conn.commit()
-        self._sidecar_touch(photo_ids=ids)
         return cur.rowcount
 
     def quarantine_move(self, photo_ids: list[int]) -> dict:
@@ -1584,7 +1585,7 @@ class Library:
                      prev_pick, r["pick_note"] or ""))
             moved.append(pid)
         if moved:
-            self._sidecar_touch(photo_ids=moved)
+            self._mark_dirty_tx(photo_ids=moved)
         self.conn.commit()
         return {"op_no": op, "dest": str(dest_dir), "moved": moved,
                 "failed": failed}
@@ -1640,7 +1641,7 @@ class Library:
             restored.append(qid)
             restored_pids.append(q["photo_id"])
         if restored_pids:
-            self._sidecar_touch(photo_ids=restored_pids)
+            self._mark_dirty_tx(photo_ids=restored_pids)
         self.conn.commit()
         return {"restored": restored, "failed": failed}
 
@@ -1697,8 +1698,8 @@ class Library:
         ids = [r["id"] for r in rows if r["id"] != record_id]
         for i, rid in enumerate([record_id] + ids, 1):
             self.conn.execute("UPDATE records SET rank=? WHERE id=?", (i, rid))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def append_record(self, photo_id: int, rec: dict):
         """追加一条人工记录(0.8.6修: 画框识别确认走这里)。
@@ -1722,8 +1723,8 @@ class Library:
              json.dumps(rec.get("eye")) if rec.get("eye") else None))
         self.conn.execute(
             "UPDATE photos SET cand_json=NULL WHERE id=?", (photo_id,))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def remove_record(self, record_id: int) -> None:
         """删除单条识别记录(多鸟照片清掉误识的次要鸟, 如同种鸟只拍到屁股
@@ -1745,8 +1746,8 @@ class Library:
                                   (i, r["id"]))
         else:
             self.conn.execute("UPDATE photos SET rec_fail=3 WHERE id=?", (pid,))
+        self._mark_dirty_tx(photo_ids=[pid])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[pid])
 
     def update_record_box(self, record_id: int, box: list[float]) -> None:
         """用户在查看器里拖动检测框后写回(仅几何, 不动识别结果)。
@@ -1754,8 +1755,8 @@ class Library:
         self.conn.execute(
             "UPDATE records SET box_json=?, eye_json=NULL WHERE id=?",
             (json.dumps([round(float(v), 1) for v in box]), record_id))
+        self._mark_dirty_tx(record_id=record_id)
         self.conn.commit()
-        self._sidecar_touch(record_id=record_id)
 
     def replace_record(self, record_id: int, rec: dict) -> None:
         """"用此框重新识别"落库: 原位替换鸟种/置信度/top5/框, 保持record_id
@@ -1770,8 +1771,8 @@ class Library:
              rec.get("source", "rebox"),
              json.dumps(rec.get("box")), json.dumps(top5, ensure_ascii=False),
              record_id))
+        self._mark_dirty_tx(record_id=record_id)
         self.conn.commit()
-        self._sidecar_touch(record_id=record_id)
 
     def add_manual_record(self, photo_id: int, code: str) -> int:
         """无识别记录的照片手工标注鸟种(计入全部统计)。"""
@@ -1781,8 +1782,8 @@ class Library:
             (photo_id, code, code))
         self.conn.execute("UPDATE photos SET cand_json=NULL WHERE id=?",
                           (photo_id,))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
         return cur.lastrowid
 
     def remove_photo(self, photo_id: int):
@@ -2217,14 +2218,15 @@ class Library:
              (city if city is not None
               else (cur["city"] if "city" in cur.keys() else "")),
              spot_id))
-        self.conn.commit()
         # 0.8.7修(外审采纳): 鸟点名称/坐标/备注写进每张照片的sidecar,
         # 改点后必须让相关目录变脏, 否则换电脑导入会回填旧信息
-        self._sidecar_touch(spot_id=spot_id)
+        # BT-DB-007: dirty 标记与业务更新同一事务提交
+        self._mark_dirty_tx(spot_id=spot_id)
+        self.conn.commit()
 
     def delete_spot(self, spot_id: int):
         """删点不删照片, 挂载自动解除。"""
-        self._sidecar_touch(spot_id=spot_id)
+        self._mark_dirty_tx(spot_id=spot_id)
         self.conn.execute("UPDATE photos SET spot_id=NULL WHERE spot_id=?",
                           (spot_id,))
         self.conn.execute("DELETE FROM spots WHERE id=?", (spot_id,))
@@ -2233,16 +2235,16 @@ class Library:
     def set_photo_spot(self, photo_id: int, spot_id: int | None):
         self.conn.execute("UPDATE photos SET spot_id=? WHERE id=?",
                           (spot_id, photo_id))
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def set_photos_spot(self, photo_ids: list[int], spot_id: int | None):
         """批量挂载(单事务)。"""
         self.conn.executemany(
             "UPDATE photos SET spot_id=? WHERE id=?",
             [(spot_id, pid) for pid in photo_ids])
+        self._mark_dirty_tx(photo_ids=list(photo_ids))
         self.conn.commit()
-        self._sidecar_touch(photo_ids=list(photo_ids))
 
     def spot_photos(self, spot_id: int) -> list[dict]:
         """鸟点内照片(含已识别种数与代表种名), 按拍摄时间倒序。"""
@@ -2489,17 +2491,35 @@ class Library:
         self._fs_gen = getattr(self, "_fs_gen", 0) + 1
 
     # ---------- 标注随文件夹走(0.8-①): 脏目录标记 + flush ----------
-    def _sidecar_touch(self, photo_ids=None, record_id=None, spot_id=None,
-                       paths=None):
-        """标记相关照片所在文件夹需要重写 .birdtrace.json(主窗口定时/退出 flush)。
-        线程安全(识别worker线程也会调)。"""
+    def _sidecar_dirty_load(self) -> list[str]:
+        """BT-DB-007: 持久化 dirty 目录集合（settings.sidecar_dirty_json）。"""
+        try:
+            raw = self.get_setting("sidecar_dirty_json", "")
+        except Exception:
+            return []
+        if not raw:
+            return []
+        try:
+            v = json.loads(raw)
+        except ValueError:
+            return []
+        if isinstance(v, list):
+            return [str(x) for x in v]
+        if isinstance(v, dict) and isinstance(v.get("dirs"), list):
+            return [str(x) for x in v["dirs"]]
+        return []
+
+    def _sidecar_dirty_save(self, dirs):
+        """写入持久 dirty 列表（不 commit，随调用方事务提交/回滚）。"""
+        self.conn.execute(
+            "INSERT INTO settings(key,value) VALUES('sidecar_dirty_json',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (json.dumps(sorted(set(dirs)), ensure_ascii=False),))
+
+    def _dirty_dirs_for(self, photo_ids=None, record_id=None, spot_id=None,
+                        paths=None) -> list[str]:
         import os
-        import threading
-        lock = getattr(self, "_sc_lock", None)
-        if lock is None:
-            lock = self._sc_lock = threading.Lock()
-            self._sc_dirty = set()
-        ps = list(paths or [])
+        ps = [p for p in (paths or []) if p]
         ids = list(photo_ids or [])
         if record_id is not None:
             r = self.conn.execute("SELECT photo_id FROM records WHERE id=?",
@@ -2513,39 +2533,61 @@ class Library:
             q = ",".join("?" * len(ids))
             ps += [r["path"] for r in self.conn.execute(
                 f"SELECT path FROM photos WHERE id IN ({q})", ids)]
-        with lock:
-            for pth in ps:
-                self._sc_dirty.add(os.path.dirname(pth))
+        return [os.path.dirname(p) for p in ps if p]
+
+    def _mark_dirty_tx(self, dirs=None, *, photo_ids=None, record_id=None,
+                       spot_id=None, paths=None, commit: bool = False):
+        """BT-DB-007: 在当前数据库事务内标记 Sidecar dirty（同事务提交/回滚）。
+        业务写入与 dirty 标记必须一起 commit 或一起 rollback；flush 成功才清除。"""
+        ds = list(dirs or [])
+        if any(x is not None for x in (photo_ids, record_id, spot_id, paths)):
+            ds += self._dirty_dirs_for(photo_ids=photo_ids, record_id=record_id,
+                                       spot_id=spot_id, paths=paths)
+        if not ds:
+            return self.sidecar_dirty_count()
+        old = set(self._sidecar_dirty_load())
+        new = old | set(ds)
+        if new != old:
+            self._sidecar_dirty_save(new)
+        if commit:
+            self.conn.commit()
+        return len(new)
+
+    def _sidecar_touch(self, photo_ids=None, record_id=None, spot_id=None,
+                       paths=None):
+        """兼容壳：解析受影响目录并持久标记 dirty。内部调用点已改为同事务
+        `_mark_dirty_tx`；保留此入口给外部/测试调用。"""
+        return self._mark_dirty_tx(photo_ids=photo_ids, record_id=record_id,
+                                   spot_id=spot_id, paths=paths, commit=True)
 
     def flush_sidecars(self) -> int:
-        """把脏目录的 sidecar 写出; 返回写成功的目录数。
-        目录不可达(盘离线)或写入失败(只读盘/权限/杀软拦截)一律保留脏标记,
-        挂回/恢复后再写(0.8.7修: 旧逻辑只在目录不存在时保留, 其余失败
-        会被静默丢标记)。"""
-        lock = getattr(self, "_sc_lock", None)
-        if lock is None:
-            return 0
-        with lock:
-            dirs = list(self._sc_dirty)
-            self._sc_dirty.clear()
+        """把持久 dirty 目录的 sidecar 写出；成功才从持久集合移除。
+        目录不可达或写入失败一律保留 dirty（下次重试）。"""
+        dirs = self._sidecar_dirty_load()
         if not dirs:
             return 0
         from .core.sidecar import export_folder
-        n = 0
+        done = set()
         for d in dirs:
             try:
                 ok = export_folder(self, d) is not None
             except Exception:
                 ok = False
             if ok:
-                n += 1
-            else:
-                with lock:
-                    self._sc_dirty.add(d)
-        return n
+                done.add(d)
+        if done:
+            # 重新读取当前集合，扣除本次成功项，避免覆盖并发新增的 dirty
+            try:
+                cur = set(self._sidecar_dirty_load())
+                cur -= done
+                self._sidecar_dirty_save(cur)
+                self.conn.commit()
+            except Exception:
+                pass
+        return len(done)
 
     def sidecar_dirty_count(self) -> int:
-        return len(self._sc_dirty) if getattr(self, "_sc_lock", None) else 0
+        return len(self._sidecar_dirty_load())
 
     def missing_photo_ids(self) -> list[int]:
         """当前不可读的照片id(离线卷+不在原位置)。"""
@@ -2555,27 +2597,33 @@ class Library:
             out.extend(ids)
         return sorted(out)
 
-    def relink_photos(self, new_dir: Path) -> int:
+    def relink_photos(self, new_dir: Path, confirm_mismatch=None) -> int:
         """原文件移动/换电脑后: 在新目录(含子目录)重新匹配。
 
-        匹配顺序(0.8-②按hash自动化): ①同名候选里 file_hash 相同者;
-        ②按 size 预筛再比 hash(改过名的文件也能找回, 内容优先于名字);
-        ③仍未匹配且同名唯一→按名(旧行为, 兼容重存过/内容变了的文件)。
+        匹配顺序: ①同名候选里 file_hash 相同者; ②按 size 预筛再比 hash
+        (改过名的文件也能找回, 内容优先于名字); ③同名唯一但内容不同时,
+        正常期必须通过 confirm_mismatch 明确确认才更新 path 和 hash；
+        无回调/用户拒绝/无法确认时保留原记录，不覆盖不删除不改旧 Hash。
+        按角色限制候选：成品照片/视频/已挂附属 RAW；孤立纯 RAW 不在重链范围。
         只处理当前路径不可读的照片; 返回重新链接成功数。"""
         import os
         from .media import file_hash as _fh
+        from .exif import SUPPORTED_EXTS
+        from .core.exporter import RAW_EXTS
+        from .core.video import VIDEO_EXTS
         new_dir = Path(new_dir)
-        exts = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif",
-                ".bmp", ".tif", ".tiff")
+        if not new_dir.is_dir():
+            return 0
+        all_exts = set(SUPPORTED_EXTS) | set(VIDEO_EXTS) | set(RAW_EXTS)
         by_name: dict[str, list[Path]] = {}
         by_size: dict[int, list[Path]] = {}
         for f in new_dir.rglob("*"):
-            if f.is_file() and f.suffix.lower() in exts:
-                by_name.setdefault(f.name.lower(), []).append(f)
-                try:
+            try:
+                if f.is_file() and f.suffix.lower() in all_exts:
+                    by_name.setdefault(f.name.lower(), []).append(f)
                     by_size.setdefault(f.stat().st_size, []).append(f)
-                except OSError:
-                    pass
+            except OSError:
+                continue
         hash_cache: dict[Path, str] = {}
 
         def h(p: Path) -> str:
@@ -2590,27 +2638,81 @@ class Library:
 
         relinked = 0
         taken: set[Path] = set()
-        for r in self.conn.execute(
-                "SELECT id, path, file_hash, size FROM photos").fetchall():
+        touched_dirs: list[str] = []
+        rows = self.conn.execute(
+            "SELECT id, path, file_hash, size, is_video, raw_path FROM photos"
+        ).fetchall()
+        for r in rows:
             if os.path.exists(r["path"]):
                 continue
-            name = os.path.basename(r["path"]).lower()
-            cands = [c for c in by_name.get(name, []) if c not in taken]
+            old_path = r["path"]
+            rext = Path(old_path).suffix.lower()
+            # BT-FS-004 / 6.3 角色白名单
+            if rext in RAW_EXTS:
+                continue                    # 历史孤立纯 RAW 不重链
+            is_vid = bool(r["is_video"]) or rext in VIDEO_EXTS
+            allowed = VIDEO_EXTS if is_vid else SUPPORTED_EXTS
+            name = os.path.basename(old_path).lower()
+            cands = [c for c in by_name.get(name, [])
+                     if c not in taken and c.suffix.lower() in allowed]
             target = next((c for c in cands if h(c) == r["file_hash"]), None)
             if target is None and r["size"]:
-                target = next((c for c in by_size.get(r["size"], [])
-                               if c not in taken and h(c) == r["file_hash"]),
-                              None)
+                target = next(
+                    (c for c in by_size.get(r["size"], [])
+                     if c not in taken and c.suffix.lower() in allowed
+                     and h(c) == r["file_hash"]), None)
+            upd_hash = r["file_hash"]
             if target is None and len(cands) == 1:
-                target = cands[0]
-            if target:
-                taken.add(target)
-                self.conn.execute("UPDATE photos SET path=?, missing=0 WHERE id=?",
-                                  (str(target), r["id"]))
-                self._sidecar_touch(paths=[str(target)])
-                relinked += 1
+                cand = cands[0]
+                nh = h(cand)
+                if nh == r["file_hash"] and nh:
+                    target = cand
+                else:
+                    # BT-FS-003: 同名但 Hash 不同 → 明确提示，仅用户确认后更新
+                    confirmed = False
+                    if confirm_mismatch is not None:
+                        try:
+                            confirmed = bool(confirm_mismatch(
+                                old_path, str(cand), r["file_hash"], nh))
+                        except Exception:
+                            confirmed = False
+                    if confirmed and nh:
+                        target = cand
+                        upd_hash = nh
+                    else:
+                        continue        # 保留原记录/旧 Hash，不覆盖不删除
+            if not target:
+                continue
+            taken.add(target)
+            try:
+                st = target.stat()
+            except OSError:
+                continue
+            self.conn.execute(
+                "UPDATE photos SET path=?, file_hash=?, size=?, mtime=?, "
+                "missing=0 WHERE id=?",
+                (str(target), upd_hash, st.st_size, st.st_mtime, r["id"]))
+            # 附属 RAW 同步重链（仅已挂 raw_path 的记录）
+            if r["raw_path"]:
+                for ext in RAW_EXTS:
+                    rc = target.with_suffix(ext)
+                    try:
+                        if rc.is_file() and rc != target:
+                            rh = h(rc)
+                            self.conn.execute(
+                                "UPDATE photos SET raw_path=?, raw_hash=? "
+                                "WHERE id=?", (str(rc), rh, r["id"]))
+                            touched_dirs.append(str(rc.parent))
+                            break
+                    except OSError:
+                        continue
+            self._mark_dirty_tx(paths=[old_path, str(target)])
+            touched_dirs.append(str(Path(old_path).parent))
+            touched_dirs.append(str(target.parent))
+            relinked += 1
         self.conn.commit()
-        self.invalidate_file_status()
+        if relinked:
+            self.invalidate_file_status()
         return relinked
 
     # ---------- eBird 导出 ----------
@@ -2929,8 +3031,8 @@ class Library:
                           (score, photo_id))
         # 0.8.7修(外审采纳): 连接是延迟事务模式, 此前不commit=美学worker
         # 线程(独立连接)上挂未提交事务, 无后续提交则退出时回滚丢分
+        self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
-        self._sidecar_touch(photo_ids=[photo_id])
 
     def pending_aesthetic(self) -> list[dict]:
         """有识别记录但还没打美学分的照片(按id升序, 后台逐张补)。"""
@@ -3560,13 +3662,17 @@ class Library:
         if photo_id is None:
             return 0
         r = self.conn.execute(
-            "SELECT file_hash FROM photos WHERE id=?", (photo_id,)).fetchone()
+            "SELECT path, file_hash FROM photos WHERE id=?", (photo_id,)).fetchone()
         if not r or r["file_hash"] != expect_hash:
             return 0
+        old_path = r["path"]
         self.conn.execute(
             "UPDATE photos SET path=?, missing=0 WHERE id=?",
             (new_path, photo_id))
+        # BT-FS-002: 重链后同步 Sidecar 脏标记（与业务更新同事务提交）
+        self._mark_dirty_tx(paths=[old_path, new_path])
         self.conn.commit()
+        self.invalidate_file_status()
         return 1
 
     def birdreport_rows(self, date_from: str | None = None,

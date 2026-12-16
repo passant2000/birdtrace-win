@@ -307,15 +307,16 @@ def apply_rename_to_db(lib, done: list[dict]) -> int:
             "  SELECT size FROM photos WHERE id=?) WHERE id=?",
             (op["dst"], pid, pid))
         n += 1
-    lib.conn.commit()
     if n:
         try:
             old_dirs = {os.path.dirname(o["src"]) for o in done
                         if o.get("photo_id")}
             new_dirs = {os.path.dirname(o["dst"]) for o in done
                         if o.get("photo_id")}
-            lib._sidecar_touch(paths=list(old_dirs | new_dirs))
+            lib._mark_dirty_tx(paths=list(old_dirs | new_dirs))
         except Exception:
             pass
+    lib.conn.commit()
+    if n:
         lib.invalidate_file_status()
     return n

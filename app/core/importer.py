@@ -19,8 +19,9 @@ from ..db import Library
 from ..exif import SUPPORTED_EXTS, read_exif, read_rating
 from .exporter import RAW_EXTS
 
-# 主导入链可收的扩展名=成品图 + RAW/DNG(1.0冲刺⑧成对编目:
-# 同名对JPG做主文件, RAW挂附属; 纯RAW自己当主文件照常识别)
+# 主导入链可收的扩展名=成品图 + RAW/DNG(成对编目: 同名 JPG 做主文件,
+# RAW 挂附属)。2026-12-16 拍板 6.3: 纯 RAW 不进库（仅同目录有同名 JPG 时
+# 才作为配对候选，见 _paired_raw_ok）。
 _IMPORT_EXTS = SUPPORTED_EXTS | RAW_EXTS
 # 公开别名(2026-12-13 WP-T): 拖拽判定用(页面侧不引私有名)
 IMPORT_EXTS = _IMPORT_EXTS
@@ -35,15 +36,30 @@ from ..i18n import t
 from ..media import ensure_thumbnail, file_hash
 
 
+def _paired_raw_ok(f: Path) -> bool:
+    """拍板 6.3: RAW 仅在同目录存在同名 JPG/JPEG 时才是导入/配对候选；
+    孤立纯 RAW 不进入导入候选。"""
+    if f.suffix.lower() not in RAW_EXTS:
+        return True
+    for ext in (".jpg", ".jpeg"):
+        try:
+            if f.with_suffix(ext).is_file():
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def scan_sources(paths: list[Path], recursive: bool = True) -> list[Path]:
     """从文件/文件夹列表收集支持的照片, 保持顺序去重; 一律转为绝对路径
-    (引用模式记录的是原位置, 不能受程序启动目录影响)。"""
+    (引用模式记录的是原位置, 不能受程序启动目录影响)。
+    拍板 6.3：孤立纯 RAW 不再作为导入候选。"""
     out: list[Path] = []
     seen: set[str] = set()
     for p in paths:
         p = Path(p).resolve()
         if p.is_file():
-            if p.suffix.lower() in _IMPORT_EXTS:
+            if p.suffix.lower() in _IMPORT_EXTS and _paired_raw_ok(p):
                 key = str(p).lower()
                 if key not in seen:
                     seen.add(key)
@@ -51,7 +67,8 @@ def scan_sources(paths: list[Path], recursive: bool = True) -> list[Path]:
         elif p.is_dir():
             it = p.rglob("*") if recursive else p.iterdir()
             for f in it:
-                if f.is_file() and f.suffix.lower() in _IMPORT_EXTS:
+                if f.is_file() and f.suffix.lower() in _IMPORT_EXTS \
+                        and _paired_raw_ok(f):
                     key = str(f).lower()
                     if key not in seen:
                         seen.add(key)
@@ -92,7 +109,8 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     lib.conn.commit()
 
     stats = {"batch_id": batch_id, "added": 0, "skipped_dup": 0, "failed": 0,
-             "spots_created": 0, "new_ids": [], "cancelled": False}
+             "spots_created": 0, "new_ids": [], "cancelled": False,
+             "pure_raw_skipped": []}
     total = len(files)
     hash_cache: dict[str, str] = {}
     imported: list[tuple[int, str, str]] = []   # (pid, hash, 源文件夹)
@@ -103,6 +121,10 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     todo: list[Path] = []
     for f in files:
         f = f.resolve()
+        if f.suffix.lower() in RAW_EXTS and not _paired_raw_ok(f):
+            # 拍板 6.3: 孤立纯 RAW 不自动入库，由导入小结提示走临时识别/先出 JPG
+            stats["pure_raw_skipped"].append(str(f))
+            continue
         if lib.photo_by_path(str(f)) is None:
             todo.append(f)
         else:
@@ -206,10 +228,11 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
             lib, [(pid, stars) for pid, stars in fr_by_pid.items() if stars])
     except Exception:
         stats["file_rated"] = 0
-    for _pid, _fh, _src in imported:
-        lib._sidecar_touch(photo_ids=[_pid])
+    if imported:
+        lib._mark_dirty_tx(photo_ids=[_pid for _pid, _fh, _src in imported])
+        lib.conn.commit()
     try:
-        stats["pairs"] = _merge_pairs(lib)
+        stats["pairs"] = _merge_pairs(lib, batch_id)
     except Exception:
         stats["pairs"] = 0
     return stats
@@ -262,46 +285,74 @@ def apply_file_ratings(lib, found: list[tuple[int, int]]) -> int:
     return n
 
 
-def _merge_pairs(lib) -> int:
-    """RAW/DNG同名成对编目(1.0冲刺⑧, 0.9.0第8条拍板): 本次导入的新照片
-    里 同目录同stem的 JPG主文件+RAW附属(DxO降噪DNG/相机RAW) → JPG做主
-    文件(识别/美学/缩略图照常, 时间线显示一次), RAW挂 raw_path/raw_hash
-    (附属, 不独立参与识别); 只有RAW无JPG时RAW自己当主文件照常识别。
-    历史库不受影响(只处理本次导入, 幂等: raw_path已挂的跳过)。"""
+def _merge_pairs(lib, batch_id: int | None = None) -> int:
+    """RAW/DNG 同名成对编目（IMP-003 收紧范围）。
+
+    - 只处理本批新导入照片及其所在目录的库内候选；历史上已分别入库的
+      JPG+RAW 不会因导入无关照片而被自动合并（历史库不重复处理）；
+    - 新 JPG 仍可与库内已有 RAW 配对；新 RAW 与库内已有 JPG 同目录同名
+      也可配对（RAW 行按既有口径删除并挂 raw_path/raw_hash 到主文件）；
+    - 幂等：raw_path 已挂的 JPG 跳过。返回配对成功数。
+    """
     raw_exts = {".arw", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2",
                 ".dng", ".pef", ".srw", ".kdc", ".dcr"}
     img_exts = {".jpg", ".jpeg"}
-    # 扫全库未挂raw且成对的(jpg侧)——幂等安全(已挂raw_path的jpg跳过)
-    rows = lib.conn.execute(
-        "SELECT id, path, file_hash FROM photos WHERE raw_path IS NULL").fetchall()
+    if batch_id is None:
+        row = lib.conn.execute(
+            "SELECT MAX(id) AS id FROM batches").fetchone()
+        batch_id = row["id"] if row else None
+    if batch_id is None:
+        return 0
+    batch_rows = lib.conn.execute(
+        "SELECT id, path, file_hash FROM photos "
+        "WHERE batch_id=? AND raw_path IS NULL", (batch_id,)).fetchall()
+    if not batch_rows:
+        return 0
+    batch_ids = {r["id"] for r in batch_rows}
+    dirs = {os.path.normcase(str(Path(r["path"]).parent)) for r in batch_rows}
+    cand: dict[int, dict] = {r["id"]: r for r in batch_rows}
+    # 同目录库内候选（仅查本批涉及的目录，不全库扫描）
+    for d in dirs:
+        try:
+            rows = lib.conn.execute(
+                "SELECT id, path, file_hash FROM photos "
+                "WHERE raw_path IS NULL AND path LIKE ?", (d + "%",)).fetchall()
+        except Exception:
+            rows = []
+        for r in rows:
+            if os.path.normcase(str(Path(r["path"]).parent)) == d:
+                cand[r["id"]] = r
     by_key = {}
-    for r in rows:
+    for r in cand.values():
         p = Path(r["path"])
-        by_key.setdefault((str(p.parent).lower(), p.stem.lower(), p.suffix.lower()),
-                          r)
+        by_key.setdefault(
+            (os.path.normcase(str(p.parent)), p.stem.lower(),
+             p.suffix.lower()), r)
     n = 0
     used_raw = set()
-    for (d, stem, ext), r in by_key.items():
+    for (d, stem, ext), r in list(by_key.items()):
         if ext not in img_exts:
             continue
         for rext in raw_exts:
             mate = by_key.get((d, stem, rext))
-            if mate and mate["id"] not in used_raw:
-                lib.conn.execute(
-                    "UPDATE photos SET raw_path=?, raw_hash=? WHERE id=?",
-                    (mate["path"], mate["file_hash"], r["id"]))
-                # 附属行删除: 识别记录/EXIF/标签/作品集关联显式清(与
-                # remove_photo同口径), 避免时间线重复出现
-                for sql in ("DELETE FROM records WHERE photo_id=?",
-                            "DELETE FROM exif WHERE photo_id=?",
-                            "DELETE FROM photo_tags WHERE photo_id=?",
-                            "DELETE FROM collection_photos WHERE photo_id=?",
-                            "DELETE FROM photos WHERE id=?"):
-                    lib.conn.execute(sql, (mate["id"],))
-                lib._sidecar_touch(photo_ids=[r["id"]])
-                used_raw.add(mate["id"])
-                n += 1
-                break
+            if not mate or mate["id"] in used_raw:
+                continue
+            # 至少一方属于本批；否则视为历史记录不处理
+            if r["id"] not in batch_ids and mate["id"] not in batch_ids:
+                continue
+            lib.conn.execute(
+                "UPDATE photos SET raw_path=?, raw_hash=? WHERE id=?",
+                (mate["path"], mate["file_hash"], r["id"]))
+            for sql in ("DELETE FROM records WHERE photo_id=?",
+                        "DELETE FROM exif WHERE photo_id=?",
+                        "DELETE FROM photo_tags WHERE photo_id=?",
+                        "DELETE FROM collection_photos WHERE photo_id=?",
+                        "DELETE FROM photos WHERE id=?"):
+                lib.conn.execute(sql, (mate["id"],))
+            lib._mark_dirty_tx(photo_ids=[r["id"]])
+            used_raw.add(mate["id"])
+            n += 1
+            break
     if n:
         lib.conn.commit()
     return n

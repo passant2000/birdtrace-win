@@ -801,8 +801,11 @@ pr = pair_dir / "DSC00001.dng"
 _fresh(PROJ / "data/test_images/Alcedo_atthis.jpg", pr)   # RAW位用图充(内容无关)
 po = pair_dir / "DSC00002.arw"   # 只有RAW无JPG→RAW自己做主文件
 _fresh(PROJ / "data/test_images/Passer_montanus.jpg", po)
-res_i = _if(lib, [pj, pr, po], mode="ref")  # scan_sources收RAW扩展
-check(res_i["added"] == 3, "成对导入3文件全入库(合并前)")
+res_i = _if(lib, [pj, pr, po], mode="ref")  # 拍板6.3: 纯RAW不进库
+check(res_i["added"] == 2, "成对导入2文件入库(纯RAW跳过)")
+check(len(res_i.get("pure_raw_skipped") or []) == 1
+      and any(Path(x).name == "DSC00002.arw" for x in res_i["pure_raw_skipped"]),
+      "纯RAW无JPG→列入pure_raw_skipped不入库")
 n_pair = res_i.get("pairs", 0)
 check(n_pair == 1, f"成对合并1组(得{n_pair})")
 jr = lib.conn.execute(
@@ -814,7 +817,7 @@ check(lib.conn.execute(
     (str(pr.resolve()),)).fetchone()[0] == 0, "附属RAW独立记录已删(时间线不重复)")
 check(lib.conn.execute(
     "SELECT COUNT(*) FROM photos WHERE path=?",
-    (str(po.resolve()),)).fetchone()[0] == 1, "纯RAW无JPG→自己当主文件保留")
+    (str(po.resolve()),)).fetchone()[0] == 0, "纯RAW无JPG→不生成独立photos行")
 # 幂等: 重跑合并不重复
 from app.core.importer import _merge_pairs as _mp
 check(_mp(lib) == 0, "幂等: 已挂raw_path跳过")

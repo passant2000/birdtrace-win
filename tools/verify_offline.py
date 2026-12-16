@@ -87,6 +87,7 @@ def main():
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     app = QApplication(sys.argv)
     from app import theme, i18n
+    import app.media as media
     theme.apply_theme(app, "light")
     i18n.set_lang("zh")
 
@@ -177,8 +178,26 @@ def main():
     moved2 = LIB / "moved2"
     moved2.mkdir()
     make_img(moved2 / "d.jpg", 77)   # 同名不同内容, 唯一候选
+    # BT-FS-003 新规则: 同名不同 Hash 必须明确确认；无回调默认保留原记录
+    old_row = lib.conn.execute(
+        "SELECT path, file_hash FROM photos WHERE id=?", (p_resaved,)).fetchone()
     n2 = lib.relink_photos(moved2)
-    check(n2 == 1, "同名唯一候选按名兼容链接(重存过的文件)")
+    kept = lib.conn.execute(
+        "SELECT path, file_hash FROM photos WHERE id=?", (p_resaved,)).fetchone()
+    check(n2 == 0 and kept["path"] == old_row["path"]
+          and kept["file_hash"] == old_row["file_hash"],
+          "同名不同Hash无确认→保留原记录/旧Hash(FS-003)")
+    seen_mm = []
+    def _accept(old, new, oh, nh):
+        seen_mm.append((old, new, oh, nh))
+        return True
+    n3 = lib.relink_photos(moved2, confirm_mismatch=_accept)
+    new_row = lib.conn.execute(
+        "SELECT path, file_hash FROM photos WHERE id=?", (p_resaved,)).fetchone()
+    check(n3 == 1 and len(seen_mm) == 1
+          and Path(new_row["path"]) == moved2 / "d.jpg"
+          and new_row["file_hash"] == media.file_hash(moved2 / "d.jpg"),
+          "用户明确确认后更新路径和Hash(FS-003)")
 
     print("\n[4] 时间线横幅与角标")
     from app.ui.timeline import TimelinePage

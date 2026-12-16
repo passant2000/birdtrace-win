@@ -325,6 +325,25 @@ class SettingsPage(QWidget):
         bk_note.setObjectName("Hint")
         bk_note.setWordWrap(True)
         form3.addWidget(bk_note)
+        # BT-QUEUE-001: 视频时长成功但首帧缩略图失败后，显式重试入口
+        vr_row = QHBoxLayout()
+        vr_lab = QLabel(t("视频缩略图", "Video thumbnails"))
+        vr_lab.setObjectName("RowLabel")
+        self.video_retry_btn = QPushButton(
+            t("重试缺失的视频缩略图", "Retry missing video thumbnails"))
+        self.video_retry_btn.setCursor(Qt.PointingHandCursor)
+        self.video_retry_btn.clicked.connect(self._retry_video_thumbs)
+        vr_row.addWidget(vr_lab)
+        vr_row.addStretch(1)
+        vr_row.addWidget(self.video_retry_btn)
+        form3.addLayout(vr_row)
+        vr_note = QLabel(t(
+            "视频时长成功但首帧缩略图生成失败时，可在此重新入队生成。",
+            "If a video duration succeeded but its first-frame thumbnail "
+            "failed, re-queue it here."))
+        vr_note.setObjectName("Hint")
+        vr_note.setWordWrap(True)
+        form3.addWidget(vr_note)
         lay.addWidget(card3)
 
         # WP-KEYS: 凭据是否随包内置(个人版=是, 开源版=否), 决定占位文案
@@ -1155,6 +1174,20 @@ class SettingsPage(QWidget):
         # 留空=保持现状(内置或已存), 不清空; 保存后清输入框
         self.jskey_edit.clear()
         self.jssec_edit.clear()
+
+    def _retry_video_thumbs(self):
+        from PySide6.QtWidgets import QMessageBox
+        ctl = getattr(self.win, "_ctl", None) if self.win else None
+        if ctl is None or not hasattr(ctl, "queue_video_thumb_retry"):
+            QMessageBox.information(
+                self, t("视频缩略图", "Video thumbnails"),
+                t("当前窗口不支持视频缩略图重试。",
+                  "Video thumbnail retry is unavailable."))
+            return
+        n = ctl.queue_video_thumb_retry()
+        QMessageBox.information(
+            self, t("视频缩略图", "Video thumbnails"),
+            t(f"已重新加入队列：{n} 个视频。", f"Queued {n} video(s)."))
 
     def _backup_now(self):
         dst = self.lib.maybe_backup(force=True)

@@ -68,6 +68,8 @@ class AppController(QObject):
         # (duration IS NULL)会永远命中它→每1.2s无限重探测+重抽帧;
         # 记住本会话已处理过的 photo id, 取行时跳过(不改库结构)
         self._vid_done: set[int] = set()
+        self._vid_retry: set[int] = set()          # BT-QUEUE-001 显式重试队列
+        self._vid_thumb_failed: set[int] = set()    # 本会话首帧失败记录
         self._vid_timer = QTimer(self)
         self._vid_timer.setInterval(1200)
         self._vid_timer.timeout.connect(self._video_tick)
@@ -80,38 +82,96 @@ class AppController(QObject):
 
     # ---------- ⑬视频后处理 ----------
     def _video_tick(self):
-        """队列式补视频元数据: duration + 首帧缩略图(webp进缩略图缓存)。"""
-        sql = ("SELECT p.id, p.path, p.file_hash h FROM photos p "
-               "WHERE p.is_video=1 AND (p.duration IS NULL) ")
-        args: list = []
-        if self._vid_done:
-            # 本会话已处理过的不再取(探测不到时长的否则被无限重处理);
-            # 注意 NOT IN 必须拼在 WHERE 里、ORDER BY 之前
-            sql += f"AND p.id NOT IN ({','.join('?' * len(self._vid_done))}) "
-            args = sorted(self._vid_done)
-        row = self.win.lib.conn.execute(sql + "ORDER BY p.id LIMIT 1",
-                                        args).fetchone()
-        if not row:
-            self._vid_timer.stop()   # 队列空: 自停, 新导入时 refresh 唤醒
-            return
-        self._vid_done.add(row["id"])   # 无论成败, 本会话不重处理这一条
+        """队列式补视频元数据: duration + 首帧缩略图(webp进缩略图缓存)。
+        BT-QUEUE-001: duration 已成功但首帧失败/缺失的视频，由
+        queue_video_thumb_retry() 显式重新入队；普通队列仍只取 duration NULL。"""
+        lib = self.win.lib
+        row = None
+        is_retry = False
+        if self._vid_retry:
+            q = ",".join("?" * len(self._vid_retry))
+            row = lib.conn.execute(
+                "SELECT p.id, p.path, p.file_hash h, p.duration FROM photos p "
+                f"WHERE p.is_video=1 AND p.id IN ({q}) ORDER BY p.id LIMIT 1",
+                sorted(self._vid_retry)).fetchone()
+            if row is not None:
+                is_retry = True
+                self._vid_retry.discard(int(row["id"]))
+            else:
+                self._vid_retry.clear()
+        if row is None:
+            sql = ("SELECT p.id, p.path, p.file_hash h, p.duration FROM photos p "
+                   "WHERE p.is_video=1 AND (p.duration IS NULL) ")
+            args: list = []
+            if self._vid_done:
+                # 本会话已处理过的不再取(探测不到时长的否则被无限重处理);
+                # 注意 NOT IN 必须拼在 WHERE 里、ORDER BY 之前
+                sql += f"AND p.id NOT IN ({','.join('?' * len(self._vid_done))}) "
+                args = sorted(self._vid_done)
+            row = lib.conn.execute(sql + "ORDER BY p.id LIMIT 1",
+                                   args).fetchone()
+            if not row:
+                self._vid_timer.stop()   # 队列空: 自停, 新导入时 refresh 唤醒
+                return
+            # 无论成败, 本会话不重处理这一条
+            self._vid_done.add(int(row["id"]))
         from .core.video import probe_duration, extract_frame
         from .media import thumb_path
-        dur = probe_duration(row["path"], timeout_ms=8000)
-        if dur:
-            self.win.lib.conn.execute(
-                "UPDATE photos SET duration=? WHERE id=?",
-                (dur, row["id"]))
-            self.win.lib.conn.commit()
+        dur = row["duration"]
+        if dur is None:
+            dur = probe_duration(row["path"], timeout_ms=8000)
+            if dur:
+                lib.conn.execute(
+                    "UPDATE photos SET duration=? WHERE id=?",
+                    (dur, row["id"]))
+                lib.conn.commit()
         img = extract_frame(row["path"], at_ms=int((dur or 0.5) * 500),
                             timeout_ms=8000)
         if img is not None and not img.isNull():
             for size in (256, 512):
-                tp = thumb_path(self.win.lib.root, row["h"], size)
+                tp = thumb_path(lib.root, row["h"], size)
                 tp.parent.mkdir(parents=True, exist_ok=True)
                 img.scaled(size, size, Qt.KeepAspectRatio,
                            Qt.SmoothTransformation).save(str(tp), "WEBP")
+            self._vid_thumb_failed.discard(int(row["id"]))
+        else:
+            # BT-QUEUE-001: 首帧失败记录，可由显式入口重新入队重试
+            self._vid_thumb_failed.add(int(row["id"]))
         self._update_status()
+
+    def queue_video_thumb_retry(self, photo_ids=None) -> int:
+        """BT-QUEUE-001: 把 duration 已成功但首帧缩略图缺失/失败过的视频
+        重新加入队列；返回实际入队数量。可由设置页入口或调用方显式触发。"""
+        lib = self.win.lib
+        from .media import thumb_path
+        if photo_ids is None:
+            rows = lib.conn.execute(
+                "SELECT id, file_hash FROM photos WHERE is_video=1 "
+                "AND duration IS NOT NULL").fetchall()
+        else:
+            ids = [int(i) for i in photo_ids]
+            if not ids:
+                return 0
+            q = ",".join("?" * len(ids))
+            rows = lib.conn.execute(
+                f"SELECT id, file_hash FROM photos WHERE is_video=1 "
+                f"AND id IN ({q})", ids).fetchall()
+        queued = []
+        for r in rows:
+            try:
+                ok = all(thumb_path(lib.root, r["file_hash"], s).is_file()
+                         for s in (256, 512))
+            except OSError:
+                ok = False
+            if ok:
+                self._vid_thumb_failed.discard(int(r["id"]))
+                continue
+            self._vid_done.discard(int(r["id"]))
+            self._vid_retry.add(int(r["id"]))
+            queued.append(int(r["id"]))
+        if queued:
+            self.wake_video_queue()
+        return len(queued)
 
     def wake_video_queue(self):
         if not self._vid_timer.isActive():

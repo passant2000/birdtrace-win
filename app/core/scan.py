@@ -46,6 +46,9 @@ def scan_increment(lib, root: str | Path) -> dict:
         res["error"] = t("目录不存在", "Folder not found")
         return res
     from ..exif import SUPPORTED_EXTS
+    from .exporter import RAW_EXTS
+    from .video import VIDEO_EXTS
+    img_exts = {".jpg", ".jpeg"}
     # 库内现状: path→(id,size,mtime) 与 hash→[ids](含missing)
     by_path = {}
     by_hash: dict[str, list] = {}
@@ -60,8 +63,36 @@ def scan_increment(lib, root: str | Path) -> dict:
         res["error"] = t(f"枚举失败: {e}", f"Enum failed: {e}")
         return res
     res["ok"] = True
+    # 拍板 6.3/FS-005: RAW 只有在同目录存在同名 JPG/JPEG（盘上或库内）
+    # 时才作为配对候选；孤立纯 RAW 永不进入扫描候选。
+    paired_keys: set[tuple[str, str]] = set()
     for f in it:
-        if not f.is_file() or f.suffix.lower() not in SUPPORTED_EXTS:
+        try:
+            if f.is_file() and f.suffix.lower() in img_exts:
+                paired_keys.add((os.path.normcase(os.path.normpath(
+                    os.path.abspath(str(f.parent)))), f.stem.lower()))
+        except OSError:
+            continue
+    for r in by_path.values():
+        p = Path(r["path"])
+        if p.suffix.lower() in img_exts:
+            paired_keys.add((os.path.normcase(os.path.normpath(
+                os.path.abspath(str(p.parent)))), p.stem.lower()))
+    for f in it:
+        if not f.is_file():
+            continue
+        ext = f.suffix.lower()
+        if ext in VIDEO_EXTS:
+            kind = "video"
+        elif ext in RAW_EXTS:
+            key = (os.path.normcase(os.path.normpath(
+                os.path.abspath(str(f.parent)))), f.stem.lower())
+            if key not in paired_keys:
+                continue
+            kind = "raw_pair"
+        elif ext in SUPPORTED_EXTS:
+            kind = "photo"
+        else:
             continue
         key = os.path.normcase(os.path.normpath(os.path.abspath(str(f))))
         try:
@@ -77,7 +108,7 @@ def scan_increment(lib, root: str | Path) -> dict:
             mates = by_hash.get(h) or []
             gone_mates = [m for m in mates if m["missing"]]
             entry = {"path": str(f), "size": st.st_size,
-                     "mtime": st.st_mtime, "hash": h}
+                     "mtime": st.st_mtime, "hash": h, "kind": kind}
             if gone_mates:
                 entry["relink_photo_ids"] = [m["id"] for m in gone_mates]
                 res["moved"].append(entry)

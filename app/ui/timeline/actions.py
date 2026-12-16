@@ -336,7 +336,8 @@ class ActionsMixin:
                     ) != QMessageBox.Yes:
                 return
             n = apply_file_ratings(self.lib, found)   # 界面线程一次性写库
-            self.lib._sidecar_touch(photo_ids=[pid for pid, _s in found])
+            self.lib._mark_dirty_tx(photo_ids=[pid for pid, _s in found])
+            self.lib.conn.commit()
             self.refresh(force=True)
             if hasattr(self.win, "library_changed"):
                 self.win.library_changed.emit()

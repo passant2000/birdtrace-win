@@ -761,7 +761,21 @@ class SelectBarMixin:
                     "(subfolders are searched too)"))
         if not d:
             return
-        n = self.lib.relink_photos(Path(d))
+        def _confirm_mismatch(old_path, new_path, old_hash, new_hash):
+            q = QMessageBox.question(
+                self, t("文件内容不一致", "File content differs"),
+                t(f"同名文件内容与库中记录不一致：\n原记录：{old_path}\n"
+                  f"新文件：{new_path}\n原哈希：{old_hash[:12]}…\n"
+                  f"新哈希：{new_hash[:12]}…\n\n"
+                  "只有确认这是同一张照片才更新路径和哈希；拒绝则保留原记录。",
+                  f"The same-name file differs from the library record:\n"
+                  f"Old: {old_path}\nNew: {new_path}\n"
+                  f"Old hash: {old_hash[:12]}...\nNew hash: {new_hash[:12]}...\n\n"
+                  "Only confirm if this is the same photo; No keeps the "
+                  "original record unchanged."),
+                QMessageBox.Yes | QMessageBox.No)
+            return q == QMessageBox.Yes
+        n = self.lib.relink_photos(Path(d), confirm_mismatch=_confirm_mismatch)
         if n:
             QMessageBox.information(self, t("重新链接完成", "Relinking complete"),
                                     t(f"已重新关联 {n} 张照片。\n"
