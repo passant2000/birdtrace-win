@@ -1,0 +1,5 @@
+$ D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/check_dead_code.py
+
+DEAD_BLOCKS=0 FILES=320
+
+EXIT_CODE=0

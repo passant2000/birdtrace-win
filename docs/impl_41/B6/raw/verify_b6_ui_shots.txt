@@ -1,0 +1,9 @@
+$ python -X utf8 tools/verify_b6_ui_shots.py
+
+[light/100] rc=0
+[light/150] rc=0
+[dark/100] rc=0
+[dark/150] rc=0
+screenshots: ['diagnostics_dark_100.png', 'diagnostics_dark_150.png', 'diagnostics_light_100.png', 'diagnostics_light_150.png', 'settings_creds_dark_100.png', 'settings_creds_dark_150.png', 'settings_creds_light_100.png', 'settings_creds_light_150.png', 'settings_library_dark_100.png', 'settings_library_dark_150.png', 'settings_library_light_100.png', 'settings_library_light_150.png']
+
+EXIT_CODE=0

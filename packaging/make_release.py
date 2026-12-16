@@ -138,7 +138,30 @@ def collect_dependency_licenses(site_packages, out_dir) -> list[str]:
             if p.is_file() and any(fnmatch.fnmatch(p.name.lower(), pat)
                                    for pat in LICENSE_FILE_PATTERNS):
                 rel_hits.add(p.relative_to(distinfo))
+        # dist-info 里没有许可文件时，回退查已安装包目录根部的
+        # LICENSE*/COPYING*/NOTICE*（如 onnxruntime-directml 的 wheel 把
+        # MIT LICENSE 放在 onnxruntime/LICENSE，不在 dist-info）。
+        extra_srcs: list[tuple[Path, Path]] = []
         if not rel_hits:
+            try:
+                tl = d.read_text("top_level.txt") or ""
+            except Exception:
+                tl = ""
+            tops = [x.strip() for x in tl.splitlines() if x.strip()]
+            cand_names = list(dict.fromkeys(
+                tops + [req, _norm(req).replace("-", "_"), _norm(req)]))
+            for cn in cand_names:
+                sub = site_packages / cn
+                if not sub.is_dir():
+                    continue
+                for p in sorted(sub.iterdir()):
+                    if p.is_file() and any(
+                            fnmatch.fnmatch(p.name.lower(), pat)
+                            for pat in LICENSE_FILE_PATTERNS):
+                        extra_srcs.append((p, Path(p.name)))
+                if extra_srcs:
+                    break
+        if not rel_hits and not extra_srcs:
             print(f"licenses: {req} {ver}: 未找到许可文件, 继续")
             continue
         dep_dir = out_dir / f"{d.name.lower()}-{ver}"
@@ -146,9 +169,58 @@ def collect_dependency_licenses(site_packages, out_dir) -> list[str]:
             dst = dep_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(distinfo / rel, dst)
-        print(f"licenses: {d.name.lower()}-{ver}: {len(rel_hits)} 个许可文件")
+        for src, rel in extra_srcs:
+            dst = dep_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        n_lic = len(rel_hits) + len(extra_srcs)
+        print(f"licenses: {d.name.lower()}-{ver}: {n_lic} 个许可文件")
         collected.append(d.name.lower())
     return collected
+
+
+def enforce_build_license_policy(dist_dir, public: bool, *,
+                                 exceptions_path=None,
+                                 requirements_file=None,
+                                 site_packages=None) -> dict:
+    """LIC-002 公开构建严格模式（可单独测试，不跑 PyInstaller）。
+
+    返回 verify_dist_license_components 结果；public=True 且缺项/例外清单
+    非法时写 licenses/_components.json 后 raise SystemExit；public=False
+    (个人/开发构建) 只打印告警并返回。"""
+    import sys as _sys
+    try:
+        from runtime_manifest import (verify_dist_license_components,
+                                      write_component_manifest)
+    except Exception:
+        _sys.path.insert(0, str(PROJ / "packaging"))
+        from runtime_manifest import (verify_dist_license_components,
+                                      write_component_manifest)
+    exc_path = Path(exceptions_path) if exceptions_path else (
+        PROJ / "packaging" / "license_exceptions.json")
+    req_path = Path(requirements_file) if requirements_file else REQS_FILE
+    result = verify_dist_license_components(
+        dist_dir, exceptions_path=exc_path, requirements_file=req_path)
+    try:
+        write_component_manifest(dist_dir, result)
+    except Exception as exc:  # noqa: BLE001
+        print(f"licenses: 写组件清单失败: {exc}")
+    if not result.get("ok"):
+        print("LICENSE VERIFY FAILED:")
+        for e in result.get("errors") or []:
+            print("  - exception-list error:", e)
+        for m in result.get("missing") or []:
+            print(f"  - missing license/exception: {m.get('component')} "
+                  f"({m.get('reason', m.get('kind', ''))})")
+        if public:
+            raise SystemExit(
+                "公开构建失败：以上组件缺少许可文本且不在内部例外清单中")
+        print("警告：个人(开发)构建许可校验未通过，继续构建（仅限自用）")
+    else:
+        print(f"licenses strict check OK: "
+              f"{len(result.get('components') or [])} components, "
+              f"{len(result.get('exceptions') or [])} exceptions")
+    return result
 
 
 def prune_dist(d: Path) -> int:
@@ -299,6 +371,12 @@ def main():
     n_dirs = sum(1 for p in lic_dir.iterdir() if p.is_dir())
     n_files = sum(1 for p in lic_dir.rglob("*") if p.is_file())
     print(f"licenses/: {n_dirs} 个依赖目录, {n_files} 个许可文件")
+    # LIC-002（公开构建严格模式）：对最终 dist 实际组件清单核对许可文本/
+    # 内部例外清单；缺项 → 公开构建失败并列出缺少项；个人(开发)构建仅告警。
+    enforce_build_license_policy(
+        DIST, public,
+        exceptions_path=PROJ / "packaging" / "license_exceptions.json",
+        requirements_file=PROJ / "requirements.txt")
     freed = prune_dist(DIST)
     print(f"prune freed {freed // 1048576}MB")
     print("RELEASE READY:", DIST)

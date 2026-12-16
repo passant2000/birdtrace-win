@@ -1,0 +1,4 @@
+$ python -m compileall -q app tools packaging
+
+
+EXIT_CODE=0

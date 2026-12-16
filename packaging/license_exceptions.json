@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "note": "internal accepted-risk record; NOT a license grant",
+  "exceptions": [
+    {
+      "resource": "amap:keyless-tiles",
+      "reason": "高德开放平台默认免 Key 栅格底图瓦片（webst01-04.is.autonavi.com）未见明文授权条款；按 2026-12-16 拍板 5.1 维持现状并保留 NOTICE 披露，不宣称赞同/授权风险消除。",
+      "decided_by": "project owner (拍板 5.1, 2026-12-16)",
+      "decided_at": "2026-12-16",
+      "scope": "app/ui/amap_view.py 默认地图引擎 keyless Amap raster tiles; no redistribution of tiles"
+    },
+    {
+      "resource": "assets/map/china_provinces.json",
+      "reason": "阿里 DataV 中国省市边界 GeoJSON 来自高德平台，官方文档仅说明供学习交流使用，未见允许随软件再分发的明文条款；按 2026-12-16 拍板 5.1 维持现状并保留 NOTICE 披露。",
+      "decided_by": "project owner (拍板 5.1, 2026-12-16)",
+      "decided_at": "2026-12-16",
+      "scope": "packaging/make_release.py COPY_FILES -> assets/map/china_provinces.json; shipped boundary data file"
+    }
+  ]
+}
