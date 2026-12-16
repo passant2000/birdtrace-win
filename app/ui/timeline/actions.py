@@ -86,11 +86,15 @@ class ActionsMixin:
         """查重取舍(WP-DUPCULL, 2026-12-15 重做): 画面相近的照片一组一组
         并排比较并快速取舍——标「不要」= 选片里的拒绝(立即写库可撤销,
         原始文件绝不动); 关闭后整页强刷。"""
-        from ..dup_dialog import DupDialog
-        dlg = DupDialog(self.lib, self.win)
-        dlg.exec()
-        if dlg.result():
-            self.refresh(force=True)
+        from ..dup_dialog import open_dup_dialog
+
+        def _after(r=0):
+            try:
+                if r:
+                    self.refresh(force=True)
+            except RuntimeError:
+                pass
+        open_dup_dialog(self.lib, self.win, owner=self.win, on_closed=_after)
 
     def _open_birdreport(self):
         """观鸟记录中心导出(1.0冲刺④): CSV上报行+最美照归集。"""

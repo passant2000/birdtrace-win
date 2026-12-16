@@ -269,8 +269,8 @@ def _map_svg(regions: list[dict], L: dict | None = None,
              lang: str = "zh") -> str:
     """省界 SVG(可点): 有数据的省包 <a href=gallery?r=名>; 点位落省中心。"""
     from urllib.parse import quote
-    from .yearbook import (map_box, province_centers, province_rings,
-                           region_province_name)
+    from .china_geo import (map_box, province_centers, province_rings,
+                            region_province_name)
     rid_name = region_province_name()
     centers = province_centers()
     rz = (L or {}).get("regions_zh") or {}

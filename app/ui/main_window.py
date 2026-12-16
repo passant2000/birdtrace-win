@@ -232,8 +232,13 @@ class MainWindow(QMainWindow):
             self.open_sample_library()
             return
         if key == "dupcull":       # 查重取舍(工具组): 是动作不是页面, 弹对话框
-            from .dup_dialog import DupDialog
-            DupDialog(self.lib, self).exec()   # 关闭时对话框自己发library_changed
+            import app.ui.dup_dialog as _dd
+            opener = getattr(_dd, "open_dup_dialog", None)
+            if callable(opener):
+                opener(self.lib, self, owner=self)
+            else:
+                # 测试桩可能只替换了 DupDialog 类（旧 exec 协议兼容）
+                _dd.DupDialog(self.lib, self).exec()
             return
         self.switch_to(key)
 
@@ -563,16 +568,32 @@ class MainWindow(QMainWindow):
         chapter 非空(WP-KEYS 设置页「申请方法详见使用说明」链接)时,
         新建或复用都切到标题含该关键字的第一章——新实例章节在构造时
         已加载, 可直接定位。"""
+        from .help_dialog import HelpDialog
+        from .window_registry import get_window_registry
+        reg = get_window_registry()
         dlg = getattr(self, "_help_dlg", None)
-        if dlg is None:
-            from .help_dialog import HelpDialog
+        alive = False
+        if dlg is not None:
+            try:
+                dlg.isVisible()
+                alive = True
+            except RuntimeError:
+                alive = False
+        if not alive:
             dlg = HelpDialog(self.lib, self)
             self._help_dlg = dlg
-            dlg.show()
+            try:
+                dlg.destroyed.connect(
+                    lambda *_: setattr(self, "_help_dlg", None))
+            except Exception:
+                pass
+        # 保留旧语义：关闭后的隐藏实例仍可被再次 show_help 复用（不删除）；
+        # 仅登记到统一注册表（主窗退出/整窗重建时统一关闭）。
+        if not (reg.has("help") and reg.get("help") is dlg):
+            reg.open_or_register(dlg, key="help", owner=self, category="A",
+                                 delete_on_close=False)
         else:
-            dlg.show()
-            dlg.raise_()
-            dlg.activateWindow()
+            reg.present(dlg)
         if chapter:
             dlg.show_chapter_containing(chapter)
 
@@ -797,6 +818,10 @@ class MainWindow(QMainWindow):
         if self._closing_started or ctl.is_shutting_down():
             e.ignore()          # 退出中：不允许重复关闭打断等待/对话框
             return
+        # 窗口专项：先关闭所有注册表中的独立工作窗口（在 flush/关库前），
+        # 清空其引用并避免孤儿窗口在 DB 关闭后继续访问。
+        from .window_registry import get_window_registry
+        get_window_registry().close_all(owner=self)
         self._save_close_state()
         self._closing_started = True
         res = ctl.begin_shutdown()

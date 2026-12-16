@@ -1,0 +1,30 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_final_acceptance_fixes.py
+
+[1] 无 forced 标记的残留 journal/dirty 自动对账
+PASS 夹具没有 .forced_exit.marker
+PASS 无 forced 标记仍正常启动 (ready/)
+PASS 未停滞在人工处理 ([])
+PASS 对账成功不伪造 forced 标记
+PASS 未终态 journal 已收敛/删除 ([])
+PASS import_copy dst 已补登记、旧照片保留 (n=2)
+PASS 持久 dirty 已 flush 并清空 ([])
+PASS T12 已写出 sidecar 镜像
+PASS 二次启动仍 ready
+
+[2] 恢复存档侧车文件不误报 R-d
+PASS 有报告时不阻塞
+PASS 侧车不产生未报告提示 ([])
+PASS 未知存档仅报主 UUID 一次 (detected a recovery that left no report (recovery_id=11111111-2222-3333-4444-555555555555); continuing normal startup)
+
+[3] unify_burst_species 同事务标 sidecar dirty
+PASS 连拍统一改写 1 帧 ({'groups': 1, 'changed': 1})
+PASS unify 改写后已标 dirty (['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_accept_fixes_tiu_ch5s\\lib_burst'])
+
+[4] 工作线程关闭线程本地 SQLite 连接
+PASS AestheticWorker 结束调用 close_thread_conn
+PASS SharpnessWorker 结束调用 close_thread_conn
+PASS BurstWorker 在工作线程调用 close_thread_conn ([('Dummy-1', False)])
+
+ACCEPT_FIXES SUMMARY: PASS
+EXIT_CODE= 0
+EXIT_CODE=0

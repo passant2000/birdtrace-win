@@ -28,6 +28,12 @@ class AestheticWorker(QThread):
         self._stop = True
 
     def run(self):
+        try:
+            self._run_impl()
+        finally:
+            self.lib.close_thread_conn()
+
+    def _run_impl(self):
         from ..ai.aesthetic import MODEL_FILENAME, AestheticScorer
         model = self.assets / "models" / MODEL_FILENAME
         if not model.exists():
@@ -77,6 +83,12 @@ class BurstWorker(QThread):
         return self._stop
 
     def run(self):
+        try:
+            self._run_impl()
+        finally:
+            self.lib.close_thread_conn()
+
+    def _run_impl(self):
         if self._stop:
             self.finished_all.emit({"groups": 0, "photos": 0, "changed": 0,
                                     "stopped": True})

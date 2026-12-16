@@ -93,6 +93,11 @@ class _PdfWorker(QThread):
         except Exception as e:            # 渲染失败同样不留半截
             _quiet_remove(self.tmp_path)
             self.done.emit(False, False, 0, str(e))
+        finally:
+            try:
+                self.lib.close_thread_conn()
+            except Exception:
+                pass
 
 
 def _quiet_remove(path: str):

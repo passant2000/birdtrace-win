@@ -631,10 +631,9 @@ class CollectionsPage(QWidget):
         return (s or "").strip(), ok
 
     def _open(self, photo_id: int, ids: list[int]):
-        from .viewer import PhotoViewer
-        dlg = PhotoViewer(self.lib, self.win, photo_id, ids)
-        dlg.exec()
-        self.refresh()
+        from .viewer import open_photo_viewer
+        open_photo_viewer(self.lib, self.win, photo_id, ids,
+                          owner=self.win, on_closed=self.refresh)
 
     # ---------- 通用 ----------
     def _clear_content(self):

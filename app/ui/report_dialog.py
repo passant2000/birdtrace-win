@@ -438,3 +438,27 @@ class YearlyReportDialog(QFrame):
             p.drawText(QRectF(90, H - 100, W - 180, 44), Qt.AlignRight, who)
         p.end()
         return pm
+
+def open_yearly_report(lib, win, year=None, *, owner=None):
+    """打开/复用非模态年度报告长图窗口（单实例，修复局部变量无人持有）。"""
+    from .window_registry import get_window_registry
+    from PySide6.QtWidgets import QWidget
+    reg = get_window_registry()
+    cls = globals()["YearlyReportDialog"]
+
+    def _set_year(d, y):
+        if y and hasattr(d, "set_year"):
+            d.set_year(str(y))
+
+    if reg.has("yearly_report"):
+        ex = reg.get("yearly_report")
+        _set_year(ex, year)
+        reg.present(ex)
+        return ex
+    dlg = cls(lib, win, win)
+    if year:
+        dlg.set_year(str(year))
+    if not isinstance(dlg, QWidget):
+        return dlg
+    return reg.open("yearly_report", lambda: dlg, owner=owner or win,
+                    category="A")

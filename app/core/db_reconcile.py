@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 
 from . import db_safety as S
+from ..i18n import t
 
 MIN_COLS = ("id", "path", "file_hash", "size", "mtime", "width", "height",
             "batch_id", "raw_path", "missing")
@@ -767,11 +768,11 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
     try:
         rdb = RecoveryDB(P["db"])
     except RestrictedLayerUnavailable as e:
-        _unconverged(out, "旧库缺最小列集/表，recovery-mode 无法对账：%s" % e)
+        _unconverged(out, t("旧库缺最小列集/表，recovery-mode 无法对账：%s", "Old library lacks minimum columns/tables; recovery-mode cannot reconcile: %s") % e)
         notices.append(out["message"])
         return out
     except Exception as e:
-        _unconverged(out, "recovery-mode 打开失败：%s" % e)
+        _unconverged(out, t("recovery-mode 打开失败：%s", "Failed to open recovery-mode: %s") % e)
         notices.append(out["message"])
         return out
     try:
@@ -792,14 +793,14 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                       "file": str(dst)}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
-                _unconverged(out, "日志 JSON 损坏，需人工处理：%s" % jf.name)
+                _unconverged(out, t("日志 JSON 损坏，需人工处理：%s", "Journal JSON is corrupt; manual action required: %s") % jf.name)
                 continue
             if not isinstance(op, dict):
                 it = {"op": jf.stem, "reason": "journal_invalid",
                       "detail": "journal root is not an object", "file": str(jf)}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
-                _unconverged(out, "日志结构/语义非法，需人工处理：%s" % jf.name)
+                _unconverged(out, t("日志结构/语义非法，需人工处理：%s", "Journal structure/semantics are invalid; manual action required: %s") % jf.name)
                 continue
             kind, kerr = J.resolve_op_type(op)
             if kerr:
@@ -807,7 +808,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                       "reason": "journal_invalid", "detail": kerr, "file": str(jf)}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
-                _unconverged(out, "日志结构/语义非法，需人工处理：%s（%s）"
+                _unconverged(out, t("日志结构/语义非法，需人工处理：%s（%s）", "Journal structure/semantics are invalid; manual action required: %s (%s)")
                              % (jf.name, kerr))
                 continue
             if kind not in KNOWN_OPS:
@@ -815,7 +816,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                       "reason": "unknown_kind", "kind": kind}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
-                _unconverged(out, "未知操作类型 %r（%s）需人工处理" % (kind, jf.name))
+                _unconverged(out, t("未知操作类型 %r（%s）需人工处理", "Unknown operation type %r (%s); manual action required") % (kind, jf.name))
                 continue
             err = J.validate_journal_op(op)
             if err:
@@ -823,7 +824,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                       "reason": "journal_invalid", "detail": err, "file": str(jf)}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
-                _unconverged(out, "日志结构/语义非法，需人工处理：%s（%s）"
+                _unconverged(out, t("日志结构/语义非法，需人工处理：%s（%s）", "Journal structure/semantics are invalid; manual action required: %s (%s)")
                              % (jf.name, err))
                 continue
             entries = op["entries"]
@@ -834,7 +835,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                       "detail": "journal/entry state is needs_user; no automatic action"}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
-                _unconverged(out, "日志/条目处于 needs_user，不自动继续：%s" % jf.name)
+                _unconverged(out, t("日志/条目处于 needs_user，不自动继续：%s", "Journal/entry is in needs_user; not continuing automatically: %s") % jf.name)
                 continue
             failed = False
             # 逐 entry 对账；pending 表示已推进事实（如 tmp→dst）→ 再跑一轮直到无进展
@@ -863,7 +864,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                               "photo_id": e.get("photo_id")}
                         out["needs_user"].append(it)
                         _append_attention(root, it)
-                        _unconverged(out, "entry 需人工处理（%s #%s）：%s"
+                        _unconverged(out, t("entry 需人工处理（%s #%s）：%s", "Entry needs manual action (%s #%s): %s")
                                      % (jf.name, e.get("idx", idx), detail))
                         failed = True
                         break
@@ -872,7 +873,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
             unfinished = [e for e in entries
                           if e.get("state") not in ("done", "aborted", "rolled_back")]
             if unfinished:
-                _unconverged(out, "op %s 仍有 %d 条未完成" % (jf.name, len(unfinished)))
+                _unconverged(out, t("op %s 仍有 %d 条未完成", "Operation %s still has %d unfinished entr(y/ies)") % (jf.name, len(unfinished)))
             if failed:
                 # 保留现场：不改写/不删除日志文件，后续人工处理
                 continue
@@ -882,7 +883,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 data = json.dumps(op, ensure_ascii=False, sort_keys=True).encode("utf-8")
                 S.write_replace_atomic(jf, data)       # 唯一 tmp（独占创建）
             except Exception as e:
-                _unconverged(out, "日志写回失败（%s）：%s" % (jf.name, e))
+                _unconverged(out, t("日志写回失败（%s）：%s", "Failed to write back journal (%s): %s") % (jf.name, e))
                 continue
             if all_done:
                 try:
@@ -890,12 +891,12 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 except FileNotFoundError:
                     pass
                 except OSError as e:
-                    _unconverged(out, "日志删除失败（%s）：%s" % (jf.name, e))
+                    _unconverged(out, t("日志删除失败（%s）：%s", "Failed to delete journal (%s): %s") % (jf.name, e))
         if out["needs_user"]:
-            notices.append("上次文件操作有 %d 项需要人工确认（见 _needs_attention.json）"
+            notices.append(t("上次文件操作有 %d 项需要人工确认（见 _needs_attention.json）", "Previous file operations: %d item(s) need manual confirmation (see _needs_attention.json)")
                            % len(out["needs_user"]))
         if not out["converged"]:
-            notices.append("上次未完成操作对账未收敛：%s" % (out.get("message") or ""))
+            notices.append(t("上次未完成操作对账未收敛：%s", "Previous unfinished operations did not converge: %s") % (out.get("message") or ""))
     finally:
         rdb.close()
     return out
@@ -939,7 +940,7 @@ def flush_sidecar_dirty(lib, notices=None) -> int:
     try:
         v = json.loads(raw)
     except Exception:
-        notices.append("sidecar_dirty_json 解析失败，保留原值")
+        notices.append(t("sidecar_dirty_json 解析失败，保留原值", "Failed to parse sidecar_dirty_json; keeping original value"))
         return 0
     dirs = v if isinstance(v, list) else (v.get("dirs", []) if isinstance(v, dict) else [])
     dirs = [str(x) for x in dirs]
@@ -962,7 +963,7 @@ def flush_sidecar_dirty(lib, notices=None) -> int:
     except Exception:
         pass
     if remaining:
-        notices.append("Sidecar dirty flush：%d 个目录成功，%d 个目录保留待下次"
+        notices.append(t("Sidecar dirty flush：%d 个目录成功，%d 个目录保留待下次", "Sidecar dirty flush: %d folder(s) succeeded, %d folder(s) kept for next run")
                        % (len(done), len(remaining)))
     return len(done)
 
@@ -997,12 +998,12 @@ def compare_post_migration_fk(lib, notices=None):
         rows = S.fk_rows(root / "catalog.db")
         summ = S.fk_summary(rows)
     except Exception as e:
-        notices.append("迁移后 foreign_key_check 未完成：%s" % e)
+        notices.append(t("迁移后 foreign_key_check 未完成：%s", "Post-migration foreign_key_check did not complete: %s") % e)
         return None
     fa = latest.get("fk_after") or {}
     before_total = fa.get("total")
     if before_total is not None and summ["total"] != before_total:
-        msg = ("迁移后外键检查结果与恢复时不同：恢复时 %s 条，现在 %d 条"
+        msg = (t("迁移后外键检查结果与恢复时不同：恢复时 %s 条，现在 %d 条", "Post-migration foreign-key check differs from recovery baseline: %s row(s) then, %d row(s) now")
                % (before_total, summ["total"]))
         notices.append(msg)
         _append_attention(root, {"kind": "post_migration_fk_changed",

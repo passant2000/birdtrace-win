@@ -20,19 +20,8 @@ from ..i18n import t, sname
 from ..paths import assets_dir
 from .. import theme
 
-# DataV省级adcode -> priors区域码 (34省级行政区, 与priors表CN-*一一对应;
-# GeoJSON里的九段线feature(adcode=100000_JD)不参与着色, 仅由线层绘制)
-ADCODE_TO_REGION = {
-    110000: "CN-BJ", 120000: "CN-TJ", 130000: "CN-HE", 140000: "CN-SX",
-    150000: "CN-NM", 210000: "CN-LN", 220000: "CN-JL", 230000: "CN-HL",
-    310000: "CN-SH", 320000: "CN-JS", 330000: "CN-ZJ", 340000: "CN-AH",
-    350000: "CN-FJ", 360000: "CN-JX", 370000: "CN-SD", 410000: "CN-HA",
-    420000: "CN-HB", 430000: "CN-HN", 440000: "CN-GD", 450000: "CN-GX",
-    460000: "CN-HI", 500000: "CN-CQ", 510000: "CN-SC", 520000: "CN-GZ",
-    530000: "CN-YN", 540000: "CN-XZ", 610000: "CN-SN", 620000: "CN-GS",
-    630000: "CN-QH", 640000: "CN-NX", 650000: "CN-XJ", 710000: "CN-TW",
-    810000: "CN-HK", 820000: "CN-MO",
-}
+# DataV省级adcode -> priors区域码(定义已移至纯 Python china_geo, 供静态站复用)
+from ..core.china_geo import ADCODE_TO_REGION  # noqa: E402,F401
 
 # 高德栅格瓦片style(与amap_view._AMAP_TILES_STYLE同源, 单独内联免互相依赖)
 _AMAP_TILES_STYLE = (  # i18n:ok
@@ -176,6 +165,8 @@ class DistributionMapDialog(QDialog):
             self.setWindowTitle(t(f"{name} · 分布地图", f"{name} · Distribution map"))
         self.setWindowFlags(self.windowFlags() | Qt.WindowMinimizeButtonHint
                             | Qt.WindowMaximizeButtonHint)
+        self.setModal(False)
+        self.setWindowModality(Qt.NonModal)
         self.resize(1060, 720)
 
         v = QVBoxLayout(self)
@@ -226,6 +217,20 @@ class DistributionMapDialog(QDialog):
         html_path.write_text(html, encoding="utf-8")
         self.web.load(QUrl.fromLocalFile(str(html_path)))
 
+    def switch_species(self, code: str):
+        """复用窗口切换鸟种：更新标题与数据负载（省界底图无需重建）。"""
+        if code == self.code:
+            return
+        import json
+        self.code = code
+        sp = self.lib.species_info(code)
+        name = sname(sp["cn"], sp["en"])
+        self.setWindowTitle(t(f"{name} · 分布地图",
+                              f"{name} · Distribution map"))
+        payload = self._payload_fn() if self._payload_fn else \
+            region_tooltip_map(self.code)
+        self.js(f"apiSetValues({json.dumps(payload, ensure_ascii=False)})")
+
     def js(self, expr: str):
         if self._ready:
             self.web.page().runJavaScript(expr)
@@ -263,3 +268,27 @@ def _load_geojson() -> dict:
     for f in gj.get("features", []):
         f["id"] = str(f.get("properties", {}).get("adcode", ""))
     return gj
+
+def open_distribution_map(lib, win, code: str, *, owner=None,
+                          payload_fn=None):
+    """打开/复用非模态 DistributionMapDialog（单实例，切鸟种复用）。"""
+    from .window_registry import get_window_registry
+    from PySide6.QtWidgets import QWidget
+    reg = get_window_registry()
+    cls = globals()["DistributionMapDialog"]
+
+    def _switch(d, code_):
+        if hasattr(d, "switch_species"):
+            d.switch_species(code_)
+
+    if reg.has("distribution_map"):
+        ex = reg.get("distribution_map")
+        _switch(ex, code)
+        reg.present(ex)
+        return ex
+    dlg = cls(lib, win, code, parent=win, payload_fn=payload_fn)
+    if not isinstance(dlg, QWidget):
+        dlg.exec()
+        return dlg
+    return reg.open("distribution_map", lambda: dlg, owner=owner or win,
+                    category="A")

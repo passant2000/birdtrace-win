@@ -810,8 +810,9 @@ class LifePage(QWidget):
             pid = arow["id"]
 
             def _open_champ(_e, _pid=pid):
-                from .viewer import PhotoViewer
-                PhotoViewer(self.lib, self.win, _pid, [_pid]).exec()
+                from .viewer import open_photo_viewer
+                open_photo_viewer(self.lib, self.win, _pid, [_pid],
+                                  owner=self.win)
             pic.mousePressEvent = _open_champ
             body.addWidget(pic)
         kv = QVBoxLayout()
@@ -1058,9 +1059,10 @@ class LifePage(QWidget):
             pid = r["pid"]
 
             def _open(_e, _pid=pid):
-                from .viewer import PhotoViewer
+                from .viewer import open_photo_viewer
                 if _pid:
-                    PhotoViewer(self.lib, self.win, _pid, [_pid]).exec()
+                    open_photo_viewer(self.lib, self.win, _pid, [_pid],
+                                      owner=self.win)
             line.mousePressEvent = _open
             lay.addWidget(line)
         if len(rows) > 60:
@@ -1393,9 +1395,8 @@ class LifePage(QWidget):
 
     def _open_spot(self, spot_id: int):
         """点击鸟点卡: 开现成 SpotDetailDialog(不强造地图定位接口)。"""
-        from .map_page import SpotDetailDialog
-        dlg = SpotDetailDialog(self.lib, self.win, spot_id)
-        dlg.exec()
+        from .map_page import open_spot_detail
+        open_spot_detail(self.lib, self.win, spot_id, owner=self.win)
 
     # ---------- Tab4 徽章(stats_page 搬家) ----------
     def _build_badges(self, cv: QVBoxLayout):

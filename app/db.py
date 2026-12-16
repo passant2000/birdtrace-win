@@ -4159,6 +4159,7 @@ class Library:
         if len(cur) >= 2:
             groups.append(cur)
         changed = 0
+        changed_ids: list[int] = []
         for members in groups:
             best = None   # (conf, pid, code, rec_id, top5)
             for pid in members:
@@ -4199,7 +4200,10 @@ class Library:
                 self.conn.execute(
                     "UPDATE photos SET cand_json=NULL WHERE id=?", (pid,))
                 changed += 1
+                changed_ids.append(pid)
         if changed:
+            # BT-DB-007: 连拍统一改写 records/photos 后同事务标 dirty
+            self._mark_dirty_tx(photo_ids=changed_ids)
             self.conn.commit()
         return {"groups": len(groups), "changed": changed}
 
@@ -4277,6 +4281,16 @@ class Library:
 
     def close(self):
         self.conn.close()
+
+    def close_thread_conn(self):
+        """关闭当前工作线程的 thread-local SQLite 连接（非主线程调用；幂等）。"""
+        import threading
+        if threading.current_thread() is threading.main_thread():
+            return
+        try:
+            self.conn.close()
+        except Exception:
+            pass
 
     # ---------- 自动备份 ----------
     def maybe_backup(self, keep: int = 7, min_interval_h: float = 24.0,

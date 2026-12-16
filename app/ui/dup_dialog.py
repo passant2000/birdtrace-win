@@ -1800,8 +1800,8 @@ class DupDialog(QDialog):
                 if 0 <= self._focus < len(self._tiles) else ids[0]
         if pid not in ids:
             pid = ids[0]
-        from .viewer import PhotoViewer
-        PhotoViewer(self.lib, self.win, pid, ids).exec()
+        from .viewer import open_photo_viewer
+        open_photo_viewer(self.lib, self.win, pid, ids, owner=self.win)
 
     # ---------- 状态与按钮 ----------
     def _cur_group(self):
@@ -2249,3 +2249,23 @@ class DupDialog(QDialog):
             except RuntimeError:
                 pass
         super().done(r)
+
+def open_dup_dialog(lib, win, *, owner=None, on_closed=None):
+    """打开/复用非模态查重取舍窗口（单实例；重复打开置顶现有窗口）。"""
+    from .window_registry import get_window_registry
+    from PySide6.QtWidgets import QWidget
+    reg = get_window_registry()
+    cls = globals()["DupDialog"]
+    if reg.has("dupcull"):
+        ex = reg.get("dupcull")
+        reg.present(ex)
+        return ex
+    dlg = cls(lib, win)
+    if not isinstance(dlg, QWidget):
+        res = dlg.exec()
+        if on_closed:
+            on_closed(res)
+        return dlg
+    if on_closed:
+        dlg.finished.connect(lambda r=0: on_closed(r))
+    return reg.open("dupcull", lambda: dlg, owner=owner or win, category="A")

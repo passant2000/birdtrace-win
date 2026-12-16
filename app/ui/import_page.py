@@ -722,11 +722,17 @@ class ImportPage(QWidget):
         if tl is not None and hasattr(tl, "_open_cull"):
             tl._open_cull(ids)
             return
-        from .cull_dialog import CullDialog
-        dlg = CullDialog(self.lib, self.win, ids, parent=self.win)
-        dlg.exec()
-        if self.win is not None and hasattr(self.win, "library_changed"):
-            self.win.library_changed.emit()
+        from .cull_dialog import open_cull_dialog
+
+        def _after(_r=0):
+            try:
+                if self.win is not None and hasattr(
+                        self.win, "library_changed"):
+                    self.win.library_changed.emit()
+            except RuntimeError:
+                pass
+        open_cull_dialog(self.lib, self.win, ids, owner=self.win,
+                         on_closed=_after)
 
     # ---------- 地区 ----------
     def _load_regions(self):
@@ -779,13 +785,19 @@ class ImportPage(QWidget):
             sw("tempid")
             return
         from .temp_id_dialog import TempIdDialog
-        if getattr(self, "_tempid", None) is not None \
-                and self._tempid.isVisible():
-            self._tempid.raise_()
-            self._tempid.activateWindow()
-            return
-        self._tempid = TempIdDialog(self.lib, self.win, parent=self.win)
-        self._tempid.show()
+        from .window_registry import get_window_registry
+        reg = get_window_registry()
+
+        def _factory():
+            return TempIdDialog(self.lib, self.win, parent=self.win)
+        dlg = reg.open("temp_id_dialog", _factory, owner=self.win,
+                       category="A")
+        self._tempid = dlg
+        try:
+            dlg.destroyed.connect(
+                lambda *_: setattr(self, "_tempid", None))
+        except Exception:
+            pass
 
     def _pick_files(self):
         exts = " ".join(f"*{e}" for e in

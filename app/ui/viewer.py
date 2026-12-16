@@ -220,7 +220,10 @@ class PhotoViewer(QDialog):
         # 带最小化/最大化按钮: 大图查看时用户习惯先把窗口最大化
         self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
                             Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
-        self.setModal(True)
+        # 独立浏览/选片工作窗口：非模态，允许主窗口继续操作；
+        # 实例由 window_registry 统一持有/复用/清理（见 open_photo_viewer）。
+        self.setModal(False)
+        self.setWindowModality(Qt.NonModal)
         self.resize(1200, 780)
         self._build_ui()
         QShortcut(QKeySequence(Qt.Key_Left), self, self._prev)
@@ -238,6 +241,12 @@ class PhotoViewer(QDialog):
                       ("x", lambda: self._pick("reject")),
                       ("u", lambda: self._pick(""))]:
             QShortcut(QKeySequence(k), self, fn)
+        self._load()
+
+    def open_photo(self, photo_id: int, ids: list[int]):
+        """复用同一查看器实例切换当前照片/导航列表（独立非模态窗口）。"""
+        self.ids = list(ids or [])
+        self.index = self.ids.index(photo_id) if photo_id in self.ids else 0
         self._load()
 
     @property
@@ -783,10 +792,15 @@ class PhotoViewer(QDialog):
             self._sync_copyright_lab()
 
     def _compare_group(self):
-        from .compare_dialog import CompareDialog
-        dlg = CompareDialog(self.lib, self.win, self.ids[self.index])
-        dlg.exec()
-        self._load()
+        from .compare_dialog import open_compare_dialog
+
+        def _after(_r=0):
+            try:
+                self._load()
+            except RuntimeError:
+                pass
+        open_compare_dialog(self.lib, self.win, self.ids[self.index],
+                            owner=self.win, on_closed=_after)
 
     def _edit_tags(self):
         if not self.photo:
@@ -1056,3 +1070,28 @@ class PhotoViewer(QDialog):
         if self.index < len(self.ids) - 1:
             self.index += 1
             self._load()
+
+def open_photo_viewer(lib, win, photo_id: int, ids: list[int], *,
+                      owner=None, on_closed=None, viewer_cls=None):
+    """打开/复用非模态 PhotoViewer（单实例；重复打开切换照片并置顶）。"""
+    from .window_registry import get_window_registry
+    from PySide6.QtWidgets import QWidget
+    reg = get_window_registry()
+    cls = viewer_cls or globals()["PhotoViewer"]
+    if reg.has("photo_viewer"):
+        existing = reg.get("photo_viewer")
+        if hasattr(existing, "open_photo"):
+            existing.open_photo(photo_id, ids)
+        if on_closed is not None and hasattr(existing, "finished"):
+            existing.finished.connect(lambda _r=0: on_closed())
+        reg.present(existing)
+        return existing
+    dlg = cls(lib, win, photo_id, ids)
+    if not isinstance(dlg, QWidget):
+        # 兼容测试替身（非 QWidget stub 只实现 exec()）
+        dlg.exec()
+        return dlg
+    if on_closed is not None:
+        dlg.finished.connect(lambda _r=0: on_closed())
+    return reg.open("photo_viewer", lambda: dlg, owner=owner or win,
+                    category="A")

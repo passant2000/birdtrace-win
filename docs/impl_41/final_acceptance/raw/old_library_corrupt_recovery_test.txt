@@ -1,0 +1,19 @@
+ORIG_SIZE 2723840
+CORRUPTED 2723840
+CHOOSE_BACKUP count 7
+ CAND normal D:\tmp2\_accept_oldlib_corrupt\backups\catalog-20261201-1435.db 0
+ CAND normal D:\tmp2\_accept_oldlib_corrupt\backups\catalog-20261130-1132.db 0
+ CAND normal D:\tmp2\_accept_oldlib_corrupt\backups\catalog-20261120-1309.db 0
+ CAND normal D:\tmp2\_accept_oldlib_corrupt\backups\catalog-20261119-1226.db 0
+ CAND normal D:\tmp2\_accept_oldlib_corrupt\backups\catalog-20261118-1042.db 0
+ CAND normal D:\tmp2\_accept_oldlib_corrupt\backups\catalog-20261117-1030.db 0
+ CAND normal D:\tmp2\_accept_oldlib_corrupt\backups\catalog-20261116-0915.db 0
+NOTIFY detected a recovery that left no report (recovery_id=374b239e-0952-42d1-afa1-96d1d117f3d5.db-shm,374b239e-0952-42d1-afa1-96d1d117f3d5.db-wal); continuing normal startup
+NOTIFY detected a recovery that left no report (recovery_id=374b239e-0952-42d1-afa1-96d1d117f3d5.db-shm,374b239e-0952-42d1-afa1-96d1d117f3d5.db-wal); continuing normal startup
+GATE ready   elapsed 5.24
+NOTICES ["detected a recovery that left no report (recovery_id=374b239e-0952-42d1-afa1-96d1d117f3d5.db-shm,374b239e-0952-42d1-afa1-96d1d117f3d5.db-wal); continuing normal startup", "detected a recovery that left no report (recovery_id=374b239e-0952-42d1-afa1-96d1d117f3d5.db-shm,374b239e-0952-42d1-afa1-96d1d117f3d5.db-wal); continuing normal startup"]
+AFTER photos 760
+quick [<sqlite3.Row object at 0x0000027134012A10>]
+fk 0
+FILES ['.birdtrace.lock', 'amap.html', 'backups', 'birdtrace.log', 'catalog.corrupt-374b239e-0952-42d1-afa1-96d1d117f3d5.db', 'catalog.corrupt-374b239e-0952-42d1-afa1-96d1d117f3d5.db-shm', 'catalog.corrupt-374b239e-0952-42d1-afa1-96d1d117f3d5.db-wal', 'catalog.db', 'distribution_map.html', 'maplibre.html', 'migration', 'migration_map.html', 'recovery_reports', 'thumbnails']
+BACKUPS ['catalog-20261130-1132.db-shm', 'catalog-20261130-1132.db-wal', 'catalog-20261201-1435.db', 'catalog-20261201-1435.db-shm', 'catalog-20261201-1435.db-wal', 'catalog-20261217-060005.db', 'catalog-pre-migration-20261217-060005-22860.db', 'catalog-protect-20261217-060005-22860.db']

@@ -182,9 +182,8 @@ def make_group_menu(lib, win, photo_id: int, parent_widget, global_pos,
     elif act == a2:
         reidentify_group(lib, win, parent_widget, photo_id)
     elif act == a3:
-        from .compare_dialog import CompareDialog
-        dlg = CompareDialog(lib, win, photo_id)
-        dlg.exec()
+        from .compare_dialog import open_compare_dialog
+        open_compare_dialog(lib, win, photo_id, owner=win)
     elif act == a4:
         lib.split_from_group([photo_id])
         _after_change(lib, win)

@@ -1,0 +1,9 @@
+BUILD_SEC 3.0
+BEFORE {'photos': 50000, 'records': 54546, 'quick': [('ok',)], 'fk': 0, 'sec': 0.286}
+GATE ready  elapsed 5.03 notices []
+AFTER photos 50000
+AFTER quick [<sqlite3.Row object at 0x0000021116DFBE50>] fk 0
+BACKUP catalog-20261217-060054.db 40693760 {'photos': 50000, 'records': 54546, 'quick': [('ok',)], 'fk': 0, 'sec': 0.261}
+BACKUP catalog-pre-migration-20261217-060056-40748.db 43257856 {'photos': 50000, 'records': 54546, 'quick': [('ok',)], 'fk': 0, 'sec': 0.311}
+BACKUP catalog-protect-20261217-060053-40748.db 40693760 {'photos': 50000, 'records': 54546, 'quick': [('ok',)], 'fk': 0, 'sec': 0.248}
+BACKUP_DIR_TOTAL 124645376

@@ -1,0 +1,21 @@
+RUN 1 status ready elapsed 1.93
+ photos 50000 quick [<sqlite3.Row object at 0x0000029D6D208460>] fk 0
+RUN 2 status ready elapsed 2.12
+ photos 50000 quick [<sqlite3.Row object at 0x0000029D6D209450>] fk 0
+RUN 3 status ready elapsed 3.3
+ photos 50000 quick [<sqlite3.Row object at 0x0000029D6D27AB90>] fk 0
+BACKUP_COUNT 14 TOTAL 344113152
+  catalog-20261217-060054.db 40693760
+  catalog-20261217-060054.db-shm 32768
+  catalog-20261217-060054.db-wal 0
+  catalog-20261217-060104.db 43343872
+  catalog-20261217-060106.db 43343872
+  catalog-20261217-060109.db 43343872
+  catalog-pre-migration-20261217-060056-40748.db 43257856
+  catalog-pre-migration-20261217-060056-40748.db-shm 32768
+  catalog-pre-migration-20261217-060056-40748.db-wal 0
+  catalog-protect-20261217-060053-40748.db-shm 32768
+  catalog-protect-20261217-060053-40748.db-wal 0
+  catalog-protect-20261217-060103-47148.db 43343872
+  catalog-protect-20261217-060105-47148.db 43343872
+  catalog-protect-20261217-060108-47148.db 43343872

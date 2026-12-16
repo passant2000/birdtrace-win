@@ -43,6 +43,8 @@ class CompareDialog(QDialog):
         self.setWindowTitle(t("组内对比选片", "Compare & pick in burst"))
         self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
                             Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
+        self.setModal(False)
+        self.setWindowModality(Qt.NonModal)
         self.resize(1180, 760)
 
         from PySide6.QtGui import QKeySequence, QShortcut
@@ -296,3 +298,24 @@ class CompareDialog(QDialog):
                          "Sorted by aesthetic×confidence; ←→ to switch A, "
                          "1-5 to rate, K/P/X to mark")}
         self.hint_lab.setText(hints.get(self.rec_state, ""))
+
+def open_compare_dialog(lib, win, photo_id: int, *, owner=None, on_closed=None):
+    """打开/复用非模态 CompareDialog（单实例；重复打开置顶现有窗口）。"""
+    from .window_registry import get_window_registry
+    from PySide6.QtWidgets import QWidget
+    reg = get_window_registry()
+    cls = globals()["CompareDialog"]
+    if reg.has("compare_dialog"):
+        ex = reg.get("compare_dialog")
+        reg.present(ex)
+        return ex
+    dlg = cls(lib, win, photo_id)
+    if not isinstance(dlg, QWidget):
+        res = dlg.exec()
+        if on_closed:
+            on_closed(res)
+        return dlg
+    if on_closed:
+        dlg.finished.connect(lambda r=0: on_closed(r))
+    return reg.open("compare_dialog", lambda: dlg, owner=owner or win,
+                    category="A")

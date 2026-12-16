@@ -1436,35 +1436,35 @@ class SpeciesPage(QWidget):
         from PySide6.QtWidgets import QMessageBox
         from .migration_view import MigrationMapDialog
         # 非模态独立窗口: 已开着就切鸟种复用, 不重复开窗(下载慢, 用户
-        # 要边等边用其他功能)
-        existing = getattr(self, "_mig_dlg", None)
-        if existing is not None and existing.isVisible():
-            existing.switch_species(self.current_code)
-            existing.raise_()
-            existing.activateWindow()
-            return
+        # 要边等边用其他功能)；实例统一由 window_registry 管理生命周期。
+        from .window_registry import get_window_registry
+        reg = get_window_registry()
+
+        def _factory():
+            return MigrationMapDialog(self.lib, self.win, self.current_code,
+                                      parent=self)
         try:
-            dlg = MigrationMapDialog(self.lib, self.win, self.current_code,
-                                     parent=self)
+            dlg = reg.open(
+                "migration_map", _factory, owner=self.win, category="A",
+                on_reuse=lambda d: d.switch_species(self.current_code))
         except FileNotFoundError as e:   # git源码库缺maplibre等资产
             QMessageBox.warning(self, t("迁徙地图", "Migration map"), str(e))
             return
         self._mig_dlg = dlg
-        dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.destroyed.connect(lambda: setattr(self, "_mig_dlg", None))
-        dlg.show()
+        try:
+            dlg.destroyed.connect(lambda *_: setattr(self, "_mig_dlg", None))
+        except Exception:
+            pass
 
     def _open_distribution_map(self):
         # 局部import: WebEngine(194MB DLL)只在用户点击分布地图后才拉起
         from PySide6.QtWidgets import QMessageBox
-        from .distribution_map import DistributionMapDialog
+        from .distribution_map import open_distribution_map
         try:
-            dlg = DistributionMapDialog(self.lib, self.win, self.current_code,
-                                        parent=self)
+            open_distribution_map(self.lib, self.win, self.current_code,
+                                  owner=self.win)
         except FileNotFoundError as e:   # git源码库缺省界GeoJSON等资产
             QMessageBox.warning(self, t("分布地图", "Distribution map"), str(e))
-            return
-        dlg.exec()
 
     def _render_culture(self, code: str):
         stories = get_culture().stories_for(code)
@@ -1544,6 +1544,7 @@ class SpeciesPage(QWidget):
             self._show_detail(self.current_code, restore=True)
 
     def _open(self, photo_id: int, ids: list[int]):
-        dlg = PhotoViewer(self.lib, self.win, photo_id, ids)
-        dlg.exec()
-        self.refresh()
+        from .viewer import open_photo_viewer
+        open_photo_viewer(self.lib, self.win, photo_id, ids,
+                          owner=self.win, on_closed=self.refresh,
+                          viewer_cls=PhotoViewer)

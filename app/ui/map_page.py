@@ -509,6 +509,8 @@ class SpotDetailDialog(QDialog):
         # 可最小化/最大化(0.8.4用户: 详情页不能放大)
         self.setWindowFlags(self.windowFlags() | Qt.WindowMinimizeButtonHint
                             | Qt.WindowMaximizeButtonHint)
+        self.setModal(False)
+        self.setWindowModality(Qt.NonModal)
         self.setWindowTitle(t("鸟点详情", "Spot details"))
         self.resize(1080, 760)
         self.setWindowState(self.windowState() | Qt.WindowMaximized)
@@ -871,8 +873,10 @@ class SpotDetailDialog(QDialog):
         item = PhotoGridItem(pm if not pm.isNull() else None, label=label,
                              tile=self._tile)
         item.setCursor(Qt.PointingHandCursor)
-        item.mousePressEvent = lambda e, pid=photo_id: \
-            PhotoViewer(self.lib, self.win, pid, ids).exec()
+        def _open_viewer(_e, pid=photo_id, _ids=ids):
+            from .viewer import open_photo_viewer
+            open_photo_viewer(self.lib, self.win, pid, _ids, owner=self.win)
+        item.mousePressEvent = _open_viewer
         return item
 
     def _edit(self):
@@ -1309,10 +1313,15 @@ class MapPage(QWidget):
 
     def _open_detail(self, spot_id: int):
         self._hide_popup()
-        dlg = SpotDetailDialog(self.lib, self.win, spot_id, self)
-        dlg.exec()
-        if dlg.deleted:
-            self.refresh()
+
+        def _after(dlg):
+            try:
+                if getattr(dlg, "deleted", False):
+                    self.refresh()
+            except RuntimeError:
+                pass
+        open_spot_detail(self.lib, self.win, spot_id, owner=self.win,
+                         on_finished=_after)
 
     def _edit_spot(self, spot_id: int):
         dlg = SpotEditDialog(self.lib, self.lib.spot_info(spot_id), self)
@@ -1458,3 +1467,24 @@ class MapPage(QWidget):
         else:
             # 坐标只在选点时有意义; 平时给用户看一串经纬度是开发者信息
             self.coord_label.setText(t(f"缩放 {w_z:.0f}", f"Zoom {w_z:.0f}"))
+
+def open_spot_detail(lib, win, spot_id: int, *, owner=None, on_finished=None):
+    """打开/复用非模态鸟点详情窗口（单实例；重复打开置顶现有窗口）。"""
+    from .window_registry import get_window_registry
+    from PySide6.QtWidgets import QWidget
+    reg = get_window_registry()
+    cls = globals()["SpotDetailDialog"]
+    if reg.has("spot_detail"):
+        ex = reg.get("spot_detail")
+        reg.present(ex)
+        return ex
+    dlg = cls(lib, win, spot_id)
+    if not isinstance(dlg, QWidget):
+        res = dlg.exec()
+        if on_finished:
+            on_finished(dlg)
+        return dlg
+    if on_finished:
+        dlg.finished.connect(lambda r=0: on_finished(dlg))
+    return reg.open("spot_detail", lambda: dlg, owner=owner or win,
+                    category="A")

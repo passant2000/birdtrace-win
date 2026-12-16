@@ -476,6 +476,11 @@ class _DataPackWorker(QThread):
             self.finished_work.emit("error", str(e))
         except Exception as e:   # 兜底: 不弹堆栈, 一句人话
             self.finished_work.emit("error", f"{t('更新失败', 'Update failed')}：{e}")
+        finally:
+            try:
+                self.lib.close_thread_conn()
+            except Exception:
+                pass
 
 
 class SettingsPage(QWidget):
@@ -1342,6 +1347,8 @@ class SettingsPage(QWidget):
             old.aes_worker.stop()
             old.aes_worker.wait(3000)
         from .main_window import MainWindow
+        from .window_registry import get_window_registry
+        get_window_registry().close_all(owner=old)
         new = MainWindow(old.lib, old.assets)
         new.show()
         new.switch_to("settings")

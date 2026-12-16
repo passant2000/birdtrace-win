@@ -658,6 +658,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             self._fs_dirty = True
 
     def _open(self, photo_id: int, ids: list[int]):
-        dlg = PhotoViewer(self.lib, self.win, photo_id, ids)
-        dlg.exec()
-        self.refresh()
+        from ..viewer import open_photo_viewer
+        open_photo_viewer(self.lib, self.win, photo_id, ids,
+                          owner=self.win, on_closed=self.refresh,
+                          viewer_cls=PhotoViewer)

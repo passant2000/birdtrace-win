@@ -1,0 +1,6 @@
+CHOOSE 7
+GATE ready  elapsed 4.96
+NOTICES []
+AFTER photos 760 records 756 quick [<sqlite3.Row object at 0x000001F2157120E0>] fk 0
+REPORTS ['d0d9b7c6-7c3f-461c-b208-a16bd98f134b-baseline.json', 'd0d9b7c6-7c3f-461c-b208-a16bd98f134b.json']
+SECOND ready  notices []

@@ -1091,17 +1091,23 @@ class SelectBarMixin:
         """开过片对话框(WP-TL批次提供); 小结按钮交给时间线现成能力
         (share/collection=按ids的内核, export=导出向导); 返回后刷新+发信号
         (星级/标记不在数据签名里, refresh用force防签名门吞掉)。"""
-        from ..cull_dialog import CullDialog
-        dlg = CullDialog(self.lib, self.win, ids, parent=self.win, handlers={
-            "share": self._batch_share_ids,
-            "collection": lambda pids: self._add_to_collection_ids(
-                list(pids), self.win),
-            "export": lambda _pids: self._export_wizard(),
-        })
-        dlg.exec()
-        self.refresh(force=True)
-        if hasattr(self.win, "library_changed"):
-            self.win.library_changed.emit()
+        from ..cull_dialog import open_cull_dialog
+
+        def _after(_r=0):
+            try:
+                self.refresh(force=True)
+                if hasattr(self.win, "library_changed"):
+                    self.win.library_changed.emit()
+            except RuntimeError:
+                pass
+        open_cull_dialog(
+            self.lib, self.win, ids, owner=self.win, on_closed=_after,
+            handlers={
+                "share": self._batch_share_ids,
+                "collection": lambda pids: self._add_to_collection_ids(
+                    list(pids), self.win),
+                "export": lambda _pids: self._export_wizard(),
+            })
 
     # ---------- 批量改鸟种(TL4/TL6) ----------
 

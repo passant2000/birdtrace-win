@@ -26,7 +26,7 @@ def main():
         "INSERT OR REPLACE INTO exif(photo_id, artist) VALUES(?,?)",
         (pid, "EXIF Artist"))
     lib.conn.commit()
-    from app.ui.share_dialog import default_photographer
+    from app.core.share_meta import default_photographer
     src = (PROJ / "app" / "ui" / "share_dialog.py").read_text(encoding="utf-8")
     check("default_photographer(" in src and "_build_info" in src,
           "ShareDialog._build_info 调用统一署名函数")

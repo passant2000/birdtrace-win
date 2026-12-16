@@ -374,6 +374,12 @@ class GroupRescueWorker(QThread):
                     pass
 
     def run(self):
+        try:
+            self._run_impl()
+        finally:
+            self.lib.close_thread_conn()
+
+    def _run_impl(self):
         import json as _json
         import subprocess
         from ..ai.recognize_sub import build_worker_cmd

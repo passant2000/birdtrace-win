@@ -1,0 +1,6 @@
+BEFORE {"photos": 760, "records": 756, "species": 11171, "quarantine": 0, "photo_tags": 1, "collections": 0, "quick": [["ok"]], "fk": 0}
+GATE ready  elapsed 2.31
+NOTICES []
+AFTER_LIVE {"photos": 760, "records": 756, "species": 11171, "quarantine": 0, "photo_tags": 1, "collections": 0, "quick": [["ok"]], "fk": 0}
+schema_attention []
+BACKUPS [('catalog-20261201-1435.db', 2723840), ('catalog-20261217-062658.db', 2723840), ('catalog-pre-migration-20261217-062658-49740.db', 2723840), ('catalog-protect-20261217-062657-49740.db', 2723840)]

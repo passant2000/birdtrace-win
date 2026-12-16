@@ -81,7 +81,8 @@ class CullDialog(QDialog):
         self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
                             Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
         self.setMinimumSize(760, 520)
-        self.setModal(True)
+        self.setModal(False)
+        self.setWindowModality(Qt.NonModal)
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(8)
@@ -609,3 +610,24 @@ class CullDialog(QDialog):
         except Exception:
             pass                # 设置表异常不拦关闭
         super().done(r)
+
+def open_cull_dialog(lib, win, photo_ids, *, owner=None, handlers=None,
+                     on_closed=None):
+    """打开/复用非模态过片窗口（单实例；重复打开置顶现有窗口）。"""
+    from .window_registry import get_window_registry
+    from PySide6.QtWidgets import QWidget
+    reg = get_window_registry()
+    cls = globals()["CullDialog"]
+    if reg.has("cull"):
+        ex = reg.get("cull")
+        reg.present(ex)
+        return ex
+    dlg = cls(lib, win, photo_ids, parent=win, handlers=handlers)
+    if not isinstance(dlg, QWidget):
+        res = dlg.exec()
+        if on_closed:
+            on_closed(res)
+        return dlg
+    if on_closed:
+        dlg.finished.connect(lambda r=0: on_closed(r))
+    return reg.open("cull", lambda: dlg, owner=owner or win, category="A")

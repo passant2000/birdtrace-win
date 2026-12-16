@@ -1,0 +1,11 @@
+BEFORE {"photos": 760, "records": 756, "species": 11171, "quarantine": 0, "photo_tags": 1, "collections": 0, "quick": [["ok"]], "fk": 0}
+GATE ready   elapsed 2.64
+NOTICES []
+AFTER_LIVE {"photos": 760, "records": 756, "species": 11171, "quarantine": 0, "photo_tags": 1, "collections": 0, "quick": [["ok"]], "fk": 0}
+schema_attention []
+FILES ['.birdtrace.lock', 'amap.html', 'backups', 'birdtrace.log', 'catalog.db', 'distribution_map.html', 'maplibre.html', 'migration', 'migration_map.html', 'thumbnails']
+BACKUPS ['catalog-20261116-0915.db', 'catalog-20261117-1030.db', 'catalog-20261118-1042.db', 'catalog-20261119-1226.db', 'catalog-20261120-1309.db', 'catalog-20261130-1132.db', 'catalog-20261201-1435.db', 'catalog-20261217-055916.db', 'catalog-pre-migration-20261217-055916-14600.db', 'catalog-protect-20261217-055915-14600.db']
+BACKUP_CHECK catalog-20261201-1435.db 2723840 {'photos': 760, 'records': 756, 'species': 11171, 'quarantine': 0, 'photo_tags': 1, 'collections': 0, 'quick': [('ok',)], 'fk': 0}
+BACKUP_CHECK catalog-20261217-055916.db 2723840 {'photos': 760, 'records': 756, 'species': 11171, 'quarantine': 0, 'photo_tags': 1, 'collections': 0, 'quick': [('ok',)], 'fk': 0}
+BACKUP_CHECK catalog-pre-migration-20261217-055916-14600.db 2723840 {'photos': 760, 'records': 756, 'species': 11171, 'quarantine': 0, 'photo_tags': 1, 'collections': 0, 'quick': [('ok',)], 'fk': 0}
+BACKUP_CHECK catalog-protect-20261217-055915-14600.db 2723840 {'photos': 760, 'records': 756, 'species': 11171, 'quarantine': 0, 'photo_tags': 1, 'collections': 0, 'quick': [('ok',)], 'fk': 0}

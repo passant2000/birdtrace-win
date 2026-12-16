@@ -577,10 +577,9 @@ class HomePage(QWidget):
         self.content_lay.addWidget(card)
 
     def _open(self, photo_id: int, ids: list[int]):
-        from .viewer import PhotoViewer
-        dlg = PhotoViewer(self.lib, self.win, photo_id, ids)
-        dlg.exec()
-        self.refresh()
+        from .viewer import open_photo_viewer
+        open_photo_viewer(self.lib, self.win, photo_id, ids,
+                          owner=self.win, on_closed=self.refresh)
 
     # ---------- 快速入口 ----------
     def _quick_card(self):

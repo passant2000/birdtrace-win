@@ -45,6 +45,12 @@ class SharpnessWorker(QThread):
 
     def run(self):
         try:
+            self._run_pipeline()
+        finally:
+            self.lib.close_thread_conn()
+
+    def _run_pipeline(self):
+        try:
             self._run_impl()
         except Exception as e:          # 兜底: 任何异常也要发完成信号,
             self.lib.conn.commit()      # 界面不能卡在「计算中」

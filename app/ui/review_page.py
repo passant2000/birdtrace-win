@@ -402,7 +402,7 @@ class ReviewPage(QWidget):
             self.win.library_changed.emit()
 
     def _view(self, item: dict):
-        from .viewer import PhotoViewer
-        dlg = PhotoViewer(self.lib, self.win, item["photo_id"], [item["photo_id"]])
-        dlg.exec()
-        self.refresh()
+        from .viewer import open_photo_viewer
+        open_photo_viewer(self.lib, self.win, item["photo_id"],
+                          [item["photo_id"]], owner=self.win,
+                          on_closed=self.refresh)

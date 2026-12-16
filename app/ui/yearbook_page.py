@@ -298,11 +298,9 @@ class YearbookPage(QWidget):
 
     def _export_poster(self):
         """年鉴的另一种形式: 竖版年度长图(旧「年度报告」对话框)。"""
-        from .report_dialog import YearlyReportDialog
-        dlg = YearlyReportDialog(self.lib, self.win, self.win)
-        if self._year:
-            dlg.set_year(str(self._year))
-        dlg.show()
+        from .report_dialog import open_yearly_report
+        open_yearly_report(self.lib, self.win, self._year or None,
+                           owner=self.win)
 
     def _zoom_changed(self, _i):
         fit, factor = self.zoom_combo.currentData() or (True, 1.0)

@@ -66,6 +66,11 @@ class _ExportWorker(QThread):
         except Exception as e:
             # 出错收尾: 已复制的文件保留, 报告错误文本给界面收尾
             self.done.emit(done_all, failed, False, str(e))
+        finally:
+            try:
+                self.lib.close_thread_conn()
+            except Exception:
+                pass
 
 
 class ExportDialog(QDialog):

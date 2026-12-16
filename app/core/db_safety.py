@@ -824,7 +824,9 @@ def write_recovery_report(root, M, *, result: str = "completed",
         "fk_after": (fk_after or M.get("results", {}).get("fk_after") or {}),
         "added": added if added is not None else [],
         "missing": missing if missing is not None else [],
-        "history_orphan_note": "fk_baseline 为原始备份的历史外键异常，恢复保留、不删除任何记录",
+        # Recovery-report JSON contract field (data, not UI copy); consumed by
+        # diagnostic export, never rendered as a UI label.
+        "history_orphan_note": "fk_baseline 为原始备份的历史外键异常，恢复保留、不删除任何记录",  # i18n:ok -- JSON data field
     }
     if extra:
         doc.update(extra)
@@ -846,7 +848,9 @@ def scan_startup_residues(root) -> dict:
     root = Path(root)
     out = {"blocking_reason": "", "blocking_files": [], "notices": [], "r": {}}
     entries = list(root.iterdir()) if root.is_dir() else []
-    archives = [p for p in entries if p.name.startswith("catalog.corrupt-") and p.is_file()]
+    archives = [p for p in entries
+                if p.name.startswith("catalog.corrupt-")
+                and p.name.endswith(".db") and p.is_file()]
     tmps = [p for p in entries if p.name.startswith("catalog.restoring-") and p.name.endswith(".tmp")]
     marker_tmps = [p for p in entries if p.name.startswith(".db_recovery.json.") and p.name.endswith(".tmp")]
     db_exists = (root / "catalog.db").exists()

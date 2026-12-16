@@ -90,8 +90,9 @@ class BadgeEvidenceDialog(QDialog):
     def _goto(self, kind: str, item_id):
         self.accept()
         if kind == "photo":
-            from .viewer import PhotoViewer
-            PhotoViewer(self.lib, self.win, item_id, [item_id]).exec()
+            from .viewer import open_photo_viewer
+            open_photo_viewer(self.lib, self.win, item_id, [item_id],
+                              owner=self.win)
         elif kind == "species":
             self.win.open_species(item_id)
         elif kind == "spot":

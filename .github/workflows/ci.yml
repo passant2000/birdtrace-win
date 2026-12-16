@@ -16,21 +16,40 @@ jobs:
         with:
           python-version: "3.13"
 
-      # 仓库不含模型与大部分数据文件, CI 只跑不依赖它们的纯标准库检查;
-      # tools/verify_*.py 需要配好 assets/ 的开发机, 不在 CI 跑。
+      # 仓库不含模型与大部分数据文件，本 job 只跑不依赖它们的静态检查；
+      # 无模型功能脚本与占位冒烟在下方 functional-checks 独立运行。
       - name: compileall (语法)
+        if: ${{ !cancelled() }}
         run: python -m compileall -q app tools
 
       - name: check_undef_names (未定义名字)
+        if: ${{ !cancelled() }}
         run: python tools/check_undef_names.py
 
       - name: check_dead_code (死代码)
+        if: ${{ !cancelled() }}
         run: python tools/check_dead_code.py
 
       - name: check_i18n_static (裸中文)
+        if: ${{ !cancelled() }}
         run: python tools/check_i18n_static.py
 
-      - name: check_secrets (明文密钥)
+  # 安全红线独立 job：与 static/functional 并行，任何测试失败都不会跳过密钥扫描。
+  security-checks:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: check_secrets (明文密钥，独立 job 必跑)
+        if: ${{ !cancelled() }}
         run: python tools/check_secrets.py --tracked-only
 
   # BT-CI-001: 精选无模型依赖 verify 脚本 + 占位模型冒烟。
@@ -57,50 +76,68 @@ jobs:
         run: python -m pip install --disable-pip-version-check pillow blake3
 
       - name: 静态站清单/原子重建/旧部署清理保护 (PRIV-001)
+        if: ${{ !cancelled() }}
         run: python -X utf8 tools/verify_b6_priv_001.py
 
       - name: XMP 合并写回 10 场景矩阵 (XMP-001)
+        if: ${{ !cancelled() }}
         run: python -X utf8 tools/verify_b6_xmp_001.py
 
       - name: 数据包出厂快照/事务恢复 (PACK-001/002)
+        if: ${{ !cancelled() }}
         run: python -X utf8 tools/verify_b6_pack_001_002.py
 
       - name: 缺模型对话框/运行时资源清单/许可严格模式 (PKG-001/PKG-VERIFY-001/LIC)
+        if: ${{ !cancelled() }}
+        shell: bash
         run: |
-          python -X utf8 tools/verify_b6_pkg_001.py
-          python -X utf8 tools/verify_b6_lic_001_002.py
-          python -X utf8 tools/verify_b6_config_sec.py
+          fail=0
+          python -X utf8 tools/verify_b6_pkg_001.py || fail=1
+          python -X utf8 tools/verify_b6_lic_001_002.py || fail=1
+          python -X utf8 tools/verify_b6_config_sec.py || fail=1
+          exit $fail
 
       - name: 占位模型干净解压冒烟 (PKG-VERIFY-002 placeholder)
+        if: ${{ !cancelled() }}
         run: python -X utf8 tools/verify_b6_placeholder_smoke.py
 
       - name: B1 恢复底座独立复核精选 (G/H/K/M/N 中的无模型脚本)
+        if: ${{ !cancelled() }}
+        shell: bash
         run: |
-          python -X utf8 tools/verify_db_recovery_partial_archive.py
-          python -X utf8 tools/verify_db_recovery_fk_history.py
-          python -X utf8 tools/verify_db_recovery_tmp_ownership.py
-          python -X utf8 tools/verify_db_recovery_baseline_rebuild.py
-          python -X utf8 tools/verify_atomic_write.py
-          python -X utf8 tools/verify_ops_journal_writer.py
+          fail=0
+          python -X utf8 tools/verify_db_recovery_partial_archive.py || fail=1
+          python -X utf8 tools/verify_db_recovery_fk_history.py || fail=1
+          python -X utf8 tools/verify_db_recovery_tmp_ownership.py || fail=1
+          python -X utf8 tools/verify_db_recovery_baseline_rebuild.py || fail=1
+          python -X utf8 tools/verify_atomic_write.py || fail=1
+          python -X utf8 tools/verify_ops_journal_writer.py || fail=1
+          exit $fail
 
       - name: B2/B3/B5 无 Qt 精选回归（人工数据/文件安全/dirty/统计）
+        if: ${{ !cancelled() }}
+        shell: bash
         run: |
-          python -X utf8 tools/verify_b2_ai_001.py
-          python -X utf8 tools/verify_b2_cull_001.py
-          python -X utf8 tools/verify_b2_fs_001.py
-          python -X utf8 tools/verify_b2_share_001.py
-          python -X utf8 tools/verify_b2_tag_001.py
-          python -X utf8 tools/verify_b3_db_007.py
-          python -X utf8 tools/verify_b3_fs_002_004.py
-          python -X utf8 tools/verify_b3_fs_003.py
-          python -X utf8 tools/verify_b3_fs_005.py
-          python -X utf8 tools/verify_b3_imp_003.py
-          python -X utf8 tools/verify_b3_journal_exporter.py
-          python -X utf8 tools/verify_b3_journal_raw_001.py
-          python -X utf8 tools/verify_b5_db_stats.py
+          fail=0
+          fail=0
+          for f in tools/verify_b2_ai_001.py tools/verify_b2_cull_001.py \
+                   tools/verify_b2_fs_001.py tools/verify_b2_share_001.py \
+                   tools/verify_b2_tag_001.py tools/verify_b3_db_007.py \
+                   tools/verify_b3_fs_002_004.py tools/verify_b3_fs_003.py \
+                   tools/verify_b3_fs_005.py tools/verify_b3_imp_003.py \
+                   tools/verify_b3_journal_exporter.py \
+                   tools/verify_b3_journal_raw_001.py \
+                   tools/verify_b5_db_stats.py; do
+            python -X utf8 "$f" || fail=1
+          done
+          exit $fail
 
       - name: 打包/文档/CI 自检
+        if: ${{ !cancelled() }}
+        shell: bash
         run: |
-          python -X utf8 tools/verify_zip_release.py
-          python -X utf8 tools/verify_public_docs.py
-          python -X utf8 tools/verify_b6_ci.py
+          fail=0
+          python -X utf8 tools/verify_zip_release.py || fail=1
+          python -X utf8 tools/verify_public_docs.py || fail=1
+          python -X utf8 tools/verify_b6_ci.py || fail=1
+          exit $fail

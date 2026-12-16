@@ -711,8 +711,9 @@ class _BestTile(RoundedThumb):
 
     def mousePressEvent(self, e):
         if self._pid:
-            from .viewer import PhotoViewer
-            PhotoViewer(self.lib, self.win, self._pid, list(self._ids)).exec()
+            from .viewer import open_photo_viewer
+            open_photo_viewer(self.lib, self.win, self._pid,
+                              list(self._ids), owner=self.win)
         super().mousePressEvent(e)
 
 

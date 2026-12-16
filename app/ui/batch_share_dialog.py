@@ -128,6 +128,11 @@ class _CardsWorker(QThread):
             except OSError:
                 pass
             self.done.emit(exported, offline, False, str(e))
+        finally:
+            try:
+                self._dlg.lib.close_thread_conn()
+            except Exception:
+                pass
 
 
 class BatchShareDialog(QDialog):

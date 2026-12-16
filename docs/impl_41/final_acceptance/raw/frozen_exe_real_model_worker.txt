@@ -1,0 +1,6 @@
+COMMAND: D:/tmp2/_impl_41/packaging/dist/birdtrace/鸟迹BirdTrace.exe --recognize-worker --assets D:/tmp2/_impl_41/packaging/dist/birdtrace/assets --cpu --conf 0.25 --engine sp
+STDIN: '1\tD:/tmp2/_impl_41/data/test_images/Alcedo_atthis.jpg\tCN\t\n'
+EXIT_CODE= 0 ELAPSED= 7.46
+STDOUT: {"ok": true, "pid": 1, "records": [{"species_code": "comkin1", "confidence": 0.9999726518798562, "source": "sp", "box": [246, 120, 807, 587], "top5": [{"code": "comkin1", "en": "Common_Kingfisher", "sci": "Alcedo atthis", "prob": 0.9999726518798562, "rank": 1}, {"code": "blykin1", "en": "Blyths_Kingfisher", "sci": "Alcedo hercules", "prob": 7.4960898023460335e-06, "rank": 2}, {"code": "blekin1", "en": "Blue-eared_Kingfisher", "sci": "Alcedo meninting", "prob": 3.011767831537982e-07, "rank": 3}, {"code": "bcnher", "en": "Black-crowned_Night_Heron", "sci": "Nycticorax nycticorax", "prob": 6.207572523624359e-09, "rank": 4}, {"code": "bkbkin1", "en": "Black-backed_Dwarf-Kingfisher", "sci": "Ceyx erithaca", "prob": 4.289833096040409e-09, "rank": 5}]}]}
+
+STDERR: 
