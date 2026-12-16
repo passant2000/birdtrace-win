@@ -281,8 +281,34 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             "SELECT IFNULL(SUM(id * (IFNULL(rating,0) + 1)),0), "
             "IFNULL(SUM(id * CASE pick WHEN 'keep' THEN 1 WHEN 'pending' "
             "THEN 2 WHEN 'reject' THEN 3 ELSE 0 END),0) FROM photos").fetchone()
+        # BT-TL-001: 标签/作品集关系变化的廉价校验和（关联表增删/变更后
+        # 时间线标签/作品集筛选与胶囊必须重建，不能被旧签名吞掉）。
+        pt = c.execute(
+            "SELECT COUNT(*), IFNULL(SUM(photo_id),0), IFNULL(SUM(tag_id),0), "
+            "IFNULL(SUM(photo_id * tag_id),0) FROM photo_tags").fetchone()
+        cp = c.execute(
+            "SELECT COUNT(*), IFNULL(SUM(photo_id),0), "
+            "IFNULL(SUM(collection_id),0), "
+            "IFNULL(SUM(photo_id * collection_id),0) "
+            "FROM collection_photos").fetchone()
+        tt = c.execute("SELECT COUNT(*), IFNULL(MAX(id),0) FROM tags").fetchone()
+        cc = c.execute(
+            "SELECT COUNT(*), IFNULL(MAX(id),0) FROM collections").fetchone()
+        # BT-SP-001 × BT-TL-001 同源：人工确认/改判只改 confirmed_code，
+        # 时间线主鸟种标签/胶囊同样需要失效（confirmed 变化摘要 + 生效率）。
+        e = c.execute(
+            "SELECT COUNT(DISTINCT COALESCE(confirmed_code, species_code)), "
+            "COUNT(confirmed_code) FROM records").fetchone()
+        conf = tuple((row[0], row[1]) for row in c.execute(
+            "SELECT id, COALESCE(confirmed_code, species_code) "
+            "FROM records WHERE confirmed_code IS NOT NULL ORDER BY id"
+        ).fetchall())
         return (p[0], p[1], r[0], r[1], r[2], datetime.date.today(),
-                g, self._collapse_on(), m[0], m[1])
+                g, self._collapse_on(), m[0], m[1],
+                pt[0], pt[1], pt[2], pt[3],
+                cp[0], cp[1], cp[2], cp[3],
+                tt[0], tt[1], cc[0], cc[1],
+                e[0], e[1], conf)
 
     def _collapse_on(self) -> bool:
         """连拍折叠生效: 开关开 且 不在多选模式(多选必须看到每一张)。"""
@@ -305,6 +331,10 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             force = True
             self._fs_dirty = False
         if not force and self._tl_sig == self._data_sig():
+            # BT-SELECT-001: 其他页面移除照片后即使签名未触发重建，也要
+            # 清理选择集中的失效 ID 并刷新计数/工具条。
+            if self._prune_selected():
+                self._sync_sel_ui()
             return
         if hasattr(self, "tag_filter"):
             self._refresh_tag_filter()
@@ -439,6 +469,9 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         total = sum(counts.values())
         self.title.set_title(tn(f"时间线 · {total} 张照片", f"Timeline · {total} photo",
                                   f"Timeline · {total} photos", total))
+        # BT-SELECT-001: 刷新时按当前有效照片 ID 清理失效选择（跨筛选
+        # 隐藏但仍存在的选择按拍板 5.7 保留并在工具条提示「隐藏项 N 张」）。
+        self._prune_selected()
         self._sync_sel_ui()
         # 活动筛选胶囊(TL5): 六维下拉变化必走refresh(force=True)→这里重建;
         # 同时刷新头部「过片」按钮的可用态(可见照片数由本次refresh得出)

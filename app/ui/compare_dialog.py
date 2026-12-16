@@ -20,7 +20,8 @@ from ..core import rating_sync
 from ..db import mark_tier
 from ..i18n import t
 from .burst_actions import group_photo_ids
-from .viewer import ZoomableView
+from .viewer import (ZoomableView, media_problem_text,
+                     unreadable_image_text)
 
 MODES = ("safe", "assist", "loose")
 
@@ -198,6 +199,22 @@ class CompareDialog(QDialog):
     def _b_cur(self):
         return self.ranked[self.b_idx] if self.ranked else None
 
+    def _refresh_ranking(self):
+        """BT-CMP-001: 人工打星/改选片后按当前模式重算推荐排序。
+        保持用户当前浏览的 A 格不重置；B 格尽量保持同一张照片（仍在
+        推荐集内则跟随其新排名，否则按原索引钳制）。"""
+        cur_b = self._b_cur()
+        self.ranked, self.rec_state = self._recommend(self.mode)
+        if not self.ranked:
+            self.b_idx = 0
+            return
+        if cur_b is not None:
+            for i, f in enumerate(self.ranked):
+                if f["id"] == cur_b["id"]:
+                    self.b_idx = i
+                    return
+        self.b_idx = min(self.b_idx, len(self.ranked) - 1)
+
     def _rate(self, n: int):
         f = self._cur()
         if not f:
@@ -206,6 +223,7 @@ class CompareDialog(QDialog):
         # JPEG 的 XMP(rating_writeback, 默认关, 关闭时行为与从前一致)
         rating_sync.set_rating(self.lib, [f["id"]], n)
         f["rating"] = n
+        self._refresh_ranking()
         self._render()
 
     def _pick(self, pick: str):
@@ -214,6 +232,7 @@ class CompareDialog(QDialog):
             return
         self.lib.set_pick([f["id"]], pick)
         f["pick"] = pick
+        self._refresh_ranking()
         self._render()
 
     # ---------- 渲染 ----------
@@ -244,10 +263,29 @@ class CompareDialog(QDialog):
                 f"{t('识别把握', 'confidence')} {(f['conf'] or 0):.0%}"
                 f" = {f['score']:.1f}{risk}{recommend}")
 
+    def _show_side(self, side: int, frame: dict | None):
+        """BT-CMP-002: 单格加载；离线/缺失/损坏显示占位说明，不白屏。"""
+        view = self.views[side]
+        if not frame:
+            view.set_placeholder(None)
+            view.set_image("")
+            return
+        path = frame.get("path") or ""
+        problem = media_problem_text(path) if path else media_problem_text("")
+        if problem:
+            view.set_placeholder(None)
+            view.set_image("")
+            view.set_placeholder(problem)
+            return
+        view.set_placeholder(None)
+        if not view.set_image(path):
+            view.set_image("")
+            view.set_placeholder(unreadable_image_text(path))
+
     def _render(self):
         af, bf = self._cur(), self._b_cur()
-        self.views[0].set_image(af["path"] if af else "")
-        self.views[1].set_image(bf["path"] if bf else "")
+        self._show_side(0, af)
+        self._show_side(1, bf)
         self.labs[0].setText(self._lab_text(af, "A", False))
         self.labs[1].setText(self._lab_text(bf, t("推荐", "Suggest"), True))
         hints = {"varied": t("组内主体尺度差异过大——不做自动推荐，请人工判断",

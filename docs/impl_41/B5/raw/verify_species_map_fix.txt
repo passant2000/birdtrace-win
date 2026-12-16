@@ -1,0 +1,21 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_species_map_fix.py
+species filled: 11171
+  ✓ 导入 60 张待识别
+Traceback (most recent call last):
+  File "D:\tmp2\_task_b5\tools\verify_species_map_fix.py", line 353, in <module>
+    main()
+    ~~~~^^
+  File "D:\tmp2\_task_b5\tools\verify_species_map_fix.py", line 88, in main
+    pipe = RecognitionPipeline(
+        detector_path=str(PROJ / "assets/models/BirdTraceBirdDetector_FP32.onnx"),
+        classifier_path=str(PROJ / "assets/models/BirdTraceRecognitionModel.onnx"),
+        labels_path=str(PROJ / "assets/data/labels.json"),
+        geo_prior_path=str(PROJ / "assets/data/geo_prior.sqlite"))
+  File "D:\tmp2\_task_b5\app\ai\pipeline.py", line 129, in __init__
+    self.prior = GeoPrior(geo_prior_path, strength=prior_strength)
+                 ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\tmp2\_task_b5\app\ai\geo_prior.py", line 32, in __init__
+    self.conn = sqlite3.connect(f"file:{Path(db_path)}?mode=ro", uri=True)
+                ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: unable to open database file
+EXIT_CODE=1

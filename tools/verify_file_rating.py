@@ -136,6 +136,42 @@ def main():
                          "<xmp:Rating>4</xmp:Rating></rdf:Description>"),
               exif_rating=3, xmp_last=True, with_exif_block=True),
          4, "EXIF=3 且 XMP=4 → XMP 优先(4)"),
+        # BT-META-001: XMP 明确写值(含 0/-1/非法文本)不回退旧 EXIF 星级
+        ("xmp0_exif5.jpg",
+         dict(xmp=packet(f'<rdf:Description rdf:about="" {NS} '
+                         'xmp:Rating="0"/>'),
+              exif_rating=5, xmp_last=True, with_exif_block=True),
+         0, "XMP=0 且 EXIF=5 → 0(显式无星不回退)"),
+        ("xmpelem0_exif5.jpg",
+         dict(xmp=packet(f'<rdf:Description rdf:about="" {NS}>'
+                         "<xmp:Rating>0</xmp:Rating></rdf:Description>"),
+              exif_rating=5, xmp_last=True, with_exif_block=True),
+         0, "XMP 元素=0 且 EXIF=5 → 0(显式无星不回退)"),
+        ("xmpminus1_exif5.jpg",
+         dict(xmp=packet(f'<rdf:Description rdf:about="" {NS}>'
+                         "<xmp:Rating>-1</xmp:Rating></rdf:Description>"),
+              exif_rating=5, xmp_last=True, with_exif_block=True),
+         0, "XMP=-1(拒绝旗标) 且 EXIF=5 → 0(不回退)"),
+        ("xmp5_exif0.jpg",
+         dict(xmp=packet(f'<rdf:Description rdf:about="" {NS}>'
+                         "<xmp:Rating>5</xmp:Rating></rdf:Description>"),
+              exif_rating=0, xmp_last=True, with_exif_block=True),
+         5, "XMP=5 且 EXIF=0 → 5(XMP 优先)"),
+        ("xmp_missing_exif5.jpg",
+         dict(exif_rating=5, with_exif_block=True),
+         5, "XMP 缺失 且 EXIF=5 → 5(仅缺失回落 EXIF)"),
+        ("xmp_garbage_exif5.jpg",
+         dict(xmp=packet(f'<rdf:Description rdf:about="" {NS}>'
+                         "<xmp:Rating>not-a-number</xmp:Rating>"
+                         "</rdf:Description>"),
+              exif_rating=5, xmp_last=True, with_exif_block=True),
+         0, "XMP Rating 乱码 且 EXIF=5 → 0(字段存在=明确结果)"),
+        ("xmp_absent_pct80_exif5.jpg",
+         dict(xmp=packet(f'<rdf:Description rdf:about="" {NS}>'
+                         "<xmp:RatingPercent>80</xmp:RatingPercent>"
+                         "</rdf:Description>"),
+              exif_rating=5, xmp_last=True, with_exif_block=True),
+         5, "RatingPercent 存在但 EXIF=5 → EXIF 优先(原优先级不变)"),
         ("pct80.jpg",
          dict(xmp=packet(f'<rdf:Description rdf:about="" {NS}>'
                          "<xmp:RatingPercent>80</xmp:RatingPercent>"

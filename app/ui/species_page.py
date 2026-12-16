@@ -372,20 +372,32 @@ class SpeciesPage(QWidget):
         self._thumb_items = {}
 
     def _data_sig(self):
-        """库内容廉价签名(照片/鸟点/记录的计数与内容摘要), 判断要不要重建。"""
+        """库内容廉价签名(照片/鸟点/记录的计数与内容摘要), 判断要不要重建。
+
+        BT-SP-001: 纳入人工确认后的生效鸟种/confirmed_code 变化摘要——
+        set_species_batch 只改 confirmed_code，不改 species_code/记录数，
+        旧签名会把改判吞掉导致列表/卡片数量长期不刷新。"""
         c = self.lib.conn
         n_ph = c.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
         n_sp = c.execute("SELECT COUNT(*) FROM spots").fetchone()[0]
         r = c.execute("SELECT COUNT(*), IFNULL(MAX(id),0), "
                       "CAST(IFNULL(SUM(CAST(confidence*1000 AS INT)),0) AS INT), "
-                      "COUNT(DISTINCT species_code) FROM records").fetchone()
+                      "COUNT(DISTINCT species_code), "
+                      "COUNT(DISTINCT COALESCE(confirmed_code, species_code)) "
+                      "FROM records").fetchone()
+        # confirmed_code 变化摘要（人工确认/改判的核心变化；仅扫描确认行）
+        conf = tuple(
+            (row[0], row[1]) for row in c.execute(
+                "SELECT id, confirmed_code FROM records "
+                "WHERE confirmed_code IS NOT NULL ORDER BY id").fetchall())
         # 星级/三态校验和: 查看器/选片里改评星或保留/拒绝后, 鸟种详情的
         # 星级角标与「★最美」封面要立即重建, 不能被旧签名吞掉
         m = c.execute(
             "SELECT IFNULL(SUM(id * (IFNULL(rating,0) + 1)),0), "
             "IFNULL(SUM(id * CASE pick WHEN 'keep' THEN 1 WHEN 'pending' "
             "THEN 2 WHEN 'reject' THEN 3 ELSE 0 END),0) FROM photos").fetchone()
-        return (n_ph, n_sp, r[0], r[1], r[2], r[3], m[0], m[1])
+        return (n_ph, n_sp, r[0], r[1], r[2], r[3], r[4], conf,
+                m[0], m[1])
 
     def refresh(self):
         if self.current_code:
@@ -1002,12 +1014,119 @@ class SpeciesPage(QWidget):
             QMessageBox.Yes | QMessageBox.No)
         if r != QMessageBox.Yes:
             return
-        for pid in ids:
-            self.lib.add_manual_record(pid, code)
+        # BT-REV-001: 单事务批量标注；任一失败整体回滚，无部分写入。
+        res = self.lib.add_manual_records(ids, code)
+        failed = res.get("failed") or []
+        ok_ids = res.get("ok") or []
+        if failed or not ok_ids:
+            reasons = {
+                "invalid_photo_id": t("照片 ID 无效", "Invalid photo ID"),
+                "invalid_code": t("目标鸟种无效", "Invalid target species"),
+                "unknown_code": t("目标鸟种不在名录", "Unknown species code"),
+                "photo_not_found": t("照片不存在", "Photo not found"),
+                "already_has_records": t("已有识别记录，未重复标注",
+                                         "Already has identification records"),
+                "empty_batch": t("未选择照片", "No photos selected"),
+            }
+            lines = []
+            for f in failed[:30]:
+                pid_show = f.get("photo_id")
+                rs = f.get("reason") or ""
+                if rs.startswith("db_error:"):
+                    why = t("数据库写入失败", "Database write failed") \
+                        + " (" + rs[len("db_error:"):].strip() + ")"
+                else:
+                    why = reasons.get(
+                        rs, {"batch_not_attempted": t("整批已回滚，未处理",
+                                                      "Batch rolled back"),
+                             "batch_rolled_back": t("整批已回滚，未写入",
+                                                    "Batch rolled back")}.get(
+                                 rs, rs))
+                lines.append(f"#{pid_show}：{why}" if pid_show is not None
+                             else why)
+            if len(failed) > 30:
+                lines.append(t(f"…等共 {len(failed)} 项失败",
+                               f"... {len(failed)} failures in total"))
+            if len(ids) > 1:
+                msg = t(
+                    "批量标注失败（整批已回滚，未写入任何记录）：\n\n",
+                    "Batch annotation failed (the whole batch was rolled "
+                    "back; nothing was written):\n\n")
+            else:
+                msg = t("标注失败（未写入）：\n\n",
+                        "Annotation failed (nothing was written):\n\n")
+            msg += "\n".join(lines)
+            try:
+                QMessageBox.warning(
+                    self, t("批量标注失败", "Batch annotate failed"), msg)
+            except Exception:
+                pass
+            return
         self._sel.clear()
         self._sel_mode = False
+        # BT-REV-001: 记录本次批量标注以便单步撤销（新操作覆盖上一步）
+        self._last_batch_annotate = {
+            "record_ids": list(res.get("record_ids") or []),
+            "ids": list(ok_ids),
+            "name": name,
+            "en": sp["en"] if sp else code,
+        }
         self.win.library_changed.emit()
         self.refresh()
+        try:
+            QMessageBox.information(
+                self, t("批量标注完成", "Batch annotate done"),
+                t(f"已把 {len(ok_ids)} 张照片手工标注为「{name}」。\n"
+                  "标注后计入鸟种统计；之后可在查看器里删除该条标注。",
+                  f"Annotated {len(ok_ids)} photo(s) as "
+                  f"\"{sp['en'] if sp else code}\".\nThey now count toward "
+                  "species stats; the annotation can be removed later in "
+                  "the viewer."))
+        except Exception:
+            pass
+        try:
+            from PySide6.QtWidgets import QWidget
+            from .notify_popup import NotifyPopup
+            if isinstance(self.win, QWidget) and self.win.isVisible():
+                NotifyPopup.show(
+                    self.win,
+                    t(f"已标注 {len(ok_ids)} 张照片", f"Annotated {len(ok_ids)} photo(s)"),
+                    action_text=t("撤销", "Undo"),
+                    action_fn=self._undo_last_annotate)
+        except Exception:
+            pass
+
+    def _undo_last_annotate(self) -> bool:
+        """BT-REV-001 单步撤销：整批一步撤销最近一次批量人工标注。"""
+        state = getattr(self, "_last_batch_annotate", None)
+        if not state or not state.get("record_ids"):
+            return False
+        res = self.lib.remove_manual_records(state.get("record_ids"))
+        if not res.get("ok"):
+            try:
+                QMessageBox.warning(
+                    self, t("撤销失败", "Undo failed"),
+                    t(f"撤销刚才的批量标注失败：{res.get('reason')}",
+                      f"Failed to undo the batch annotation: "
+                      f"{res.get('reason')}"))
+            except Exception:
+                pass
+            return False
+        self._last_batch_annotate = None
+        try:
+            self.win.library_changed.emit()
+        except Exception:
+            pass
+        self.refresh()
+        try:
+            QMessageBox.information(
+                self, t("已撤销", "Undone"),
+                t(f"已撤销刚才的 {len(state.get('ids') or [])} 张批量标注。",
+                  f"Undid the batch annotation for "
+                  f"{len(state.get('ids') or [])} photo(s)."))
+        except Exception:
+            pass
+        return True
 
     def _sp_filter_changed(self, i: int):
         src = self.sender()

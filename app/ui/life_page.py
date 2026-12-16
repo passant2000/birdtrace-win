@@ -700,10 +700,14 @@ class LifePage(QWidget):
         最忙一天/最早一拍。全部现成数据。"""
         items: list[tuple[str, str, str, str]] = []     # (图标, emoji, 名称, 值)
         # 拍摄最多物种TOP3
+        # BT-LIFE-STAT-001: 拍摄最多按「照片数」去重统计（同照片多条同种
+        # 识别记录只计 1 张；拒绝片不从统计扣除的既有口径保持）。
         rows = self.lib.conn.execute(
-            "SELECT v.eff_code, s.cn, s.en, COUNT(*) c FROM v_records v "
+            "SELECT v.eff_code, s.cn, s.en, COUNT(DISTINCT v.photo_id) c "
+            "FROM v_records v "
             "JOIN species s ON s.code=v.eff_code "
-            "GROUP BY v.eff_code ORDER BY c DESC LIMIT 3").fetchall()
+            "GROUP BY v.eff_code ORDER BY c DESC, v.eff_code ASC "
+            "LIMIT 3").fetchall()
         if rows:
             txt = "  ·  ".join(
                 f"{sname(r['cn'], r['en'])}×{r['c']}" for r in rows)

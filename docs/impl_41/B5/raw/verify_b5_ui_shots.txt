@@ -1,0 +1,191 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b5_ui_shots.py --out docs/impl_41/B5/shots --before-root D:/tmp2/_b5_before_src
+RUN after_light_1.0: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_task_b5 --label after --theme light --scale 1.0 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\after_light_1.0
+WORKER label=after theme=light scale=1.0 app=D:\tmp2\_task_b5\app\__init__.py
+CAPTURED after_species_sp001_light_1.0.png (1000x720)
+CAPTURED after_viewer_view001_light_1.0.png (1180x800)
+CAPTURED after_viewer_med001_light_1.0.png (1100x760)
+CAPTURED after_compare_cmp001_light_1.0.png (1120x780)
+CAPTURED after_compare_cmp002_land_light_1.0.png (1120x780)
+CAPTURED after_compare_cmp002_port_light_1.0.png (1120x780)
+CAPTURED after_timeline_tl001_light_1.0.png (1260x820)
+CAPTURED after_timeline_select001_light_1.0.png (1260x820)
+CAPTURED after_share_priv_land_light_1.0.png (1207x984)
+CAPTURED after_share_priv_land_spot_on_light_1.0.png (1207x984)
+CAPTURED after_share_priv_port_light_1.0.png (1207x984)
+CAPTURED after_share_priv_port_spot_on_light_1.0.png (1207x984)
+CAPTURED after_tag_dialog_light_1.0.png (420x520)
+CAPTURED after_life_stats_light_1.0.png (1100x800)
+CAPTURED after_media_thumb_heal_light_1.0.png (1050x760)
+CAPTURED after_burst_confirm_1_light_1.0.png (456x105)
+CAPTURED after_rev_batch_modal_1_light_1.0.png (398x129)
+CAPTURED after_rev_batch_modal_2_light_1.0.png (359x129)
+WORKER_SUMMARY label=after theme=light scale=1.0 captured=18 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC after_light_1.0 = 0 (64.1s)
+RUN after_light_1.5: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_task_b5 --label after --theme light --scale 1.5 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\after_light_1.5
+WORKER label=after theme=light scale=1.5 app=D:\tmp2\_task_b5\app\__init__.py
+CAPTURED after_species_sp001_light_1.5.png (1500x1061)
+CAPTURED after_viewer_view001_light_1.5.png (1770x1061)
+CAPTURED after_viewer_med001_light_1.5.png (1650x1061)
+CAPTURED after_compare_cmp001_light_1.5.png (1680x1061)
+CAPTURED after_compare_cmp002_land_light_1.5.png (1680x1061)
+CAPTURED after_compare_cmp002_port_light_1.5.png (1680x1061)
+CAPTURED after_timeline_tl001_light_1.5.png (1890x1061)
+CAPTURED after_timeline_select001_light_1.5.png (1890x1061)
+CAPTURED after_share_priv_land_light_1.5.png (1470x960)
+CAPTURED after_share_priv_land_spot_on_light_1.5.png (1470x960)
+CAPTURED after_share_priv_port_light_1.5.png (1470x960)
+CAPTURED after_share_priv_port_spot_on_light_1.5.png (1470x960)
+CAPTURED after_tag_dialog_light_1.5.png (630x780)
+CAPTURED after_life_stats_light_1.5.png (1650x1061)
+CAPTURED after_media_thumb_heal_light_1.5.png (1575x1061)
+CAPTURED after_burst_confirm_1_light_1.5.png (683x158)
+CAPTURED after_rev_batch_modal_1_light_1.5.png (597x195)
+CAPTURED after_rev_batch_modal_2_light_1.5.png (539x195)
+WORKER_SUMMARY label=after theme=light scale=1.5 captured=18 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC after_light_1.5 = 0 (74.7s)
+RUN after_dark_1.0: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_task_b5 --label after --theme dark --scale 1.0 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\after_dark_1.0
+WORKER label=after theme=dark scale=1.0 app=D:\tmp2\_task_b5\app\__init__.py
+CAPTURED after_species_sp001_dark_1.0.png (1000x720)
+CAPTURED after_viewer_view001_dark_1.0.png (1180x800)
+CAPTURED after_viewer_med001_dark_1.0.png (1100x760)
+CAPTURED after_compare_cmp001_dark_1.0.png (1120x780)
+CAPTURED after_compare_cmp002_land_dark_1.0.png (1120x780)
+CAPTURED after_compare_cmp002_port_dark_1.0.png (1120x780)
+CAPTURED after_timeline_tl001_dark_1.0.png (1260x820)
+CAPTURED after_timeline_select001_dark_1.0.png (1260x820)
+CAPTURED after_share_priv_land_dark_1.0.png (1207x984)
+CAPTURED after_share_priv_land_spot_on_dark_1.0.png (1207x984)
+CAPTURED after_share_priv_port_dark_1.0.png (1207x984)
+CAPTURED after_share_priv_port_spot_on_dark_1.0.png (1207x984)
+CAPTURED after_tag_dialog_dark_1.0.png (420x520)
+CAPTURED after_life_stats_dark_1.0.png (1100x800)
+CAPTURED after_media_thumb_heal_dark_1.0.png (1050x760)
+CAPTURED after_burst_confirm_1_dark_1.0.png (456x105)
+CAPTURED after_rev_batch_modal_1_dark_1.0.png (398x129)
+CAPTURED after_rev_batch_modal_2_dark_1.0.png (359x129)
+WORKER_SUMMARY label=after theme=dark scale=1.0 captured=18 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC after_dark_1.0 = 0 (72.9s)
+RUN after_dark_1.5: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_task_b5 --label after --theme dark --scale 1.5 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\after_dark_1.5
+WORKER label=after theme=dark scale=1.5 app=D:\tmp2\_task_b5\app\__init__.py
+CAPTURED after_species_sp001_dark_1.5.png (1500x1061)
+CAPTURED after_viewer_view001_dark_1.5.png (1770x1061)
+CAPTURED after_viewer_med001_dark_1.5.png (1650x1061)
+CAPTURED after_compare_cmp001_dark_1.5.png (1680x1061)
+CAPTURED after_compare_cmp002_land_dark_1.5.png (1680x1061)
+CAPTURED after_compare_cmp002_port_dark_1.5.png (1680x1061)
+CAPTURED after_timeline_tl001_dark_1.5.png (1890x1061)
+CAPTURED after_timeline_select001_dark_1.5.png (1890x1061)
+CAPTURED after_share_priv_land_dark_1.5.png (1470x960)
+CAPTURED after_share_priv_land_spot_on_dark_1.5.png (1470x960)
+CAPTURED after_share_priv_port_dark_1.5.png (1470x960)
+CAPTURED after_share_priv_port_spot_on_dark_1.5.png (1470x960)
+CAPTURED after_tag_dialog_dark_1.5.png (630x780)
+CAPTURED after_life_stats_dark_1.5.png (1650x1061)
+CAPTURED after_media_thumb_heal_dark_1.5.png (1575x1061)
+CAPTURED after_burst_confirm_1_dark_1.5.png (683x158)
+CAPTURED after_rev_batch_modal_1_dark_1.5.png (597x195)
+CAPTURED after_rev_batch_modal_2_dark_1.5.png (539x195)
+WORKER_SUMMARY label=after theme=dark scale=1.5 captured=18 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC after_dark_1.5 = 0 (86.7s)
+RUN before_light_1.0: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_b5_before_src --label before --theme light --scale 1.0 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\before_light_1.0
+WORKER label=before theme=light scale=1.0 app=D:\tmp2\_b5_before_src\app\__init__.py
+CAPTURED before_species_sp001_light_1.0.png (1000x720)
+CAPTURED before_viewer_view001_light_1.0.png (1180x800)
+CAPTURED before_viewer_med001_light_1.0.png (1100x760)
+CAPTURED before_compare_cmp001_light_1.0.png (1120x780)
+CAPTURED before_compare_cmp002_land_light_1.0.png (1120x780)
+CAPTURED before_compare_cmp002_port_light_1.0.png (1120x780)
+CAPTURED before_timeline_tl001_light_1.0.png (1260x820)
+CAPTURED before_timeline_select001_light_1.0.png (1260x820)
+CAPTURED before_share_priv_land_light_1.0.png (1207x984)
+CAPTURED before_share_priv_port_light_1.0.png (1207x984)
+CAPTURED before_tag_dialog_light_1.0.png (420x520)
+CAPTURED before_life_stats_light_1.0.png (1100x800)
+CAPTURED before_media_thumb_heal_light_1.0.png (1050x760)
+CAPTURED before_burst_confirm_1_light_1.0.png (456x105)
+CAPTURED before_rev_batch_modal_1_light_1.0.png (398x129)
+WORKER_SUMMARY label=before theme=light scale=1.0 captured=15 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC before_light_1.0 = 0 (79.1s)
+RUN before_light_1.5: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_b5_before_src --label before --theme light --scale 1.5 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\before_light_1.5
+WORKER label=before theme=light scale=1.5 app=D:\tmp2\_b5_before_src\app\__init__.py
+CAPTURED before_species_sp001_light_1.5.png (1500x1061)
+CAPTURED before_viewer_view001_light_1.5.png (1770x1061)
+CAPTURED before_viewer_med001_light_1.5.png (1650x1061)
+CAPTURED before_compare_cmp001_light_1.5.png (1680x1061)
+CAPTURED before_compare_cmp002_land_light_1.5.png (1680x1061)
+CAPTURED before_compare_cmp002_port_light_1.5.png (1680x1061)
+CAPTURED before_timeline_tl001_light_1.5.png (1890x1061)
+CAPTURED before_timeline_select001_light_1.5.png (1890x1061)
+CAPTURED before_share_priv_land_light_1.5.png (1470x960)
+CAPTURED before_share_priv_port_light_1.5.png (1470x960)
+CAPTURED before_tag_dialog_light_1.5.png (630x780)
+CAPTURED before_life_stats_light_1.5.png (1650x1061)
+CAPTURED before_media_thumb_heal_light_1.5.png (1575x1061)
+CAPTURED before_burst_confirm_1_light_1.5.png (683x158)
+CAPTURED before_rev_batch_modal_1_light_1.5.png (597x195)
+WORKER_SUMMARY label=before theme=light scale=1.5 captured=15 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC before_light_1.5 = 0 (91.6s)
+RUN before_dark_1.0: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_b5_before_src --label before --theme dark --scale 1.0 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\before_dark_1.0
+WORKER label=before theme=dark scale=1.0 app=D:\tmp2\_b5_before_src\app\__init__.py
+CAPTURED before_species_sp001_dark_1.0.png (1000x720)
+CAPTURED before_viewer_view001_dark_1.0.png (1180x800)
+CAPTURED before_viewer_med001_dark_1.0.png (1100x760)
+CAPTURED before_compare_cmp001_dark_1.0.png (1120x780)
+CAPTURED before_compare_cmp002_land_dark_1.0.png (1120x780)
+CAPTURED before_compare_cmp002_port_dark_1.0.png (1120x780)
+CAPTURED before_timeline_tl001_dark_1.0.png (1260x820)
+CAPTURED before_timeline_select001_dark_1.0.png (1260x820)
+CAPTURED before_share_priv_land_dark_1.0.png (1207x984)
+CAPTURED before_share_priv_port_dark_1.0.png (1207x984)
+CAPTURED before_tag_dialog_dark_1.0.png (420x520)
+CAPTURED before_life_stats_dark_1.0.png (1100x800)
+CAPTURED before_media_thumb_heal_dark_1.0.png (1050x760)
+CAPTURED before_burst_confirm_1_dark_1.0.png (456x105)
+CAPTURED before_rev_batch_modal_1_dark_1.0.png (398x129)
+WORKER_SUMMARY label=before theme=dark scale=1.0 captured=15 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC before_dark_1.0 = 0 (75.7s)
+RUN before_dark_1.5: D:\tmp2\birdtrace-win\.venv\Scripts\python.exe -X utf8 D:\tmp2\_task_b5\tools\verify_b5_ui_shots.py --worker --app-root D:\tmp2\_b5_before_src --label before --theme dark --scale 1.5 --out D:\tmp2\_task_b5\docs\impl_41\B5\shots --work D:\tmp2\_b5_verify_run\shots_work\before_dark_1.5
+WORKER label=before theme=dark scale=1.5 app=D:\tmp2\_b5_before_src\app\__init__.py
+CAPTURED before_species_sp001_dark_1.5.png (1500x1061)
+CAPTURED before_viewer_view001_dark_1.5.png (1770x1061)
+CAPTURED before_viewer_med001_dark_1.5.png (1650x1061)
+CAPTURED before_compare_cmp001_dark_1.5.png (1680x1061)
+CAPTURED before_compare_cmp002_land_dark_1.5.png (1680x1061)
+CAPTURED before_compare_cmp002_port_dark_1.5.png (1680x1061)
+CAPTURED before_timeline_tl001_dark_1.5.png (1890x1061)
+CAPTURED before_timeline_select001_dark_1.5.png (1890x1061)
+CAPTURED before_share_priv_land_dark_1.5.png (1470x960)
+CAPTURED before_share_priv_port_dark_1.5.png (1470x960)
+CAPTURED before_tag_dialog_dark_1.5.png (630x780)
+CAPTURED before_life_stats_dark_1.5.png (1650x1061)
+CAPTURED before_media_thumb_heal_dark_1.5.png (1575x1061)
+CAPTURED before_burst_confirm_1_dark_1.5.png (683x158)
+CAPTURED before_rev_batch_modal_1_dark_1.5.png (597x195)
+WORKER_SUMMARY label=before theme=dark scale=1.5 captured=15 failed=0
+
+STDERR: qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+WORKER_RC before_dark_1.5 = 0 (91.1s)
+SHOTS_TOTAL 132
+EXIT_CODE=0

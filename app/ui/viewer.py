@@ -21,6 +21,43 @@ from .. import theme
 from ..theme.widgets import badge
 
 
+def media_problem_text(path: str) -> str:
+    """BT-MED-001/CMP-002: 路径级不可读说明（离线/缺失）；正常返回 ""。
+    查看器与对比模式共用同一口径的标题与原因分类。"""
+    p = str(path or "")
+    from ..core.offline import OFFLINE, OK, drive_label, drive_root, path_state
+    st = path_state(p)
+    if st == OFFLINE:
+        drv = drive_label(drive_root(p))
+        return t(f"原图离线：所在硬盘（{drv}）未接入\n\n记录的路径：{p}\n\n"
+                 "插回硬盘后即可查看大图；缩略图、标注、统计不受影响。",
+                 f"Original offline: drive {drv} is not connected\n\n"
+                 f"Recorded path: {p}\n\nReconnect the drive to view the "
+                 "full image; thumbnails, labels and stats are unaffected.")
+    if st != OK:
+        return t(f"原始照片文件不存在\n\n记录的路径：{p}\n\n"
+                 "可能被移动、重命名或删除。",
+                 f"Original photo file not found\n\nRecorded path: {p}\n\n"
+                 "It may have been moved, renamed or deleted.")
+    return ""
+
+
+def unreadable_image_text(path: str) -> str:
+    """BT-MED-001/CMP-002: 文件存在但解码失败的明确说明（与离线/缺失区分）。"""
+    p = str(path or "")
+    return t(
+        f"原图文件存在但无法解码\n\n记录的路径：{p}\n\n"
+        "文件可能已损坏、格式不受支持，或扩展名与实际内容不符。"
+        "识别记录、标注和统计不受影响；可尝试用其他软件另存为 JPG 后"
+        "重新导入/重新识别，或在时间线用「重新链接」找回正确文件。",
+        f"File exists but could not be decoded\n\nRecorded path: {p}\n\n"
+        "The file may be corrupted, in an unsupported format, or its "
+        "extension does not match its content. Identification records, "
+        "labels and stats are unaffected; try saving it as JPG in another "
+        "application and re-importing/re-identifying, or use \"Relink\" on "
+        "the Timeline to find the correct file.")
+
+
 class ZoomableView(QGraphicsView):
     """滚轮缩放(以鼠标为中心) + 拖拽平移 + 双击复位。
 
@@ -50,13 +87,16 @@ class ZoomableView(QGraphicsView):
         self._user_zoomed = False
         self._draw_cb = None         # 重画模式回调(QRectF)
 
-    def set_image(self, path: str):
-        pm = QPixmap(path)
+    def set_image(self, path: str) -> bool:
+        """加载原图; 空路径/解码失败也会清空旧图并返回 False(BT-MED-001)。"""
+        pm = QPixmap(path) if path else QPixmap()
+        ok = not pm.isNull()
         self._item.setPixmap(pm)
         self._scene.setSceneRect(QRectF(pm.rect()))
         self._need_fit = True
         self._user_zoomed = False
         self._fit_if_ready()
+        return ok
 
     def set_placeholder(self, text: str | None):
         """原图不可读时在视口上覆盖说明文字; None=撤掉。
@@ -544,7 +584,12 @@ class PhotoViewer(QDialog):
         else:
             self.view.set_placeholder(None)
             if not photo.get("is_video"):
-                self.view.set_image(photo["path"])
+                # BT-MED-001: 文件存在但无法解码（损坏/格式不符）→清空旧图
+                # 并显示明确说明，不误报为丢失/离线、不空白。
+                if not self.view.set_image(photo["path"]):
+                    self.view.set_image("")
+                    self.view.set_placeholder(
+                        unreadable_image_text(photo["path"]))
         self.navi.setText(
             t(f"{self.index + 1} / {len(self.ids)}  ·  ← → 切换\n"
               "滚轮缩放 · 拖动平移 · 双击复位",
@@ -841,20 +886,41 @@ class PhotoViewer(QDialog):
             combo = QComboBox()
             options: list[tuple[str, str]] = []
             current_idx = 0
+            eff_code = rec.get("eff_code") or rec.get("species_code")
+            found_eff = False
             try:
                 top5 = json.loads(rec.get("top5_json") or "[]")
             except (TypeError, json.JSONDecodeError):
                 top5 = []
+            if not isinstance(top5, list):
+                top5 = []
             for cand in top5:
+                if not isinstance(cand, dict) or not cand.get("code"):
+                    continue
                 s = self.lib.species_info(cand["code"])
                 nm = sname(s["cn"], s["en"]) if s else cand["code"]
-                mark = "✓ " if cand["code"] == rec["eff_code"] else ""
+                mark = "✓ " if cand["code"] == eff_code else ""
                 options.append((f"{mark}{nm}  {cand.get('prob', 0)*100:.0f}%",
                                 cand["code"]))
-                if cand["code"] == rec["eff_code"]:
+                if cand["code"] == eff_code:
                     current_idx = len(options) - 1
+                    found_eff = True
+            # BT-VIEW-001: 当前生效种(eff_code)始终必须在候选中——人工确认
+            # 种不在 AI top5 时追加并选中；空候选兜底也用 eff_code。
+            if not found_eff and eff_code:
+                s = self.lib.species_info(eff_code)
+                if s:
+                    nm = sname(s["cn"], s["en"])
+                else:
+                    nm = (sname(rec.get("cn"), rec.get("en"))
+                          or str(eff_code))
+                options.append((f"✓ {nm}", eff_code))
+                current_idx = len(options) - 1
             if not options:
-                options = [(sname(rec["cn"], rec["en"]), rec["species_code"])]
+                fallback_code = eff_code or rec.get("species_code")
+                options = [(sname(rec.get("cn"), rec.get("en"))
+                            or str(fallback_code or ""), fallback_code)]
+                current_idx = 0
             for label, code in options:
                 combo.addItem(label, code)
             combo.setCurrentIndex(current_idx)

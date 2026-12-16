@@ -1,0 +1,10 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_viewer.py
+Traceback (most recent call last):
+  File "D:\tmp2\_task_b5\tools\verify_viewer.py", line 178, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "D:\tmp2\_task_b5\tools\verify_viewer.py", line 48, in main
+    assert ids, "demo_lib无照片"
+           ^^^
+AssertionError: demo_lib无照片
+EXIT_CODE=1

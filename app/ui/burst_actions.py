@@ -200,15 +200,38 @@ def make_group_menu(lib, win, photo_id: int, parent_widget, global_pos,
 
 def _merge_adjacent(lib, win, parent_widget, photo_id: int):
     """人工合组(⑨④): 把与当前照片同鸟种、拍摄时间相邻(≤2s链)但不在
-    本组的帧并入(通常=曾拆组/哈希链断开的同批帧), 整组锁定。"""
+    本组的帧并入(通常=曾拆组/哈希链断开的同批帧), 整组锁定。
+
+    BT-BURST-001: SQL 候选补上拍摄时间过滤——只并入与当前组时间链
+    相邻(相邻帧间隔 ≤BURST_GAP_S 秒链式)、同鸟种、未锁定、不跨日期的帧；
+    远时间/跨日期候选被过滤并提示。不改自动分组/人工锁语义。"""
+    from ..core.burst import BURST_GAP_S, parse_ts
     row = lib.conn.execute(
         "SELECT group_id FROM photos WHERE id=?", (photo_id,)).fetchone()
     gid = row["group_id"] if row else None
     if not gid:
         return
     members = group_photo_ids(lib, photo_id)
+    # 当前组的拍摄时间锚点（EXIF DateTimeOriginal；无时间无法证明相邻）
+    mrows = lib.conn.execute(
+        "SELECT p.id, e.dt_original AS ts FROM photos p "
+        "LEFT JOIN exif e ON e.photo_id=p.id WHERE p.group_id=?",
+        (gid,)).fetchall()
+    anchors: list[tuple[float, str]] = []
+    for r in mrows:
+        raw_ts = (r["ts"] or "").strip()
+        ts = parse_ts(raw_ts)
+        if ts is not None:
+            anchors.append((ts, raw_ts[:10].replace(":", "-")))
+    if not anchors:
+        QMessageBox.information(
+            parent_widget, t("合并相邻帧", "Merge adjacent frames"),
+            t("当前组照片缺少可用的拍摄时间（EXIF），无法判断相邻帧，未合并。",
+              "The current burst has no usable shooting time (EXIF), so "
+              "adjacent frames cannot be determined; not merged."))
+        return
     rows = lib.conn.execute(
-        "SELECT p.id, p.group_id FROM photos p "
+        "SELECT p.id, p.group_id, e.dt_original AS ts FROM photos p "
         "LEFT JOIN exif e ON e.photo_id=p.id "
         "WHERE p.group_id IS NOT NULL AND p.group_id<>? AND p.group_lock=0 "
         "  AND (SELECT COALESCE(r.confirmed_code, r.species_code) FROM records r "
@@ -216,12 +239,42 @@ def _merge_adjacent(lib, win, parent_widget, photo_id: int):
         "  (SELECT COALESCE(r.confirmed_code, r.species_code) FROM records r "
         "   WHERE r.photo_id=? AND r.rank=1 LIMIT 1) "
         "ORDER BY p.id", (gid, photo_id)).fetchall()
-    cands = [r["id"] for r in rows if r["id"] not in members]
+    raw_cands = [r for r in rows if r["id"] not in members]
+    remaining: list[tuple[float, str, int]] = []
+    for r in raw_cands:
+        raw_ts = (r["ts"] or "").strip()
+        ts = parse_ts(raw_ts)
+        if ts is None:
+            continue
+        remaining.append((ts, raw_ts[:10].replace(":", "-"), int(r["id"])))
+    # ≤2s 时间链扩展：同日期且与已连接帧间隔 ≤BURST_GAP_S（不跨日期）
+    accepted = list(anchors)
+    added_ids: list[int] = []
+    changed = True
+    while changed:
+        changed = False
+        for item in list(remaining):
+            ts, date, pid = item
+            if any(d == date and abs(ts - ats) <= BURST_GAP_S
+                   for ats, d in accepted):
+                added_ids.append(pid)
+                accepted.append((ts, date))
+                remaining.remove(item)
+                changed = True
+    cands = sorted(added_ids)
     if not cands:
+        if raw_cands:
+            msg = t(
+                "找到的同鸟种未锁定帧都不在相邻拍摄时间内"
+                f"（需 ≤{BURST_GAP_S:g} 秒且不跨日期），未合并。",
+                f"The same-species unlocked frames found are all outside the "
+                f"adjacent time window (≤{BURST_GAP_S:g}s and same date); "
+                "nothing merged.")
+        else:
+            msg = t("没有找到与当前组鸟种相同、可并入的相邻帧。",
+                    "No adjacent same-species frames found to merge.")
         QMessageBox.information(
-            parent_widget, t("合并相邻帧", "Merge adjacent frames"),
-            t("没有找到与当前组鸟种相同、可并入的相邻帧。",
-              "No adjacent same-species frames found to merge."))
+            parent_widget, t("合并相邻帧", "Merge adjacent frames"), msg)
         return
     if QMessageBox.question(
             parent_widget, t("合并相邻帧", "Merge adjacent frames"),

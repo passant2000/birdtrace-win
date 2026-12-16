@@ -1,0 +1,45 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_collections.py
+species filled: 11171
+[1] db 方法
+  ✓ 建集成功
+  ✓ 空名拒绝
+  ✓ 重名拒绝
+  ✓ 重命名生效 (['旅行', '猛禽精选'])
+  ✓ 空集封面=None
+  ✓ 封面=美学最高照 (got 3, want 3)
+  ✓ 并列美学取置信高 (got 2, want 2)
+  ✓ stats n/种 ({'n': 3, 'species': 1, 'first': '2026-05-20 08:00:00', 'last': '2026-05-20 08:00:02'})
+  ✓ stats 跨度 ({'n': 3, 'species': 1, 'first': '2026-05-20 08:00:00', 'last': '2026-05-20 08:00:02'})
+[2] exporter 作品集范围
+  ✓ 全范围4/集内3 (got 4/3)
+  ✓ 集内范围=成员3张
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+[3] UI 冒烟
+  ✓ list模式渲染出卡片(无空态)
+  ✓ list模式detail按钮全部隐藏
+  ✓ refresh×4后返回按钮仍=1 (got 1)
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+  ✓ 卡片点击进detail
+  ✓ detail标题=集名
+  ✓ detail网格3张 (got 3)
+  ✓ 选择模式+工具条
+  ✓ 点选1张
+  ✓ 移出后剩2张 ([2, 3])
+  ✓ 移出只解关联, 照片记录不受影响
+  ✓ 已切到时间线
+  ✓ 时间线作品集下拉已选中该集
+  ✓ 时间线网格按集过滤 ([2, 3])
+  ✓ 还原全部后网格恢复4张
+  ✓ 删除后回落list
+  ✓ 删集只解关联: 照片/记录计数不变
+species filled: 11171
+  ✓ 空态引导卡渲染
+
+ALL PASS
+EXIT_CODE=0
