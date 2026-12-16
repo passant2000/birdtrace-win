@@ -38,10 +38,12 @@ class AestheticScorer:
 
     def score_file(self, path: str | Path) -> float | None:
         """整图评分, 1~10分; 解码失败/文件缺失返回None。"""
-        from PIL import Image
+        from PIL import Image, ImageOps
         try:
             with Image.open(path) as im:
-                im = im.convert("RGB").resize(
+                # BT-CULL-002: 评分前先应用 EXIF Orientation，与缩略图/
+                # 识别 load_rgb 的方向口径一致（仅评分入口，不改查看器）。
+                im = ImageOps.exif_transpose(im).convert("RGB").resize(
                     (INPUT_SIZE, INPUT_SIZE), Image.LANCZOS)
                 x = self._np.asarray(im, dtype=self._np.float32) / 255.0
         except Exception:

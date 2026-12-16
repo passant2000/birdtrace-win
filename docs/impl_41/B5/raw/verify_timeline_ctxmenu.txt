@@ -1,0 +1,253 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_timeline_ctxmenu.py
+species filled: 11171
+[1] 单张右键菜单
+  ✓ 菜单以「打开」「生成分享卡…」开头 (得['打开', '生成分享卡…'])
+  ✓ 设置鸟点/加入作品集/在资源管理器中显示都在
+  ✓ 分隔线后是「从鸟迹移除…」收尾
+  ✓ 「从鸟迹移除…」为红色项
+  ✓ 标记▸子菜单四项 (得['保留', '待定', '拒绝', '清除'])
+  ✓ 星级▸子菜单=★1~★5+清星
+  ✓ 非多选右键「拒绝」只改那一张
+  ✓ 非多选右键打标记不弹撤销通知(TL2只覆盖多选与过片)
+  ✓ 非多选右键打★4落库
+[2] 连拍封面
+  ✓ 连拍封面弹出组级菜单
+  ✓ 组级菜单在最前 (得['整组改鸟种…', '整组重新识别（多取景）…'])
+  ✓ 分隔线后追加单项菜单(移除收尾)
+  ✓ 单项菜单齐全
+  ✓ 封面单项「待定」只作用于封面那张
+  ✓ 封面单项「★★」只作用于封面那张
+  ✓ 封面单项打标不弹撤销通知(非多选)
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+[3] 多选右键与TL2撤销
+  ✓ 多选右键「保留」作用于整个选区
+  ✓ TL2撤销通知弹出(按钮「撤销」) (得('已把 2 张标为保留', '撤销'))
+  ✓ 通知带撤销回调
+  ✓ 多选右键「★★★★★」作用于整个选区
+  ✓ 撤销把星级还原(4/0, 得4/0)
+  ✓ 撤销后弹「已撤销」
+  ✓ 右键不在选区内的照片只改那一张
+  ✓ 移除应答No → 不删
+  ✓ 移除应答Yes → 那一张被移除
+[4] 批量改鸟种
+  ✓ 候选命中数统计=1(照鸟种页_top5_hit写法)
+  ✓ set_species_batch写人工确认 (得['abbbab1', 'abbbab1'])
+[5] 过片入口
+  ✓ 头部「过片」=全部可见照片按显示顺序
+  ✓ 工具条「过片…」=选区按显示顺序
+[6] 静态检查
+app/core/db_reconcile.py:579: 裸中文«旧库缺最小列集/表，recovery-mode 无法对账：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:583: 裸中文«recovery-mode 打开失败：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:604: 裸中文«日志 JSON 损坏，需人工处理：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:611: 裸中文«日志结构/语义非法，需人工处理：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:619: 裸中文«日志结构/语义非法，需人工处理：%s（%s）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:627: 裸中文«未知操作类型 %r（%s）需人工处理»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:635: 裸中文«日志结构/语义非法，需人工处理：%s（%s）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:646: 裸中文«日志/条目处于 needs_user，不自动继续：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:674: 裸中文«entry 需人工处理（%s #%s）：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:683: 裸中文«op %s 仍有 %d 条未完成»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:693: 裸中文«日志写回失败（%s）：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:701: 裸中文«日志删除失败（%s）：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:703: 裸中文«上次文件操作有 %d 项需要人工确认（见 _needs_attention.js»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:706: 裸中文«上次未完成操作对账未收敛：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:750: 裸中文«sidecar_dirty_json 解析失败，保留原值»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:773: 裸中文«Sidecar dirty flush：%d 个目录成功，%d 个目录保留待下次»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:808: 裸中文«迁移后 foreign_key_check 未完成：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_reconcile.py:813: 裸中文«迁移后外键检查结果与恢复时不同：恢复时 %s 条，现在 %d 条»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:264: 裸中文«原始文件组与标记记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:267: 裸中文«planned 阶段不应存在 T»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:270: 裸中文«选定备份与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:281: 裸中文«D 状态与记录不符»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:287: 裸中文«原库与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:300: 裸中文«存档与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:307: 裸中文«D 与存档状态无法判定（D=%s arch=%s）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:317: 裸中文«W 状态与记录不符»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:323: 裸中文«原 WAL 与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:336: 裸中文«WAL 存档与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:344: 裸中文«WAL 不在且存档也不在，不猜测»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:346: 裸中文«W 与存档状态无法判定（W=%s arch=%s）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:356: 裸中文«S 状态与记录不符»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:362: 裸中文«原 SHM 与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:375: 裸中文«SHM 存档与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:387: 裸中文«S 与存档状态无法判定（S=%s arch=%s）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:397: 裸中文«archived 阶段 T 不应存在»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:400: 裸中文«选定备份与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:411: 裸中文«选定备份与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:417: 裸中文«T 已存在但身份尚未写入标记（G9a）— 不猜归属、不删除»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:423: 裸中文«独占创建 T 失败：目标已存在»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:508: 裸中文«T 身份与标记记录不一致 — 不动 T»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:567: 裸中文«选定备份与记录不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:574: 裸中文«T 身份与标记记录不一致 — 不动 T»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:579: 裸中文«T 内容与备份不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:591: 裸中文«落定后 D 与备份不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:609: 裸中文«D 与 T 同时存在且无法判定»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:617: 裸中文«D 缺失或与备份不一致（T 也不存在）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:622: 裸中文«新库与备份不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:631: 裸中文«新库与备份不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:659: 裸中文«外键结果与基线不一致（新增% d、消失 %d）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:675: 裸中文«新库与备份不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:708: 裸中文«新库与备份不一致»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:760: 裸中文«未知状态 %r»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:870: 裸中文«回退完成但 T 身份无法证明，未改名»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:875: 裸中文«回退完成但 T 身份无法证明，未改名»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1086: 裸中文«数据库损坏且无可用备份，请勿继续操作，联系支持或手动恢复»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1088: 裸中文«数据库损坏且无可用备份»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1092: 裸中文«当前文件系统不支持自动恢复（仅 NTFS 本地盘放行）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1094: 裸中文«当前文件系统不支持自动恢复»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1107: 裸中文«另一个鸟迹窗口正在使用此图库 / 恢复等待»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1156: 裸中文«多次重扫文件组仍有变化，需人工处理：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1170: 裸中文«基线文件写入失败：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1206: 裸中文«恢复标记写入失败：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1247: 裸中文«启动完整性检查：发现 %d 条历史外键孤立记录（只报告，不删除）»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1252: 裸中文«启动 foreign_key_check 未完成：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1282: 裸中文«另一个鸟迹窗口正在使用此图库 / 上次退出未收尾，正在等待图库锁»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1322: 裸中文«另一个鸟迹窗口正在使用此图库»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1338: 裸中文«退出标记删除失败：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1355: 裸中文«数据库备份失败（原库健康）：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1363: 裸中文«无法判定数据库状态（%s），保留原件，不恢复»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1376: 裸中文«数据库损坏恢复未完成»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1391: 裸中文«数据库损坏恢复未完成»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1398: 裸中文«无法判定数据库状态（%s），保留原件，不重新检查»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1409: 裸中文«另一个鸟迹窗口正在使用此图库 / 上次退出未收尾，正在等待图库锁»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1440: 裸中文«上次未完成操作对账未收敛：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1441: 裸中文«存在未完成/待人工项»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1446: 裸中文«恢复未收敛（T7/T8/T9 失败），保留保护备份，不迁移»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1456: 裸中文«正常安全备份失败：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1470: 裸中文«Sidecar dirty flush 失败：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_recovery.py:1486: 裸中文«退出标记删除失败（下次重试）：%s»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/core/db_safety.py:827: 裸中文«fk_baseline 为原始备份的历史外键异常，恢复保留、不删除任何记录»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:84: 裸中文«启动保护»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:87: 裸中文«鸟迹 BirdTrace»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:91: 裸中文«涉及文件：»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:92: 裸中文«重新检查»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:92: 裸中文«重试回退»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:92: 裸中文«重试»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:94: 裸中文«退出»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:112: 裸中文«日常备份»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:112: 裸中文«保护备份(业务状态可能未收敛)»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:113: 裸中文«%d) %s | %s | %.1f MB | 历史外键异常 %d 条»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:117: 裸中文«鸟迹 BirdTrace»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:118: 裸中文«检测到数据库损坏：%s
+
+
+
+请选择用于恢复的备份（日常备份优先）：»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:120: 裸中文«选择恢复备份»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:120: 裸中文«可用备份：»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:130: 裸中文«确认恢复»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:131: 裸中文«将从所选备份恢复数据库：
+
+%s
+
+
+
+原数据库将改名存档（不会删除）；是否继续？»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:239: 裸中文«鸟迹 BirdTrace»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+app/main.py:240: 裸中文«数据库结构异常，已进入人工处理状态（原表数据未删除）：»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+I18N_STATIC 98 处待处理
+  ✗ tools/check_i18n_static.py 退出码=1
+UNDEF_CANDIDATES=0 FILES=114 SKIPPED_STAR_IMPORT=0
+  ✓ tools/check_undef_names.py 退出码=0
+DEAD_BLOCKS=0 FILES=315
+  ✓ tools/check_dead_code.py 退出码=0
+
+FAILED
+EXIT_CODE=1

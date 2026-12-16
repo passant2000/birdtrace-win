@@ -1,0 +1,34 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b5_cross.py D:/tmp2/_b5_verify_run/final/cross
+[联合1] SP-002 × LIFE-STAT-001 统计查询域
+PASS SP-002 同首见时间编号稳定且按 code 排序 ([('JA', 1, 1), ('JB', 2, 3), ('JC', 3, 4)])
+PASS SP-002 species_overview 顺序与照片数一致
+PASS LIFE-STAT-001 统计按 DISTINCT photo 且首见同时间不漂移 (生涯之最
+<b style='color:#1C1C1E'><span style='font-family:"Segoe Fluent Icons";colo)
+PASS 同首见时间其他物种计数正确
+[联合2] SP-001 × TL-001 签名失效类
+PASS SP-001 改判后鸟种页签名失效
+PASS TL-001 同次改判后时间线签名同样失效
+PASS 改判后鸟种页列表刷新 (鸟种库 · 2 种)
+PASS 改判后时间线数据使用生效种 KB
+PASS TL-001 标签关系变化仅使时间线签名失效
+PASS SP-001 标签变化不误触发鸟种页重建(签名稳定)
+PASS 时间线标签筛选刷新
+PASS TL-001 作品集关系变化使时间线签名失效
+[联合3] MED-001 × MED-002 × CMP-002 媒体容错域
+PASS 联合: 正常缩略图生成
+PASS MED-002 缓存损坏不被 cached_thumbnail 返回
+PASS MED-002 缓存损坏自愈成功
+PASS MED-002 受损原图明确状态 (source_unreadable)
+PASS MED-002 失败不删除/不修改原图
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+PASS MED-001 受损原图查看器显示解码失败占位
+PASS 联合: 对比载入 4 帧
+PASS CMP-002 与 MED-001 解码失败占位口径一致
+PASS CMP-002 缺失占位
+PASS CMP-002 离线占位
+PASS 联合: 正常照片自愈缩略图/对比显示恢复
+PASS 联合: 正常原图缩略图缓存可用
+
+B5_CROSS SUMMARY: 0 failed / 24 checks
+B5_CROSS RESULT: PASS
+EXIT_CODE=0

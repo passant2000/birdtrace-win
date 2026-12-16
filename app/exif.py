@@ -2,6 +2,7 @@
 """EXIF提取(Pillow) + HEIC支持。"""
 from __future__ import annotations
 
+import math
 import re
 
 import pillow_heif
@@ -29,20 +30,73 @@ def _ratio_to_float(v) -> float | None:
         return None
 
 
-def _gps_to_degrees(gps_ifd: dict, key_lat: int, key_lon: int,
-                    ref_lat: int, ref_lon: int) -> tuple[float | None, float | None]:
-    def conv(v):
+def _gps_dms_to_deg(v) -> float | None:
+    """BT-MAP-003: 度分秒 → 十进制度，严格校验分/秒范围与有限数值。"""
+    try:
+        if not isinstance(v, (tuple, list)) or len(v) != 3:
+            return None
+        d = _ratio_to_float(v[0])
+        m = _ratio_to_float(v[1])
+        s = _ratio_to_float(v[2])
+    except Exception:
+        return None
+    if d is None or m is None or s is None:
+        return None
+    if not all(math.isfinite(x) for x in (d, m, s)):
+        return None
+    # DMS: 度非负，分/秒必须落在 [0, 60)
+    if d < 0 or m < 0 or s < 0 or m >= 60 or s >= 60:
+        return None
+    deg = d + m / 60.0 + s / 3600.0
+    return deg if math.isfinite(deg) else None
+
+
+def _gps_ref(gps_ifd: dict, key: int, allowed: set[str]) -> str | None:
+    """BT-MAP-003: 读方向 Ref。缺失/空→""（视为正向默认，兼容旧数据）；
+    合法→标准化字母；存在但非法→None（整组 GPS 作废）。"""
+    raw = gps_ifd.get(key)
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
         try:
-            d, m, s = v
-            return float(d) + float(m) / 60 + float(s) / 3600
+            raw = raw.decode("ascii")
         except Exception:
             return None
-    lat = conv(gps_ifd.get(key_lat)) if key_lat in gps_ifd else None
-    lon = conv(gps_ifd.get(key_lon)) if key_lon in gps_ifd else None
-    if lat is not None and gps_ifd.get(ref_lat) not in (None, "N", "E"):
-        lat = -lat
-    if lon is not None and gps_ifd.get(ref_lon) not in (None, "N", "E"):
-        lon = -lon
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip().upper()
+    if not s:
+        return ""
+    return s if s in allowed else None
+
+
+def _gps_to_degrees(gps_ifd: dict, key_lat: int, key_lon: int,
+                    ref_lat: int, ref_lon: int) -> tuple[float | None, float | None]:
+    """BT-MAP-003: GPS 范围/方向/NaN 校验；任何非法 GPS 返回 (None, None)，
+    不影响其他 EXIF 字段。合法值解析口径不变。"""
+    def one(key, ref_key, allowed, neg_ref):
+        if key not in gps_ifd:
+            return None, False
+        deg = _gps_dms_to_deg(gps_ifd.get(key))
+        if deg is None:
+            return None, True
+        ref = _gps_ref(gps_ifd, ref_key, allowed)
+        if ref is None:
+            return None, True
+        if ref == neg_ref:
+            deg = -deg
+        if not math.isfinite(deg):
+            return None, True
+        return deg, False
+
+    lat, lat_bad = one(key_lat, ref_lat, {"N", "S"}, "S")
+    lon, lon_bad = one(key_lon, ref_lon, {"E", "W"}, "W")
+    if lat_bad or lon_bad:
+        return None, None
+    if lat is not None and not (-90.0 <= lat <= 90.0):
+        return None, None
+    if lon is not None and not (-180.0 <= lon <= 180.0):
+        return None, None
     return lat, lon
 
 
@@ -104,14 +158,23 @@ def _xmp_field(xmp: str | None, name: str) -> str | None:
 
 def _rating_from_sources(xmp: str | None, exif_tag) -> int:
     """统一取值优先级: XMP xmp:Rating > EXIF 0x4746 > xmp:RatingPercent
-    换算(Windows 口径); 都没有→0。"""
-    r = _to_rating(_xmp_field(xmp, "Rating"))
-    if r:
-        return r
+    换算(Windows 口径); 都没有→0。
+
+    BT-META-001: 区分「XMP Rating 字段缺失」与「明确写出的值」。
+    XMP Rating 一旦存在（非空）：1~5 返回该星；0/-1(拒绝旗标)及其他
+    非 1~5 值均为明确无星（返回 0，不再回落 EXIF 0x4746 / Percent）；
+    只有字段缺失（或为空）时才按原优先级回落 EXIF，再回落 Percent。"""
+    raw = _xmp_field(xmp, "Rating")
+    if raw is not None and str(raw).strip() != "":
+        try:
+            n = int(str(raw).strip())
+        except (TypeError, ValueError):
+            return 0       # 字段存在但非数值：明确结果，不回落旧 EXIF
+        return n if 1 <= n <= 5 else 0
     r = _to_rating(exif_tag)
     if r:
         return r
-    # RatingPercent 只在没有 Rating 时用(有的软件只写百分比档)
+    # RatingPercent 只在 XMP Rating 缺失时用(有的软件只写百分比档)
     try:
         return _percent_to_rating(
             int(str(_xmp_field(xmp, "RatingPercent")).strip()))

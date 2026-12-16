@@ -40,27 +40,56 @@ def thumb_file(lib_root: Path, fhash: str, size: int) -> Path:
     return lib_root / "thumbnails" / fhash[:2] / f"{fhash}_{size}.webp"
 
 
+def _is_decodable(p: Path) -> bool:
+    """BT-MED-002: 校验图片/缩略图缓存能被 Pillow 完整解码。"""
+    try:
+        if not p.is_file() or p.stat().st_size <= 0:
+            return False
+        with Image.open(p) as im:
+            im.load()
+            return im.width > 0 and im.height > 0
+    except Exception:
+        return False
+
+
+def _remove_own_cache(p: Path) -> None:
+    """仅清理确认损坏的自有缩略图缓存；绝不删原图。"""
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def cached_thumbnail(lib_root: Path, fhash: str, size: int) -> Path | None:
-    """只查缓存: 精确尺寸缩略图已存在则返回路径, 缺失不生成。"""
+    """只查缓存: 精确尺寸缩略图存在且可解码才返回路径; 缺失/损坏返回None。"""
     tp = thumb_file(lib_root, fhash, size)
-    return tp if tp.exists() else None
+    return tp if tp.exists() and _is_decodable(tp) else None
 
 
-def _cached_usable(lib_root: Path, fhash: str, size: int) -> Path | None:
-    """找一张已缓存且尺寸≥size的最小缩略图(作降采样源), 无则None。"""
-    best: Path | None = None
-    best_sz = 10 ** 9
+def _cached_candidates(lib_root: Path, fhash: str, size: int) -> list[Path]:
+    """尺寸≥size的缓存缩略图，按尺寸从小到大排序（降采样源候选）。"""
+    out: list[tuple[int, Path]] = []
     try:
         for p in (lib_root / "thumbnails" / fhash[:2]).glob(f"{fhash}_*.webp"):
             try:
                 sz = int(p.stem.rsplit("_", 1)[1])
             except (IndexError, ValueError):
                 continue
-            if size <= sz < best_sz:
-                best, best_sz = p, sz
+            if sz >= size:
+                out.append((sz, p))
     except OSError:
-        return None
-    return best
+        return []
+    out.sort(key=lambda x: (x[0], x[1].name))
+    return [p for _, p in out]
+
+
+def _cached_usable(lib_root: Path, fhash: str, size: int) -> Path | None:
+    """找一张已缓存、尺寸≥size且可解码的最小缩略图(作降采样源); 损坏缓存跳过并清理。"""
+    for p in _cached_candidates(lib_root, fhash, size):
+        if _is_decodable(p):
+            return p
+        _remove_own_cache(p)
+    return None
 
 
 def _save_thumb(im: Image.Image, tp: Path) -> None:
@@ -77,33 +106,68 @@ def _save_thumb(im: Image.Image, tp: Path) -> None:
         raise
 
 
-def ensure_thumbnail(lib_root: Path, path: str | Path, fhash: str,
-                     size: int = 512) -> Path | None:
-    """生成(若缺)并返回缩略图路径。
+_VIDEO_EXTS = (".mp4", ".mov", ".avi", ".mkv")
 
-    缺失时优先用已有的更大尺寸缓存缩略图降采样——导入时已生成512px,
-    各页面要的尺寸(96~336)不必再解码高像素原图(首次打开大量图卡的
-    卡顿根源); 没有任何可用缓存才回退解码原文件。
+
+def ensure_thumbnail_status(lib_root: Path, path: str | Path, fhash: str,
+                            size: int = 512) -> tuple[Path | None, str]:
+    """BT-MED-002: 生成(若缺/损坏自愈)缩略图并返回 (路径, 明确状态)。
+
+    状态: ok / rebuilt_from_cache / rebuilt_from_source /
+    repaired_corrupt_cache / video / source_missing / source_unreadable /
+    failed。损坏缓存会被检测并原子重建；缓存/原图均不可读时返回明确失败
+    状态且不删除原图。
     """
     tp = thumb_path(lib_root, fhash, size)
+    repaired = False
     if tp.exists():
-        return tp
+        if _is_decodable(tp):
+            return tp, "ok"
+        # 确认损坏的自有缓存：删除后自愈重建（不碰原图）
+        _remove_own_cache(tp)
+        repaired = True
     # 视频归档(⑬): 缩略图由 controller 抽帧队列用 Qt 多媒体生成后写入
     # 同一缓存; 这里绝不碰视频文件本身
-    if Path(str(path)).suffix.lower() in (".mp4", ".mov", ".avi", ".mkv"):
-        return None
-    try:
-        src = _cached_usable(lib_root, fhash, size)
-        if src is not None:
+    if Path(str(path)).suffix.lower() in _VIDEO_EXTS:
+        return None, "video"
+    # 1) 优先用可解码的更大缓存降采样（损坏的更大缓存跳过并清理）
+    for src in _cached_candidates(lib_root, fhash, size):
+        try:
+            if not _is_decodable(src):
+                _remove_own_cache(src)
+                continue
             with Image.open(src) as im:
                 im = im.convert("RGB")
                 im.thumbnail((size, size), Image.LANCZOS)
                 _save_thumb(im, tp)
-            return tp
-        with Image.open(path) as im:
+            if _is_decodable(tp):
+                return tp, ("repaired_corrupt_cache" if repaired
+                            else "rebuilt_from_cache")
+            _remove_own_cache(tp)
+        except Exception:
+            continue
+    # 2) 所有缓存不可用/降采样失败 → 回退原图重建
+    source = Path(str(path))
+    if not source.exists():
+        return None, "source_missing"
+    try:
+        with Image.open(source) as im:
             im = ImageOps.exif_transpose(im).convert("RGB")
             im.thumbnail((size, size), Image.LANCZOS)
             _save_thumb(im, tp)
-        return tp
+        if _is_decodable(tp):
+            return tp, ("repaired_corrupt_cache" if repaired
+                        else "rebuilt_from_source")
+        _remove_own_cache(tp)
+        return None, "failed"
     except Exception:
-        return None
+        _remove_own_cache(tp)
+        return None, ("source_unreadable" if not _is_decodable(source)
+                      else "failed")
+
+
+def ensure_thumbnail(lib_root: Path, path: str | Path, fhash: str,
+                     size: int = 512) -> Path | None:
+    """生成(若缺)并返回缩略图路径（兼容旧调用方；状态见 ensure_thumbnail_status）。"""
+    tp, _status = ensure_thumbnail_status(lib_root, path, fhash, size)
+    return tp

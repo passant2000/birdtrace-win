@@ -423,12 +423,35 @@ class ShareDialog(QDialog):
 
         place_row = QHBoxLayout()
         place_row.addWidget(rlabel(t("地点", "Location")))
-        self.place_edit = QLineEdit(self._default_place())
+        # BT-PRIV-002: 默认地点只到城市/地区级，绝不自动带入精确鸟点名称；
+        # 需要时用户显式打开下方「显示精确鸟点」开关（默认关）。
+        self._place_custom = False
+        self._place_setting = False
+        self._place_spot = self._place_spot_name()
+        self._place_auto = self._default_place(False)
+        self.place_edit = QLineEdit(self._place_auto)
         self.place_edit.setPlaceholderText(
             t("如: 上海市 / 崇明东滩", "e.g. Shanghai / Chongming Dongtan"))
-        self.place_edit.textChanged.connect(lambda _t: self._update())
+        self.place_edit.textChanged.connect(self._on_place_text_changed)
         place_row.addWidget(self.place_edit, 1)
         opt.addLayout(place_row)
+        spot_row = QHBoxLayout()
+        spot_row.addWidget(rlabel(t("显示精确鸟点", "Show exact spot")))
+        self.place_spot_hint = QLabel(t(
+            "默认仅城市/地区；开启后追加鸟点名。",
+            "City/region only; enable to append spot."))
+        self.place_spot_hint.setObjectName("Hint")
+        self.place_spot_hint.setWordWrap(True)
+        spot_row.addWidget(self.place_spot_hint, 1)
+        self.place_spot_toggle = ToggleSwitch(False)
+        self.place_spot_toggle.setToolTip(t(
+            "默认不含精确鸟点名，避免公开敏感鸟点；需要时手动开启。",
+            "Exact spot names are hidden by default to protect sensitive "
+            "sites; turn on manually if you want to include it."))
+        self.place_spot_toggle.toggled.connect(self._on_place_spot_toggled)
+        self.place_spot_toggle.setEnabled(bool(self._place_spot))
+        spot_row.addWidget(self.place_spot_toggle)
+        opt.addLayout(spot_row)
 
         # 拍摄参数(EXIF: 机身/镜头/焦距/光圈/快门/ISO, 有什么显示什么)
         exif_row = QHBoxLayout()
@@ -504,22 +527,62 @@ class ShareDialog(QDialog):
         self._build_info()
 
 
-    def _default_place(self) -> str:
-        """地点行默认值: 鸟点填了城市时=市·鸟点名(⑫③, 简称优先);
-        否则 国别·省级(, 有鸟点追加紧排"·鸟点名"。可编辑; 发稀有鸟
-        前手动删, 鸟点=精确位置)。"""
+    def _place_spot_name(self) -> str:
+        """该照片的精确鸟点显示名(简称优先, 无简称用全名); 无鸟点返回。"""
         photo, _recs = self.lib.photo_detail(self.photo_id)
-        city = ((photo or {}).get("city") or "").strip()
-        spot = (photo or {}).get("spot_short") or (photo or {}).get("spot_name")
+        photo = photo or {}
+        return ((photo.get("spot_short") or photo.get("spot_name")
+                 or "").strip())
+
+    def _default_place(self, show_spot: bool = False) -> str:
+        """BT-PRIV-002 地点行默认值：默认只到城市/地区级，不含精确鸟点
+        名称（隐私默认）；show_spot=True（用户显式开启开关）才追加鸟点
+        简称/名称。城市优先（鸟点 city 字段），否则地区显示名。"""
+        photo, _recs = self.lib.photo_detail(self.photo_id)
+        photo = photo or {}
+        city = (photo.get("city") or photo.get("spot_city") or "").strip()
+        spot = (photo.get("spot_short") or photo.get("spot_name")
+                or "").strip()
         if city:
-            return f"{city}·{spot}" if spot else city
-        rid = (photo or {}).get("region_id")
-        if not rid or rid == "GLOBAL":
-            return ""
-        place = regions.region_display(rid)
-        if spot:
-            place += "·" + spot
-        return place
+            base = city
+        else:
+            rid = photo.get("region_id")
+            base = (regions.region_display(rid)
+                    if rid and rid != "GLOBAL" else "") or ""
+            base = base.strip()
+        if show_spot and spot:
+            return f"{base}·{spot}" if base else spot
+        return base
+
+    def _on_place_text_changed(self, _t: str = ""):
+        if not self._place_setting:
+            self._place_custom = True
+        self._update()
+
+    def _on_place_spot_toggled(self, on: bool):
+        """手动开启/关闭「显示精确鸟点」：自动组合地点行；若用户已手改
+        地点文本则只追加/去除鸟点片段，不覆盖用户输入。"""
+        base = self._default_place(False)
+        spot = self._place_spot_name()
+        auto_new = f"{base}·{spot}" if (on and spot) else base
+        cur = self.place_edit.text()
+        was_auto = (not self._place_custom
+                    or cur.strip() in ("", self._place_auto.strip()))
+        if was_auto:
+            val = auto_new
+            self._place_auto = val
+        else:
+            val = cur
+            if on and spot and spot not in val:
+                val = f"{val}·{spot}" if val else spot
+            elif not on and spot and val.endswith("·" + spot):
+                val = val[:-(len(spot) + 1)]
+        self._place_setting = True
+        try:
+            self.place_edit.setText(val)
+        finally:
+            self._place_setting = False
+        self._update()
 
     def _build_info(self):
         photo, recs = self.lib.photo_detail(self.photo_id)

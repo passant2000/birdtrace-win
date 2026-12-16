@@ -1130,20 +1130,24 @@ class Library:
             "SELECT t.id AS tag_id, t.name FROM tags t "
             "JOIN photo_tags pt ON pt.tag_id=t.id WHERE pt.photo_id=?",
             (photo_id,)).fetchall()}
-        for name in want:
-            tid = self.tag_create(name, commit=False)
-            if tid not in have:
-                self.conn.execute(
-                    "INSERT OR IGNORE INTO photo_tags(photo_id, tag_id) "
-                    "VALUES(?,?)", (photo_id, tid))
-        want_names = set(want)
-        for tid, name in have.items():
-            if name not in want_names:
-                self.conn.execute(
-                    "DELETE FROM photo_tags WHERE photo_id=? AND tag_id=?",
-                    (photo_id, tid))
-        self._mark_dirty_tx(photo_ids=[photo_id])
-        self.conn.commit()
+        try:
+            for name in want:
+                tid = self.tag_create(name, commit=False)
+                if tid not in have:
+                    self.conn.execute(
+                        "INSERT OR IGNORE INTO photo_tags(photo_id, tag_id) "
+                        "VALUES(?,?)", (photo_id, tid))
+            want_names = set(want)
+            for tid, name in have.items():
+                if name not in want_names:
+                    self.conn.execute(
+                        "DELETE FROM photo_tags WHERE photo_id=? AND tag_id=?",
+                        (photo_id, tid))
+            self._mark_dirty_tx(photo_ids=[photo_id])
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
 
     def collections_list(self) -> list[dict]:
         rows = self.conn.execute(
@@ -1241,20 +1245,24 @@ class Library:
             "SELECT IFNULL(MAX(sort_order),0)+1 FROM collection_photos "
             "WHERE collection_id=?", (collection_id,)).fetchone()[0]
         want = list(dict.fromkeys(photo_ids or []))
-        for pid in want:
-            if pid not in have:
-                self.conn.execute(
-                    "INSERT OR IGNORE INTO collection_photos(collection_id,"
-                    "photo_id,sort_order) VALUES(?,?,?)",
-                    (collection_id, pid, nxt))
-                nxt += 1
-        want_set = set(want)
-        for pid in have:
-            if pid not in want_set:
-                self.conn.execute(
-                    "DELETE FROM collection_photos WHERE collection_id=? "
-                    "AND photo_id=?", (collection_id, pid))
-        self.conn.commit()
+        try:
+            for pid in want:
+                if pid not in have:
+                    self.conn.execute(
+                        "INSERT OR IGNORE INTO collection_photos(collection_id,"
+                        "photo_id,sort_order) VALUES(?,?,?)",
+                        (collection_id, pid, nxt))
+                    nxt += 1
+            want_set = set(want)
+            for pid in have:
+                if pid not in want_set:
+                    self.conn.execute(
+                        "DELETE FROM collection_photos WHERE collection_id=? "
+                        "AND photo_id=?", (collection_id, pid))
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
 
     def collection_sync_from_pick(self, collection_id: int,
                                   pick: str = "keep") -> dict:
@@ -1786,6 +1794,143 @@ class Library:
         self.conn.commit()
         return cur.lastrowid
 
+    def add_manual_records(self, photo_ids, code: str) -> dict:
+        """BT-REV-001: 批量人工标注(原子操作)。
+
+        先验证全部照片 ID/鸟种代码/无既有记录 → 单事务批量插入记录并清
+        cand_json → 同事务 `_mark_dirty_tx` 标记全部相关目录 → 统一提交；
+        任一校验失败或插入异常则整批回滚（无部分写入、dirty 不落库）。
+        返回 {"ok": [ids], "failed": [{"photo_id", "reason"}],
+              "record_ids": [ids], "error": str?}；UI 据此展示成功/失败明细。
+        """
+        failed: list[dict] = []
+        ids: list[int] = []
+        seen: set[int] = set()
+        raw_ids = list(photo_ids or [])
+        for raw in raw_ids:
+            try:
+                pid = int(raw)
+            except (TypeError, ValueError):
+                failed.append({"photo_id": raw, "reason": "invalid_photo_id"})
+                continue
+            if pid in seen:
+                continue
+            seen.add(pid)
+            ids.append(pid)
+        code_s = code.strip() if isinstance(code, str) else ""
+        if not ids and not failed:
+            return {"ok": [], "failed": [{"photo_id": None,
+                                           "reason": "empty_batch"}],
+                    "record_ids": []}
+        if not code_s:
+            return {"ok": [], "failed": failed + [
+                {"photo_id": pid, "reason": "invalid_code"} for pid in ids],
+                "record_ids": []}
+        sp = self.conn.execute(
+            "SELECT 1 FROM species WHERE code=?", (code_s,)).fetchone()
+        if not sp:
+            return {"ok": [], "failed": failed + [
+                {"photo_id": pid, "reason": "unknown_code"} for pid in ids],
+                "record_ids": []}
+        if failed:
+            return {"ok": [], "failed": failed + [
+                {"photo_id": pid, "reason": "batch_not_attempted"}
+                for pid in ids], "record_ids": []}
+        q = ",".join("?" * len(ids))
+        existing = {r["id"] for r in self.conn.execute(
+            f"SELECT id FROM photos WHERE id IN ({q})", ids)}
+        rec_counts = {r["photo_id"]: r["c"] for r in self.conn.execute(
+            f"SELECT photo_id, COUNT(*) AS c FROM records "
+            f"WHERE photo_id IN ({q}) GROUP BY photo_id", ids)}
+        for pid in ids:
+            if pid not in existing:
+                failed.append({"photo_id": pid, "reason": "photo_not_found"})
+            elif rec_counts.get(pid, 0):
+                failed.append({"photo_id": pid, "reason": "already_has_records"})
+        if failed:
+            return {"ok": [], "failed": failed, "record_ids": []}
+        record_ids: list[int] = []
+        cur_pid = None
+        try:
+            for pid in ids:
+                cur_pid = pid
+                cur = self.conn.execute(
+                    "INSERT INTO records(photo_id,species_code,rank,confidence,"
+                    "source,reviewed,confirmed_code) "
+                    "VALUES(?,?,1,1.0,'manual',1,?)",
+                    (pid, code_s, code_s))
+                record_ids.append(cur.lastrowid)
+                self.conn.execute(
+                    "UPDATE photos SET cand_json=NULL WHERE id=?", (pid,))
+            self._mark_dirty_tx(photo_ids=ids)
+            self.conn.commit()
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            reason = f"db_error: {e}"
+            return {"ok": [], "failed": [
+                {"photo_id": pid,
+                 "reason": reason if pid == cur_pid else "batch_rolled_back"}
+                for pid in ids], "record_ids": [], "error": str(e)}
+        return {"ok": ids, "failed": [], "record_ids": record_ids}
+
+    def remove_manual_records(self, record_ids) -> dict:
+        """BT-REV-001 单步撤销：原子删除指定人工标注记录（仅 source='manual'）。
+
+        用于批量人工标注的单步撤销（整批一步）。删除后照片若无剩余记录
+        置 rec_fail=3（回到未识别，与 remove_record 语义一致），并同事务
+        标记 Sidecar dirty。任一记录不存在/非人工则不改任何数据。
+        """
+        ids: list[int] = []
+        for raw in record_ids or []:
+            try:
+                rid = int(raw)
+            except (TypeError, ValueError):
+                return {"ok": False, "reason": "invalid_record_id",
+                        "removed": []}
+            if rid not in ids:
+                ids.append(rid)
+        if not ids:
+            return {"ok": False, "reason": "empty", "removed": []}
+        q = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            f"SELECT id, photo_id, source FROM records WHERE id IN ({q})",
+            ids).fetchall()
+        if len(rows) != len(ids):
+            return {"ok": False, "reason": "missing_records", "removed": []}
+        if any((r["source"] or "") != "manual" for r in rows):
+            return {"ok": False, "reason": "not_manual", "removed": []}
+        photo_ids = sorted({r["photo_id"] for r in rows})
+        try:
+            for rid in ids:
+                self.conn.execute(
+                    "DELETE FROM records WHERE id=? AND source='manual'",
+                    (rid,))
+            for pid in photo_ids:
+                rest = self.conn.execute(
+                    "SELECT id FROM records WHERE photo_id=? ORDER BY rank",
+                    (pid,)).fetchall()
+                if rest:
+                    for i, r in enumerate(rest, 1):
+                        self.conn.execute(
+                            "UPDATE records SET rank=? WHERE id=?",
+                            (i, r["id"]))
+                else:
+                    self.conn.execute(
+                        "UPDATE photos SET rec_fail=3 WHERE id=?", (pid,))
+            self._mark_dirty_tx(photo_ids=photo_ids)
+            self.conn.commit()
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            return {"ok": False, "reason": f"db_error: {e}",
+                    "removed": []}
+        return {"ok": True, "removed": ids, "photo_ids": photo_ids}
+
     def remove_photo(self, photo_id: int):
         """从鸟迹移除照片: 删数据库行与缩略图缓存, 原始文件绝不动。"""
         row = self.conn.execute(
@@ -1826,7 +1971,7 @@ class Library:
             "SELECT p.*, e.dt_original, e.make, e.model, e.lens, e.iso, e.exposure, "
             "e.fnum, e.focal_len, e.gps_lat, e.gps_lon, e.artist, "
             "b.region_id AS region_id, sp.name AS spot_name, "
-            "sp.short_name AS spot_short "
+            "sp.short_name AS spot_short, sp.city AS spot_city "
             "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
             "LEFT JOIN batches b ON b.id=p.batch_id "
             "LEFT JOIN spots sp ON sp.id=p.spot_id WHERE p.id=?",
@@ -1889,9 +2034,11 @@ class Library:
             f"   JOIN photos p2 ON p2.id=v2.photo_id "
             f"   WHERE v2.eff_code=s.code "
             f"   ORDER BY {mark_tier_sql('p2')} DESC, p2.aesthetic DESC, "
-            f"   v2.taken_at ASC LIMIT 1) AS cover_photo_id "
+            f"   v2.taken_at ASC, v2.photo_id ASC, v2.record_id ASC LIMIT 1) "
+            f"   AS cover_photo_id "
             f"FROM v_records v JOIN species s ON s.code=v.eff_code "
-            f"{where} GROUP BY s.code ORDER BY first_at ASC", args).fetchall()
+            f"{where} GROUP BY s.code "
+            f"ORDER BY first_at ASC, s.code ASC", args).fetchall()
         return [dict(r) for r in rows]
 
     UNIDENTIFIED_CODE = "__unid__"   # 鸟种库「未识别」伪种code(不进species表)
@@ -1960,9 +2107,11 @@ class Library:
             "SELECT s.code, s.cn, s.en, s.sci, s.cn_pinyin, s.cn_initials, "
             "  MIN(v.taken_at) AS first_at, "
             "  (SELECT v2.photo_id FROM v_records v2 WHERE v2.eff_code=s.code "
-            "   ORDER BY v2.taken_at ASC LIMIT 1) AS photo_id "
+            "   ORDER BY v2.taken_at ASC, v2.photo_id ASC, v2.record_id ASC "
+            "   LIMIT 1) AS photo_id "
             "FROM v_records v JOIN species s ON s.code=v.eff_code "
-            "GROUP BY s.code ORDER BY first_at ASC").fetchall()
+            "GROUP BY s.code "
+            "ORDER BY first_at ASC, s.code ASC").fetchall()
         return [{**dict(r), "lifer_no": i + 1} for i, r in enumerate(rows)]
 
     def lifer_no_for_species(self, code: str) -> int | None:

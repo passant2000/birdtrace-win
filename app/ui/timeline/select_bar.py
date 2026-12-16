@@ -71,11 +71,12 @@ class SelectBarMixin:
         return None
 
     def _add_to_collection(self):
-        self._add_to_collection_ids(sorted(self._selected), self.col_btn)
+        self._add_to_collection_ids(self._valid_selected_ids(), self.col_btn)
 
     def _add_to_collection_ids(self, ids, anchor):
         """按ids弹出「加入作品集」菜单(TL4拆出的内核; 原槽读选区后调它,
         右键菜单也走这里)。anchor=菜单锚定控件。"""
+        ids = self._existing_ids(ids)
         if not ids:
             return
         from PySide6.QtWidgets import QInputDialog
@@ -91,6 +92,9 @@ class SelectBarMixin:
         m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def _apply_collection(self, col_id, ids):
+        ids = self._existing_ids(ids)
+        if not ids:
+            return
         from PySide6.QtWidgets import QInputDialog
         if col_id is None:
             name, ok = QInputDialog.getText(
@@ -129,6 +133,71 @@ class SelectBarMixin:
             return self._selected >= self._visible_ids
         return len(self._selected) >= self.lib.photo_count()
 
+    # ---------- BT-SELECT-001: 选择集有效性/隐藏项提示 ----------
+
+    def _existing_ids(self, ids) -> list[int]:
+        """过滤出仍在 photos 表中的 ID（保持输入顺序，重复 ID 去重）。"""
+        want: list[int] = []
+        seen: set[int] = set()
+        for raw in ids or []:
+            try:
+                pid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if pid not in seen:
+                seen.add(pid)
+                want.append(pid)
+        if not want:
+            return []
+        have: set[int] = set()
+        for i in range(0, len(want), 500):
+            chunk = want[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            have |= {r["id"] for r in self.lib.conn.execute(
+                f"SELECT id FROM photos WHERE id IN ({q})", chunk)}
+        return [pid for pid in want if pid in have]
+
+    def _prune_selected(self) -> int:
+        """按当前有效照片 ID 清理失效选择（其他页移除照片后残留）。返回清除数。"""
+        if not self._selected:
+            return 0
+        valid = set(self._existing_ids(sorted(self._selected)))
+        stale = set(self._selected) - valid
+        if not stale:
+            return 0
+        self._selected &= valid
+        if self._anchor_id in stale:
+            self._anchor_id = None
+        for pid in stale:
+            it = self._grid_items.get(pid)
+            if it is not None:
+                try:
+                    it.set_selected(False)
+                except RuntimeError:
+                    pass
+        return len(stale)
+
+    def _valid_selected_ids(self) -> list[int]:
+        """批量操作前再过滤一次失效 ID，并同步选区计数/UI。"""
+        if self._prune_selected():
+            self._sync_sel_ui()
+        return sorted(self._selected)
+
+    def _hidden_selected_count(self) -> int:
+        """有效但被当前筛选隐藏的已选照片数（拍板 5.7：保留并提示）。"""
+        visible = getattr(self, "_visible_ids", None)
+        if visible is None:
+            return 0
+        return len(self._selected - set(visible))
+
+    def _batch_scope_note(self) -> str:
+        h = self._hidden_selected_count()
+        if not h:
+            return ""
+        return t(f"\n\n注意：选区中有 {h} 张为当前筛选下的隐藏项，也会一并处理。",
+                 f"\n\nNote: {h} selected photo(s) are hidden by the current "
+                 "filter and will be processed too.")
+
     def _select_all(self):
         if self._view_narrowed:
             # 筛选生效: 只选当前筛选出的照片——此前任何筛选下「全选」
@@ -159,7 +228,16 @@ class SelectBarMixin:
 
     def _sync_sel_ui(self):
         n = len(self._selected)
+        hidden = self._hidden_selected_count()
         self.sel_count.setText(t(f"已选 {n} 张", f"{n} selected"))
+        lbl = getattr(self, "sel_hidden_lbl", None)
+        if lbl is not None:
+            if hidden:
+                lbl.setText(t(f"隐藏项 {hidden} 张", f"{hidden} hidden"))
+                lbl.setVisible(True)
+            else:
+                lbl.setText("")
+                lbl.setVisible(False)
         self.spot_btn.setEnabled(n > 0)
         self.selshare_btn.setEnabled(n > 0)
         self.rm_btn.setEnabled(n > 0)
@@ -294,10 +372,11 @@ class SelectBarMixin:
             QApplication.beep()
 
     def _batch_share_sel(self):
-        self._batch_share_ids(sorted(self._selected))
+        self._batch_share_ids(self._valid_selected_ids())
 
     def _batch_share_ids(self, ids):
         """按ids逐张出分享卡(TL3/TL4拆出的内核; 原槽读选区后调它)。"""
+        ids = self._existing_ids(ids)
         if not ids:
             return
         from ..batch_share_dialog import BatchShareDialog
@@ -322,19 +401,25 @@ class SelectBarMixin:
     def _mark_apply(self, pick: str):
         if not self._select_mode or not self._selected or not self.isVisible():
             return
-        ids = sorted(self._selected)
+        ids = self._valid_selected_ids()
+        if not ids:
+            return
+        hidden = self._hidden_selected_count()
         mu = self._mark_undo()
         if mu is not None:
             mu.push_pick(ids, pick)     # 改库之前入栈(TL2)
         self.lib.set_pick(ids, pick)
         self._after_mark(pick=pick)
         if mu is not None:
-            self._notify_marked(n=len(ids), pick=pick, mu=mu)
+            self._notify_marked(n=len(ids), pick=pick, mu=mu, hidden=hidden)
 
     def _rate_apply(self, n: int):
         if not self._select_mode or not self._selected or not self.isVisible():
             return
-        ids = sorted(self._selected)
+        ids = self._valid_selected_ids()
+        if not ids:
+            return
+        hidden = self._hidden_selected_count()
         mu = self._mark_undo()
         if mu is not None:
             mu.push_rating(ids, n)      # 改库之前入栈(TL2)
@@ -342,7 +427,7 @@ class SelectBarMixin:
         rating_sync.set_rating(self.lib, ids, n)
         self._after_mark(stars=n)
         if mu is not None:
-            self._notify_marked(n=len(ids), stars=n, mu=mu)
+            self._notify_marked(n=len(ids), stars=n, mu=mu, hidden=hidden)
 
     def _undo_last_mark(self):
         """Ctrl+Z/弹窗「撤销」(TL2): 还原上一步→刷新+发信号→弹「已撤销」。
@@ -362,10 +447,11 @@ class SelectBarMixin:
         except ImportError:
             pass
 
-    def _notify_marked(self, n: int, pick=None, stars=None, mu=None):
+    def _notify_marked(self, n: int, pick=None, stars=None, mu=None,
+                       hidden: int = 0):
         """TL2: 打标/打星后弹不抢焦点的通知(带「撤销」)。侧栏状态栏里
         原有的提示文字照常保留——弹窗是额外提醒, 不是替代(用户2026-12-13
-        确认「弹窗，同时提示也留在侧栏」)。"""
+        确认「弹窗，同时提示也留在侧栏」)。hidden>0 时附带隐藏项提示。"""
         try:
             from ..notify_popup import NotifyPopup
         except ImportError:
@@ -384,6 +470,9 @@ class SelectBarMixin:
                      f"{stars} stars") if stars
                    else t(f"已清除 {n} 张的星级",
                           f"Cleared rating for {n} photo(s)"))
+        if hidden:
+            txt += t(f"（其中隐藏项 {hidden} 张）",
+                     f" ({hidden} hidden)")
         NotifyPopup.show(self.win, txt, action_text=t("撤销", "Undo"),
                          action_fn=self._undo_last_mark)
 
@@ -409,7 +498,9 @@ class SelectBarMixin:
                 pass
 
     def _open_quarantine(self):
-        ids = sorted(self._selected)
+        ids = self._valid_selected_ids()
+        if not ids:
+            return
         from ..quarantine_dialog import QuarantineDialog
         dlg = QuarantineDialog(self.lib, self.win, selected=ids)
         dlg.exec()
@@ -428,7 +519,7 @@ class SelectBarMixin:
         from ..paths import assets_dir
 
         vids = []
-        for pid in sorted(self._selected):
+        for pid in self._valid_selected_ids():
             r = self.lib.conn.execute(
                 "SELECT p.path, p.duration, p.rec_fail FROM photos p "
                 "WHERE p.id=? AND IFNULL(p.is_video,0)=1",
@@ -512,7 +603,7 @@ class SelectBarMixin:
                   "Enable it first: Settings → Copyright → XMP species "
                   "write-back (off by default; verify on copies first)."))
             return
-        ids = sorted(self._selected)
+        ids = self._valid_selected_ids()
         if not ids:
             return
         prog = QProgressDialog(t("正在写回 XMP…", "Writing XMP…"),
@@ -539,10 +630,11 @@ class SelectBarMixin:
               f"Written {ok} · skipped (non-JPEG) {skip} · failed {fail}"))
 
     def _batch_set_spot(self):
-        self._batch_set_spot_ids(sorted(self._selected))
+        self._batch_set_spot_ids(self._valid_selected_ids())
 
     def _batch_set_spot_ids(self, ids):
         """按ids批量挂鸟点(TL4拆出的内核; 原槽读选区后调它)。"""
+        ids = self._existing_ids(ids)
         if not ids:
             return
         from ..spot_dialog import BatchSpotDialog
@@ -568,11 +660,12 @@ class SelectBarMixin:
                 for p in v]
 
     def _batch_remove(self):
-        self._batch_remove_ids(sorted(self._selected))
+        self._batch_remove_ids(self._valid_selected_ids())
 
     def _batch_remove_ids(self, ids):
         """按ids移出鸟迹(TL4拆出的内核; 带确认)。移除后清空选区——
         多选场景下选区成员已不存在; 单张右键场景选区本来就为空。"""
+        ids = self._existing_ids(ids)
         if not ids:
             return
         r = QMessageBox.question(
@@ -583,18 +676,20 @@ class SelectBarMixin:
               f"Remove the {len(ids)} selected photos from BirdTrace?\n\n"
               "The original photo files will not be moved or deleted; "
               "BirdTrace simply stops tracking them (recognition records "
-              "and hotspot links are removed too)."),
+              "and hotspot links are removed too).")
+            + self._batch_scope_note(),
             QMessageBox.Yes | QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         for pid in ids:
             self.lib.remove_photo(pid)
         self._selected.clear()
+        self._sync_sel_ui()
         self.win.library_changed.emit()
         self.refresh()
 
     def _batch_rerecognize(self):
-        ids = sorted(self._selected)
+        ids = self._valid_selected_ids()
         if not ids:
             return
         # 先检测原文件存在性: 全部丢失时不空跑, 直接给补救指引
@@ -812,6 +907,11 @@ class SelectBarMixin:
         self.sel_count.setStyleSheet(
             f"font-size:14px;font-weight:700;color:{theme.BLUE};background:transparent;")
         sb.addWidget(self.sel_count)
+        self.sel_hidden_lbl = QLabel("")
+        self.sel_hidden_lbl.setStyleSheet(
+            f"font-size:13px;color:{theme.ORANGE};background:transparent;")
+        self.sel_hidden_lbl.setVisible(False)
+        sb.addWidget(self.sel_hidden_lbl)
         self.all_btn = QPushButton(t("全选", "Select all"))
         self.all_btn.setCursor(Qt.PointingHandCursor)
         self.all_btn.clicked.connect(self._select_all)
@@ -962,13 +1062,16 @@ class SelectBarMixin:
         self._open_cull(ids)
 
     def _open_cull_sel(self):
-        """多选工具条「过片…」(TL3): 以选区(显示顺序)开过片对话框。"""
+        """多选工具条「过片…」(TL3): 以选区(显示顺序)开过片对话框。
+        BT-SELECT-001: 先过滤失效 ID；跨筛选隐藏的已选照片按拍板 5.7
+        保留并一并进入（排在可见选区之后）。"""
+        valid = set(self._valid_selected_ids())
+        if not valid:
+            return
         order = list(getattr(self, "_visible_order", [])
                      or self._order_ids or [])
-        ids = [p for p in order if p in self._selected] \
-            if order else sorted(self._selected)
-        if not ids:
-            return
+        ids = [p for p in order if p in valid] if order else []
+        ids += sorted(valid - set(ids))
         self._open_cull(ids)
 
     def _open_cull(self, ids):
@@ -993,7 +1096,7 @@ class SelectBarMixin:
         """改鸟种(多选工具条): 弹选鸟器, 确认文案照鸟种页「改鸟种…」
         (含「候选里本就包含目标鸟种的有几张」), 调 lib.set_species_batch
         写人工确认(AI原值不动)。时间线不限来源鸟种(与鸟种页不同)。"""
-        ids = sorted(self._selected)
+        ids = self._valid_selected_ids()
         if not ids:
             return
         from ..species_pick import SpeciesPickDialog
@@ -1024,6 +1127,7 @@ class SelectBarMixin:
                 f"所选中有 {n_hit} 张的候选列表里本就包含目标鸟种（低风险改判）。",
                 f"{n_hit} of them already had the target species among "
                 "their candidates (low-risk correction).")
+        msg += self._batch_scope_note()
         if QMessageBox.question(
                 self, t("批量改鸟种", "Batch change species"),
                 msg, QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
@@ -1073,12 +1177,13 @@ class SelectBarMixin:
             if box.clickedButton() is go and hasattr(self.win, "switch_to"):
                 self.win.switch_to("settings")
             return
-        if self._selected:
-            q = ",".join("?" * len(self._selected))
+        valid_sel = self._valid_selected_ids()
+        if valid_sel:
+            q = ",".join("?" * len(valid_sel))
             targets = [r["id"] for r in self.lib.conn.execute(
                 f"SELECT id FROM photos WHERE id IN ({q}) "
                 f"AND IFNULL(rating,0)>0 ORDER BY id",
-                sorted(self._selected)).fetchall()]
+                valid_sel).fetchall()]
             if not targets:
                 QMessageBox.information(
                     self, t("把星级写回照片", "Write ratings back to files"),
@@ -1125,7 +1230,7 @@ class SelectBarMixin:
         """右键标记/星级/鸟点/作品集/移除的作用对象(TL4): 多选模式下该张
         在选区内=整个选区, 否则=该张自己。"""
         if self._select_mode and pid in self._selected:
-            return sorted(self._selected)
+            return self._valid_selected_ids()
         return [pid]
 
     def _show_context_menu(self, pid: int, global_pos):
