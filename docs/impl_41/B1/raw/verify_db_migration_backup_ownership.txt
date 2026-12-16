@@ -1,0 +1,19 @@
+[PASS] S1 foreign .part collision: foreign file NOT deleted/overwritten
+[PASS] S1 backup succeeds under non-colliding unique .part and lands without overwrite; quick_check ok -- D:\tmp2\_b1_verify_run\verify_db_migration_backup_ownership\s1_foreign_part_collision\r_root\backups\catalog-pre-migration-20261216-120000-34136.db
+[PASS] S1 no own .part residue left; only foreign .part remains -- ['catalog-pre-migration-20261216-120000-34136.db.aaaaaaaaaa.part']
+[PASS] S2 existing final backup NOT overwritten
+[PASS] S2 new backup lands under next unique name; quick_check ok -- D:\tmp2\_b1_verify_run\verify_db_migration_backup_ownership\s2_final_exists\r_root\backups\catalog-pre-migration-20261216-120000-34136-2.db
+[PASS] S2 no own .part residue left -- []
+[PASS] S3 concurrent target file preserved (not overwritten)
+[PASS] S3 backup retried under next unique name; quick_check ok -- D:\tmp2\_b1_verify_run\verify_db_migration_backup_ownership\s3_race_land\r_root\backups\catalog-pre-migration-20261216-120000-34136-2.db calls=2
+[PASS] S3 no own .part residue left -- []
+[PASS] S4 failure raises; own .part cleaned; no final backup created -- [Errno 5] simulated crash during backup parts=[]
+[PASS] S5 identity mismatch: foreign swapped file NOT deleted (no path-blind delete) -- [Errno 5] identity changed (simulated) exists=True
+[PASS] S5 no final backup landed
+[PASS] S6 quick_check failure raises; own .part cleaned; no final backup -- pre-migration backup quick_check failed: [('corrupt',)] parts=[]
+------------------------------------------------------------------------
+BACKUP_OWNERSHIP SUMMARY: 13 passed, 0 failed
+BACKUP_OWNERSHIP RESULT: PASS
+COMMAND: C:\Python314\python.exe D:\tmp2\_b1_verify\tools\verify_db_migration_backup_ownership.py D:\tmp2\_b1_verify_run\verify_db_migration_backup_ownership
+
+EXIT_CODE=0
