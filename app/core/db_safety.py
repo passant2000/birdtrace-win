@@ -14,6 +14,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -505,23 +506,32 @@ def _sqlite_ro_uri(db_path) -> str:
 
 
 def _exclusive_make_part(backups_dir: Path, base: str):
-    """本次独占创建 .part（带随机 token）；已有 .part 一律不删不用。"""
-    for _ in range(20):
+    """本次独占创建 .part（随机 token，碰撞时加序号换名）；已有 .part 一律不删不用。
+
+    O_CREAT|O_EXCL 保证「不存在才创建」；已存在的路径（无论是否为外来文件）
+    只跳过、绝不打开/覆盖/删除。返回 (path, identity)。
+    """
+    for attempt in range(100):
         token = uuid.uuid4().hex[:10]
+        if attempt:
+            token = "%s-%d" % (token, attempt)
         part = backups_dir / ("%s.%s.part" % (base, token))
         try:
             fd = os.open(str(part), os.O_CREAT | os.O_EXCL | os.O_WRONLY
                          | getattr(os, "O_BINARY", 0), 0o600)
         except FileExistsError:
             continue
+        except OSError as e:
+            raise BackupError("cannot create .part file %s: %s" % (part, e)) from e
         try:
             ident = _identity_from_stat(os.fstat(fd))
-        except Exception:
+        except Exception as e:
             try:
                 os.close(fd)
             except OSError:
                 pass
-            continue
+            _discard_own_tmp(part, None)
+            raise BackupError("cannot read .part identity %s: %s" % (part, e)) from e
         try:
             os.close(fd)
         except OSError:
@@ -531,8 +541,12 @@ def _exclusive_make_part(backups_dir: Path, base: str):
 
 
 def _land_backup_noverwrite(part: Path, ident: dict, backups_dir: Path, base: str) -> Path:
-    """已校验 .part → 正式备份名：绝不覆盖已有备份；目标被并发占用则换唯一名重试。"""
+    """已校验 .part → 正式备份名：先核身份；绝不覆盖已有备份；并发占用则换唯一名重试。"""
+    if not identity_matches(part, ident):
+        raise BackupError("backup .part identity mismatch before landing: %s" % part)
     for _ in range(100):
+        if not identity_matches(part, ident):
+            raise BackupError("backup .part identity changed during landing: %s" % part)
         name = _unique_backup_name(backups_dir, base)
         final = backups_dir / name
         try:
@@ -601,13 +615,21 @@ def make_startup_safety_backup(db_path, backups_dir, kind: str = "protect",
     return final
 
 
+_NORMAL_BACKUP_RE = re.compile(r"^catalog-\d{8}-\d{6}(?:-\d+)?\.db$")
+_PROTECT_BACKUP_RE = re.compile(
+    r"^catalog-protect-\d{8}-\d{6}-\d+(?:-\d+)?\.db$")
+
+
 def prune_normal_backups(backups_dir, keep: int = 7):
-    """normal 备份保留最近 keep 份（catalog-*.db，不含 catalog-protect-*）。"""
+    """normal 备份保留最近 keep 份（严格匹配本程序 catalog-YYYYMMDD-HHMMSS[-n].db 命名）。
+
+    不匹配命名规则的文件（pre-migration 备份、外来文件等）一律不删。
+    """
     backups_dir = Path(backups_dir)
     if not backups_dir.is_dir():
         return
-    files = sorted(f for f in backups_dir.glob("catalog-*.db")
-                   if not f.name.startswith("catalog-protect-"))
+    files = sorted(f for f in backups_dir.iterdir()
+                   if f.is_file() and _NORMAL_BACKUP_RE.match(f.name))
     for old in files[:-keep] if len(files) > keep else []:
         try:
             old.unlink()
@@ -616,11 +638,15 @@ def prune_normal_backups(backups_dir, keep: int = 7):
 
 
 def prune_protect_backups(backups_dir, keep: int = 3):
-    """protect 备份最多保留 3 份（只在恢复成功/正常启动完成后调用）。"""
+    """protect 备份最多保留 3 份（只在恢复成功/正常启动完成后调用）。
+
+    只匹配本程序 catalog-protect-YYYYMMDD-HHMMSS-<pid>[-n].db 命名；不删其他文件。
+    """
     backups_dir = Path(backups_dir)
     if not backups_dir.is_dir():
         return
-    files = sorted(backups_dir.glob("catalog-protect-*.db"))
+    files = sorted(f for f in backups_dir.iterdir()
+                   if f.is_file() and _PROTECT_BACKUP_RE.match(f.name))
     for old in files[:-keep] if len(files) > keep else []:
         try:
             old.unlink()

@@ -1,5 +1,5 @@
 [PASS] A: WAL & SHM exist before backup (child crashed without checkpoint)
-[PASS] A: source opened read-only SQLite URI mode=ro (uri=True), once -- calls=[('file:C:/Users/zhaohp2116/AppData/Local/Temp/bt_verify_startup_backup/a_ro_wal/r_root/catalog.db?mode=ro', {'uri': True, 'timeout': 30.0}), ('C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_startup_backup\\a_ro_wal\\r_root\\backups\\catalog-protect-20261216-120305-39720.db.8d50cd280f.part', {}), ('C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_startup_backup\\a_ro_wal\\r_root\\backups\\catalog-protect-20261216-120305-39720.db.8d50cd280f.part', {'timeout': 10.0})]
+[PASS] A: source opened read-only SQLite URI mode=ro (uri=True), once -- calls=[('file:C:/Users/zhaohp2116/AppData/Local/Temp/bt_verify_startup_backup/a_ro_wal/r_root/catalog.db?mode=ro', {'uri': True, 'timeout': 30.0}), ('C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_startup_backup\\a_ro_wal\\r_root\\backups\\catalog-protect-20261216-122931-50860.db.c068acf0a1.part', {}), ('C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_startup_backup\\a_ro_wal\\r_root\\backups\\catalog-protect-20261216-122931-50860.db.c068acf0a1.part', {'timeout': 10.0})]
 [PASS] A: DB identity/size/sha unchanged by backup
 [PASS] A: WAL identity/size/sha unchanged by backup
 [PASS] A: SHM existence unchanged by backup
@@ -10,10 +10,10 @@
 [PASS] B: new backup landed under next unique name (-3.db) -- catalog-20261216-120000-3.db
 [PASS] B: new backup quick_check ok
 [PASS] C: unknown .part files NOT deleted / modified
-[PASS] C: no own .part residue left after success; only unknown parts remain -- ['catalog-protect-20261216-120000-39720.db.deadbeef00.part', 'catalog-protect-20261216-120000-39720.db.part']
+[PASS] C: no own .part residue left after success; only unknown parts remain -- ['catalog-protect-20261216-120000-50860.db.deadbeef00.part', 'catalog-protect-20261216-120000-50860.db.part']
 [PASS] C: backup quick_check ok
 [PASS] D: concurrent target file preserved (not overwritten)
-[PASS] D: retried landing under next unique name & quick_check ok -- catalog-protect-20261216-120305-39720-2.db (rename calls=2)
+[PASS] D: retried landing under next unique name & quick_check ok -- catalog-protect-20261216-122932-50860-2.db (rename calls=2)
 [PASS] D: retried backup quick_check ok
 [PASS] D: no own .part residue left after retry -- []
 ------------------------------------------------------------------------

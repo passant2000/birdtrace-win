@@ -25,7 +25,7 @@
   ✓ (b) XMP在1MB之后: 回退整读仍得4 (got 4)
   ✓ (b) 回退路径确实走了整文件读取 (1次)
   ✓ (c) 60MB填充无星级→0 且未走整文件读取 (got 0)
-  ✓ (d) 60MB文件 200次 read_rating 共 0.11s < 2s
+  ✓ (d) 60MB文件 200次 read_rating 共 0.13s < 2s
 [3] 导入链路
 species filled: 11171
   ✓ 导入2张(2)
