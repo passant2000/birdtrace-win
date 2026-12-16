@@ -320,7 +320,7 @@ class Library:
             self.conn.execute(
                 "CREATE TABLE quarantine("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                "photo_id INTEGER NOT NULL REFERENCES photos(id),"
+                "photo_id INTEGER REFERENCES photos(id),"
                 "op_no TEXT NOT NULL,"
                 "quar_path TEXT NOT NULL,"
                 "orig_path TEXT NOT NULL,"
@@ -337,6 +337,8 @@ class Library:
         if "prev_note" not in qcols:
             self.conn.execute(
                 "ALTER TABLE quarantine ADD COLUMN prev_note TEXT")
+        # BT-FS-001: quarantine.photo_id 可空小迁移（旧库为 NOT NULL）
+        self._migrate_quarantine_photo_id_nullable()
         # 自定义标签/作品集(1.0冲刺⑭⑮, 外部总纲吸收项): 照片↔标签/
         # 照片↔作品集双多对多; 标签扁平无层级无颜色(拍板), 作品集名
         # 避开星级"收藏"撞名(拍板)
@@ -671,6 +673,87 @@ class Library:
             except Exception:
                 pass
 
+    def _migrate_quarantine_photo_id_nullable(self):
+        """BT-FS-001: 旧库 quarantine.photo_id NOT NULL → 可空（保留隔离历史，
+        remove_photo 前置 NULL 不再触发外键错误）。先备份；旧表改名 legacy
+        留证（不删数据）；按标准结构建新表并逐行拷回；核对行数；失败回滚。
+        幂等：已是可空则不动。"""
+        info = self.conn.execute("PRAGMA table_info(quarantine)").fetchall()
+        pid_col = next((r for r in info if r["name"] == "photo_id"), None)
+        if pid_col is None or int(pid_col["notnull"] or 0) == 0:
+            return
+        import time as _t
+        self._backup_before_migration()
+        legacy = "quarantine__legacy_%s" % _t.strftime("%Y%m%d%H%M%S")
+        n = 1
+        while self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (legacy,)).fetchone():
+            n += 1
+            legacy = "quarantine__legacy_%s_%d" % (
+                _t.strftime("%Y%m%d%H%M%S"), n)
+        old_cols = [r["name"] for r in info]
+        try:
+            self.conn.commit()
+        except Exception:
+            pass
+        prev_fk = self.conn.execute("PRAGMA foreign_keys").fetchone()[0]
+        self.conn.execute("PRAGMA foreign_keys=OFF")
+        try:
+            self.conn.execute(
+                'ALTER TABLE quarantine RENAME TO "%s"' % legacy)
+            self.conn.execute(
+                "CREATE TABLE quarantine("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "photo_id INTEGER REFERENCES photos(id),"
+                "op_no TEXT NOT NULL,"
+                "quar_path TEXT NOT NULL,"
+                "orig_path TEXT NOT NULL,"
+                "file_hash TEXT NOT NULL,"
+                "moved_at TEXT DEFAULT (datetime('now','localtime')),"
+                "restored_at TEXT,"
+                "prev_pick TEXT,"
+                "prev_note TEXT)")
+            known = {"id", "photo_id", "op_no", "quar_path", "orig_path",
+                     "file_hash", "moved_at", "restored_at", "prev_pick",
+                     "prev_note"}
+            copy_cols = [c for c in old_cols if c in known]
+            collist = ",".join('"%s"' % c for c in copy_cols)
+            self.conn.execute(
+                "INSERT INTO quarantine(%s) SELECT %s FROM \"%s\""
+                % (collist, collist, legacy))
+            old_n = self.conn.execute(
+                'SELECT COUNT(*) FROM "%s"' % legacy).fetchone()[0]
+            new_n = self.conn.execute(
+                "SELECT COUNT(*) FROM quarantine").fetchone()[0]
+            if old_n != new_n:
+                raise RuntimeError(
+                    "quarantine migration row count mismatch: %d != %d"
+                    % (old_n, new_n))
+            # 数据已完整复制到新表；旧表不再保留（其 FK 仍指向 photos，
+            # 保留会导致 remove_photo 触发外键错误）；备份文件已留存。
+            self.conn.execute('DROP TABLE "%s"' % legacy)
+            self.conn.commit()
+        except Exception:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            try:
+                self.conn.execute("DROP TABLE IF EXISTS quarantine")
+                self.conn.execute(
+                    'ALTER TABLE "%s" RENAME TO quarantine' % legacy)
+                self.conn.commit()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                self.conn.execute("PRAGMA foreign_keys=%d"
+                                  % (1 if prev_fk else 0))
+            except Exception:
+                pass
+
     def _migrate_assoc_tables(self):
         """DB-008: tags/photo_tags、collections/collection_photos 各自分别检查。
 
@@ -830,10 +913,19 @@ class Library:
                 iucn.get(s["code"], ""), 1 if s["code"] in classifier_codes else 0,
                 bird_pinyin_normal(cn), bird_pinyin_initials(cn),
             ))
+        # BT-TAX-001: 不得 INSERT OR REPLACE（会删除被 records 外键引用的
+        # species 行导致启动失败）——改为 ON CONFLICT(code) DO UPDATE。
         self.conn.executemany(
-            "INSERT OR REPLACE INTO species(code,cn,en,sci,order_cn,family_cn,genus,"
+            "INSERT INTO species(code,cn,en,sci,order_cn,family_cn,genus,"
             "iucn,in_classifier,cn_pinyin,cn_initials) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(code) DO UPDATE SET "
+            "cn=excluded.cn, en=excluded.en, sci=excluded.sci, "
+            "order_cn=excluded.order_cn, family_cn=excluded.family_cn, "
+            "genus=excluded.genus, iucn=excluded.iucn, "
+            "in_classifier=excluded.in_classifier, "
+            "cn_pinyin=excluded.cn_pinyin, cn_initials=excluded.cn_initials",
+            rows)
         self.set_setting("pinyin_version", PINYIN_VERSION)
         print(f"species filled: {len(rows)}")
 
@@ -982,11 +1074,13 @@ class Library:
         return ids
 
     def _has_human_edit(self, photo_id: int) -> bool:
-        """照片识别记录里是否有人工痕迹(reviewed=1或confirmed_code)。
-        与core.sidecar._has_human_edit同语义(库侧单源)。"""
+        """照片识别记录里是否有人工痕迹(reviewed=1、confirmed_code 或
+        source='manual'/'rebox')。与 core.sidecar._has_human_edit 同语义
+        (库侧单源)；BT-AI-001: 增量重识别不得删除画框/manual 记录。"""
         row = self.conn.execute(
             "SELECT 1 FROM records WHERE photo_id=? AND (reviewed=1 OR "
-            "confirmed_code IS NOT NULL) LIMIT 1", (photo_id,)).fetchone()
+            "confirmed_code IS NOT NULL OR source IN ('manual','rebox')) "
+            "LIMIT 1", (photo_id,)).fetchone()
         return bool(row)
 
     # ---------- 标签/作品集(1.0冲刺⑭⑮) ----------
@@ -1010,10 +1104,17 @@ class Library:
             "SELECT id FROM tags WHERE name=?", (name,)).fetchone()["id"]
 
     def tag_delete(self, tag_id: int):
-        """删标签(关联随ON DELETE CASCADE; 主连接才可靠, 显式双删)。"""
+        """删标签(关联随ON DELETE CASCADE; 主连接才可靠, 显式双删)。
+        BT-TAG-001: 删除前收集关联照片路径，提交后标 Sidecar 脏，
+        避免已写出的 .birdtrace.json 残留旧标签并在其他电脑回填复活。"""
+        paths = [r["path"] for r in self.conn.execute(
+            "SELECT p.path FROM photos p JOIN photo_tags pt ON pt.photo_id=p.id "
+            "WHERE pt.tag_id=?", (tag_id,)).fetchall()]
         self.conn.execute("DELETE FROM photo_tags WHERE tag_id=?", (tag_id,))
         self.conn.execute("DELETE FROM tags WHERE id=?", (tag_id,))
         self.conn.commit()
+        if paths:
+            self._sidecar_touch(paths=paths)
 
     def tags_of(self, photo_id: int) -> list[str]:
         rows = self.conn.execute(
@@ -1506,6 +1607,10 @@ class Library:
                 failed.append((qid, t("无此隔离记录或已恢复",
                                       "No such quarantine record or restored")))
                 continue
+            if q["photo_id"] is None:
+                failed.append((qid, t("关联照片已移除，无法恢复",
+                                      "Linked photo was removed; cannot restore")))
+                continue
             orig = Path(q["orig_path"])
             if orig.exists():
                 failed.append((qid, t(f"原路径已被占用: {orig}",
@@ -1687,6 +1792,9 @@ class Library:
         if not row:
             return
         fhash = row["file_hash"]
+        # BT-FS-001: 保留 quarantine 历史行，先解除与将删照片的外键关联
+        self.conn.execute(
+            "UPDATE quarantine SET photo_id=NULL WHERE photo_id=?", (photo_id,))
         # 外键级联依赖PRAGMA(连接级), 显式删干净
         self.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
         self.conn.execute("DELETE FROM exif WHERE photo_id=?", (photo_id,))

@@ -235,18 +235,21 @@ def test_plan():
     print("[B] plan_auto_cull: 门档 / 配额 / 同姿态簇 / 确定性")
     # 门档
     p = plan_auto_cull([
-        _cand(1, has_bird=False, rec_fail=True),
-        _cand(2, has_bird=False),
+        _cand(1, has_bird=False, rec_fail=1),
+        _cand(2, has_bird=False, rec_fail=0),
         _cand(3, confidence=0.4),
         _cand(4, aesthetic=None),
         _cand(5, sharpness=None),
         _cand(6, aesthetic=3.0),
         _cand(7, sharpness=90.0),
+        _cand(8, has_bird=False, rec_fail=3),
+        _cand(9, has_bird=False, rec_fail=2),
     ])
-    want = {1: ("pending", "fail"), 2: ("reject", "nobird"),
+    want = {1: ("pending", "fail"), 2: ("pending", "unrecognized"),
             3: ("pending", "low_conf"), 4: ("pending", "no_aesthetic"),
             5: ("pending", "no_sharp"), 6: ("reject", "gate_aes"),
-            7: ("reject", "gate_sharp")}
+            7: ("reject", "gate_sharp"),
+            8: ("reject", "nobird"), 9: ("pending", "fail")}
     for pid, (tier, reason) in want.items():
         check(p["tiers"][pid] == tier and p["reasons"][pid] == reason,
               f"门档 id={pid} → {tier}/{reason}")
@@ -427,7 +430,7 @@ def _expected_plan(lib, ids, keep, reject):
             "aesthetic": r["aesthetic"], "sharpness": r["sharpness"],
             "confidence": r["confidence"],
             "has_bird": bool(r["species_code"]),
-            "rec_fail": bool(int(r["rec_fail"] or 0))})
+            "rec_fail": int(r["rec_fail"] or 0)})
     return plan_auto_cull(cands, keep, reject)
 
 

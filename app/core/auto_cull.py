@@ -143,14 +143,21 @@ def plan_auto_cull(cands: list[dict], keep_ratio: float = DEFAULT_KEEP_RATIO,
         except (KeyError, TypeError, ValueError):
             continue
         has_bird = bool(c.get("has_bird"))
-        rec_fail = bool(c.get("rec_fail"))
+        try:
+            rec_fail = int(c.get("rec_fail") or 0)
+        except (TypeError, ValueError):
+            rec_fail = 0
         aes = c.get("aesthetic")
         sharp = c.get("sharpness")
         conf = c.get("confidence")
-        if not has_bird and rec_fail:
-            tier, reason = TIER_PENDING, "fail"
-        elif not has_bird:
-            tier, reason = TIER_REJECT, "nobird"
+        # BT-CULL-001 四态表：无鸟记录时按 rec_fail 精确区分，不能布尔化。
+        if not has_bird:
+            if rec_fail >= 3:
+                tier, reason = TIER_REJECT, "nobird"
+            elif rec_fail in (1, 2):
+                tier, reason = TIER_PENDING, "fail"
+            else:
+                tier, reason = TIER_PENDING, "unrecognized"
         elif conf is not None and float(conf) < LOW_CONF:
             tier, reason = TIER_PENDING, "low_conf"
         elif aes is None:

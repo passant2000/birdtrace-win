@@ -1,0 +1,16 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/verify_b2_map_001.py /d/tmp2/_b2_verify_run/verify_b2_map_001
+PASS MapLibre pinDiv 不含 innerHTML
+PASS MapLibre 恶意名称按文本保留
+PASS MapLibre 恶意名称未生成 img 元素
+PASS MapLibre 无缩略图显示占位
+PASS MapLibre 正常名称 textContent 正确
+PASS MapLibre 缩略图 src 正确
+PASS AMap pinDiv 不含 innerHTML
+PASS AMap 恶意名称按文本保留
+PASS AMap 恶意名称未生成 img 元素
+PASS AMap 无缩略图显示占位
+PASS AMap 正常名称 textContent 正确
+PASS AMap 缩略图 src 正确
+MAP_001 SUMMARY: 0 failed
+MAP_001 RESULT: PASS
+EXIT_CODE=0

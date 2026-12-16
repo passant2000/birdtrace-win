@@ -191,7 +191,7 @@ class AutoCullDialog(QDialog):
                 "sharpness": r["sharpness"],
                 "confidence": r["confidence"],
                 "has_bird": bool(r["species_code"]),
-                "rec_fail": bool(int(r["rec_fail"] or 0)),
+                "rec_fail": int(r["rec_fail"] or 0),
             })
         return out
 

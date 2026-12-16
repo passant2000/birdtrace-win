@@ -1,0 +1,11 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/verify_b2_share_001.py /d/tmp2/_b2_verify_run/verify_b2_share_001
+PASS ShareDialog._build_info 调用统一署名函数
+PASS 无覆盖/无库默认 → 回落 EXIF Artist
+PASS 库级默认优先于 EXIF Artist
+PASS 照片级覆盖优先于库级默认
+PASS 照片级明确清空不回退 EXIF Artist/库默认
+PASS 无 photo 参数时同样识别明确清空
+PASS 清空覆盖后回落到库级默认
+SHARE_001 SUMMARY: 0 failed
+SHARE_001 RESULT: PASS
+EXIT_CODE=0

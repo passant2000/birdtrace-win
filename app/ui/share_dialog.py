@@ -22,6 +22,41 @@ from ..theme.widgets import (SegmentedControl, ToggleSwitch, make_card,
                              square_button)
 
 
+def default_photographer(lib, photo_id: int, photo: dict | None = None) -> str:
+    """BT-SHARE-001 分享卡默认署名（统一版权单源优先级）：
+    照片级覆盖 > 库级默认 > EXIF Artist；照片级明确清空 creator 不回退 Artist。
+    手改输入框仍为最高优先（由 UI 保存逻辑处理）。"""
+    cp = lib.effective_copyright(photo_id)
+    creator = (cp.get("creator") or "").strip()
+    raw = None
+    artist = None
+    if photo is not None:
+        raw = photo.get("cp_json")
+        artist = photo.get("artist")
+    elif photo_id:
+        row = lib.conn.execute(
+            "SELECT p.cp_json, e.artist FROM photos p "
+            "LEFT JOIN exif e ON e.photo_id=p.id WHERE p.id=?",
+            (photo_id,)).fetchone()
+        if row:
+            raw = row["cp_json"]
+            artist = row["artist"]
+    explicit_clear = False
+    if raw:
+        try:
+            over = json.loads(raw)
+        except ValueError:
+            over = {}
+        if (isinstance(over, dict) and "creator" in over
+                and not (over.get("creator") or "").strip()):
+            explicit_clear = True
+    if creator:
+        return creator
+    if explicit_clear:
+        return ""
+    return (artist or "").strip()
+
+
 def pinyin_spaced(cn: str) -> list[str]:
     """逐字音节列表(带声调), 与汉字一一对应; 多音节异常时回退整串。"""
     from ..core.pinyin import bird_pinyin_tone
@@ -505,12 +540,10 @@ class ShareDialog(QDialog):
             except Exception:
                 self._focus = None
         self.taken = (photo.get("dt_original") or photo.get("added_at") or "")[:10]
-        # 拍摄者: EXIF Artist 优先, 否则设置里的名字
-        # 署名单源化(1.0冲刺⑰): effective_copyright.creator(照片级覆盖>
-        # 库级默认)优先, 回落EXIF Artist→手填设置; 用户框内手改仍是最高
-        cp = self.lib.effective_copyright(self.photo_id)
-        self.photographer = (photo.get("artist")
-                             or cp.get("creator") or "")
+        # BT-SHARE-001: 照片级覆盖>库级默认>EXIF Artist；照片级明确清空
+        # 不回退 Artist；用户框内手改仍是最高优先。
+        self.photographer = default_photographer(
+            self.lib, self.photo_id, photo)
         if self.photographer and not self.name_edit.text() \
                 and not getattr(self, "_name_from_prefs", False):
             self.name_edit.setText(self.photographer)

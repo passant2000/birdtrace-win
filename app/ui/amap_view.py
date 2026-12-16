@@ -80,8 +80,18 @@ new QWebChannel(qt.webChannelTransport, function(ch){
 });
 function pinDiv(d){
   var div=document.createElement('div'); div.className='pin';
-  var ph=d.thumb? "<img src='"+d.thumb+"'>" : "<span class='noimg'>\\ud83d\\udc26</span>";
-  div.innerHTML=ph+"<div class='nm'>"+d.name+"</div>";
+  if(d.thumb){
+    var img=document.createElement('img');
+    img.src=String(d.thumb);
+    div.appendChild(img);
+  }else{
+    var noimg=document.createElement('span'); noimg.className='noimg';
+    noimg.textContent='\\ud83d\\udc26';
+    div.appendChild(noimg);
+  }
+  var nm=document.createElement('div'); nm.className='nm';
+  nm.textContent=(d.name==null?'':String(d.name));
+  div.appendChild(nm);
   div.addEventListener('click',function(ev){
     ev.stopPropagation();
     bridge.markerClicked(JSON.stringify(d));
@@ -194,8 +204,18 @@ new QWebChannel(qt.webChannelTransport, function(ch){
 });
 function pinDiv(d){
   var div=document.createElement('div'); div.className='pin';
-  var ph=d.thumb? "<img src='"+d.thumb+"'>" : "<span class='noimg'>\\ud83d\\udc26</span>";
-  div.innerHTML=ph+"<div class='nm'>"+d.name+"</div>";
+  if(d.thumb){
+    var img=document.createElement('img');
+    img.src=String(d.thumb);
+    div.appendChild(img);
+  }else{
+    var noimg=document.createElement('span'); noimg.className='noimg';
+    noimg.textContent='\\ud83d\\udc26';
+    div.appendChild(noimg);
+  }
+  var nm=document.createElement('div'); nm.className='nm';
+  nm.textContent=(d.name==null?'':String(d.name));
+  div.appendChild(nm);
   return div;
 }
 function apiSetSpots(spots, fit){
