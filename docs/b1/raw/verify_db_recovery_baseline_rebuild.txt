@@ -12,27 +12,27 @@
 [PASS] N2 no planned marker written
 [PASS] N2 no DB file operation started (D/W unchanged; SHM existence same)
 [PASS] N2 no archives/restoring files created
-[PASS] N2 no official baseline file (only tmp possible) -- files=['d3789978-5444-4390-ad7b-5746caba39f8-baseline.json.d3789978-5444-4390-ad7b-5746caba39f8.tmp']
+[PASS] N2 no official baseline file (only tmp possible) -- files=['f5e61dc5-802a-45aa-952a-d3e6d6f6c8cd-baseline.json.crashtmp']
 [PASS] N2 re-run T5b completes -- completed
 [PASS] N2 after re-run marker deleted & D valid
 [PASS] N3 child crashed (exit=17) -- rc=17
 [PASS] N3 no planned marker written
 [PASS] N3 no DB file operation started (D/W unchanged; SHM existence same)
 [PASS] N3 no archives/restoring files created
-[PASS] N3 no official baseline file (only tmp possible) -- files=['d1e4d602-15ee-47c0-8b4e-90d5caa5e4a7-baseline.json.d1e4d602-15ee-47c0-8b4e-90d5caa5e4a7.tmp']
+[PASS] N3 no official baseline file (only tmp possible) -- files=['11319f99-fcad-4f7f-9195-21800be076c0-baseline.json.crashtmp']
 [PASS] N3 re-run T5b completes -- completed
 [PASS] N3 after re-run marker deleted & D valid
 [PASS] N4 child crashed (exit=17) -- rc=17
 [PASS] N4 no planned marker written
 [PASS] N4 no DB file operation started (D/W unchanged; SHM existence same)
 [PASS] N4 no archives/restoring files created
-[PASS] N4 orphan baseline file landed (old rid) and not deleted -- baselines=['2361344f-5cda-4dd5-ad93-1b4dedf82ef9-baseline.json']
+[PASS] N4 orphan baseline file landed (old rid) and not deleted -- baselines=['17155050-62d6-4d0e-bf0f-5d2d0f305ebc-baseline.json']
 [PASS] N4 re-run T5b completes -- completed
 [PASS] N4 after re-run marker deleted & D valid
 [PASS] N4 orphan baseline file still untouched after re-run
 [PASS] N5 corrupted baseline -> rebuilt & completed -- completed/
 [PASS] N5 rebuilt baseline file valid & equals M.fk_baseline
-[PASS] N5 rebuild used os.replace on baseline path -- replaced=['n-1f4a4ce350fc-baseline.json', '.db_recovery.json', 'n-1f4a4ce350fc.json', '.db_recovery.json']
+[PASS] N5 rebuild used os.replace on baseline path -- replaced=['n-d38757eb6764-baseline.json', '.db_recovery.json', 'n-d38757eb6764.json', '.db_recovery.json']
 [PASS] N5 report exists (rebuilt run finished)
 [PASS] N6 missing baseline -> rebuilt & completed -- completed/
 [PASS] N7 rebuilt hash != M.fk_baseline -> needs_user baseline_unverifiable -- needs_user/baseline_unverifiable
@@ -50,4 +50,5 @@
 ------------------------------------------------------------------------
 N SUMMARY: 49 passed, 0 failed
 N RESULT: PASS
+
 EXIT_CODE=0

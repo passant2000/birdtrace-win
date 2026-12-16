@@ -23,14 +23,14 @@ def main():
 
         def patched(target, data, tmp_path=None):
             if "baseline.json" in str(target):
-                if tmp_path:
-                    with open(tmp_path, "wb") as f:
-                        if mode == "baseline_tmp_mid":
-                            f.write(data[: max(1, len(data) // 2)])
-                        else:
-                            f.write(data)
-                        f.flush()
-                        os.fsync(f.fileno())
+                tp = str(tmp_path) if tmp_path else (str(target) + ".crashtmp")
+                with open(tp, "wb") as f:
+                    if mode == "baseline_tmp_mid":
+                        f.write(data[: max(1, len(data) // 2)])
+                    else:
+                        f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
                 os._exit(17)
             return orig(target, data, tmp_path=tmp_path)
 

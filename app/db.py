@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import uuid
 from pathlib import Path
 
 from .i18n import t
@@ -206,6 +208,8 @@ class Library:
     def __init__(self, root: Path | None = None):
         import threading
         self._local = threading.local()
+        # DB-008: 结构异常需人工处理的登记（_migrate_assoc_tables 填充）
+        self.schema_attention = []
         # 强制绝对路径: 相对路径会让QUrl.fromLocalFile生成无盘符URL,
         # 地图页加载失败(file://data/... 而非 file:///D:/...)
         self.root = (Path(root) if root else default_library_dir()).resolve()
@@ -341,69 +345,268 @@ class Library:
         self._dedupe_records()
         self._refresh_species_pinyin_if_stale()
 
-    def _ensure_assoc_table(self, name, ddl, required_cols, alterable_cols=()):
-        """DB-008: 单表结构核对与补齐（幂等；只增不删）。"""
-        import time as _t
+    def _assoc_specs(self):
+        """DB-008: 关联表标准结构与约束规格。"""
+        return [
+            {"name": "tags",
+             "ddl": "CREATE TABLE tags(id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    "name TEXT NOT NULL UNIQUE)",
+             "key_cols": ["id", "name"], "addable": [],
+             "pk": ["id"], "fks": [],
+             "copy_cols": ["id", "name"]},
+            {"name": "photo_tags",
+             "ddl": "CREATE TABLE photo_tags("
+                    "photo_id INTEGER NOT NULL REFERENCES photos(id) "
+                    "  ON DELETE CASCADE,"
+                    "tag_id INTEGER NOT NULL REFERENCES tags(id) "
+                    "  ON DELETE CASCADE,"
+                    "PRIMARY KEY(photo_id, tag_id))",
+             "key_cols": ["photo_id", "tag_id"], "addable": [],
+             "pk": ["photo_id", "tag_id"],
+             "fks": [("photo_id", "photos", "CASCADE"),
+                     ("tag_id", "tags", "CASCADE")],
+             "copy_cols": ["photo_id", "tag_id"]},
+            {"name": "collections",
+             "ddl": "CREATE TABLE collections("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    "name TEXT NOT NULL UNIQUE,"
+                    "created_at TEXT DEFAULT (datetime('now','localtime')))",
+             "key_cols": ["id", "name"],
+             "addable": [("created_at",
+                          "TEXT DEFAULT (datetime('now','localtime'))")],
+             "pk": ["id"], "fks": [],
+             "copy_cols": ["id", "name", "created_at"]},
+            {"name": "collection_photos",
+             "ddl": "CREATE TABLE collection_photos("
+                    "collection_id INTEGER NOT NULL REFERENCES collections(id) "
+                    "  ON DELETE CASCADE,"
+                    "photo_id INTEGER NOT NULL REFERENCES photos(id) "
+                    "  ON DELETE CASCADE,"
+                    "sort_order INTEGER DEFAULT 0,"
+                    "added_at TEXT DEFAULT (datetime('now','localtime')),"
+                    "PRIMARY KEY(collection_id, photo_id))",
+             "key_cols": ["collection_id", "photo_id"],
+             "addable": [("sort_order", "INTEGER DEFAULT 0"),
+                         ("added_at",
+                          "TEXT DEFAULT (datetime('now','localtime'))")],
+             "pk": ["collection_id", "photo_id"],
+             "fks": [("collection_id", "collections", "CASCADE"),
+                     ("photo_id", "photos", "CASCADE")],
+             "copy_cols": ["collection_id", "photo_id", "sort_order",
+                           "added_at"]},
+        ]
+
+    def _assoc_status(self, spec):
+        """单表结构状态：'missing' | 'ok' | 'addable' | 'rebuild' | 'manual'。"""
         row = self.conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-            (name,)).fetchone()
+            (spec["name"],)).fetchone()
         if not row:
-            self.conn.execute(ddl)
-            return
-        cols = [r["name"] for r in self.conn.execute(
+            return "missing", ""
+        info = self.conn.execute(
+            'PRAGMA table_info("%s")' % spec["name"]).fetchall()
+        cols = [r["name"] for r in info]
+        miss_key = [c for c in spec["key_cols"] if c not in cols]
+        if miss_key:
+            return "manual", ("missing key columns: %s (existing: %s)"
+                              % (",".join(miss_key), ",".join(cols)))
+        pk_actual = [r["name"] for r in sorted(
+            [x for x in info if x["pk"]], key=lambda r: r["pk"])]
+        pk_ok = pk_actual == list(spec["pk"])
+        fks = self.conn.execute(
+            'PRAGMA foreign_key_list("%s")' % spec["name"]).fetchall()
+        actual_fk = sorted(
+            (r["from"], r["table"], (r["on_delete"] or "").upper()) for r in fks)
+        want_fk = sorted((a, b, d.upper()) for a, b, d in spec["fks"])
+        fk_ok = actual_fk == want_fk
+        if not pk_ok or not fk_ok:
+            return "rebuild", ("schema constraints abnormal (pk_ok=%s fk_ok=%s)"
+                               % (pk_ok, fk_ok))
+        missing_add = [c for c, _ in spec["addable"] if c not in cols]
+        if missing_add:
+            return "addable", ",".join(missing_add)
+        return "ok", ""
+
+    def _backup_before_migration(self):
+        """DB-008: 结构修改前整库备份（<库>/backups/catalog-pre-migration-*.db，不覆盖）。"""
+        import time as _t
+        try:
+            self.conn.commit()
+        except Exception:
+            pass
+        bdir = self.root / "backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        base = "catalog-pre-migration-%s-%d.db" % (
+            _t.strftime("%Y%m%d-%H%M%S"), os.getpid())
+        try:
+            from .core.db_safety import _unique_backup_name
+            name = _unique_backup_name(bdir, base)
+        except Exception:
+            name = base
+        part = bdir / (name + ".%s.part" % uuid.uuid4().hex[:8])
+        final = bdir / name
+        try:
+            dst = sqlite3.connect(str(part))
+            try:
+                self.conn.backup(dst)
+            finally:
+                dst.close()
+            c = sqlite3.connect(str(part))
+            try:
+                qc = [tuple(r) for r in c.execute("PRAGMA quick_check").fetchall()]
+            finally:
+                c.close()
+            if qc != [("ok",)]:
+                raise RuntimeError("pre-migration backup quick_check failed: %r"
+                                   % (qc[:2],))
+            os.rename(str(part), str(final))
+        except Exception:
+            try:
+                if part.exists():
+                    os.remove(str(part))
+            except OSError:
+                pass
+            raise
+        self._pre_migration_backup_path = final
+        return final
+
+    def _record_schema_attention(self, table, reason):
+        """DB-008: 登记「人工处理」项（内存 + <库>/_needs_attention_schema.json）。"""
+        import time as _t
+        item = {"table": table, "reason": reason,
+                "time": _t.strftime("%Y-%m-%dT%H:%M:%S")}
+        if not getattr(self, "schema_attention", None):
+            self.schema_attention = []
+        self.schema_attention.append(item)
+        try:
+            p = self.root / "_needs_attention_schema.json"
+            old = []
+            if p.is_file():
+                try:
+                    old = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    old = []
+                if not isinstance(old, list):
+                    old = []
+            old.append(item)
+            p.write_text(json.dumps(old, ensure_ascii=False, indent=1),
+                         encoding="utf-8")
+        except OSError:
+            pass
+
+    def _rebuild_assoc_table(self, spec):
+        """DB-008: 异常主键/外键约束的重建（先备份；旧表改名 legacy 留证不删；
+        新表按标准结构；旧数据逐行拷回新表，仍可被应用访问；冲突行留在 legacy 并登记）。"""
+        import time as _t
+        name = spec["name"]
+        legacy = "%s__legacy_%s" % (name, _t.strftime("%Y%m%d%H%M%S"))
+        n = 1
+        while self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (legacy,)).fetchone():
+            n += 1
+            legacy = "%s__legacy_%s_%d" % (
+                name, _t.strftime("%Y%m%d%H%M%S"), n)
+        old_cols = [r["name"] for r in self.conn.execute(
             'PRAGMA table_info("%s")' % name)]
-        missing = [c for c in required_cols if c not in cols]
-        if missing:
-            # 异常结构（缺关键列）：旧表改名留证（保留数据，不删除），按标准结构重建
-            legacy = "%s__legacy_%s" % (name, _t.strftime("%Y%m%d%H%M%S"))
-            self.conn.execute('ALTER TABLE "%s" RENAME TO "%s"' % (name, legacy))
-            self.conn.execute(ddl)
-            return
-        for col, coldef in (alterable_cols or ()):
-            if col not in cols:
-                self.conn.execute(
-                    'ALTER TABLE "%s" ADD COLUMN %s %s' % (name, col, coldef))
+        copy_cols = [c for c in spec["copy_cols"] if c in old_cols]
+        # foreign_keys 只有在事务外切换才生效（前面若有 ALTER/UPDATE 先提交）
+        try:
+            self.conn.commit()
+        except Exception:
+            pass
+        prev_la = self.conn.execute("PRAGMA legacy_alter_table").fetchone()[0]
+        prev_fk = self.conn.execute("PRAGMA foreign_keys").fetchone()[0]
+        # 改名必须 legacy_alter_table=ON + foreign_keys=OFF：不把其他表对该表
+        # 的 REFERENCES 改写成 legacy 名（否则子表下次打开会被判异常再重建）
+        self.conn.execute("PRAGMA foreign_keys=OFF")
+        self.conn.execute("PRAGMA legacy_alter_table=ON")
+        try:
+            self.conn.execute('ALTER TABLE "%s" RENAME TO "%s"'
+                              % (name, legacy))
+        finally:
+            try:
+                self.conn.execute("PRAGMA legacy_alter_table=%d"
+                                  % (1 if prev_la else 0))
+                self.conn.execute("PRAGMA foreign_keys=%d"
+                                  % (1 if prev_fk else 0))
+            except Exception:
+                pass
+        try:
+            self.conn.execute(spec["ddl"])
+            copied = 0
+            skipped = 0
+            if copy_cols:
+                collist = ",".join('"%s"' % c for c in copy_cols)
+                ph = ",".join("?" * len(copy_cols))
+                rows = self.conn.execute(
+                    'SELECT %s FROM "%s"' % (collist, legacy)).fetchall()
+                for r in rows:
+                    try:
+                        self.conn.execute(
+                            'INSERT INTO "%s"(%s) VALUES(%s)'
+                            % (name, collist, ph), tuple(r))
+                        copied += 1
+                    except sqlite3.IntegrityError:
+                        skipped += 1
+            if skipped:
+                self._record_schema_attention(
+                    name,
+                    "rebuilt: copied %d rows; %d row(s) conflict with constraints"
+                    " and remain only in legacy table %s (data not deleted)"
+                    % (copied, skipped, legacy))
+        finally:
+            try:
+                self.conn.execute("PRAGMA legacy_alter_table=%d"
+                                  % (1 if prev_la else 0))
+                self.conn.execute("PRAGMA foreign_keys=%d"
+                                  % (1 if prev_fk else 0))
+            except Exception:
+                pass
 
     def _migrate_assoc_tables(self):
         """DB-008: tags/photo_tags、collections/collection_photos 各自分别检查。
-        修复「只检查主表 → 关联表缺失永远不补建」的迁移缺口；重复执行幂等。"""
-        self._ensure_assoc_table(
-            "tags",
-            "CREATE TABLE tags(id INTEGER PRIMARY KEY AUTOINCREMENT,"
-            "name TEXT NOT NULL UNIQUE)",
-            ("id", "name"))
-        self._ensure_assoc_table(
-            "photo_tags",
-            "CREATE TABLE photo_tags("
-            "photo_id INTEGER NOT NULL REFERENCES photos(id) "
-            "  ON DELETE CASCADE,"
-            "tag_id INTEGER NOT NULL REFERENCES tags(id) "
-            "  ON DELETE CASCADE,"
-            "PRIMARY KEY(photo_id, tag_id))",
-            ("photo_id", "tag_id"))
-        self._ensure_assoc_table(
-            "collections",
-            "CREATE TABLE collections("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-            "name TEXT NOT NULL UNIQUE,"
-            "created_at TEXT DEFAULT (datetime('now','localtime')))",
-            ("id", "name", "created_at"),
-            alterable_cols=[("created_at",
-                             "TEXT DEFAULT (datetime('now','localtime'))")])
-        self._ensure_assoc_table(
-            "collection_photos",
-            "CREATE TABLE collection_photos("
-            "collection_id INTEGER NOT NULL REFERENCES collections(id) "
-            "  ON DELETE CASCADE,"
-            "photo_id INTEGER NOT NULL REFERENCES photos(id) "
-            "  ON DELETE CASCADE,"
-            "sort_order INTEGER DEFAULT 0,"
-            "added_at TEXT DEFAULT (datetime('now','localtime')),"
-            "PRIMARY KEY(collection_id, photo_id))",
-            ("collection_id", "photo_id"),
-            alterable_cols=[("sort_order", "INTEGER DEFAULT 0"),
-                            ("added_at",
-                             "TEXT DEFAULT (datetime('now','localtime'))")])
+
+        P1 整改（第二轮）：
+        - 缺表 → 补建；
+        - 缺可补列（created_at / sort_order / added_at）→ ALTER TABLE ADD COLUMN（保留数据）；
+        - 主键/外键约束异常但关键列齐全 → 先整库备份，旧表改名 `__legacy__` 留证（不删），
+          建标准表并把旧数据逐行拷回（应用仍可访问原数据）；冲突行留 legacy 并登记人工处理；
+        - 缺关键列（无法无损重建）→ 不改该表、不建空表、不删数据，登记人工处理状态
+          （schema_attention + _needs_attention_schema.json），既有数据原样保留；
+        - 幂等：无异常无修改、无备份。
+        """
+        specs = self._assoc_specs()
+        plans = [(spec,) + self._assoc_status(spec) for spec in specs]
+        changes = [p for p in plans if p[1] in ("missing", "addable", "rebuild")]
+        if changes:
+            self._backup_before_migration()     # 所有修改必须先备份
+        for spec, st, detail in plans:
+            if st == "missing":
+                self.conn.execute(spec["ddl"])
+            elif st == "addable":
+                for col, coldef in spec["addable"]:
+                    cols = [r["name"] for r in self.conn.execute(
+                        'PRAGMA table_info("%s")' % spec["name"])]
+                    if col not in cols:
+                        try:
+                            self.conn.execute(
+                                'ALTER TABLE "%s" ADD COLUMN %s %s'
+                                % (spec["name"], col, coldef))
+                        except sqlite3.OperationalError as e:
+                            # SQLite 对有数据的表不允许 ADD COLUMN 带非常量默认
+                            # 表达式（datetime('now','localtime')）→ 按标准结构
+                            # 重建：旧表 legacy 留证不删、旧行拷回、新列取默认值
+                            if "non-constant default" not in str(e).lower():
+                                raise
+                            self._rebuild_assoc_table(spec)
+                            break
+            elif st == "rebuild":
+                self._rebuild_assoc_table(spec)
+            elif st == "manual":
+                self._record_schema_attention(spec["name"], detail)
+        if changes:
+            self.conn.commit()
 
     def _dedupe_records(self):
         """自愈: 同一照片同一rank多条记录(0.8.0-test3识别与sidecar回填

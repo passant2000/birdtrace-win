@@ -5,6 +5,10 @@
 - 阶段：B1 源码实施（第二阶段第一步之后的 B1）。**未开始 B2–B6；未合并 main。**
 - 基线：`dev-0.8.0` HEAD `d3a64c8ded237af18c281e04e312d5821ebdff81`（1.0.0-test13）
 - 实施分支：`b1-db-safety`（从 `dev-0.8.0` 切出；同时保留 `backup-pre-b1` @ d3a64c8）
+- **第二轮整改（2026-12-16）**：源码审查阻断项（P0 对账收敛、只读源备份、RecoveryDB
+  权限、原子写 tmp 归属、DB-008 异常表）修复记录、更新后的测试结果与未验证项见
+  `docs/b1/B1-round2-fix-report-2026-12-16.md`；其中 §4 DB-008 迁移行为与 §5/§7
+  的 verify_relink 结论以第二轮报告为准。
 
 ## 1. 实施前保护记录
 
@@ -15,7 +19,7 @@
 | 源码备份 | `D:\tmp2\_b1_pre_backup\src_before\`（`app/main.py`、`app/db.py`、`app/ui/settings_page.py` 修改前副本）+ 分支 `backup-pre-b1` @ d3a64c8 |
 | 真实图库备份 | `C:\Users\zhaohp2116\Documents\BirdTraceWin` 整目录复制到 `D:\tmp2\_b1_pre_backup\library_backup_20261216`（336 MB，含 catalog.db/-wal/-shm、backups/、thumbnails/ 等）；**原件全程未改** |
 | 真实图库结构记录 | 对**备份副本**只读检查（`D:\tmp2\_b1_pre_backup\db_record_before.txt`）：catalog.db 2,723,840 B；SQLite 3.50.4；quick_check ok；journal_mode=wal；schema_version 44；外键异常 0 行；索引 17 个 / 触发器 0；表 14（含视图 v_records）；行数：photos 760、exif 760、records 756、species 11171、batches 7、settings 15、spots 6、tags 1、photo_tags 1、collections 0、collection_photos 0、quarantine 0 |
-| 迁移前检查 | **B1 不包含任何数据库迁移**（见 §4）；未在真实图库或备份副本上执行 `_migrate`/任何 SQL 写 |
+| 迁移前检查 | B1 基础 SCHEMA 不变；DB-008 含关联表条件性增量迁移（见 §4 与第二轮报告）；**未在真实图库或备份副本上执行 `_migrate`/任何 SQL 写** |
 
 ## 2. B1 实现清单（对应任务书 §一 的 10 项）
 
@@ -63,11 +67,32 @@
 
 ## 4. 数据库迁移说明及前后检查结果
 
-- **B1 未新增任何 SCHEMA 变更、未做任何数据迁移**（无新表/新列/删列/删表；`SCHEMA` 未改；`records` 结构未动；未新增 PhotoSpecies/Sighting 表）。
-- 唯一的 schema 相关改动是 **DB-008**：`_migrate` 中把「只查主表是否存在」改为 `_migrate_assoc_tables()` 对 `tags`/`photo_tags`、`collections`/`collection_photos` **逐表分别检查**：缺失补建、`collections.created_at`/`collection_photos.sort_order,added_at` 缺列用 `ALTER TABLE ADD COLUMN` 补（增量）；异常结构（缺主键/关键列）把旧表改名 `*__legacy_<ts>` 留证后按标准结构重建（不删除旧表数据）。对已完整库无操作、幂等。
-- **真实图库未执行任何迁移或 SQL 写**：真实图库只做了整目录复制备份与对副本的只读检查（结果见 §1）。B1 测试全部在临时目录合成库上进行，无故障注入/破坏性验证触及真实图库。
-- 「迁移前后检查结果」：因 B1 无迁移，此检查不适用（未执行迁移）。若以 DB-008 的验证脚本 `verify_db_b1_misc.py` 为准：缺表/缺列/异常结构/幂等 6 场景全部 PASS，既有行数在迁移前后一致。
-- 回滚方案：B1 未改数据结构，无需数据回滚；代码回滚即 `git checkout d3a64c8` 或删除 `b1-db-safety` 分支（备份分支 `backup-pre-b1` 保留）。
+- **B1 未改动基础 SCHEMA**：`SCHEMA`、`records`、`v_records` 结构不变；未新增
+  PhotoSpecies/Sighting；未删字段/表；识别管线未触碰。
+- **DB-008（第二轮整改后）**：`_migrate` 调用 `_migrate_assoc_tables()` 对
+  `tags`/`photo_tags`、`collections`/`collection_photos` 逐表检查并做**条件性增量
+  修复**：
+  1. 任何修改前先整库备份到 `<库>/backups/catalog-pre-migration-*.db`（Backup API
+     → `.part` → quick_check → 无覆盖 rename）；
+  2. 缺表 → 按标准 DDL 补建；缺可补列 → `ALTER TABLE ADD COLUMN`（若有数据且默认值
+     为非常量表达式触发 SQLite 限制 → 按标准结构重建，旧表 legacy 留证、旧行拷回、
+     新列取默认值）；
+  3. 异常主键/异常约束但关键列齐全 → 旧表改名 `*__legacy_<ts>` 留证（不删除旧表
+     数据；改名时 `foreign_keys=OFF` + `legacy_alter_table=ON` 以免改写子表
+     REFERENCES），按标准 DDL 建新表并逐行拷回；冲突/孤儿行跳过并留 legacy +
+     登记 `schema_attention` / `_needs_attention_schema.json`，新表数据仍可访问；
+  4. 缺关键列（无法无损重建）→ 不改原表、不建空表、不删数据，仅登记人工处理状态
+     （`main.py` 启动后弹窗告知）；
+  5. 无异常无修改不备份；幂等。
+- **真实图库未执行任何迁移或 SQL 写**：真实图库只做了整目录复制备份与对副本的
+  只读检查（结果见 §1）。所有测试（含 DB-008）全部在临时目录合成库上进行，无
+  故障注入/破坏性验证触及真实图库或副本。
+- 迁移前后检查：`verify_db_migration_db008.py`（34 断言 PASS，exit 0）逐场景验证
+  备份为迁移前状态且 quick_check ok、旧数据保留/可访问、legacy 保留（冲突行不删）、
+  manual 状态原表未动、幂等重开无新备份。
+- 回滚方案：DB-008 实际遇到迁移问题时可从对应
+  `backups/catalog-pre-migration-*.db` 整库恢复；旧表仍在 legacy 保留；代码回滚为
+  回退对应 commit（第一轮 `c6174fd` 保留）。
 
 ## 5. 自动化验证结果
 
@@ -83,9 +108,17 @@
 | `tools/verify_db_recovery_tmp_ownership.py` | **M**（M1–M10） | PASS — 21 断言，0 失败 | `docs/b1/raw/verify_db_recovery_tmp_ownership.txt` |
 | `tools/verify_db_recovery_baseline_rebuild.py` | **N**（N1–N9） | PASS — 49 断言，0 失败 | `docs/b1/raw/verify_db_recovery_baseline_rebuild.txt` |
 | `tools/verify_db_startup_gate.py` | 启动门：v6 三态/等待、v7 1–3/5、v8 A 的 B1 部分、reconcile 幂等 | PASS — 22 断言，0 失败 | `docs/b1/raw/verify_db_startup_gate.txt` |
-| `tools/verify_db_b1_misc.py` | DB-004、DB-002、DB-003、DB-008 | PASS — 14 断言，0 失败 | `docs/b1/raw/verify_db_b1_misc.txt` |
+| `tools/verify_db_b1_misc.py` | DB-004、DB-002、DB-003、DB-008（第二轮起为 11 断言烟测） | PASS — 11 断言，0 失败 | `docs/b1/raw/verify_db_b1_misc.txt` |
 
-其它检查：`tools/check_undef_names.py` → `UNDEF_CANDIDATES=0 FILES=115`；`tools/check_dead_code.py` → `DEAD_BLOCKS=0 FILES=278`。既有回归抽查（.venv python，未全量跑 102 个）：`verify_sidecar.py` ALL PASS、`verify_collections.py` ALL PASS、`verify_file_rating.py` ALL PASS；**`verify_relink.py` FAIL**——其合成库 `Library(BASE/'lib')` 后未调用 `fill_species()`（species 表为空），`RecognizeWorker` 的线程连接在 DB-004 之后强制外键 → `add_records` 插 `records` 时 `FOREIGN KEY constraint failed`。真实启动 `main.py` 在识别前会 `fill_species()`（species 表齐全），故按业务路径不属回归；这是旧测试夹具不满足新外键约束，未修改该测试（不顺手改无关文件），列入 §7 待复审。
+第二轮更新：全部验证已重跑，结果见 `docs/b1/B1-round2-fix-report-2026-12-16.md` §2
+（G/H/I/K/L/M/N/startup_gate/misc 结果见该报告；新增 5 个验证脚本：convergence /
+startup_backup / reconcile_audit / atomic_write / migration_db008，全部 exit 0）。
+`verify_db_b1_misc.py` 现为 11 断言（DB-008 异常结构专项移至 `verify_db_migration_db008.py`）。
+静态扫描（第二轮复跑）：`check_undef_names.py` → `UNDEF_CANDIDATES=0 FILES=115`；
+`check_dead_code.py` → `DEAD_BLOCKS=0 FILES=285`。既有回归（.venv python，真实平台）：
+`verify_sidecar.py`、`verify_collections.py`、`verify_file_rating.py` 均 ALL PASS；
+`verify_relink.py` 夹具已按第二轮要求补 `lib.fill_species()` 后复跑 **VERDICT: ALL PASS**
+（未删除/未弱化外键约束）。
 
 ### G（C-B 逐阶段崩溃注入）要点
 
@@ -137,6 +170,9 @@
 
 ## 6. 未执行 / 未验证 / 环境受限（不当作已通过）
 
+> 第二轮更新后的完整清单见 `docs/b1/B1-round2-fix-report-2026-12-16.md` §4；
+> 下表保留第一轮记录，其中 verify_relink 夹具与 DB-008 行为已由第二轮修复/更新。
+
 | 项 | 状态 | 说明 |
 |---|---|---|
 | v8 测试 F（两个实例并发启动与备份） | **未执行** | 需要并发实例 + 文件操作下 Backup API 行为记录；本轮未实现/未跑，未验证 |
@@ -152,6 +188,9 @@
 | 真实图库迁移 | **未执行（B1 无迁移）** | 见 §4 |
 
 ## 7. 尚未解决的 P0 / P1 问题
+
+> 第二轮更新后的 P0/P1 清单见 `docs/b1/B1-round2-fix-report-2026-12-16.md` §5；
+> 下方保留第一轮记录。
 
 - **P0：无**（9 个验证脚本全部 PASS，退出码 0）。
 - **P1/需复审确认的遗留与风险**：
