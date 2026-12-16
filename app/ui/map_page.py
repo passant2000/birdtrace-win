@@ -41,6 +41,10 @@ class PoiSearcher(QObject):
     Web服务Key: 设置页自填优先, 缺省=本机凭据文件里的值(开源版为空)。统一 poi dict:
     {name, location:"lon,lat", wgs:bool, addr:str}。
 
+    BT-ASYNC-001 代际保护: 每次 search/_do_search/cancel 递增 generation；
+    每个请求带唯一 token，响应到达时仅接受当前 generation 的结果/错误，
+    旧请求晚到、连续输入、页面关闭/重新搜索一律丢弃，不覆盖新结果。
+
     results(list)   — poi dicts
     failed(str)     — 网络失败/无Key原因
     """
@@ -50,6 +54,9 @@ class PoiSearcher(QObject):
     def __init__(self, lib, parent=None):
         super().__init__(parent)
         self._lib = lib
+        self._generation = 0            # 请求代际（只增不减）
+        self._active_token = 0
+        self._reply_tokens: dict[int, int] = {}
         self._nam = QNetworkAccessManager(self)
         self._nam.finished.connect(self._on_reply)
         self._debounce = QTimer(self)
@@ -57,16 +64,36 @@ class PoiSearcher(QObject):
         self._debounce.setInterval(350)
         self._debounce.timeout.connect(self._do_search)
         self._pending = ""
+        # 宿主对话框 finished 时作废在飞请求（无响应可晚到覆盖）
+        try:
+            if parent is not None and hasattr(parent, "finished"):
+                parent.finished.connect(lambda *_a: self.cancel())
+        except Exception:
+            pass
 
     def search(self, text: str):
-        self._pending = text.strip()
+        self._pending = (text or "").strip()
+        self._generation += 1
+        self._debounce.stop()
         if not self._pending:
-            self._debounce.stop()
             self.results.emit([])
             return
         self._debounce.start()
 
+    def cancel(self):
+        """页面关闭/取消搜索: 递增代际并停掉防抖，丢弃所有在飞响应。"""
+        self._generation += 1
+        self._debounce.stop()
+        self._pending = ""
+
+    def is_token_current(self, token) -> bool:
+        return token is not None and int(token) == self._generation
+
     def _do_search(self):
+        # 每次真正发请求取一个新代际（旧响应即使晚到也因 token 过期被丢弃）
+        self._generation += 1
+        token = self._generation
+        self._active_token = token
         # 高德Key必须是「Web服务」类型——JS API/Android类型Key服务端不认
         # (平台校验)。MapTiler回退已删(2026-11-03): OSM中文POI覆盖极差
         # ("世纪公园"搜不到=5080机元凶); 个人版(本机凭据文件里有Key)时该
@@ -74,35 +101,79 @@ class PoiSearcher(QObject):
         from .amap_view import DEFAULT_WEB_KEY
         amap_key = self._lib.get_setting("amap_key", "") or DEFAULT_WEB_KEY
         if not amap_key:
-            self.failed.emit(t(
-                "地名搜索不可用：请在 设置 → 地图 填写高德「Web服务」Key（免费申请）。",
-                "Place search unavailable: add a free Amap \"Web Service\" "
-                "key in Settings → Map."))
+            if self.is_token_current(token):
+                self.failed.emit(t(
+                    "地名搜索不可用：请在 设置 → 地图 填写高德「Web服务」Key（免费申请）。",
+                    "Place search unavailable: add a free Amap \"Web Service\" "
+                    "key in Settings → Map."))
             return
         url = (f"https://restapi.amap.com/v3/place/text?key={amap_key}"
                f"&keywords={quote(self._pending)}&offset=8&page=1"
                f"&extensions=base")
-        self._nam.get(QNetworkRequest(QUrl(url)))
+        reply = self._nam.get(QNetworkRequest(QUrl(url)))
+        if reply is None:
+            return
+        try:
+            reply.setProperty("bt_poi_gen", int(token))
+        except Exception:
+            pass
+        try:
+            self._reply_tokens[id(reply)] = int(token)
+        except Exception:
+            pass
+
+    def _reply_token(self, reply):
+        try:
+            prop = reply.property("bt_poi_gen")
+            if prop is not None:
+                return int(prop)
+        except Exception:
+            pass
+        try:
+            tok = self._reply_tokens.pop(id(reply), None)
+            return int(tok) if tok is not None else None
+        except Exception:
+            return None
 
     def _on_reply(self, reply):
-        u = reply.url().toString()
+        try:
+            u = reply.url().toString()
+        except Exception:
+            u = ""
         if "restapi.amap.com" not in u:
             return
+        token = self._reply_token(reply)
+        try:
+            self._reply_tokens.pop(id(reply), None)
+        except Exception:
+            pass
         data = bytes(reply.readAll())
         err = reply.error()
-        reply.deleteLater()
+        try:
+            reply.deleteLater()
+        except Exception:
+            pass
+        if not self.is_token_current(token):
+            return                      # 旧请求/已取消/已重新搜索：丢弃
         import json
         try:
             obj = json.loads(data)
         except (ValueError, TypeError):
             obj = {}
-        self.results.emit(self._parse_amap(obj, err))
+        if not self.is_token_current(token):
+            return
+        pois, fail = self._parse_amap_meta(obj, err)
+        if not self.is_token_current(token):
+            return
+        if fail:
+            self.failed.emit(fail)
+        self.results.emit(pois)
 
-    def _parse_amap(self, obj: dict, err) -> list:
+    def _parse_amap_meta(self, obj: dict, err) -> tuple[list, str]:
+        """解析高德响应 → (pois, 错误文案)。纯函数，不发信号（代际判断在调用方）。"""
         if err != QNetworkReply.NetworkError.NoError and not obj.get("pois"):
             info = obj.get("info", t("网络错误", "Network error"))
-            self.failed.emit(t(f"搜索失败：{info}", f"Search failed: {info}"))
-            return []
+            return [], t(f"搜索失败：{info}", f"Search failed: {info}")
         if obj.get("status") != "1":
             msg = obj.get("info", t("搜索失败", "Search failed"))
             s_code = str(obj.get("infocode", ""))
@@ -118,9 +189,15 @@ class PoiSearcher(QObject):
                     "Key type mismatch: place search needs a "
                     "\"Web Service\" type key (Amap console → My apps → "
                     "Add key → platform: Web Service)")
-            self.failed.emit(t(f"搜索失败：{msg}", f"Search failed: {msg}"))
-            return []
-        return [dict(p, wgs=False) for p in obj.get("pois", [])]
+            return [], t(f"搜索失败：{msg}", f"Search failed: {msg}")
+        return [dict(p, wgs=False) for p in obj.get("pois", [])], ""
+
+    def _parse_amap(self, obj: dict, err) -> list:
+        """兼容入口：直接解析并发出 failed 信号，返回 pois。"""
+        pois, fail = self._parse_amap_meta(obj, err)
+        if fail:
+            self.failed.emit(fail)
+        return pois
 
 
 def poi_location_wgs84(p: dict) -> tuple[float, float] | None:
@@ -236,15 +313,23 @@ class SpotEditDialog(QDialog):
         if not name:
             self.name_edit.setFocus()
             return
-        lat = self._num(self.lat_edit.text())
-        lon = self._num(self.lon_edit.text())
+        lat_txt = self.lat_edit.text().strip()
+        lon_txt = self.lon_edit.text().strip()
+        lat = self._num(lat_txt)
+        lon = self._num(lon_txt)
+        # BT-MAP-002: 输入框留空 = 显式清空该坐标（写 SQL NULL）；
+        # 文本非空但非法 = 按旧行为保留原值（不静默清空）。
+        clear_lat = (lat_txt == "")
+        clear_lon = (lon_txt == "")
         note = self.note_edit.text().strip()
         short = self.short_edit.text().strip()
         city = self.city_edit.text().strip()
         if self.spot:
             self.lib.update_spot(self.spot["id"], name=name, note=note,
                                  lat=lat, lon=lon, short_name=short,
-                                 city=city)
+                                 city=city,
+                                 clear_lat=clear_lat, clear_lon=clear_lon,
+                                 clear_coords=(clear_lat and clear_lon))
         else:
             self.created_id = self.lib.create_spot(name, lat, lon, note,
                                                    short_name=short,
@@ -344,6 +429,20 @@ class MapPickDialog(QDialog):
     def _on_search_failed(self, msg: str):
         self.search_warn.setText(msg)
         self.search_warn.show()
+
+    def _cancel_search(self):
+        try:
+            self._searcher.cancel()
+        except Exception:
+            pass
+
+    def done(self, r):
+        self._cancel_search()
+        super().done(r)
+
+    def closeEvent(self, e):
+        self._cancel_search()
+        super().closeEvent(e)
 
     def _on_pois(self, pois: list):
         self.search_warn.hide()
@@ -821,8 +920,24 @@ class MapPage(QWidget):
         self.refresh()
 
     def on_page_hidden(self):
-        """离开地图页存视角(WP-Q1); 主窗口关闭时也会调一次(main_window.closeEvent)。"""
-        self.amap.save_view_state()
+        """离开地图页: 取消在飞 POI 搜索并存视角(WP-Q1)。"""
+        self._cancel_search()
+        try:
+            self.amap.save_view_state()
+        except Exception:
+            pass
+
+    def _cancel_search(self):
+        sr = getattr(self, "_searcher", None)
+        if sr is not None:
+            try:
+                sr.cancel()
+            except Exception:
+                pass
+
+    def closeEvent(self, e):
+        self._cancel_search()
+        super().closeEvent(e)
 
     def _build_ui(self):
         root = QHBoxLayout(self)
@@ -1228,11 +1343,23 @@ class MapPage(QWidget):
     # ---- 搜索 ----
     def _do_search(self):
         text = self.search_edit.text().strip()
+        sr = getattr(self, "_searcher", None)
         if not text:
+            if sr is not None:
+                sr.cancel()
+            self._results = []
+            self.result_list.clear()
+            self.result_list.setVisible(False)
             return
         m = re.fullmatch(r"\s*([+-]?\d{1,2}(?:\.\d+)?)\s*[,， ]\s*"
                          r"([+-]?\d{1,3}(?:\.\d+)?)\s*", text)
         if m:
+            # 坐标定位与 POI 搜索互斥: 作废在飞 POI 请求，避免旧结果覆盖坐标提示
+            if sr is not None:
+                sr.cancel()
+            self._results = []
+            self.result_list.clear()
+            self.result_list.setVisible(False)
             lat, lon = float(m.group(1)), float(m.group(2))
             if not (-90 <= lat <= 90 and -180 <= lon <= 180):
                 self.coord_label.setText(
@@ -1244,13 +1371,15 @@ class MapPage(QWidget):
                 f"已定位 {lat:.4f}, {lon:.4f}（按GPS/WGS84）",
                 f"Located {lat:.4f}, {lon:.4f} (GPS/WGS84)"))
             return
-        if not hasattr(self, "_searcher"):
-            self._searcher = PoiSearcher(self.lib, self)
+        if sr is None:
+            sr = self._searcher = PoiSearcher(self.lib, self)
             self._searcher.results.connect(self._on_search_results)
-            self._searcher.failed.connect(
-                lambda msg: self.coord_label.setText(msg))
+            self._searcher.failed.connect(self._on_search_failed)
         self.coord_label.setText(t("搜索中…", "Searching…"))
-        self._searcher.search(text)
+        sr.search(text)
+
+    def _on_search_failed(self, msg: str):
+        self.coord_label.setText(msg)
 
     def _on_search_results(self, pois: list):
         self._results = pois

@@ -2202,17 +2202,32 @@ class Library:
     def update_spot(self, spot_id: int, name: str | None = None,
                     note: str | None = None, lat: float | None = None,
                     lon: float | None = None, short_name: str | None = None,
-                    city: str | None = None):
+                    city: str | None = None, *,
+                    clear_lat: bool = False, clear_lon: bool = False,
+                    clear_coords: bool = False):
+        """更新鸟点字段；坐标区分「未提供=保留」与「显式清空=NULL」。
+
+        - 默认 lat/lon=None 表示未提供，保留原值（兼容旧调用方）。
+        - clear_lat=True / clear_lon=True 显式把对应坐标写成 SQL NULL。
+        - clear_coords=True 等价于同时 clear_lat + clear_lon。
+        - name/note/short_name/city 语义不变（None=保留；空串=清空）。
+        """
         cur = self.spot_info(spot_id)
         if not cur:
             return
+        if clear_coords:
+            clear_lat = clear_lon = True
+        new_lat = None if clear_lat else (
+            lat if lat is not None else cur["lat"])
+        new_lon = None if clear_lon else (
+            lon if lon is not None else cur["lon"])
         self.conn.execute(
             "UPDATE spots SET name=?, note=?, lat=?, lon=?, short_name=?, "
             "city=? WHERE id=?",
             (name if name is not None else cur["name"],
              note if note is not None else cur["note"],
-             lat if lat is not None else cur["lat"],
-             lon if lon is not None else cur["lon"],
+             new_lat,
+             new_lon,
              (short_name if short_name is not None
               else (cur["short_name"] if "short_name" in cur.keys() else "")),
              (city if city is not None

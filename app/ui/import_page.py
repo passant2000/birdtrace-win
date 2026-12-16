@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Qt, QTimer, Signal
@@ -50,37 +51,46 @@ class PreviewThread(QThread):
     def run(self):
         total = len(self.files)
         dup = 0
-        # 批量hash后一次性查库, 减少SQLite往返
-        CHUNK = 200
-        known_paths = set()
-        for f in self.files:
-            if self.lib.photo_by_path(str(f)):
-                known_paths.add(str(f))
-        for i in range(0, total, CHUNK):
-            if self._stop:
-                break
-            chunk = self.files[i:i + CHUNK]
-            hashes = {}
-            for f in chunk:
-                try:
-                    hashes[f] = file_hash(f)
-                except OSError:
-                    hashes[f] = None
-            known = self.lib.existing_hashes([h for h in hashes.values() if h])
-            for f in chunk:
+        try:
+            # 批量hash后一次性查库, 减少SQLite往返
+            CHUNK = 200
+            known_paths = set()
+            for f in self.files:
                 if self._stop:
                     break
-                fh = hashes.get(f)
-                imported = str(f) in known_paths or (fh in known if fh else False)
-                if imported:
-                    dup += 1
-                pm = None
-                if fh:
-                    tp = ensure_thumbnail(self.lib.root, f, fh, PREVIEW_THUMB * 2)
-                    if tp:
-                        pm = QPixmap(str(tp))
-                self.item_ready.emit(f, fh, pm, imported)
-        self.scan_done.emit(total, dup)
+                if self.lib.photo_by_path(str(f)):
+                    known_paths.add(str(f))
+            for i in range(0, total, CHUNK):
+                if self._stop:
+                    break
+                chunk = self.files[i:i + CHUNK]
+                hashes = {}
+                for f in chunk:
+                    try:
+                        hashes[f] = file_hash(f)
+                    except OSError:
+                        hashes[f] = None
+                known = self.lib.existing_hashes([h for h in hashes.values() if h])
+                for f in chunk:
+                    if self._stop:
+                        break
+                    fh = hashes.get(f)
+                    imported = str(f) in known_paths or (fh in known if fh else False)
+                    if imported:
+                        dup += 1
+                    pm = None
+                    if fh:
+                        tp = ensure_thumbnail(self.lib.root, f, fh, PREVIEW_THUMB * 2)
+                        if tp:
+                            pm = QPixmap(str(tp))
+                    self.item_ready.emit(f, fh, pm, imported)
+            self.scan_done.emit(total, dup)
+        finally:
+            if threading.current_thread() is not threading.main_thread():
+                try:
+                    self.lib.conn.close()
+                except Exception:
+                    pass
 
 
 class ImportThread(QThread):
@@ -104,12 +114,26 @@ class ImportThread(QThread):
         已入库的照片保留。"""
         self._stop = True
 
+    def stop(self):
+        """统一停止接口（V12 §3.9）：等价 request_stop()。"""
+        self.request_stop()
+
+    def is_stop_requested(self) -> bool:
+        return bool(self._stop)
+
     def run(self):
-        stats = import_files(self.lib, self.files, self.mode, self.dest,
-                             self.region_id, spot_id=self.spot_id,
-                             auto_spot=self.auto_spot,
-                             should_stop=lambda: self._stop,
-                             progress_cb=lambda d, t, name: self.progress.emit(d, t, name))
+        try:
+            stats = import_files(self.lib, self.files, self.mode, self.dest,
+                                 self.region_id, spot_id=self.spot_id,
+                                 auto_spot=self.auto_spot,
+                                 should_stop=lambda: self._stop,
+                                 progress_cb=lambda d, t, name: self.progress.emit(d, t, name))
+        finally:
+            if threading.current_thread() is not threading.main_thread():
+                try:
+                    self.lib.conn.close()
+                except Exception:
+                    pass
         self.done.emit(stats)
 
 
@@ -462,6 +486,8 @@ class ImportPage(QWidget):
         self._scan_refresh()
 
     def _scan_run(self):
+        if self._shutdown_blocks_tasks():
+            return
         roots = scan_roots_get(self.lib)
         if not roots:
             QMessageBox.information(
@@ -817,8 +843,31 @@ class ImportPage(QWidget):
         elif files:
             self._set_sources([Path(f) for f in files])
 
+    def _shutdown_blocks_tasks(self) -> bool:
+        """正在退出时禁止新任务入队（V12 §3.9）。"""
+        ctl = getattr(self.win, "_ctl", None)
+        if ctl is not None and hasattr(ctl, "is_shutting_down"):
+            try:
+                return bool(ctl.is_shutting_down())
+            except Exception:
+                return False
+        return False
+
+    def request_stop_background(self) -> list[str]:
+        """请求停止导入页后台线程（统一退出流程调用/诊断用）。"""
+        names = []
+        if self.import_thread is not None and self.import_thread.isRunning():
+            self.import_thread.request_stop()
+            names.append("import")
+        if self.preview_thread is not None and self.preview_thread.isRunning():
+            self.preview_thread.stop()
+            names.append("preview")
+        return names
+
     def _start_preview(self):
         # 预览后台化(修bug: 大文件夹选完卡死几十秒): hash+缩略图全在子线程
+        if self._shutdown_blocks_tasks():
+            return
         if self.preview_thread and self.preview_thread.isRunning():
             self.preview_thread.stop()
             self.preview_thread.wait(2000)
@@ -898,6 +947,10 @@ class ImportPage(QWidget):
     def _launch_import(self, files, mode: str, dest, region: str):
         """确认弹窗之后的统一启动链路(手动导入与扫描导入共用):
         ImportThread→_import_progress(逐张拉起识别)→_import_done(挂点询问)。"""
+        if self._shutdown_blocks_tasks():
+            self.status.setText(t("正在退出，无法开始新的导入",
+                                  "Exiting — cannot start a new import"))
+            return
         spot_data = self.spot_combo.currentData()
         self._last_spot_choice = spot_data
         spot_id = spot_data if isinstance(spot_data, int) else None
@@ -924,6 +977,10 @@ class ImportPage(QWidget):
             self.cancel_btn.setEnabled(False)
 
     def _start_import(self):
+        if self._shutdown_blocks_tasks():
+            self.status.setText(t("正在退出，无法开始新的导入",
+                                  "Exiting — cannot start a new import"))
+            return
         # 段位→方式键走 MODE_SEG_KEYS(与记忆恢复共用同一张表, 不另写一份)
         mode = MODE_SEG_KEYS[self.mode_seg.currentIndex()]
         dest = None
