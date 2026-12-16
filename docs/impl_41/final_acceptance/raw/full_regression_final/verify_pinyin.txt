@@ -1,0 +1,52 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_pinyin.py D:\tmp2\_final_regression_final_runs\verify_pinyin
+CWD: D:\tmp2\_impl_41
+
+[1] 重点鸟名多音字拼音 & share_dialog.pinyin_spaced 一致性
+  ✓ 空串返回空列表/空串
+  ✓ 长耳鸮: tone=['cháng', 'ěr', 'xiāo'] norm=changerxiao ini=cex
+  ✓ 长尾鸭: tone=['cháng', 'wěi', 'yā'] norm=changweiya ini=cwy
+  ✓ 黑翅长脚鹬: tone=['hēi', 'chì', 'cháng', 'jiǎo', 'yù'] norm=heichichangjiaoyu ini=hccjy
+  ✓ 黄嘴酋长鹂: tone=['huáng', 'zuǐ', 'qiú', 'zhǎng', 'lí'] norm=huangzuiqiuzhangli ini=hzqzl
+  ✓ 藏马鸡: tone=['zàng', 'mǎ', 'jī'] norm=zangmaji ini=zmj
+  ✓ 青藏白腰雨燕: tone=['qīng', 'zàng', 'bái', 'yāo', 'yǔ', 'yàn'] norm=qingzangbaiyaoyuyan ini=qzbyyy
+  ✓ 西藏毛腿沙鸡: tone=['xī', 'zàng', 'máo', 'tuǐ', 'shā', 'jī'] norm=xizangmaotuishaji ini=xzmtsj
+  ✓ 绿林莺: tone=['lǜ', 'lín', 'yīng'] norm=lvlinying ini=lly
+  ✓ 黑喉绿林莺: tone=['hēi', 'hóu', 'lǜ', 'lín', 'yīng'] norm=heihoulvlinying ini=hhlly
+  ✓ 绿林戴胜: tone=['lǜ', 'lín', 'dài', 'shèng'] norm=lvlindaisheng ini=llds
+  ✓ 南无须小霸鹟: tone=['nán', 'wú', 'xū', 'xiǎo', 'bà', 'wēng'] norm=nanwuxuxiaobaweng ini=nwxxbw
+  ✓ 强嘴䴕雀: tone=['qiáng', 'zuǐ', 'liè', 'què'] norm=qiangzuilieque ini=qzlq
+  ✓ 蒙古沙鸻: tone=['měng', 'gǔ', 'shā', 'héng'] norm=menggushaheng ini=mgsh
+  ✓ 乌干达柳莺: tone=['wū', 'gān', 'dá', 'liǔ', 'yīng'] norm=wugandaliuying ini=wgdly
+  ✓ 尼泊尔鹪鹛: tone=['ní', 'bó', 'ěr', 'jiāo', 'méi'] norm=niboerjiaomei ini=nbejm
+  ✓ 洪都拉斯蜂鸟: tone=['hóng', 'dū', 'lā', 'sī', 'fēng', 'niǎo'] norm=hongdulasifengniao ini=hdlsfn
+  ✓ 民都洛鹰鸮: tone=['mín', 'dū', 'luò', 'yīng', 'xiāo'] norm=minduluoyingxiao ini=mdlyx
+  ✓ 秘魯草地鷚: tone=['bì', 'lǔ', 'cǎo', 'dì', 'liù'] norm=bilucaodiliu ini=blcdl
+  ✓ 查查波亚蚁鸫: tone=['chá', 'chá', 'bō', 'yà', 'yǐ', 'dōng'] norm=chachaboyayidong ini=ccbyyd
+  ✓ 斗蓬鹛: tone=['dǒu', 'péng', 'méi'] norm=doupengmei ini=dpm
+  ✓ 斗篷兀鹫: tone=['dǒu', 'péng', 'wù', 'jiù'] norm=doupengwujiu ini=dpwj
+  ✓ 黄翼斑斗鹎: tone=['huáng', 'yì', 'bān', 'dòu', 'bēi'] norm=huangyibandoubei ini=hybdb
+  ✓ 佛得角鹱: tone=['fó', 'dé', 'jiǎo', 'hù'] norm=fodejiaohu ini=fdjh
+  ✓ 蓝胸佛法僧: tone=['lán', 'xiōng', 'fó', 'fǎ', 'sēng'] norm=lanxiongfofaseng ini=lxffs
+  ✓ 加勒比崖燕: tone=['jiā', 'lè', 'bǐ', 'yá', 'yàn'] norm=jialebiyayan ini=jlbyy
+  ✓ 圣赫勒拿杜鹃: tone=['shèng', 'hè', 'lè', 'ná', 'dù', 'juān'] norm=shenghelenadujuan ini=shlndj
+  ✓ 塞内加尔鸦鹃: tone=['sài', 'nèi', 'jiā', 'ěr', 'yā', 'juān'] norm=saineijiaeryajuan ini=snjeyj
+  ✓ 塞舌尔绣眼鸟: tone=['sài', 'shé', 'ěr', 'xiù', 'yǎn', 'niǎo'] norm=saisheerxiuyanniao ini=ssexyn
+  ✓ 塞席尔寿带: tone=['sài', 'xí', 'ěr', 'shòu', 'dài'] norm=saixiershoudai ini=sxesd
+  ✓ 塞浦路斯林莺: tone=['sài', 'pǔ', 'lù', 'sī', 'lín', 'yīng'] norm=saipulusilinying ini=splsly
+  ✓ 塞普路斯莺: tone=['sài', 'pǔ', 'lù', 'sī', 'yīng'] norm=saipulusiying ini=splsy
+  ✓ 埃塞长耳鸮: tone=['āi', 'sài', 'cháng', 'ěr', 'xiāo'] norm=aisaichangerxiao ini=ascex
+
+[2] 老库自动升级 (_migrate -> _refresh_species_pinyin_if_stale)
+species filled: 11171
+  ✓ fill_species 直接写入正确拼音与版本: {'code': 'loeowl', 'cn_pinyin': 'changerxiao', 'cn_initials': 'cex'}
+  ✓ 老库重开后长耳鸮自动刷新: {'code': 'loeowl', 'cn_pinyin': 'changerxiao', 'cn_initials': 'cex'}
+  ✓ 老库重开后黄嘴酋长鹂保持 zhǎng: {'code': 'yebcac1', 'cn_pinyin': 'huangzuiqiuzhangli', 'cn_initials': 'hzqzl'}
+  ✓ settings.pinyin_version 已升级为 '2'
+
+[3] 静态站 site_data() 链路断言
+  ✓ site_data() species[0] 拼音正确: {'code': 'loeowl', 'cn': '长耳鸮', 'en': 'Long-eared Owl', 'sci': 'Asio otus', 'family': '鸱鸮科', 'order': '鸮形目', 'iucn': 'LC', 'py': 'changerxiao', 'ini': 'cex', 'cat': 'raptor', 'count': 1, 'first': '2026-05-20', 'last': '2026-05-20', 'regions': ['中国·北京'], 'rc': {'中国·北京': 1}, 'rarity_tier': None, 'rarity_score': None, 'rarity_region': '', 'months': [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], 'best': 'deadbeef01234567', 'curated': 0, 'photos': [{'h': 'deadbeef01234567', 'd': '2026-05-20', 'r': 0, 'k': 0, 'w': 1600, 'ht': 1200, 'ex': None}]}
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=4.24s

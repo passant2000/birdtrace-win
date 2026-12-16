@@ -1,0 +1,46 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_dex_features.py D:\tmp2\_final_regression_final_runs\verify_dex_features
+CWD: D:\tmp2\_impl_41
+
+[1] region_peaks 解码一致性
+  ✓ 峰值表覆盖 503 区域
+  ✓ 首次全表扫描 680ms (<2s)
+  ✓ 会话缓存命中 0.0ms
+  ✓ 抽样区域峰值=12个月vector()最大值
+  ✓ rerank结果与month无关
+  ✓ 缺席/无数据区域 209 个会被选行排除
+
+[2] 档位映射与色阶
+  ✓ value_tier 四档边界正确
+  ✓ 无记录值用主题占位灰
+  ✓ 色阶随丰度单调加深, 顶格=深橄榄
+
+[3] 选行规则
+  ✓ 默认地区与所在国置顶
+  ✓ 随后是该国省级行×6 (实得6)
+  ✓ 总行数≤14 (实得14)
+  ✓ 未展示地区数正确 (280)
+  ✓ GLOBAL时不pin任何地区
+  ✓ GLOBAL模式按峰值降序
+
+[4] 图鉴页 UI
+species filled: 11171
+  ✓ 图鉴页有1张地区分布表
+  ✓ 色块 14 = 行数(每行1条峰值色)
+  ✓ 行名 14 = 选行数
+  ✓ 默认地区行带●标记
+  ✓ 无月份字样残留(月份维度已去)
+  ✓ 色块tooltip为 地区：档位(+值) 格式
+  ✓ 绿头鸭出 地区+罕见度 两枚徽章, 且无『本月』字样
+  ✓ 稀有种(abbboo2)罕见度徽章为醒目红
+  ✓ 最美照片角标存在
+  ✓ 点击最美照片→查看器打开评分最高那张
+  ✓ 查看器ids含该种全部照片
+
+[5] EN模式残留
+  ✓ 图鉴页EN模式无中文残留
+  ✓ EN模式分布表标题为英文
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=10.17s

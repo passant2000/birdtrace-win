@@ -1,0 +1,17 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_dml_fix.py D:\tmp2\_final_regression_final_runs\verify_dml_fix
+CWD: D:\tmp2\_impl_41
+[1] CPU等价性: 原模型 vs fixA (逐元素logits)
+  ✓ 6张图logits逐元素最大差 = 0.0
+  ✓ top1全一致 6/6
+[2] fixA在DML上: top1与CPU一致, 概率差<1e-3
+  ✓ fixA DML会话实际生效 (DmlExecutionProvider)
+  ✓ DML top1与CPU全一致 6/6
+  ✓ 概率最大差 3.34e-06 (<1e-3)
+[3] 耗时对比(单张, 预热后3次均值)
+  CPU: 259ms/张
+  DML: 106ms/张
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=17.25s

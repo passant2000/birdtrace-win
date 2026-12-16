@@ -1,0 +1,11 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_concurrent_recog.py D:\tmp2\_final_regression_final_runs\verify_concurrent_recog
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+  ✓ 首批3张待识别
+  ✓ 5张全部处理完(有记录=4, 无鸟=1, 待识别=0)
+  ✓ 退出后重启worker拾取新增(有记录=5+无鸟=1/6)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=20.42s

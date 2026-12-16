@@ -18,7 +18,7 @@ PASS 未知存档仅报主 UUID 一次 (detected a recovery that left no report 
 
 [3] unify_burst_species 同事务标 sidecar dirty
 PASS 连拍统一改写 1 帧 ({'groups': 1, 'changed': 1})
-PASS unify 改写后已标 dirty (['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_accept_fixes_tiu_ch5s\\lib_burst'])
+PASS unify 改写后已标 dirty (['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_accept_fixes_nxnikerw\\lib_burst'])
 
 [4] 工作线程关闭线程本地 SQLite 连接
 PASS AestheticWorker 结束调用 close_thread_conn

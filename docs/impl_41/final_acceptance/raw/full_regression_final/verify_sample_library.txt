@@ -1,0 +1,73 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_sample_library.py D:\tmp2\_final_regression_final_runs\verify_sample_library
+CWD: D:\tmp2\_impl_41
+[1] 构建器整链跑通(6张合成图+meta → data/_sample_library/out)
+  ✓ make_sample_library 退出码0 (得0)
+  --- 构建器输出 ---
+  | species filled: 11171
+  | 示例库就绪: D:\tmp2\_impl_41\data\_sample_library\out  照片6张 / 鸟种5种 / 鸟点2个 (重新链接6条路径)
+  | 打包时 make_release.py 会把它整个拷进包里成「示例库/」
+[2] 生成的库能被 Library(<out>) 打开
+  ✓ 照片数=6 (得6)
+  ✓ 库内6条照片行(合成图hash互不相同)
+[3] 每张照片有meta指定鸟种的rank=1人工确认记录
+[4] 星级/保留标记与meta一致
+[5] 鸟点存在且经纬度/城市正确, 照片挂在点上
+[6] 缩略图存在
+[7] 照片已复制进库
+  ✓ sample_1.jpg: rank=1人工确认记录 species=mallar3 (得 confirmed=mallar3, reviewed=1, source=manual)
+  ✓ sample_1.jpg: 星级=5 (得5)
+  ✓ sample_1.jpg: 保留标记=keep (得keep)
+  ✓ sample_1.jpg: 鸟点「野鸭湖」坐标/城市正确 (得 lat=40.53, lon=115.81, city='北京')
+  ✓ sample_1.jpg: 照片挂在鸟点上 (得1)
+  ✓ sample_1.jpg: 512px缩略图存在
+  ✓ sample_1.jpg: 照片已复制进库不引用源文件夹 (得D:\tmp2\_impl_41\data\_sample_library\out\photos\2026\12\sample_1.jpg)
+  ✓ sample_2.jpg: rank=1人工确认记录 species=mallar3 (得 confirmed=mallar3, reviewed=1, source=manual)
+  ✓ sample_2.jpg: 星级=4 (得4)
+  ✓ sample_2.jpg: 保留标记=无 (得)
+  ✓ sample_2.jpg: 512px缩略图存在
+  ✓ sample_2.jpg: 照片已复制进库不引用源文件夹 (得D:\tmp2\_impl_41\data\_sample_library\out\photos\2026\12\sample_2.jpg)
+  ✓ sample_3.jpg: rank=1人工确认记录 species=graher1 (得 confirmed=graher1, reviewed=1, source=manual)
+  ✓ sample_3.jpg: 星级=3 (得3)
+  ✓ sample_3.jpg: 保留标记=keep (得keep)
+  ✓ sample_3.jpg: 鸟点「野鸭湖」坐标/城市正确 (得 lat=40.53, lon=115.81, city='北京')
+  ✓ sample_3.jpg: 照片挂在鸟点上 (得1)
+  ✓ sample_3.jpg: 512px缩略图存在
+  ✓ sample_3.jpg: 照片已复制进库不引用源文件夹 (得D:\tmp2\_impl_41\data\_sample_library\out\photos\2026\12\sample_3.jpg)
+  ✓ sample_4.jpg: rank=1人工确认记录 species=eutspa (得 confirmed=eutspa, reviewed=1, source=manual)
+  ✓ sample_4.jpg: 星级=0 (得0)
+  ✓ sample_4.jpg: 保留标记=pending (得pending)
+  ✓ sample_4.jpg: 鸟点「奥森北园」坐标/城市正确 (得 lat=40.02, lon=116.38, city='')
+  ✓ sample_4.jpg: 照片挂在鸟点上 (得2)
+  ✓ sample_4.jpg: 512px缩略图存在
+  ✓ sample_4.jpg: 照片已复制进库不引用源文件夹 (得D:\tmp2\_impl_41\data\_sample_library\out\photos\2026\12\sample_4.jpg)
+  ✓ sample_5.jpg: rank=1人工确认记录 species=hoopoe (得 confirmed=hoopoe, reviewed=1, source=manual)
+  ✓ sample_5.jpg: 星级=2 (得2)
+  ✓ sample_5.jpg: 保留标记=reject (得reject)
+  ✓ sample_5.jpg: 512px缩略图存在
+  ✓ sample_5.jpg: 照片已复制进库不引用源文件夹 (得D:\tmp2\_impl_41\data\_sample_library\out\photos\2026\12\sample_5.jpg)
+  ✓ sample_6.jpg: rank=1人工确认记录 species=manduc (得 confirmed=manduc, reviewed=1, source=manual)
+  ✓ sample_6.jpg: 星级=0 (得0)
+  ✓ sample_6.jpg: 保留标记=无 (得)
+  ✓ sample_6.jpg: 512px缩略图存在
+  ✓ sample_6.jpg: 照片已复制进库不引用源文件夹 (得D:\tmp2\_impl_41\data\_sample_library\out\photos\2026\12\sample_6.jpg)
+  ✓ 两个鸟点各建一行 (得2行)
+[8] 菜单项可用性随示例库目录存在与否
+species filled: 11171
+  ✓ 导航里有「打开示例库」项
+  ✓ 「打开示例库」紧跟「帮助」下方
+  ✓ 文案 (得'打开示例库')
+  ✓ 包里没带示例库目录时置灰
+  ✓ 置灰提示 (得'这个包里没有带示例库')
+  ✓ 目录解析=无
+  ✓ 目录存在(packaging/dist/sample_library)时可用
+  ✓ 源码运行识别构建产物目录 (得D:\tmp2\_impl_41\packaging\dist\sample_library)
+  ✓ 可用时没有置灰提示
+[9] 启动命令拼装(源码模式, Popen打桩不真起第二实例)
+  ✓ 点击只发起一次进程 (得1次)
+  ✓ 源码模式命令=本解释器 -X utf8 -m app.main --library (得['D:\\tmp2\\birdtrace-win\\.venv\\Scripts\\python.exe', '-X', 'utf8', '-m', 'app.main', '--library', 'D:\\tmp2\\_impl_41\\packaging\\dist\\sample_library'])
+  ✓ cwd=项目根 (得D:\tmp2\_impl_41)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=19.83s

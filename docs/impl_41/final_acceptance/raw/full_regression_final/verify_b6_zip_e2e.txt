@@ -1,0 +1,9 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_zip_e2e.py D:\tmp2\_final_regression_final_runs\verify_b6_zip_e2e
+CWD: D:\tmp2\_impl_41
+usage: verify_b6_zip_e2e.py [-h] [--zip ZIP] [--dist DIST]
+                            [--placeholder-models] [--timeout TIMEOUT]
+                            [--json-out JSON_OUT]
+verify_b6_zip_e2e.py: error: unrecognized arguments: D:\tmp2\_final_regression_final_runs\verify_b6_zip_e2e
+
+EXIT_CODE=2
+ELAPSED=0.19s

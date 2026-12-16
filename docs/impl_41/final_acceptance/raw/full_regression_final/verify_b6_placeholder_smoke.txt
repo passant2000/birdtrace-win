@@ -1,0 +1,29 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_placeholder_smoke.py --work-dir D:\tmp2\_final_regression_final_runs\verify_b6_placeholder_smoke --out-json D:\tmp2\_final_regression_final_runs\verify_b6_placeholder_smoke\out.json
+CWD: D:\tmp2\_impl_41
+[1] 构造占位模型合成包并打成 zip
+[2] 干净临时目录解压
+  PASS 干净解压包含 app 源码
+  PASS 路径穿越 zip 条目被拒绝
+[3] 完整运行时资源清单：占位模式通过 / 真实模式拒绝
+  PASS 占位资源清单通过([] [])
+  PASS 真实模型模式拒绝占位标记/小文件
+[4] 干净解压目录内运行后端全链路（占位识别=stub）
+  PASS 子进程全链路退出码 0(rc=0)
+  PASS 链路步骤：first_start_db
+  PASS 链路步骤：import_photo
+  PASS 链路步骤：thumbnail
+  PASS 链路步骤：placeholder_recognition_stub
+  PASS 链路步骤：backup
+  PASS 链路步骤：close
+  PASS 链路步骤：upgrade_reopen
+  PASS 链路步骤：upgrade_setting
+  PASS 占位冒烟全链路 ok
+[5] verify_b6_zip_e2e CLI（无 exe 合成包：资源校验 + 明确 SKIP-EXE）
+  PASS e2e 脚本接受占位合成 dist 并明确标注 exe 未验证(rc=0)
+
+NOTE: 本冒烟仅覆盖占位模型/合成数据/后端链路；真实模型识别与评分、冻结 exe GUI 启动、真实 Windows 便携包验收未在此验证。
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=2.24s

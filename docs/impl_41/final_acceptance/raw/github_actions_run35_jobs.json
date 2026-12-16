@@ -1,0 +1,183 @@
+[
+ {
+  "name": "static-checks",
+  "status": "completed",
+  "conclusion": "success",
+  "steps": [
+   [
+    1,
+    "Set up job",
+    "success"
+   ],
+   [
+    2,
+    "Checkout",
+    "success"
+   ],
+   [
+    3,
+    "Set up Python 3.13",
+    "success"
+   ],
+   [
+    4,
+    "compileall (语法)",
+    "success"
+   ],
+   [
+    5,
+    "check_undef_names (未定义名字)",
+    "success"
+   ],
+   [
+    6,
+    "check_dead_code (死代码)",
+    "success"
+   ],
+   [
+    7,
+    "check_i18n_static (裸中文)",
+    "success"
+   ],
+   [
+    13,
+    "Post Set up Python 3.13",
+    "success"
+   ],
+   [
+    14,
+    "Post Checkout",
+    "success"
+   ],
+   [
+    15,
+    "Complete job",
+    "success"
+   ]
+  ]
+ },
+ {
+  "name": "functional-checks",
+  "status": "completed",
+  "conclusion": "success",
+  "steps": [
+   [
+    1,
+    "Set up job",
+    "success"
+   ],
+   [
+    2,
+    "Checkout",
+    "success"
+   ],
+   [
+    3,
+    "Set up Python 3.13",
+    "success"
+   ],
+   [
+    4,
+    "Install lightweight test deps",
+    "success"
+   ],
+   [
+    5,
+    "静态站清单/原子重建/旧部署清理保护 (PRIV-001)",
+    "success"
+   ],
+   [
+    6,
+    "XMP 合并写回 10 场景矩阵 (XMP-001)",
+    "success"
+   ],
+   [
+    7,
+    "数据包出厂快照/事务恢复 (PACK-001/002)",
+    "success"
+   ],
+   [
+    8,
+    "缺模型对话框/运行时资源清单/许可严格模式 (PKG-001/PKG-VERIFY-001/LIC)",
+    "success"
+   ],
+   [
+    9,
+    "占位模型干净解压冒烟 (PKG-VERIFY-002 placeholder)",
+    "success"
+   ],
+   [
+    10,
+    "B1 恢复底座独立复核精选 (G/H/K/M/N 中的无模型脚本)",
+    "success"
+   ],
+   [
+    11,
+    "B2/B3/B5 无 Qt 精选回归（人工数据/文件安全/dirty/统计）",
+    "success"
+   ],
+   [
+    12,
+    "打包/文档/CI 自检",
+    "success"
+   ],
+   [
+    23,
+    "Post Set up Python 3.13",
+    "success"
+   ],
+   [
+    24,
+    "Post Checkout",
+    "success"
+   ],
+   [
+    25,
+    "Complete job",
+    "success"
+   ]
+  ]
+ },
+ {
+  "name": "security-checks",
+  "status": "completed",
+  "conclusion": "success",
+  "steps": [
+   [
+    1,
+    "Set up job",
+    "success"
+   ],
+   [
+    2,
+    "Checkout",
+    "success"
+   ],
+   [
+    3,
+    "Set up Python 3.13",
+    "success"
+   ],
+   [
+    4,
+    "check_secrets (明文密钥，独立 job 必跑)",
+    "success"
+   ],
+   [
+    7,
+    "Post Set up Python 3.13",
+    "success"
+   ],
+   [
+    8,
+    "Post Checkout",
+    "success"
+   ],
+   [
+    9,
+    "Complete job",
+    "success"
+   ]
+  ]
+ }
+]

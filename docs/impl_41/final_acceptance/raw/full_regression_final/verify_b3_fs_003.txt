@@ -1,0 +1,12 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_fs_003.py D:\tmp2\_final_regression_final_runs\verify_b3_fs_003
+CWD: D:\tmp2\_impl_41
+PASS Hash 相同允许重链并更新路径
+PASS Hash 不同且无确认：保留原记录/旧 Hash
+PASS Hash 不同明确提示（回调收到新旧 path/hash），拒绝后不更新
+PASS 用户明确确认后更新路径和 Hash
+PASS 拒绝时文件未被覆盖/删除，旧 Hash 未改
+FS_003 SUMMARY: 0 failed
+FS_003 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.45s

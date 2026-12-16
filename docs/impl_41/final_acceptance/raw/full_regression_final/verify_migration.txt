@@ -1,0 +1,104 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_migration.py D:\tmp2\_final_regression_final_runs\verify_migration
+CWD: D:\tmp2\_impl_41
+
+[1] 下载/缓存/校验(本地模拟服务)
+  ✓ 首次下载发生网络请求
+  ✓ 物种包落在 <库>/migration/ 下
+  ✓ 二次调用物种包全缓存命中(零下载)
+  ✓ from_cache标记正确
+  ✓ 缓存损坏后自动重新下载
+  ✓ 重下后SHA256与目录一致
+  ✓ 服务器数据损坏报sha错误(实际sha)
+  ✓ 损坏下载未落盘
+  ✓ 目录外物种报not_in_catalog(实际not_in_catalog)
+  ✓ 断网时目录+包缓存回退成功
+
+[2] 解码器(构造数据)
+  ✓ 52周
+  ✓ 活跃cell=10(4+2+骑线拆双4, 实得10)
+  ✓ u8值域0..150
+  ✓ tile A首cell几何[100.00,55.00,101.00,56.00]
+  ✓ tile A峰周=22
+  ✓ tile B峰周=2
+  ✓ tile C峰周=40
+  ✓ 跨日界线后经度均∈[-180,180]
+  ✓ 跨日界线cell拆成东西两半
+  ✓ tile B东侧cell落在区间末端(≈17.7..21)
+  ✓ tile C东端cell平移回西半球 (实得[[-140.23812500000003, 41.4325, -133.15000000000003, 43.05]])
+  ✓ bbox过滤后tile A的4格 (实得4)
+  ✓ view解码cells带lod键
+  ✓ 不相交bbox解码为空
+  ✓ week_counts峰周计数 (w23=4 w3=2 w41=4 w11=0)
+  ✓ LOD缩放阈值
+  ✓ 周历52条首周1月4日
+
+[3] 解码器(真实barswa数据, 语义)
+  ✓ 52周且活跃cell 3125>2000
+  ✓ 经度均∈[-180,180]
+  ✓ 纬度范围合理(南美~北高纬)
+  ✓ 北半球6月丰度≫1月 (86.2 vs 1.2)
+  ✓ 南半球1月丰度≫6月 (25.7 vs 0.0)
+  ✓ 西伯利亚tile活跃130cell峰周中位=26.0 (预期25/26)
+  ✓ geojson feature数=活跃cell数
+  ✓ feature.w为52个整数
+  ✓ 真实manifest周历首尾正确
+  ✓ 真实manifest四季段齐全52周 ({'nonBreeding': 6, 'preBreedingMigration': 18, 'breeding': 6, 'postBreedingMigration': 22})
+  ✓ 真实week_counts(峰值周1867cell)
+
+[4] 对话框渲染(真WebEngine, 数据走本地服务)
+species filled: 11171
+  ✓ 数据下载+解码30s内完成
+  ✓ 时间线/播放/上下周按钮已启用
+  ✓ 时间线52周+52季段
+  ✓ 季段数据(nonBreeding→breeding) (['nonBreeding', 'nonBreeding']…)
+  ✓ 常驻阈值=46周 (46)
+  ✓ phase_ramp[breeding] 4档且最深档=季段原色
+  ✓ phase_ramp[breeding] 浅→深alpha单调 ([0.45, 0.58, 0.7, 0.85])
+  ✓ phase_ramp[nonBreeding] 4档且最深档=季段原色
+  ✓ phase_ramp[nonBreeding] 浅→深alpha单调 ([0.45, 0.58, 0.7, 0.85])
+  ✓ phase_ramp[preBreedingMigration] 4档且最深档=季段原色
+  ✓ phase_ramp[preBreedingMigration] 浅→深alpha单调 ([0.45, 0.58, 0.7, 0.85])
+  ✓ phase_ramp[postBreedingMigration] 4档且最深档=季段原色
+  ✓ phase_ramp[postBreedingMigration] 浅→深alpha单调 ([0.45, 0.58, 0.7, 0.85])
+  ✓ 未知季段回退中性灰(不崩)
+  ✓ 周标签ZH (第1周 · 1月4日)
+  ✓ 首周日期1月4日
+  ✓ 地图load后迁徙数据注入JS
+  ✓ JS侧__MIG含weeks/counts (实得{'weeks': 52, 'counts': [2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+  ✓ mig source/fill图层已挂载
+  ✓ 常驻描边层mig-res已挂载
+  ✓ 52周单色深浅色带注入JS (52.0)
+  ✓ 第1周(非繁)最深档=蓝原色 (rgba(59,102,179,0.85))
+  ✓ 第23周(北迁)最深档=青原色 (rgba(62,155,184,0.85))
+  ✓ 第25周(繁殖)最深档=红原色 (rgba(217,69,75,0.85))
+  ✓ 常驻区判定Python/JS一致 (≥46周: 0)
+  ✓ 切到第23周→JS week=22
+  ✓ filter含周索引22 (["all",[">",["at",22,["get","w"]],0]])
+js: Expected value to be of type array<number>, but found string instead.
+  ✓ 第23周实际渲染cell 4.0>0
+  ✓ 第11周(无数据)实际渲染cell 0.0==0
+  ✓ 第11周无数据提示显示 (display=block)
+  ✓ 无数据提示ZH (本周该视野无模拟数据)
+  ✓ 第23周提示隐藏 (display=none)
+  ✓ 第23周标签含6月 (第23周 · 6月7日)
+  ✓ 放大→continental LOD注入 (counts变化)
+  ✓ continental counts=tile A侧瓣5周×4格 ([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,4,4,4,4,0,0,0,0,0…)
+  ✓ continental source features=4 (实得4.0)
+  ✓ 缩回→world counts恢复
+  ✓ 播放启动
+  ✓ 播放推进+1周(循环)
+  ✓ 暂停
+  ✓ ‹›步进+1
+  ✓ ‹›步进-1
+  ✓ 对话框截图保存(自渲染)
+  ✓ 目录外物种提示 (⚠ 该鸟种暂无迁徙数据(迁徙图层覆盖约 3000 个常见物种))
+  ✓ 目录外物种不显示重试
+species filled: 11171
+  ✓ 断网提示 (⚠ 无法连接迁徙服务(离线或网络不可用))
+  ✓ 断网显示重试
+  ✓ EN周标签 (Week 1 · Jan 4)
+
+ALL PASS
+
+EXIT_CODE=3221226505
+ELAPSED=100.42s

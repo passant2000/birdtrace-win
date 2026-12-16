@@ -1,0 +1,32 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_import_confirm.py D:\tmp2\_final_regression_final_runs\verify_import_confirm
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+species filled: 11171
+
+[1] 开始导入全流程(点按钮→确认→导入线程→完成)
+  ✓ 选完来源后按钮可用
+  ✓ current_region=CN-SH (got CN-SH)
+  ✓ 点击无异常 ([])
+  ✓ 确认弹窗已弹出
+  ✓ 弹窗正文含地区显示 (拍摄地区：中国·上海)
+  ✓ 2张照片入库 (got 2)
+  ✓ default_region 已存 CN-SH (got CN-SH)
+  ✓ 状态栏报完成 (导入完成：新增 2，跳过重复 0)
+
+[2] 确认弹窗点 No → 中止导入
+  ✓ No 后不新增 (got 2)
+
+[3] 地区卡样式(单一外框, 子控件不带框)
+  ✓ 地区卡可寻址(objectName=Card)
+  ✓ 样式表选择器限定#Card本身 ('QFrame#Card{border:2px solid #F5A623;border-radius:14px;}')
+  ✓ 选择器不裸匹配子QFrame/QLabel(0.8.0-test2满屏橙框根因)
+  ✓ 卡内标题存在
+  ✓ 标题标签无独立边框 ('')
+  ✓ 卡片顶边中点是橙色边框 (#f5a623)
+  ✓ 卡内部无橙色块 (#efeff3)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=6.17s

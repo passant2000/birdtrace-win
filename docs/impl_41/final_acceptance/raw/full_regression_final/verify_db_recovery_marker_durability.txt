@@ -1,0 +1,48 @@
+COMMAND: C:/Python314/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_recovery_marker_durability.py D:\tmp2\_final_regression_final_runs\verify_db_recovery_marker_durability
+CWD: D:\tmp2\_impl_41
+==============================================================================
+TEST L: 恢复标记持久化故障模型（V12 §3.8.6）
+time_utc: 2026-12-16T22:44:32Z
+python  : 3.14.6
+==============================================================================
+L-1 进程被强制终止（F1 进程崩溃模型）— 每格 n=100
+op       stage mech  expect | M state distribution
+------------------------------------------------------------------------------
+create   1     exit  absent | absent=100 old=0 new=0 invalid=0  [PASS]
+create   1     term  absent | absent=100 old=0 new=0 invalid=0  [PASS]
+create   2     exit  absent | absent=100 old=0 new=0 invalid=0  [PASS]
+create   2     term  absent | absent=100 old=0 new=0 invalid=0  [PASS]
+create   3     exit  absent | absent=100 old=0 new=0 invalid=0  [PASS]
+create   3     term  absent | absent=100 old=0 new=0 invalid=0  [PASS]
+create   4     exit  new    | absent=0 old=0 new=100 invalid=0  [PASS]
+create   4     term  new    | absent=0 old=0 new=100 invalid=0  [PASS]
+replace  1     exit  old    | absent=0 old=100 new=0 invalid=0  [PASS]
+replace  1     term  old    | absent=0 old=100 new=0 invalid=0  [PASS]
+replace  2     exit  old    | absent=0 old=100 new=0 invalid=0  [PASS]
+replace  2     term  old    | absent=0 old=100 new=0 invalid=0  [PASS]
+replace  3     exit  old    | absent=0 old=100 new=0 invalid=0  [PASS]
+replace  3     term  old    | absent=0 old=100 new=0 invalid=0  [PASS]
+replace  4     exit  new    | absent=0 old=0 new=100 invalid=0  [PASS]
+replace  4     term  new    | absent=0 old=0 new=100 invalid=0  [PASS]
+------------------------------------------------------------------------------
+L-1 阶段标注（注入点所处写入阶段）:
+  stage 1 = ① Python 文件对象缓冲区（write 返回，未 flush）
+  stage 2 = ② flush() 之后、os.fsync() 之前
+  stage 3 = ③ os.fsync() 之后、os.rename/os.replace 之前
+  stage 4 = ④ os.rename/os.replace 返回之后
+
+固定结果表（每个故障模型单独一行，结论只能写 已验证/未验证）:
+| 故障模型 | 注入时点(阶段) | 样本数 | M 状态分布 | 结论 | 证据 |
+|---|---|---|---|---|---|
+| F1 进程被强制终止 | 阶段① ② ③ ④ × create/replace × os._exit/TerminateProcess | 1600 | 全部为 完整旧状态/完整新状态/首次创建前不存在；invalid=0 | 已验证 | tools/verify_db_recovery_marker_durability.py 输出 |
+| F2 操作系统崩溃 | — | 0 | — | 未验证 | 本环境不执行（需管理员 bugcheck 工具 + 真重启） |
+| F3 断电 | — | 0 | — | 未验证 | 本环境无法执行（无断电注入设备） |
+
+L-4 记录规则: os._exit/TerminateProcess 结果只记在「F1 进程被强制终止」一行；F2/F3 保留行并写「未验证」；F1 的通过不外推为 F2/F3 的保证。
+==============================================================================
+elapsed: 245.2s
+L SUMMARY: 16 cells, 0 failed
+L RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=245.4s

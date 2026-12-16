@@ -4283,14 +4283,25 @@ class Library:
         self.conn.close()
 
     def close_thread_conn(self):
-        """关闭当前工作线程的 thread-local SQLite 连接（非主线程调用；幂等）。"""
+        """关闭当前工作线程的 thread-local SQLite 连接（非主线程调用；幂等）。
+
+        不通过 self.conn 属性访问：若本线程尚未建连接，不应为关闭而新建连接。
+        """
         import threading
         if threading.current_thread() is threading.main_thread():
             return
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            return
         try:
-            self.conn.close()
+            conn.close()
         except Exception:
             pass
+        finally:
+            try:
+                self._local.conn = None
+            except Exception:
+                pass
 
     # ---------- 自动备份 ----------
     def maybe_backup(self, keep: int = 7, min_interval_h: float = 24.0,

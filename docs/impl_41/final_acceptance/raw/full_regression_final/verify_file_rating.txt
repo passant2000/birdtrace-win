@@ -1,0 +1,68 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_file_rating.py D:\tmp2\_final_regression_final_runs\verify_file_rating
+CWD: D:\tmp2\_impl_41
+[1] read_rating 单元
+  ✓ 只有 EXIF 星级(3) (got 3)
+  ✓ XMP 元素形式(4) (got 4)
+  ✓ XMP 属性形式(4) (got 4)
+  ✓ 两种形式都有且一致(4) (got 4)
+  ✓ EXIF=3 且 XMP=4 → XMP 优先(4) (got 4)
+  ✓ XMP=0 且 EXIF=5 → 0(显式无星不回退) (got 0)
+  ✓ XMP 元素=0 且 EXIF=5 → 0(显式无星不回退) (got 0)
+  ✓ XMP=-1(拒绝旗标) 且 EXIF=5 → 0(不回退) (got 0)
+  ✓ XMP=5 且 EXIF=0 → 5(XMP 优先) (got 5)
+  ✓ XMP 缺失 且 EXIF=5 → 5(仅缺失回落 EXIF) (got 5)
+  ✓ XMP Rating 乱码 且 EXIF=5 → 0(字段存在=明确结果) (got 0)
+  ✓ RatingPercent 存在但 EXIF=5 → EXIF 优先(原优先级不变) (got 5)
+  ✓ 只有 xmp:RatingPercent(80)→4 (got 4)
+  ✓ RatingPercent 属性形式(95)→5 (got 5)
+  ✓ 都没有星级(0) (got 0)
+  ✓ xmp:Rating=-1(Lightroom 排除旗标)→0 (got 0)
+  ✓ xmp:Rating=0→0 (got 0)
+  ✓ XMP 文本乱码→0 (got 0)
+  ✓ XMP 文本残缺→0 (got 0)
+  ✓ 自定义命名空间前缀映射 xap/1.0(5) (got 5)
+  ✓ 元素带rdf:datatype属性形式(4) (got 4)
+  ✓ 非图片文件→0
+  ✓ 不存在的路径→0
+[2] read_exif 带 rating
+  ✓ read_exif 带出文件星级(4)
+  ✓ read_exif 原有字段不受影响(width/height)
+  ✓ 无星级文件 read_exif.rating=0
+[2b] 头部读取
+  ✓ read_xmp_head == read_xmp(头部命中, 均不含命名空间头)
+  ✓ (a) EOI后填充60MB+带星级→4 且未走整文件读取 (got 4)
+  ✓ (b) XMP在1MB之后: 回退整读仍得4 (got 4)
+  ✓ (b) 回退路径确实走了整文件读取 (1次)
+  ✓ (c) 60MB填充无星级→0 且未走整文件读取 (got 0)
+  ✓ (d) 60MB文件 200次 read_rating 共 0.11s < 2s
+[3] 导入链路
+species filled: 11171
+  ✓ 导入2张(2)
+  ✓ stats.file_rated=1(带星级的张数)(1)
+  ✓ 有星级文件→库内4星({'plain.jpg': 0, 'rated.jpg': 4})
+  ✓ 无星级文件→仍为0
+  ✓ sidecar(.birdtrace.json)带上该星级
+  ✓ [6] 导入前后照片文件 sha256 不变
+[4] sidecar优先于文件星级
+species filled: 11171
+species filled: 11171
+  ✓ sidecar已有星级(1) > 文件星级(5) → 结果1(1)
+  ✓ file_rated=0(未被文件星级覆盖)(0)
+[5] 补带核心逻辑
+species filled: 11171
+  ✓ 候选=未评星且非视频(已评星的b3不在内)
+  ✓ 收集到b1的4星([(1, 4)])
+  ✓ 进度回调完整([(1, 2)]…[(2, 2)])
+  ✓ 写入1张(1)
+  ✓ 未评星且文件有星级→已填4星
+  ✓ 已人工评星(2)→不被改动
+  ✓ 文件无星级→仍为0
+  ✓ 第二次无可补([])
+  ✓ 第二次写入0张(幂等)
+  ✓ 补带后 sidecar(.birdtrace.json)带上4星
+  ✓ [6] 补带前后照片文件 sha256 不变
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=18.22s

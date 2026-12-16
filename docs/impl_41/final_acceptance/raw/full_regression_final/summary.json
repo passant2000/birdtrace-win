@@ -1,0 +1,1059 @@
+[
+ {
+  "name": "verify_aesthetic.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 25.17,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_app_update.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.94,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_atomic_write.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.89,
+  "tail": "ATOMIC_WRITE RESULT: PASS"
+ },
+ {
+  "name": "verify_auto_cull.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 41.35,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b2_ai_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.42,
+  "tail": "AI_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_cull_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.16,
+  "tail": "CULL_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_fs_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.85,
+  "tail": "FS_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_map_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.66,
+  "tail": "MAP_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_share_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.02,
+  "tail": "SHARE_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_tag_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.17,
+  "tail": "TAG_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_tax_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.18,
+  "tail": "TAX_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_db_007.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.32,
+  "tail": "DB_007 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_002_004.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.48,
+  "tail": "FS_002_004 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_003.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.45,
+  "tail": "FS_003 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_005.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.38,
+  "tail": "FS_005 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_imp_003.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.63,
+  "tail": "IMP_003 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_journal_exporter.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 34.75,
+  "tail": "B3_JOURNAL_EXPORTER RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_journal_importer.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 38.13,
+  "tail": "B3_JOURNAL_IMPORTER RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_journal_raw_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.66,
+  "tail": "B3_JOURNAL_RAW_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_queue_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.04,
+  "tail": "QUEUE_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b4_async_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 10.13,
+  "tail": "ASYNC_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b4_exit.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.99,
+  "tail": "EXIT RESULT: PASS"
+ },
+ {
+  "name": "verify_b4_map_002.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.8,
+  "tail": "MAP_002 RESULT: PASS"
+ },
+ {
+  "name": "verify_b5_cross.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 10.43,
+  "tail": "B5_CROSS RESULT: PASS"
+ },
+ {
+  "name": "verify_b5_db_stats.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.44,
+  "tail": "B5_DB_STATS RESULT: PASS"
+ },
+ {
+  "name": "verify_b5_media_exif.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 4.26,
+  "tail": "B5_MEDIA_EXIF RESULT: PASS"
+ },
+ {
+  "name": "verify_b5_meta_001_wic.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.47,
+  "tail": "B5_META_WIC RESULT: PASS"
+ },
+ {
+  "name": "verify_b5_ui_core.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 33.89,
+  "tail": "B5_UI_CORE RESULT: PASS"
+ },
+ {
+  "name": "verify_b5_ui_shots.py",
+  "status": "SKIPPED",
+  "rc": null,
+  "seconds": 0,
+  "tail": "SCREENSHOT_GENERATOR (screenshots already generated & visually reviewed)"
+ },
+ {
+  "name": "verify_b6_ci.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.15,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_config_sec.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.4,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_db_005.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 15.62,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_lic_001_002.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.23,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_pack_001_002.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.43,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_pkg_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.92,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_placeholder_smoke.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.24,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_priv_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.78,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_ui_shots.py",
+  "status": "SKIPPED",
+  "rc": null,
+  "seconds": 0,
+  "tail": "SCREENSHOT_GENERATOR (screenshots already generated & visually reviewed)"
+ },
+ {
+  "name": "verify_b6_xmp_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.72,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_zip_e2e.py",
+  "status": "FAIL",
+  "rc": 2,
+  "seconds": 0.19,
+  "tail": "verify_b6_zip_e2e.py: error: unrecognized arguments: D:\\tmp2\\_final_regression_final_runs\\verify_b6_zip_e2e"
+ },
+ {
+  "name": "verify_batch_ops.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 15.41,
+  "tail": "BATCH_OPS ALL GREEN"
+ },
+ {
+  "name": "verify_batch_share.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.18,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_best18.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 16.11,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_burst.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.29,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_burst_ops.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 16.41,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_collections.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.1,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_collections_io.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.48,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_concurrent_recog.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 20.42,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_count_logic.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 15.01,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_cull_mode.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.34,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_culling.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.08,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_culling_fix.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.97,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_data_pack.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 36.07,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_day_card.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 19.91,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_db_b1_misc.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 9.44,
+  "tail": "MISC RESULT: PASS"
+ },
+ {
+  "name": "verify_db_migration_backup_ownership.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.79,
+  "tail": "BACKUP_OWNERSHIP RESULT: PASS"
+ },
+ {
+  "name": "verify_db_migration_db008.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 16.35,
+  "tail": "MIGRATION_DB008 RESULT: PASS"
+ },
+ {
+  "name": "verify_db_migration_db008_schema.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 18.14,
+  "tail": "DB008_SCHEMA RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_audit.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.24,
+  "tail": "RECONCILE_AUDIT RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_convergence.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.95,
+  "tail": "CONVERGENCE RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_file_safety.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.87,
+  "tail": "FILE_SAFETY RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_journal_integrity.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 22.02,
+  "tail": "JOURNAL_INTEGRITY RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_baseline_rebuild.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 12.65,
+  "tail": "N RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_crash.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 29.73,
+  "tail": "G RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_fk_history.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.61,
+  "tail": "K RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_marker_durability.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 245.4,
+  "tail": "L RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_marker_fail.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 303.27,
+  "tail": "I RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_partial_archive.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.71,
+  "tail": "H RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_tmp_ownership.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 12.28,
+  "tail": "M RESULT: PASS"
+ },
+ {
+  "name": "verify_db_startup_backup.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.46,
+  "tail": "STARTUP_BACKUP RESULT: PASS"
+ },
+ {
+  "name": "verify_db_startup_gate.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 28.57,
+  "tail": "STARTUP RESULT: PASS"
+ },
+ {
+  "name": "verify_det_recall.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 12.45,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_dex_features.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 10.17,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_distribution_map.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 39.89,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_dml_fix.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 17.25,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_dup_cull.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 120.36,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_export.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 21.84,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_feedback2.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.01,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_feedback_test3.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.34,
+  "tail": "FEEDBACK_TEST3 ALL PASS"
+ },
+ {
+  "name": "verify_file_rating.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 18.22,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_final_acceptance_fixes.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.68,
+  "tail": "EXIT_CODE= 0"
+ },
+ {
+  "name": "verify_footprint_layout.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.51,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_grid_tiers.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.14,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_grid_virtual.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 51.33,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_guide.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.2,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_home.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.1,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_i18n.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 28.26,
+  "tail": "Release of profile requested but WebEnginePage still not deleted. Expect troubles !"
+ },
+ {
+  "name": "verify_import_confirm.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.17,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_import_enh.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 17.58,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_iucn_optional.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.82,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_iucn_status.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.09,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_life.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.29,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_marks_value.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 19.59,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_migration.py",
+  "status": "FAIL",
+  "rc": 3221226505,
+  "seconds": 100.42,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_multibird.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.69,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_nav_drag.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.62,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_notify_undo.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.31,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_offline.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.1,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_ops_journal_recovery.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 43.18,
+  "tail": "OPS_JOURNAL_RECOVERY RESULT: PASS"
+ },
+ {
+  "name": "verify_ops_journal_writer.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.03,
+  "tail": "OPS_JOURNAL_WRITER RESULT: PASS"
+ },
+ {
+  "name": "verify_perf.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 452.4,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_pinyin.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 4.24,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_prefs_memory.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 176.21,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_public_docs.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.28,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_rarity_pct.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.7,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_rarity_score.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.85,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_rating_writeback.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.25,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_rebox.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 38.91,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_release_licenses.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.58,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_relink.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 19.44,
+  "tail": "species filled: 11171"
+ },
+ {
+  "name": "verify_rerecog_region.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.15,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_review_keys.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.4,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_review_perf.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 12.65,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_sample_library.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 19.83,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_scan_import.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.69,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_scroll_restore.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 14.15,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_share_dialog.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.3,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_share_exif.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.57,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_share_layout.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.23,
+  "tail": "===== SHARE_LAYOUT: PASS=42 FAIL=0 ====="
+ },
+ {
+  "name": "verify_sharecard_dpi.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.15,
+  "tail": "===== 结论: 全过 PASS ====="
+ },
+ {
+  "name": "verify_shell_state.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 27.68,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_sidecar.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 22.64,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_site_offline.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 44.89,
+  "tail": "Release of profile requested but WebEnginePage still not deleted. Expect troubles !"
+ },
+ {
+  "name": "verify_site_settings.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.71,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_site_sync.py",
+  "status": "FAIL",
+  "rc": 1,
+  "seconds": 1.27,
+  "tail": "FAIL 2: ['[8e] 空库回落内置Account', '[8f] 空库回落内置Token']"
+ },
+ {
+  "name": "verify_sp_regions.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.56,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_species_map_fix.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 38.29,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_spot_detail.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.72,
+  "tail": "SPOT_DETAIL ALL GREEN"
+ },
+ {
+  "name": "verify_spot_poi.py",
+  "status": "FAIL",
+  "rc": 1,
+  "seconds": 5.33,
+  "tail": "FAILED"
+ },
+ {
+  "name": "verify_spot_segments.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 35.1,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_static_site.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 25.72,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_temp_id.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 19.3,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_temp_id_page.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 103.19,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_timeline_chips.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.04,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_timeline_cols.py",
+  "status": "FAIL",
+  "rc": 1,
+  "seconds": 8.99,
+  "tail": "FAILED"
+ },
+ {
+  "name": "verify_timeline_ctxmenu.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.38,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_timeline_reorg.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.17,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_timeline_select.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 15.52,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_timeline_wall.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 14.96,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_tree_nav.py",
+  "status": "SKIPPED",
+  "rc": null,
+  "seconds": 0,
+  "tail": "MANUAL_DIAGNOSTIC (requires real data/_lag_lib copy; app.exec manual script)"
+ },
+ {
+  "name": "verify_usb_scenario.py",
+  "status": "FAIL",
+  "rc": 2,
+  "seconds": 0.24,
+  "tail": "U盘不在(G:/成片不存在), 退出"
+ },
+ {
+  "name": "verify_video.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.16,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_viewer.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.24,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_window_management.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.93,
+  "tail": "EXIT_CODE= 0"
+ },
+ {
+  "name": "verify_xmp.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 9.28,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_year_review.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 15.34,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_year_review_tabs.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 32.73,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_yearbook.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.91,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_yearbook_preview.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.08,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_yearbook_v2.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 137.96,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_zip_release.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.55,
+  "tail": "ALL PASS"
+ }
+]

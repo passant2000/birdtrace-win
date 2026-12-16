@@ -1,0 +1,51 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_footprint_layout.py D:\tmp2\_final_regression_final_runs\verify_footprint_layout
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+species filled: 11171
+[1][2][3] 三尺寸布局
+  [1] page=1090x560 vp=1034x416 host=1018x388 map=509x370 vmax=0 hmax=0
+  ✓ [1.1] 整页无滚动条 (v=0 h=0)
+  ✓ [1.2] 地图≈自然比例无留白 (宽488/509 高355/370)
+  ✓ [1.3] 两栏同顶同底 (左0-387 右0-387)
+  [2] page=1260x620 vp=1204x476 host=1188x448 map=592x430 vmax=0 hmax=0
+  ✓ [2.1] 整页无滚动条 (v=0 h=0)
+  ✓ [2.2] 地图≈自然比例无留白 (宽567/592 高413/430)
+  ✓ [2.3] 两栏同顶同底 (左0-447 右0-447)
+  [3] page=1500x860 vp=1444x716 host=1428x685 map=917x667 vmax=0 hmax=0
+  ✓ [3.1] 整页无滚动条 (v=0 h=0)
+  ✓ [3.2] 地图≈自然比例无留白 (宽880/917 高640/667)
+  ✓ [3.3] 两栏同顶同底 (左0-684 右0-684)
+  ✓ [4] (1500,860) 地图高 667 > 430
+[5] 滚轮分工
+  ✓ [5.1] 地图滚轮→缩放 (zoom=1.25)
+  ✓ [5.2] 地图滚轮后页面仍无纵向滚动条
+  ✓ [5.3] 双击复位 (zoom=1.0)
+  ✓ [5.4] 列表滚轮→列表滚动 (value=300)
+  ✓ [5.5] 列表滚轮不动地图 (zoom=1.0)
+  ✓ [5.6] 列表滚轮后页面仍无纵向滚动条
+[6] 省份筛选
+  ✓ [6.1] 只看上海 (鸟点（8） 8卡 → 鸟点 · 上海市（4） 4卡)
+  ✓ [6.2] 显示全部恢复 (鸟点（8） 8卡)
+[7] 缩放序列
+  [1] (1500,860) map_h=667 vmax=0 hmax=0
+  ✓ [7.1a] (1500,860) 整页无滚动条 (v=0 h=0)
+  [2] (1090,560) map_h=370 vmax=0 hmax=0
+  ✓ [7.2a] (1090,560) 整页无滚动条 (v=0 h=0)
+  [3] (1260,620) map_h=430 vmax=0 hmax=0
+  ✓ [7.3a] (1260,620) 整页无滚动条 (v=0 h=0)
+  [4] (1150,440) map_h=302 vmax=48 hmax=0
+  (1150,440) 窗口太矮, 允许滚动
+  [5] (1260,620) map_h=430 vmax=0 hmax=0
+  ✓ [7.5a] (1260,620) 整页无滚动条 (v=0 h=0)
+  ✓ [7b] 地图高度随窗口升降 (860→560→620→440→620 = [667, 370, 430, 302, 430])
+  ✓ [7c] 回到1260x620完全复原 (430 == 430)
+  ✓ [7d] 1090x560 地图比改版前(329)至少大30px (实际 370, +41)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=6.51s

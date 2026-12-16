@@ -1,0 +1,19 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b5_meta_001_wic.py D:\tmp2\_final_regression_final_runs\verify_b5_meta_001_wic
+CWD: D:\tmp2\_impl_41
+PASS xmp0_exif5.jpg: BirdTrace read_rating/read_exif = 0 (got 0/0)
+PASS xmp0_exif5.jpg: Windows WIC SimpleRating = 0 (got 0)
+PASS xmpminus1_exif5.jpg: BirdTrace read_rating/read_exif = 0 (got 0/0)
+PASS xmpminus1_exif5.jpg: Windows WIC SimpleRating = 0 (got 0)
+PASS xmp_garbage_exif5.jpg: BirdTrace read_rating/read_exif = 0 (got 0/0)
+PASS xmp_garbage_exif5.jpg: Windows WIC SimpleRating = 0 (got 0)
+PASS xmp_missing_exif5.jpg: BirdTrace read_rating/read_exif = 5 (got 5/5)
+PASS xmp_missing_exif5.jpg: Windows WIC SimpleRating = 5 (got 5)
+PASS xmp5_exif0.jpg: BirdTrace read_rating/read_exif = 5 (got 5/5)
+PASS xmp5_exif0.jpg: Windows WIC SimpleRating = 5 (got 5)
+PASS xmp4_exif3.jpg: BirdTrace read_rating/read_exif = 4 (got 4/4)
+PASS xmp4_exif3.jpg: Windows WIC SimpleRating = 4 (got 4)
+B5_META_WIC SUMMARY: 0 failed
+B5_META_WIC RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=0.47s

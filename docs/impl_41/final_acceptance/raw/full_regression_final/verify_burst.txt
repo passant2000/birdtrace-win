@@ -1,0 +1,58 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_burst.py D:\tmp2\_final_regression_final_runs\verify_burst
+CWD: D:\tmp2\_impl_41
+
+[1] group_bursts 纯函数
+  ✓ 链式漂移连成一组, 异构/异种/超时/未识别/无时间不入组 ({1: 'g1', 2: 'g1', 3: 'g1', 4: 'g1'})
+  ✓ 任一帧无哈希→按时间+鸟种成组
+  ✓ 异种交错各自成组 ({1: 'g1', 3: 'g1', 2: 'g2', 4: 'g2'})
+  ✓ EXIF 'YYYY:MM:DD' 时间可解析
+
+[3] collapse_bursts
+  ✓ 封面=组内美学最高(12), 放在组首次出现位置 ([12, 11])
+  ✓ group_n=3, group_ids按时间升序 ([13, 12, 10])
+  ✓ 单张不带group_n
+  ✓ id_key=photo_id 变体
+
+[2] Library.regroup_bursts 落库
+species filled: 11171
+  ✓ 1组5张 ({'groups': 1, 'photos': 5, 'changed': 5})
+  ✓ group_id落库正确 ({6: None, 7: None, 8: None, 9: None, 1: 'g1', 2: 'g1', 3: 'g1', 4: 'g1', 5: 'g1'})
+  ✓ 第二次重算 changed=0(幂等)
+  ✓ 版本门已写
+  ✓ group_members 按时间升序
+  ✓ phash已缓存落库 (7张)
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+
+[4] 时间线折叠
+  ✓ 折叠后5个网格项(1封面+4单张) (实际5)
+  ✓ 封面带 ×5 角标
+  ✓ 封面=f3(组内美学最高)
+  ✓ 标题仍是真实张数 (时间线 · 9 张照片)
+  ✓ 点封面→组内浏览
+  ✓ 点单张→全库浏览
+This plugin does not support propagateSizeHints()
+  ✓ 多选模式自动展开全部
+This plugin does not support propagateSizeHints()
+  ✓ 关闭折叠→全部显示+设置持久化
+  ✓ 重新打开折叠
+
+[5] 鸟种页详情折叠
+  ✓ A种: 封面+3单张=4项, 封面×5 (4, [5, 0, 0, 0])
+  ✓ ★最美=封面f3(组内最高8.8>其余)
+
+[6] BurstWorker
+  ✓ worker同步跑通 ([{'changed': 0, 'groups': 1, 'photos': 5}])
+
+[7] unify_burst_species 连拍组鸟种统一
+  ✓ 低置信帧统一成胜出帧 ({'species_code': 'aakspa1', 'confidence': 0.92, 'source': 'burst'})
+  ✓ 人工确认帧不被改写 ({'species_code': 'abbbab1', 'reviewed': 1})
+  ✓ 组内无≥0.5帧整组不动 (aakspa1==aakspa1)
+  ✓ 无EXIF照片绝不被并组改写 ({'species_code': 'abbbab1', 'source': 'detect'})
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=11.29s

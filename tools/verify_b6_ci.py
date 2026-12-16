@@ -27,8 +27,13 @@ def main() -> int:
     check(not any("\t" in ln for ln in lines), "ci.yml 无制表符")
     check("on: [push, pull_request]" in text, "触发条件 push/pull_request 保留")
     check("jobs:" in text and "static-checks:" in text
-          and "functional-checks:" in text,
-          "jobs: static-checks + functional-checks 结构存在")
+          and "functional-checks:" in text
+          and "security-checks:" in text,
+          "jobs: static-checks + security-checks + functional-checks 结构存在")
+    check("!cancelled()" in text,
+          "静态/功能步骤使用 !cancelled() 保证前序失败时仍执行后续检查")
+    check("security-checks" in text and "check_secrets.py --tracked-only" in text,
+          "secrets 扫描置于独立 security-checks job（不被其他检查失败跳过）")
     for req in ("compileall", "check_undef_names.py", "check_dead_code.py",
                 "check_i18n_static.py", "check_secrets.py --tracked-only",
                 "windows-latest", "actions/checkout@v4",
@@ -50,8 +55,8 @@ def main() -> int:
                 "verify_b3_fs_003.py", "verify_b3_journal_exporter.py",
                 "verify_b5_db_stats.py"):
         check(req in refs, f"精选 B2/B3/B5 无 Qt 脚本纳入 CI: {req}")
-    check("pillow" in text and "blake3" in text,
-          "CI 安装轻量依赖 pillow/blake3")
+    check(all(x in text for x in ("pillow", "pillow-heif", "pypinyin", "blake3")),
+          "CI 安装轻量依赖 pillow/pillow-heif/pypinyin/blake3")
     check("verify_b6_placeholder_smoke.py" in text
           and "占位模型" in text,
           "占位模型冒烟纳入 CI")

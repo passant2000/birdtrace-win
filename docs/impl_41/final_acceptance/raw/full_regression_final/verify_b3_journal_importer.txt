@@ -1,0 +1,32 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_journal_importer.py D:\tmp2\_final_regression_final_runs\verify_b3_journal_importer
+CWD: D:\tmp2\_impl_41
+[PASS] I1 copy: added=1 failed=0 failures/warnings empty; source intact; dst exists
+[PASS] I1 copy: DB row hash=media.file_hash; batch count=1; journal removed; no tmp
+[PASS] I2 same-volume move: src moved to dst, DB registered, journal removed
+[PASS] I3 cross-volume test source and library are on different volumes -- 13580077737369959792 vs 11730791436791347365
+[PASS] I3 cross-volume move: copy->tmp->dst, DB inserted, src deleted, journal removed
+[PASS] I4 cancel: stopped after 1 added; cancelled=True; source intact; no tmp/journal
+[PASS] I4 repeat: already-copied file skipped as dup, second imported, no overwrite
+[PASS] I5 external target occupied: added=0 failed=1, external untouched, no overwrite
+[PASS] I5 target occupied: journal kept needs_user with verified owned tmp preserved
+[PASS] I6 copy DB failure: failed=1 stage=db, source intact, no orphan dst/tmp/journal
+[PASS] I6 copy DB failure: no photos row, journal removed, batch count=0
+[PASS] I6b same-volume move DB failure: target rolled back to source, no orphan/journal
+[PASS] I7 copy failure (P1): helper aborts internally; tmp/journal cleaned; failure detail
+[PASS] I7b rename failure (P1): helper aborts internally; owned tmp cleaned; journal removed
+[PASS] I8a crash before DB insert: journal/dst persisted for recovery; reconcile converges
+[PASS] I8b crash after tmp->dst rename before journal update: state tmp_ready; reconcile inserts DB
+[PASS] I8c cross-volume move crash after DB before src delete: recovery deletes verified src
+[PASS] I8d mid-copy crash leaves partial owned tmp: reconcile needs_user, preserves tmp/journal
+[PASS] I9 IMP-002: photo counted as added, not failed; failures empty; warnings have exif/spot/thumbnail
+[PASS] I9 IMP-002: DB row/batch count consistent; new_ids includes inserted; sidecar dirty set
+[PASS] I10 IMP-004 missing file: failure detail has path/stage/error/reason
+[PASS] I10 IMP-004 prepare failure: path/stage/reason populated; no journal/target
+[PASS] I11 pure RAW without same-name JPG skipped (not added, no photos row)
+[PASS] I11 paired JPG+RAW: added=2 pairs=1, one DB row with raw_path; batch count == actual rows
+------------------------------------------------------------------------
+B3_JOURNAL_IMPORTER SUMMARY: 24 passed, 0 failed
+B3_JOURNAL_IMPORTER RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=38.13s

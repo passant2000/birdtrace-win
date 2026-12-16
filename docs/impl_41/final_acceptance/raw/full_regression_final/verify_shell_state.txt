@@ -1,0 +1,97 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_shell_state.py D:\tmp2\_final_regression_final_runs\verify_shell_state
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] 几何与启动页记忆
+  ✓ 新库启动页=首页且已写入last_page (得'home')
+  ✓ 切页写入last_page
+  ✓ 旧键stats映射为life再记
+  ✓ 关闭时几何已存
+  ✓ 非最大化存 win_max=0
+  ✓ 重启恢复到上次的顶层页(stats→life)
+  ✓ 几何恢复≈1080x720 (得1080x720)
+  ✓ 非法last_page回退首页
+  ✓ 最大化关闭存 win_max=1
+  ✓ 重启恢复最大化
+[2] 时间线筛选记忆(tl_filters)
+  ✓ 鸟点下拉含测试点
+  ✓ filters_state读出六维数据值 (得{'rating': 3, 'pick': 'keep', 'tag': None, 'collection': None, 'spot': '测试点', 'conf': 'ge50'})
+  ✓ 防抖落库 tl_filters (得{"rating": 3, "pick": "keep", "tag": null, "collection": null, "spot": "测试点", "conf": "ge50"})
+  ✓ 离开页面时立即落库(不等300ms)
+  ✓ 重启后六维筛选恢复 (得{'rating': 3, 'pick': 'pending', 'tag': None, 'collection': None, 'spot': '测试点', 'conf': 'ge50'})
+[3] set_filters / show_timeline_filtered
+  ✓ show_timeline_filtered切到时间线
+  ✓ rating_min=4 → ★4+
+  ✓ rating='none' → 未评星
+  ✓ pick='pending' → 待定
+  ✓ pick='keep' → 保留
+  ✓ pick='reject' → 拒绝
+  ✓ pick='none' → 未标
+  ✓ 未评星×未标口径=4张 (得4)
+  ✓ spot=名字 → 鸟点下拉选中
+  ✓ 传None的项保持不变
+  ✓ apply_filters_state({})全部归位 (得{'rating': None, 'pick': None, 'tag': None, 'collection': None, 'spot': None, 'conf': None})
+  ✓ 重置后口径不再收窄
+[4] 时间线导航待定角标
+  ✓ 待定2张角标 (得'时间线  ● 2')
+  ✓ 悬停提示含张数
+  ✓ 无待定时角标消失
+[5] 首页待办卡
+  ✓ 待复核/待定/还没过片行都显示
+  ✓ 没调用set_new_in_roots时该行不显示
+  ✓ set_new_in_roots后该行出现
+  ✓ 常用目录新照片行跳导入页
+  ✓ 待复核行跳待复核页
+  ✓ 待定行跳时间线且筛选=待定
+  ✓ 还没过片行→时间线(未评星×未标)
+[6] 三步上手卡
+  ✓ 三步没全完成时显示
+  ✓ 第①步(有照片)已打勾 (得1个勾)
+  ✓ 三步各一个按钮
+  ✓ 卡上有「不再显示」
+  ✓ 不再显示写 seen_steps=1
+  ✓ 点击后卡消失
+  ✓ 清掉seen_steps后卡恢复显示
+  ✓ 三步全完成后不再显示
+[7] 帮助(导航项/F1/中英文内容)
+  ✓ show_help打开对话框
+  ✓ 中文指南章节齐(10+节, 含导入/识别/选片) (得['一、安装与启动', '二、导入照片', '三、识别与待复核', '四、选片：星级、保留 / 待定 / 拒绝', '五、整理：鸟点、查重、标签与作品集、隔离区', '六、找照片：筛选与智能视图', '七、分享：分享卡、预设、今日收获卡', '八、导出与上报：导出向导、记录中心、eBird', '九、网站：静态站与同步到云端', '十、年度回顾与年度年鉴', '十一、观鸟生涯', '十二、数据与备份', '十三、申请高德 Key 与 Cloudflare 凭据', '十四、设置一览', '十五、常见问题', '快捷键'])
+  ✓ 末尾固定追加快捷键节
+  ✓ 点章节切换正文
+  ✓ show_chapter_containing无匹配返回False且当前章不变
+  ✓ show_chapter_containing('申请')选中该章, 正文含高德与Cloudflare
+  ✓ 中文界面链接用「申请」定位 (得['申请'])
+  ✓ 导航「帮助」复用同一个已开的对话框
+  ✓ 主窗口绑定F1(HelpContents)快捷键
+  ✓ 触发F1打开帮助
+  ✓ 英文界面取 help_guide_en.txt (得['Install & start', 'Import', 'Recognition & review', 'Rating & culling marks', 'Organise: spots, duplicates, tags & collections', 'Find photos: filters & smart views', 'Sharing: share cards, presets, day card', 'Export & reporting: export wizard, bird report, eBird', 'Website: static site & cloud sync', 'Year in review & yearbook', 'Birding life', 'Data & backup', 'Apply for Amap keys and Cloudflare credentials', 'Settings overview', 'FAQ', 'Shortcuts'])
+  ✓ 英文界面 show_chapter_containing('Apply')选中该章, 正文含Amap与Cloudflare
+  ✓ 英文界面链接改用 Apply 定位 (得['申请', 'Apply'])
+  ✓ 内容文件都不存在时显示兜底文案
+[8] 拖拽转发到导入页
+  ✓ 图片+文件夹拖入被接受
+  ✓ accept_dropped_paths收到 / 分隔路径 (得['D:/tmp2/_impl_41/data/_shell_state/p1.jpg', 'D:/tmp2/_impl_41/data/_shell_state'])
+  ✓ 放下后切到导入页
+  ✓ 普通文件拖入不接受
+  ✓ 无接口时弹「请到导入页选择文件夹」提示
+  ✓ 兜底路径同样切到导入页
+[9] 地图视角记忆键(map_view_<引擎>)
+  ✓ 没存过返回None
+  ✓ 存值读回(lat,lon,z)
+  ✓ 每引擎独立键
+  ✓ 第二引擎独立读回
+  ✓ 坏数据返回None
+  ✓ write_view_setting按WGS84落库 (得{'lat': 40.007276, 'lon': 116.332443, 'z': 14.0})
+  ✓ clear_saved_view清键
+  ✓ 「回到全部鸟点」清本引擎键
+[10] 静态检查(全量输出照打印; 只对本WP归属文件的命中判失败,其他文件的命中由对应WP处理)
+I18N_STATIC CLEAN
+  ✓ tools/check_i18n_static.py 本WP归属文件无命中
+UNDEF_CANDIDATES=0 FILES=117 SKIPPED_STAR_IMPORT=0
+  ✓ tools/check_undef_names.py 本WP归属文件无命中
+DEAD_BLOCKS=0 FILES=338
+  ✓ tools/check_dead_code.py 本WP归属文件无命中
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=27.68s

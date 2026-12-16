@@ -1,0 +1,58 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_sidecar.py D:\tmp2\_final_regression_final_runs\verify_sidecar
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+
+[1] 导出 flush
+  ✓ 标注变更已标脏 (2个目录)
+  ✓ 两文件夹各落一份
+  ✓ Windows隐藏属性已设
+  ✓ format字段
+  ✓ 按file_hash键(40位SHA1)
+  ✓ 确认/鸟点/美学齐全 (aakspa1)
+  ✓ 「不是鸟」记no_bird
+  ✓ 手工标注带source/确认
+
+[2] 新库导入读回
+species filled: 11171
+  ✓ 回填2张带鸟种+1张无鸟 ({'restored': 2, 'spots': 1, 'folders': 1})
+  ✓ 确认码回填
+  ✓ 同名鸟点直接复用 (spot_id=1)
+  ✓ 无鸟标记回填(rec_fail=3)
+  ✓ 已回填照片不再进识别队列 (待识别=set())
+  ✓ 鸟点信息原样
+  ✓ 记录带展示名 (['阿岛麻雀'])
+
+[3] 冲突: 已有编辑优先
+species filled: 11171
+  ✓ 本地人工确认不被sidecar覆盖 (abbbab1)
+  ✓ 本地鸟点不被覆盖
+
+[4] 未知条目合并
+  ✓ 本库不认识的条目flush后保留
+
+[5] import_files 链路(ref/copy)
+species filled: 11171
+  ✓ ref导入sidecar回填 ({'restored': 2, 'spots': 1, 'folders': 1})
+  ✓ ref导入后确认码在库 (2)
+species filled: 11171
+  ✓ copy导入3张 (skipped=0)
+  ✓ copy模式目标目录(按年月子目录)flush后落sidecar ([WindowsPath('D:/tmp2/_impl_41/data/sidecar_check/copied/2026/12/.birdtrace.json')])
+  ✓ copy导入确认码随hash回填 (2)
+
+[6] 脏标记钩子(删除/重链)
+  ✓ set_photo_spot 标脏
+  ✓ delete_spot 标脏(解挂的全部照片)
+  ✓ 解挂后sidecar里spot为None
+
+[7] 0.8.7外审修复三件套
+  ✓ 写入失败后脏标记保留(1) 不再静默丢失
+  ✓ 恢复写入后flush成功且脏标记清零(1, dirty=0)
+  ✓ set_aesthetic 重开库后仍在(8.8)
+  ✓ update_spot 标脏(外审P1)
+  ✓ 改名后sidecar同步新名字(南汇东滩改名后)
+  ✓ 空内容目录flush后脏标记正常消
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=22.64s

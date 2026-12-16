@@ -1,0 +1,42 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_migration_db008.py D:\tmp2\_final_regression_final_runs\verify_db_migration_db008
+CWD: D:\tmp2\_impl_41
+[PASS] S1 fixture: all 4 assoc tables absent
+[PASS] S1: backup created BEFORE migration (pre-migration state has no assoc tables) -- ['catalog-pre-migration-20261217-063823-50268.db']
+[PASS] S1: backup quick_check ok
+[PASS] S1: all 4 standard tables created
+[PASS] S1: photo_tags standard PK/FK -- [('photo_id', 1), ('tag_id', 2)] [('photo_id', 'photos', 'CASCADE'), ('tag_id', 'tags', 'CASCADE')]
+[PASS] S1: collection_photos standard cols/PK/FK -- [('collection_id', 1), ('photo_id', 2), ('sort_order', 0), ('added_at', 0)] [('collection_id', 'collections', 'CASCADE'), ('photo_id', 'photos', 'CASCADE')]
+[PASS] S1: no schema_attention (clean migration)
+[PASS] S1: reopen idempotent (no new backup, no attention)
+[PASS] S2: backup before migration contains tags data & no photo_tags
+[PASS] S2: photo_tags recreated; existing tags data preserved/accessible
+[PASS] S2: no attention
+[PASS] S3: backup before migration is pre-change (collections lacks created_at) -- ['id', 'name']
+[PASS] S3: addable columns added (created_at / sort_order / added_at)
+[PASS] S3: existing data preserved & accessible; defaults applied -- [(1, 'c1'), (2, 'c2')] [(1, 1, 0), (1, 2, 0)]
+[PASS] S3: no attention
+[PASS] S3: old tables kept as legacy (history not deleted) -- ['collections__legacy_20261217063828'] ['collection_photos__legacy_20261217063829']
+[PASS] S3: reopen idempotent (no new backup)
+[PASS] S4: abnormal tags table NOT modified (old schema & data untouched)
+[PASS] S4: NO empty replacement tags table created
+[PASS] S4: schema_attention explicitly records manual state for tags -- [{'table': 'tags', 'reason': 'missing key columns: id (existing: name)', 'time': '2026-12-17T06:38:31'}]
+[PASS] S4: _needs_attention_schema.json written with tags entry
+[PASS] S4: modifications (photo_tags recreated) were backed up first (backup has old tags schema+data)
+[PASS] S5: backup before rebuild (pre-migration collections DDL + rows)
+[PASS] S5: legacy table retained (history not deleted; 2 rows) -- ['collections__legacy_20261217063834']
+[PASS] S5: new collections has standard PK structure -- [('id', 1), ('name', 0), ('created_at', 0)]
+[PASS] S5: old data copied back & accessible via Library
+[PASS] S5: no attention (all rows copied cleanly)
+[PASS] S5: reopen idempotent (no new backup)
+[PASS] S6: backup before rebuild (old photo_tags DDL without FK, 3 rows)
+[PASS] S6: legacy retained with all 3 rows (incl. conflict row not deleted)
+[PASS] S6: new photo_tags has standard PK + both CASCADE FKs -- [('photo_id', 1), ('tag_id', 2)] [('photo_id', 'photos', 'CASCADE'), ('tag_id', 'tags', 'CASCADE')]
+[PASS] S6: valid rows copied & accessible via app join (orphan row excluded) -- [(1, 1), (2, 1)]
+[PASS] S6: conflict/attention recorded explicitly (skipped row in legacy) -- [{'table': 'photo_tags', 'reason': 'rebuilt: copied 2 rows; 1 row(s) conflict with constraints and remain only in legacy table photo_tags__legacy_20261217063837 (data not deleted)', 'time': '2026-12-17T06:38:37'}]
+[PASS] S6: _needs_attention_schema.json contains photo_tags entry
+------------------------------------------------------------------------
+MIGRATION_DB008 SUMMARY: 34 passed, 0 failed
+MIGRATION_DB008 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=16.35s

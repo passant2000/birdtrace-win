@@ -1,0 +1,26 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_batch_ops.py D:\tmp2\_final_regression_final_runs\verify_batch_ops
+CWD: D:\tmp2\_impl_41
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+---- 数据层: set_species_batch / set_photos_spot ----
+species filled: 11171
+1) 错半批+多鸟B记录→A: 5 条 ✓  AI原值/主鸟未动 ✓
+2) from_code过滤(只动B不动C) ✓
+3) 幂等重跑0改动 ✓
+4) photos_of_species归位: A含改判照, B清空 ✓
+5) 鸟点批量挂载→整批取消 ✓
+5b) 鸟点简称: 迁移/保存/查询带出/清空回落 ✓
+5c) 眼点落库/查询带出/share_card_rows ✓
+---- 鸟种库: 多选改判 / 未识别批量标注 ----
+species filled: 11171
+6) 概览进入多选+点击选中+计数 ✓
+7) top5候选命中统计(低风险提示) ✓
+8) 批量改鸟种: 3张B→A, 页面状态复位 ✓
+9) 未识别整批标注manual记录 ✓
+---- 时间线: 多选→BatchSpotDialog ----
+10) 时间线多选→批量挂载 ✓ (选择保留)
+11) BatchSpotDialog取消挂载: 整批spot_id清空 ✓
+
+BATCH_OPS ALL GREEN
+
+EXIT_CODE=0
+ELAPSED=15.41s

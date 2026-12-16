@@ -1,0 +1,28 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_burst_ops.py D:\tmp2\_final_regression_final_runs\verify_burst_ops
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+
+[1] group_photo_ids / append_record
+  ✓ 组内3张按时间序: [2, 3, 4]
+  ✓ 无组单张回落
+  ✓ 人工记录后追加rank2不被'人工优先'跳过: [(1, '[1,2,3,4]'), (2, '[5, 6, 7, 8]')]
+
+[2] P1 整组改判(change_group_species直code路径)
+  ✓ 整组写人工确认+复核标记: {'confirmed_code': 'aakspa1', 'reviewed': 1}
+  ✓ 组内生效鸟种已改(其余帧原本无记录或同步改): {'aakspa1'}
+
+[3] P2 整组重识别(真实引擎, 多取景全局最优)
+  (耗时 8s)
+  ✓ 整组3张完成: {'changed': 3, 'child_exit_code': 0, 'confidence': 0.9999947278458736, 'ok': True, 'species': 'comkin1'}
+  ✓ 全组同种/来源detect/带框: [('comkin1', 'detect', True), ('comkin1', 'detect', True), ('comkin1', 'detect', True)]
+  ✓ 置信度合理: [1.0, 1.0, 1.0]
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+
+[4] 查看器组操作行可见性
+  ✓ 组内照片显示组操作行
+  ✓ 单张照片不显示组操作行
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=16.41s

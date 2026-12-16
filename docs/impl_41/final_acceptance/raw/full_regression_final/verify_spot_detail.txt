@@ -1,0 +1,35 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_spot_detail.py D:\tmp2\_final_regression_final_runs\verify_spot_detail
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+species filled: 11171
+  ✓ 窗口带最大化按钮(可放大)
+  ✓ 树根'全部 8 张': 全部 8 张
+  ✓ 两个年份层: 2
+  ✓ 2026年下10月节点: 10月 · 6 天 6 张
+  ✓ 10月下6个日节点: 6
+  ✓ 打开只建首月(2026-10共6张): 6
+  ✓ 其余月组占位等高未建(惰性)
+  ✓ 树跳前建目标月→照片流8项: 8
+  ✓ 月份分组标题: ['2026年10月 · 6 张', '2025年11月 · 2 张']
+  ✓ 网格多列(6张全渲染, 列数随窗宽)
+  ✓ 选鸟种A后5张: 5
+  ✓ 树随筛选重建: 全部 5 张
+  ✓ 切到B后1张: 1
+  ✓ 再点B恢复全部: 8
+  ✓ 树点击跳转不崩
+  ✓ 点10月18日→胶囊只显示该天1张: ['全部 1', '粉嘴鲣鸟 ×1', '点鸟种只看该种；再点一次恢复全部']
+  ✓ 点10月→胶囊=该月6张(非整点8)
+  ✓ 点回'全部'→胶囊恢复整点8张
+  ✓ 查看器翻页上下文=全部8张
+  ✓ 打开默认最大化
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+  ✓ 胶囊自动换行(占2行)
+  ✓ 弹卡宽度自适应 min=280 max=400
+
+SPOT_DETAIL ALL GREEN
+
+EXIT_CODE=0
+ELAPSED=6.72s

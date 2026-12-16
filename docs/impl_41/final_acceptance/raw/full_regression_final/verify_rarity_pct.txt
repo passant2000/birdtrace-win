@@ -1,0 +1,26 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_rarity_pct.py D:\tmp2\_final_regression_final_runs\verify_rarity_pct
+CWD: D:\tmp2\_impl_41
+  ✓ CN-SH 有数据物种 10315 种(名录映射后)
+  ✓ 百分位全部在 (0,100] 且非None(不外泄先验值)
+  ✓ 档位与百分位同源一致 (反例0: [])
+  ✓ 最罕见物种 pct=0.01% ∈ (0,20] (copbar1)
+  ✓ 最常见物种 pct=100.0% > 60 (abbwar1)
+
+[3] _fmt_pct 格式
+  ✓ 37.4 → '37'
+  ✓ 3.24 → '3.2'
+  ✓ 0.19 → '0.2'
+  ✓ 0.04 → '<0.1'
+  ✓ 10.0 → '10'
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+
+[4] render_card 冒烟(带/不带百分位)
+  ✓ rarity+pct 渲染出卡
+  ✓ pill 文本宽度合理 (罕见 · 前 5.7%)
+  ✓ rarity_pct=None 回退纯档位渲染
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=0.7s
