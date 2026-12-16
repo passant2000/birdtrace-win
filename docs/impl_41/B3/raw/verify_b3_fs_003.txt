@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/verify_b3_fs_003.py /d/tmp2/_b3_verify_run/verify_b3_fs_003
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_fs_003.py D:/tmp2/_b3_verify_run/final/verify_b3_fs_003
 PASS Hash 相同允许重链并更新路径
 PASS Hash 不同且无确认：保留原记录/旧 Hash
 PASS Hash 不同明确提示（回调收到新旧 path/hash），拒绝后不更新

@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_culling.py
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_culling.py D:/tmp2/_b3_verify_run/final/verify_culling
 [1] 迁移
 species filled: 11171
   ✓ photos 加列 pick/pick_note/group_lock

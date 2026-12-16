@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/verify_b3_fs_005.py /d/tmp2/_b3_verify_run/verify_b3_fs_005
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_fs_005.py D:/tmp2/_b3_verify_run/final/verify_b3_fs_005
 PASS 扫描新候选含成品图、同名配对 RAW、视频
 PASS 孤立纯 RAW 永不进入扫描候选
 PASS 新候选带角色标记 raw_pair/video

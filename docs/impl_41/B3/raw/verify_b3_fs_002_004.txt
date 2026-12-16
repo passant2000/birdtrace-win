@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_fs_002_004.py /d/tmp2/_b3_verify_run/verify_b3_fs_002_004
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_fs_002_004.py D:/tmp2/_b3_verify_run/final/verify_b3_fs_002_004
 PASS relink_one hash 校验通过
 PASS relink_one 失效文件状态缓存(代数增长)
 PASS relink_one 后 Sidecar 标脏

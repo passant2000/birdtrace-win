@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/verify_b3_queue_001.py /d/tmp2/_b3_verify_run/verify_b3_queue_001
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_queue_001.py D:/tmp2/_b3_verify_run/final/verify_b3_queue_001
 PASS 时长成功写入
 PASS 首帧失败未生成缩略图
 PASS 首帧失败被记录

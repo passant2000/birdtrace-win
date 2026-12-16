@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/verify_b3_imp_003.py /d/tmp2/_b3_verify_run/verify_b3_imp_003
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_imp_003.py D:/tmp2/_b3_verify_run/final/verify_b3_imp_003
 PASS 无关新批次不合并历史 JPG+RAW (got 0)
 PASS 历史 JPG raw_path 未变
 PASS 历史 RAW 独立行保留

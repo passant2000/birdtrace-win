@@ -415,6 +415,203 @@ def main():
     J.verify_copy_complete(root, op, 0, tmp, identity_field="tmp_identity",
                            state="tmp_ready")
 
+    # ================= W4b: db_file_hash 校验/回退/trim/冲突 =================
+    root = case_root(base, "w4b_db_file_hash")
+    src = root / "src.jpg"
+    h = write_file(src, b"DB-HASH-SOURCE")
+    db40 = "a" * 40
+    db64 = "b" * 64
+    for label, bad in [
+            ("empty string", ""),
+            ("whitespace", "   "),
+            ("garbage", "xyz" * 13),
+            ("non-hex 40", "g" * 40),
+            ("39 chars", "a" * 39),
+            ("41 chars", "a" * 41),
+            ("63 chars", "a" * 63),
+            ("65 chars", "a" * 65),
+            ("non-string", 123)]:
+        err = None
+        try:
+            J.create_operation(root, "import_copy", [{
+                "src": str(src), "dst": str(root / "d.jpg"),
+                "expected_hash": h, "batch_id": 1, "db_file_hash": bad}])
+        except J.JournalError as e:
+            err = e
+        c.check("W4b writer rejects invalid db_file_hash (%s)" % label,
+                err is not None)
+    c.check("W4b invalid db_file_hash writes left no journal files",
+            jdir_files(root) == [])
+    op40 = J.create_operation(root, "import_copy", [{
+        "src": str(src), "dst": str(root / "d40.jpg"),
+        "expected_hash": h, "batch_id": 1,
+        "db_file_hash": "  " + db40 + "  "}])
+    c.check("W4b db_file_hash 40hex accepted; entry_db_hash returns trimmed value",
+            op40["entries"][0]["db_file_hash"] == "  " + db40 + "  "
+            and J.entry_db_hash(op40["entries"][0]) == db40)
+    J.set_entry_state(root, op40, 0, "done")
+    J.finish_operation(root, op40)
+    J.delete_completed_journal(root, op40["op_id"])
+    op64 = J.create_operation(root, "import_copy", [{
+        "src": str(src), "dst": str(root / "d64.jpg"),
+        "expected_hash": h, "batch_id": 1, "db_file_hash": db64}])
+    c.check("W4b db_file_hash 64hex accepted",
+            J.entry_db_hash(op64["entries"][0]) == db64)
+    J.set_entry_state(root, op64, 0, "done")
+    J.finish_operation(root, op64)
+    J.delete_completed_journal(root, op64["op_id"])
+    opfb = J.create_operation(root, "import_copy", [{
+        "src": str(src), "dst": str(root / "dfb.jpg"),
+        "expected_hash": h, "batch_id": 1}])
+    c.check("W4b missing db_file_hash falls back to expected_hash",
+            J.entry_db_hash(opfb["entries"][0]) == h)
+    c.check("W4b valid db_file_hash entries did not disturb other files",
+            sorted(jdir_files(root)) == [opfb["op_id"] + ".json"])
+
+    # ================= W6: delete_verified_source =================
+    def mk_move_op(name, payload=b"DEL-SRC-PAYLOAD"):
+        r = case_root(base, name)
+        src = r / "in" / "m.jpg"
+        dst = r / "lib" / "m.jpg"
+        h = write_file(src, payload)
+        op = J.create_operation(r, "import_move", [{
+            "src": str(src), "dst": str(dst), "expected_hash": h,
+            "batch_id": 1}])
+        J.start_operation(r, op)
+        J.record_src_identity(r, op, 0)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(payload)
+        op["entries"][0]["final_identity"] = S.current_identity(dst)
+        op["entries"][0]["state"] = "dst_ready"
+        J.save_operation(r, op)
+        return r, op, src, dst
+
+    r, op, src, dst = mk_move_op("w6_success")
+    J.delete_verified_source(r, op, 0, src, dst)
+    loaded = J.load_operation(r, op["op_id"])
+    c.check("W6 delete_verified_source success: src removed, state src_deleted persisted",
+            not src.exists() and dst.exists()
+            and loaded["entries"][0]["state"] == "src_deleted")
+
+    r, op, src, dst = mk_move_op("w6_dst_hash_mismatch")
+    dst.write_bytes(b"TAMPERED-DST-CONTENT")
+    err = None
+    try:
+        J.delete_verified_source(r, op, 0, src, dst)
+    except J.IdentityError as e:
+        err = e
+    c.check("W6 delete_verified_source target hash mismatch -> IdentityError; src kept",
+            err is not None and src.exists() and src.read_bytes() == b"DEL-SRC-PAYLOAD")
+
+    r, op, src, dst = mk_move_op("w6_dst_identity_mismatch")
+    other = r / "other.jpg"
+    write_file(other, b"DEL-SRC-PAYLOAD")
+    op["entries"][0]["final_identity"] = S.current_identity(other)
+    J.save_operation(r, op)
+    err = None
+    try:
+        J.delete_verified_source(r, op, 0, src, dst)
+    except J.IdentityError as e:
+        err = e
+    c.check("W6 delete_verified_source target identity mismatch -> IdentityError; src kept",
+            err is not None and src.exists() and dst.exists())
+
+    r, op, src, dst = mk_move_op("w6_src_hash_mismatch")
+    src.write_bytes(b"CHANGED-SRC")
+    err = None
+    try:
+        J.delete_verified_source(r, op, 0, src, dst)
+    except J.IdentityError as e:
+        err = e
+    c.check("W6 delete_verified_source source hash mismatch -> IdentityError; src kept",
+            err is not None and src.exists() and src.read_bytes() == b"CHANGED-SRC")
+
+    r, op, src, dst = mk_move_op("w6_src_identity_mismatch")
+    os.remove(str(src))
+    write_file(src, b"DEL-SRC-PAYLOAD")      # same content, different object
+    err = None
+    try:
+        J.delete_verified_source(r, op, 0, src, dst)
+    except J.IdentityError as e:
+        err = e
+    c.check("W6 delete_verified_source source identity mismatch -> IdentityError; src kept",
+            err is not None and src.exists())
+
+    r, op, src, dst = mk_move_op("w6_oserror")
+    orig_remove = os.remove
+
+    def fail_remove(p):
+        if os.path.normcase(str(p)) == os.path.normcase(str(src)):
+            raise OSError(13, "simulated delete failure")
+        return orig_remove(p)
+
+    os.remove = fail_remove
+    err = None
+    try:
+        try:
+            J.delete_verified_source(r, op, 0, src, dst)
+        except J.JournalError as e:
+            err = e
+    finally:
+        os.remove = orig_remove
+    c.check("W6 delete_verified_source os.remove OSError -> JournalError; src kept; journal unchanged",
+            err is not None and src.exists()
+            and J.load_operation(r, op["op_id"])["entries"][0]["state"] == "dst_ready")
+
+    # 崩溃窗口：src 已删除但日志状态写入失败 → 旧日志仍为 dst_ready（恢复端收敛）
+    r, op, src, dst = mk_move_op("w6_crash_after_remove")
+    orig_save = J.save_operation
+
+    def fail_save(*a, **k):
+        raise J.JournalError("simulated journal save failure")
+
+    J.save_operation = fail_save
+    err = None
+    try:
+        try:
+            J.delete_verified_source(r, op, 0, src, dst)
+        except J.JournalError as e:
+            err = e
+    finally:
+        J.save_operation = orig_save
+    loaded = J.load_operation(r, op["op_id"])
+    c.check("W6 delete crash window: src deleted, old journal state dst_ready kept for recovery",
+            err is not None and not src.exists() and dst.exists()
+            and loaded["entries"][0]["state"] == "dst_ready")
+
+    # ================= W7: rename_batch photo_id=null/main_photo_id 契约 =================
+    root = case_root(base, "w7_rename_pair_contract")
+    src = root / "raw.arw"
+    h = write_file(src, b"RAW-PAIR")
+    pair_entry = {"src": str(src), "dst": str(root / "new.arw"),
+                  "expected_hash": h, "photo_id": None, "main_photo_id": 7}
+    op = J.create_operation(root, "rename_batch", [pair_entry])
+    c.check("W7 rename_batch paired file photo_id=null + main_photo_id accepted",
+            op["entries"][0]["photo_id"] is None
+            and op["entries"][0]["main_photo_id"] == 7)
+    J.set_entry_state(root, op, 0, "done")
+    J.finish_operation(root, op)
+    J.delete_completed_journal(root, op["op_id"])
+    for label, bad in [
+            ("missing photo_id", {"src": str(src), "dst": str(root / "n1.arw"),
+                                  "expected_hash": h}),
+            ("photo_id=0", {"src": str(src), "dst": str(root / "n2.arw"),
+                            "expected_hash": h, "photo_id": 0}),
+            ("main_photo_id=0", {"src": str(src), "dst": str(root / "n3.arw"),
+                                 "expected_hash": h, "photo_id": None,
+                                 "main_photo_id": 0}),
+            ("main_photo_id str", {"src": str(src), "dst": str(root / "n4.arw"),
+                                   "expected_hash": h, "photo_id": None,
+                                   "main_photo_id": "7"})]:
+        err = None
+        try:
+            J.create_operation(root, "rename_batch", [bad])
+        except J.JournalError as e:
+            err = e
+        c.check("W7 writer rejects invalid rename_batch entry (%s)" % label,
+                err is not None)
+    c.check("W7 invalid rename entries left no journal files", jdir_files(root) == [])
+
     return c.finish()
 
 

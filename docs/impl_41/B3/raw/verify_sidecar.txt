@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_sidecar.py /d/tmp2/_b3_verify_run/verify_sidecar
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_sidecar.py D:/tmp2/_b3_verify_run/final/verify_sidecar
 species filled: 11171
 
 [1] 导出 flush
@@ -35,7 +35,7 @@ species filled: 11171
   ✓ ref导入后确认码在库 (2)
 species filled: 11171
   ✓ copy导入3张 (skipped=0)
-  ✓ copy模式目标目录(按年月子目录)flush后落sidecar ([WindowsPath('D:/tmp2/_impl_41/data/sidecar_check/copied/2026/12/.birdtrace.json')])
+  ✓ copy模式目标目录(按年月子目录)flush后落sidecar ([WindowsPath('D:/tmp2/_task_b3_journal/data/sidecar_check/copied/2026/12/.birdtrace.json')])
   ✓ copy导入确认码随hash回填 (2)
 
 [6] 脏标记钩子(删除/重链)
