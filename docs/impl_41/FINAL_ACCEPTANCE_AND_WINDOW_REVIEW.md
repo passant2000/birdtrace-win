@@ -82,7 +82,7 @@
 | BT-PACK-002 | 恢复内置数据不是事务操作，中途失败留半恢复状态 | B6 | `data_pack.py` 恢复前备份现状、逐文件 tmp+fsync+sha+replace，失败全量回滚，幂等，来源缺失不改文件 | verify_b6_pack_001_002（失败回滚/幂等/来源缺失） | **通过** |  |
 | BT-PKG-001 | 缺模型资产时 GUI 便携版可能无可见提示直接退出 | B6 | `main.py` `missing_model_assets/missing_optional_models`+Qt QMessageBox/原生 MessageBoxW 双语文案；缺主/检测模型 exit 2，可选缺失降级提示 | verify_b6_pkg_001 | **部分通过** | 合成/桩测试 PASS；真实冻结 exe 删除模型后的可见对话框截图未验。 |
 | BT-PKG-VERIFY-001 | 包内断言未覆盖全部运行时资源，不能单独证明便携包完整 | B6 | `runtime_resources.json`+`runtime_manifest.py`+`assert_pkg_100.py`：6 模型/数据/地图/brand/模板/文档/许可清单校验，区分真实/占位 | verify_b6_pkg_001、verify_b6_placeholder_smoke、verify_b6_zip_e2e（合成占位） | **通过** | 真实冻结 dist 资源断言见 RC 结果。 |
-| BT-PKG-VERIFY-002 | 缺明确冻结尾解压端到端启动验证 | B6 | `verify_b6_zip_e2e.py` 干净解压+资源清单+冻结 exe 首启/建库/quick_check/关闭/重开；`verify_b6_placeholder_smoke.py` 占位合成包后端全链路 | verify_b6_placeholder_smoke、verify_b6_zip_e2e（合成占位；真实冻结包见 RC 结果） | **部分通过** | 真实冻结 exe 启动/真实模型 E2E 见 RC 结果；占位冒烟不等同真实模型验收。 占位冒烟 + 旧 RC zip 干净解压 E2E + 冻结 exe --recognize-worker 真实模型识别（comkin1 0.99997）通过；未覆盖冻结 exe 内 GUI 导入/美学全链路，且当前 0c5353f 代码尚未重打包 RC。 |
+| BT-PKG-VERIFY-002 | 缺明确冻结尾解压端到端启动验证 | B6 | `verify_b6_zip_e2e.py` 干净解压+资源清单+冻结 exe 首启/建库/quick_check/关闭/重开；`verify_b6_placeholder_smoke.py` 占位合成包后端全链路 | verify_b6_placeholder_smoke、verify_b6_zip_e2e（合成占位；真实冻结包见 RC 结果） | **部分通过** | 真实冻结 exe 启动/真实模型 E2E 见 RC 结果；占位冒烟不等同真实模型验收。 占位冒烟 + 旧 RC zip 干净解压 E2E + 冻结 exe --recognize-worker 真实模型识别（comkin1 0.99997）通过；未覆盖冻结 exe 内 GUI 导入/美学全链路，且当前 final-accept-41 代码尚未重打包 RC。 |
 | BT-CI-001 | 大量功能验证脚本未纳入 GitHub CI，提交成功不代表核心回归通过 | B6 | `.github/workflows/ci.yml` functional-checks（B6 精选+B1 无模型复核+lead 补入 13 个 B2/B3/B5 无 Qt 脚本）；`verify_b6_ci.py` 结构/引用检查 | verify_b6_ci；干净跟踪文件副本 29 个 CI 功能脚本实跑全 0；GitHub Actions run #35 全绿 | **通过** | GitHub Actions run #35（id 49921595834，提交 db1739a）static-checks/security-checks/functional-checks 全部 success，真实绿色记录；此前 #32/#33 失败根因（i18n/PySide6 间接依赖/secrets 被跳过）与 #34 暴露的 pypinyin/pillow_heif 依赖均已修复，check_secrets 独立 job 必跑。 |
 | BT-LIC-001 | 默认地图免 Key 瓦片与随包省界数据授权风险 | B6 | `license_exceptions.json` 记录 2 条已拍板内部风险例外（非许可授予）+ NOTICE/PRIVACY/设置页如实披露 | verify_b6_lic_001_002、verify_b6_config_sec、verify_public_docs | **证据不足待验证** | 例外清单仅为内部已接受风险记录，不是许可授予；授权风险未消除。 例外清单 2 条 + NOTICE/PRIVACY/设置页披露 PASS；授权法律风险按拍板未消除、无外部法律证据。 |
 | BT-LIC-002 | 许可证缺失采用失败继续构建，可能发布缺许可文本的包 | B6 | `make_release.py`/`runtime_manifest.py` 最终 dist 实际组件许可核对与公开构建严格阻断；`verify_release_licenses.py` 扩展用例 | verify_b6_lic_001_002、verify_release_licenses | **通过** | 真实 public 构建许可严格模式结果见 RC；法律意见未提供。 公开构建严格许可校验 + assert_pkg_100 --public 253/0 PASS；当前代码未重打包。 |
@@ -140,7 +140,7 @@
 3. **check_secrets 被跳过与误报**：`.github/workflows/ci.yml` 新增独立 `security-checks` job（`check_secrets --tracked-only` 必跑，不受其他 job 失败影响）；static/functional 步骤加 `if: ${{ !cancelled() }}`，多脚本步骤用 `fail=0/|| fail=1` 累计确保每个脚本都执行。`tools/check_secrets.py` 精确排除 SQL `WHERE/AND key='...'` 列名比较误报；`SECRET_HITS=0 FILES=965`。
 4. **functional 环境依赖**：run #34 暴露 CI 仅装 pillow/blake3，缺少应用模块的 `pypinyin`（拼音迁移）与 `pillow-heif`（exif 导入）；已把 `pillow pillow-heif pypinyin blake3` 加入 functional-checks 安装步骤（均为轻量 wheel，不引入 Qt/模型），不跳过任何测试。
 5. CI 运行结果：**GitHub Actions run #35（run id 49921595834，提交 `db1739a`）已完成且全部成功：static-checks = success，security-checks = success，functional-checks = success**（https://github.com/passant2000/birdtrace-win/actions/runs/49921595834）。**最终验收提交 `4b29424` 的 CI run #36（run id 49932084063）同样 static-checks/security-checks/functional-checks 全部 success**（https://github.com/passant2000/birdtrace-win/actions/runs/49932084063）。
-   - 相关提交：`0c5353f`（主要修复，run #34 部分通过后暴露缺失依赖）、`db1739a`（补依赖，run #35）、`4b29424`（最终报告+连接关闭优化，run #36 全绿）。
+   - 相关提交：`0c5353f`（主要修复，run #34 部分通过后暴露缺失依赖）、`db1739a`（补依赖，run #35）、`4b29424`（最终报告+连接关闭优化，run #36 全绿）、`81a3c0f`（报告补录 run #36 结果，文档改动 CI run #37 三 job 全绿）。
    - 完整日志与失败步骤证据已核对（run #34 functional step 9 占位冒烟 failed：ModuleNotFoundError pypinyin；step 11 B2/B3/B5 failed：pypinyin/pillow_heif）。
 
 ### A5. 真实环境验证结果（与分类）
@@ -152,7 +152,7 @@
 | OS 崩溃/异常终止/断电 | 需真机/硬件级验证 | F1 进程崩溃可测并已测：P-3 2000 次 create/replace 崩溃注入 0 failing（系统 Python）、marker_durability 316.5s PASS、marker_fail 44/44 PASS；本轮修复无 forced 标记残留 journal/dirty 对账并新测通过。**F2 操作系统崩溃 / F3 断电无法在本环境安全模拟 → 待验证** | `B6/raw/full_regression/rerun_*`、`raw/verify_final_acceptance_fixes.txt`。F1 结果不外推 F2/F3 |
 | FAT32/exFAT/SMB 等文件系统 | 需真实卷环境 | 本机仅 C:/D: 两个 NTFS 固定卷（`Get-Volume` 实测）；无 FAT32/exFAT/SMB/移动卷。代码对非 NTFS 自动恢复拒绝路径已由 P-6 与单元测试覆盖，但真实非 NTFS 卷未测 → **待验证** | 卷清单与 P-6 raw；不以 NTFS 推断其他文件系统 |
 | Lightroom 真实往返 | 需要真实应用手工/插件验收 | 本机已安装 Adobe Lightroom Classic，但未执行其 GUI/插件自动导入导出（避免改用户 Lightroom 目录/配置）；XMP 合并写回仅合成 JPEG/Lightroom 风格 XML 矩阵 59 断言通过 + verify_xmp/rating_writeback 通过 → **真实 Lightroom 往返待验证** | `raw/verify_window_management.txt` 外链；`B6/raw/verify_b6_xmp_001.txt` 等原有证据 |
-| Windows 冻结便携包真实模型推理 | 需 Windows 真实环境 | 对原 RC 公开构建（`2d003f1` 生成，1.2GB，`packaging/dist/birdtrace`）执行 `鸟迹BirdTrace.exe --recognize-worker --assets ... --cpu`：真实 ONNX 识别返回 `comkin1` conf=0.99997（`Alcedo atthis`），exit 0，7.46s；原 RC zip 干净解压首启/建库/quick_check/重开 ALL PASS。**当前 `final-accept-41` 代码(0c5353f/db1739a)尚未重新打包 RC**，冻结 exe 内 GUI 导入→缩略图→真实识别→美学评分/备份恢复全链路未自动化 | `raw/frozen_exe_real_model_worker.txt`、`B6/raw_rc/verify_b6_zip_e2e_real_zip.txt` |
+| Windows 冻结便携包真实模型推理 | 需 Windows 真实环境 | 对原 RC 公开构建（`2d003f1` 生成，1.2GB，`packaging/dist/birdtrace`）执行 `鸟迹BirdTrace.exe --recognize-worker --assets ... --cpu`：真实 ONNX 识别返回 `comkin1` conf=0.99997（`Alcedo atthis`），exit 0，7.46s；原 RC zip 干净解压首启/建库/quick_check/重开 ALL PASS。**当前 `final-accept-41` 代码(0c5353f/db1739a/4b29424)尚未重新打包 RC**，冻结 exe 内 GUI 导入→缩略图→真实识别→美学评分/备份恢复全链路未自动化 | `raw/frozen_exe_real_model_worker.txt`、`B6/raw_rc/verify_b6_zip_e2e_real_zip.txt` |
 | Cloudflare 生产环境清理 | 需要外部生产环境/授权 | 未向真实 Cloudflare Pages 生产资源发出删除请求（破坏性外部操作，需明确授权）；本地 `verify_b6_priv_001` 覆盖清单/保护规则/清理分类/403 失败/状态持久化 ALL PASS；真实旧生产/预览 URL、删除 API 权限、CDN/浏览器缓存 → **待验证（需授权与真机）** | `raw/verify_b6_priv_001.txt`、SQLite 本地证据；原 B6 报告亦明示未真机 |
 | 后台线程 SQLite 连接关闭 | 可自动化 | 17 个 QThread 类逐一审计：RecognizeWorker/GroupRescueWorker/AestheticWorker/BurstWorker/SharpnessWorker/PreviewThread/ImportThread/_RootsScanThread/UI _CardsWorker/_ExportWorker/_PdfWorker/_DataPackWorker 在 finally 关线程连接；其余线程不访问 lib DB（自有连接或纯网络/解码）；`Library.close_thread_conn()` 已加；新测试验证调用与线程名 | `raw/verify_final_acceptance_fixes.txt`（PASS）；A3 调用链审计 |
 
@@ -368,13 +368,13 @@
 
 1. **原 59 项整改验收通过数量：39 项**（`BT-DB-002/004`、`BT-AI-001`、`BT-CULL-001`、`BT-FS-001`、`BT-TAX-001`、`BT-SHARE-001`、`BT-TAG-001`、`BT-IMP-002/003`、`BT-FS-002/004/005`、`BT-RAW-001`、`BT-DB-007`、`BT-ASYNC-001`、`BT-REV-001`、`BT-SP-001/002`、`BT-LIFE-STAT-001`、`BT-VIEW-001`、`BT-CMP-001/002`、`BT-TL-001`、`BT-SELECT-001`、`BT-MAP-002/003`、`BT-PRIV-002`、`BT-TAG-002`、`BT-BURST-001`、`BT-MED-001/002`、`BT-META-001`、`BT-DB-005`、`BT-PACK-001/002`、`BT-PKG-VERIFY-001`、`BT-LIC-002`、`BT-CI-001`）。
 2. **部分通过数量：17 项**（`BT-DB-001/003/008`、`BT-MAP-001`、`BT-IMP-001/004`、`BT-FS-003`、`BT-EXP-001/002`、`BT-QUEUE-001`、`BT-DB-006`、`BT-LIFE-EXIT-001`、`BT-CULL-002`、`BT-PRIV-001`、`BT-XMP-001`、`BT-PKG-001`、`BT-PKG-VERIFY-002`）。
-3. **不通过数量：0 项**（独立复核未发现虚假实现、伪造测试或未修复的原始风险；发现的 5 个缺口已在本轮修复并补测）。
+3. **不通过数量：0 项**（独立复核未发现虚假实现、伪造测试或未修复的原始风险；A3.5 记录的 7 个缺口已在本轮修复并补测）。
 4. **证据不足待验证数量：3 项**（`BT-LIC-001` 授权法律风险、`BT-CONFIG-001` 凭据明文/可逆保存残余风险、`BT-SEC-001` Token XOR 混淆残余风险——均按原拍板维持现状+披露，代码层无法证明“风险消除”）。
 5. **窗口专项整改通过数量：12 / 13 项检查项通过；A 类独立窗口 10/10 通过；`verify_window_management` 真实 Windows GUI 56 项断言全 PASS。**
 6. **窗口专项遗留数量：1 项**（物理 Alt+Tab 键盘/任务栏点击+多显示器/DPI 人工桌面抽样；非阻塞，已用 OS 顶层资格+前台切换自动验证替代路径）。
 7. **未完成的真实环境验证项目：** 见 A6/A5——F2 OS 崩溃/F3 断电；FAT32/exFAT/SMB/ReFS 真实卷；Lightroom Classic 真实往返；Cloudflare 生产旧部署清理与 CDN/浏览器缓存；真实 5 万张用户图库副本上的新增备份耗时/空间复测（用户既有真实 5 万张功能实测保留）；当前代码重打包后的 Windows 冻结包 GUI 全链路（导入/缩略图/真实识别/美学/备份恢复/升级）；窗口人工桌面项（物理 Alt+Tab/任务栏点击/多显示器 DPI）。
 8. **当前是否允许合并 `main`：否。** 原 59 项仍有 17 项部分通过（多数因真实环境未验）、3 项证据不足；真实库原件/外部生产/真机冻结包等门禁未完成；且需独立复核确认与用户签字。
-9. **当前是否允许发布 RC：否。** 当前 `final-accept-41` 代码（`0c5353f`/`db1739a`）尚未重新打正式 RC 包；原 RC（`2d003f1`）的真实冻结包仅验证到启动/建库/重开与 worker 真实识别，不含当前窗口/i18n/连接关闭改动；发布 RC 前需重建包并通过完整真机 E2E。
+9. **当前是否允许发布 RC：否。** 当前 `final-accept-41` 代码（含 `0c5353f`/`db1739a`/`4b29424`）尚未重新打正式 RC 包；原 RC（`2d003f1`）的真实冻结包仅验证到启动/建库/重开与 worker 真实识别，不含当前窗口/i18n/连接关闭改动；发布 RC 前需重建包并通过完整真机 E2E。
 10. **尚需满足的具体门槛：**
     - 在独立真实图库副本上完成：启动迁移/损坏恢复（先备份、非破坏）、导入/导出/重命名/清理、Sidecar 回填/离线，并保存 raw 输出；确认恢复报告/人工项 UI。
     - 完成真实 5 万张图库副本的新增备份耗时/空间/恢复可靠性复测（保留用户既有真实 5 万张功能实测事实）。
