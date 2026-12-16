@@ -61,3 +61,9 @@
 7. `P-7`（B3 前置）尚未执行。
 8. `BT-DB-005` 的 B6 手动 `integrity_check` 入口/报告界面/独立复核未开始。
 9. B1 第 1–4 轮实现仍待独立复核确认；本报告仅记录本次复核实际跑通 20 个专项脚本，不将历史测试记录冒充本次验收，也不将未验证项写成通过。
+
+## 4. lead 整合期补充（2026-12-16）
+
+- B3 前置 `P-7` 已在集成分支实跑通过：`tools/precheck/p7_lastrowid.py` → PASS，原始输出 `docs/impl_41/B3/raw_lead/p7_lastrowid.txt`。
+- B1 20 个专项脚本在合并 B2–B6 后的全量回归中再次实际执行：`verify_db_recovery_marker_durability` 延长超时后 PASS（316.5s）；`verify_db_recovery_marker_fail` 在与 RC 构建并发的高负载下 I(7) P-3 崩溃注入出现 6 个失败格，随后在无并发负载下重跑结果见 `docs/impl_41/FINAL_DELIVERY_REPORT.md` 与 `docs/impl_41/B6/raw/full_regression/rerun_*`。
+- 本报告 §3 所列真实图库副本、F2/F3、非 NTFS、真实 5 万张等未验证项仍保持未验证，不据此把 B1 标记为最终验收通过。

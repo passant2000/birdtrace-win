@@ -1,0 +1,28 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_timeline_select.py D:\tmp2\_final_regression_runs\verify_timeline_select
+CWD: D:\tmp2\_impl_41
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+species filled: 11171
+照片数(展开): 30 | 日期种类: 5
+树顶层(年)数: 1
+日期选择 2026-10-23: 选中6 预期6
+追加 2026-10-24: 选中12 预期12
+Shift范围 0..4: 选中 5
+部分删除 月节点: '10月 · 30 张' -> '10月 · 29 张'
+点日期 2026-10-24: 渲染 5 项 (该日共 6 张, 连拍折叠后可少于总数)
+点月 2026-10: 恢复 29 项 (按月分组)
+  ✓ 对话框能打开且含两个日期框 (dates=2)
+  ✓ 日期上下限取自库内照片拍摄日期 (2026-10-20..2026-10-24)
+  ✓ 确认后 [2026-10-22,2026-10-24] 范围照片被选中 (选中 17, 预期 17)
+  ✓ 勾「追加」在原选择上增加 (6 张 + 2026-10-21 日 → 12 张)
+  ✓ 取消对话框时选择不变
+  ✓ 搬走照片后原记录路径失效(缺失)
+  ✓ 照片恢复可访问 (新路径 D:\tmp2\_impl_41\data\_timeline_feature_check\moved\t0.jpg)
+  ✓ 给出「已重新关联 1 张」提示 (['已重新关联 1 张照片。'])
+  ✓ 「新文件夹里没有匹配」分支给出对应提示
+  ✓ 无匹配时照片路径保持不变
+  ✓ 用户取消选目录(返回空串)时不做任何事
+全删后: 照片 0 树顶层 0 标题 时间线 · 0 张照片
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=14.24s

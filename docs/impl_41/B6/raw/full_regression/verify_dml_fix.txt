@@ -1,0 +1,36 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_dml_fix.py D:\tmp2\_final_regression_runs\verify_dml_fix
+CWD: D:\tmp2\_impl_41
+[1] CPU等价性: 原模型 vs fixA (逐元素logits)
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\app\ai\detector.py", line 55, in make_session
+    s = ort.InferenceSession(model_path, providers=providers, sess_options=so)
+  File "D:\tmp2\birdtrace-win\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime_inference_collection.py", line 504, in __init__
+    self._create_inference_session(providers, provider_options, disabled_optimizers)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\tmp2\birdtrace-win\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime_inference_collection.py", line 599, in _create_inference_session
+    sess = C.InferenceSession(session_options, self._model_path, True, self._read_config_from_model)
+onnxruntime.capi.onnxruntime_pybind11_state.NoSuchFile: [ONNXRuntimeError] : 3 : NO_SUCHFILE : Load model from D:\tmp2\_impl_41\data\model_experiments\BirdTraceRecognitionModel_fixA.onnx failed:Load model D:\tmp2\_impl_41\data\model_experiments\BirdTraceRecognitionModel_fixA.onnx failed. File doesn't exist
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\tools\verify_dml_fix.py", line 84, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "D:\tmp2\_impl_41\tools\verify_dml_fix.py", line 36, in main
+    c_fix = BirdClassifier(str(FIXA), LABELS, use_gpu=False)
+  File "D:\tmp2\_impl_41\app\ai\classifier.py", line 109, in __init__
+    self.session = make_session(model_path, use_gpu)
+                   ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "D:\tmp2\_impl_41\app\ai\detector.py", line 57, in make_session
+    s = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"],
+                             sess_options=so)
+  File "D:\tmp2\birdtrace-win\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime_inference_collection.py", line 504, in __init__
+    self._create_inference_session(providers, provider_options, disabled_optimizers)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\tmp2\birdtrace-win\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime_inference_collection.py", line 599, in _create_inference_session
+    sess = C.InferenceSession(session_options, self._model_path, True, self._read_config_from_model)
+onnxruntime.capi.onnxruntime_pybind11_state.NoSuchFile: [ONNXRuntimeError] : 3 : NO_SUCHFILE : Load model from D:\tmp2\_impl_41\data\model_experiments\BirdTraceRecognitionModel_fixA.onnx failed:Load model D:\tmp2\_impl_41\data\model_experiments\BirdTraceRecognitionModel_fixA.onnx failed. File doesn't exist
+
+EXIT_CODE=1
+ELAPSED=3.15s

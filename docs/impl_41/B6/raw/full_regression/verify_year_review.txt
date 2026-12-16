@@ -1,0 +1,35 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_year_review.py D:\tmp2\_final_regression_runs\verify_year_review
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+  ✓ 夹具鸟种 9 个互不相同: ['blykin1', 'mdxmal1', 'graher1', 'blutit', 'chfspa1', 'hoopoe', 'loeowl', 'swtgul1', 'redegr']
+[1] 页面构建与统计卡
+  ✓ 年度回顾页注册且可切
+  ✓ 默认年份=最新一年 (2025)
+  ✓ 标题含年份 (年度回顾 · 2025)
+  ✓ 五张统计卡=(10, 9, 6, 1, 8) 期望=(10, 9, 6, 1, 8)
+  ✓ 截图已存 year_review_light.png (101827B)
+[2] 今年新种列表
+  ✓ 新种卡片数=6 期望=6
+  ✓ 每张卡 code 与首见日期(前10位)一致
+[3] 年度十八图网格
+  ✓ 格子数=9 期望=9
+[4] 逐月双柱自绘(深浅主题)
+  ✓ 浅色主题绘制非空白 (107640 px)
+  ✓ 深色主题绘制非空白 (107640 px)
+  ✓ 截图已存 year_review_dark.png (101175B)
+[5] year_province_species_counts 口径
+  ✓ 2025 年 {'CN-SH': 9} == 手写SQL {'CN-SH': 9}
+  ✓ 2024 年 {'CN-BJ': 3} == 手写SQL {'CN-BJ': 3}
+[6] 年份切换
+  ✓ 独立页面默认 2025 (2025)
+  ✓ 下拉里有 2024
+  ✓ 标题随年份切换 (年度回顾 · 2024)
+  ✓ 统计卡切到 2024: (3, 3, 3, 0, 2) 期望=(3, 3, 3, 0, 2)
+  ✓ 新种列表切到 2024 (3 行)
+[7] 导航注册
+  ✓ yearreview 在 archive 组紧跟 yearbook (7)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=15.03s

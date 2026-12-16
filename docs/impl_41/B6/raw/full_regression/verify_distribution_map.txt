@@ -1,0 +1,36 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_distribution_map.py D:\tmp2\_final_regression_runs\verify_distribution_map
+CWD: D:\tmp2\_impl_41
+
+[1] 映射与几何
+  ✓ 省级feature 34个与映射表一致 (实得34)
+  ✓ 九段线feature存在且不参与着色
+  ✓ 每个feature已注入MapLibre所需的id
+  ✓ 映射目标与priors表CN-*完全一致(34)
+
+[2] region_tooltip_map
+  ✓ 34省齐全
+  ✓ 各省值与region_peaks逐省一致(精确)
+  ✓ 有记录区域 434 个
+  ✓ EN模式悬浮文案无中文
+
+[3] 对话框渲染(需联网加载底图)
+species filled: 11171
+  ✓ mapReady 25s内上报(底图+choropleth层就绪)
+  ✓ prov GeoJSON source已注册
+  ✓ choropleth fill/line图层已挂载
+  ✓ 样式已加载
+  ✓ 北京feature-state为峰值先验 (2.0)
+
+[4] 悬浮省份详情(合成鼠标事件真打省面)
+  ✓ 投影+事件派发完成
+  ✓ 悬浮后提示框display=block (block)
+  ✓ 文案含省份名 ('中国·北京：常见 (+2.0)')
+  ✓ 提示框在窗口内 (703,258 in 1036x675) — 此前永远在窗口外
+  ✓ 提示框跟随鼠标 (鼠标689,245 → 框703,258)
+  ✓ 移开隐藏 (none)
+  ✓ 对话框截图保存(自渲染)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=61.33s

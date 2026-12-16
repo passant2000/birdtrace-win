@@ -1,0 +1,45 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b5_db_stats.py D:\tmp2\_final_regression_runs\verify_b5_db_stats
+CWD: D:\tmp2\_impl_41
+[BT-REV-001] 批量人工标注原子事务/回滚/dirty/撤销
+PASS 初始无识别记录
+PASS 10 张全部成功并返回 record_ids (10/10)
+PASS 记录字段完整(manual/confirmed/source/reviewed/rank/conf)
+PASS 成功路径同步清 cand_json
+PASS 成功后统一标 dirty (['D:\\tmp2\\_final_regression_runs\\verify_b5_db_stats\\rev_photos'])
+PASS dirty flush 写出 sidecar
+PASS sidecar 覆盖全部 10 张 (10)
+PASS 重复批量不重复标注 (count=10, reasons=['already_has_records', 'already_has_records'])
+PASS 含不存在 ID 的批次无部分记录 (0)
+PASS 失败明细指出 photo_not_found
+PASS 失败不落 dirty ([])
+PASS 未知鸟种代码整批拒绝
+PASS 空代码整批拒绝
+PASS 空批次拒绝
+PASS 校验失败后仍无记录
+PASS 第5张插入失败整批回滚（无部分记录，仍为原10条） (10)
+PASS 失败明细含数据库错误/回滚信息
+PASS 回滚时 dirty 不残留 ([])
+PASS 回滚后照片 cand_json 保持原值未被修改
+PASS 失败回滚后重试同批成功
+PASS dirty 与业务写入同事务回滚 (0, dirty=[])
+PASS 撤销前再次批量标注成功
+PASS 单步撤销删除整批新记录
+PASS 撤销后照片回到未识别状态(rec_fail=3)
+PASS 撤销同样标 dirty 同步 sidecar
+PASS 同一步不可重复撤销
+PASS 非 manual 记录拒绝撤销删除
+[BT-SP-002] 生涯编号/代表照片同时间确定性
+PASS lifers 多次查询顺序完全一致
+PASS 同首见时间按 code 升序确定性排序 (['SPA', 'SPB', 'SPC', 'SPD'])
+PASS lifer_no 连续 1..N
+PASS 同鸟种同时间代表照片取 photo_id 较小者 (3 vs 3/4)
+PASS 重启库后 lifers 顺序/代表照片一致
+PASS species_overview 多次查询顺序一致
+PASS species_overview 同首见时间按 code 升序 (['SPA', 'SPB', 'SPC', 'SPD'])
+PASS 鸟种封面同档同时间取 photo_id 较小者 (3)
+PASS 评星档位仍优先于 photo_id 次键(人工优先不变)
+B5_DB_STATS SUMMARY: 0 failed
+B5_DB_STATS RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=6.91s

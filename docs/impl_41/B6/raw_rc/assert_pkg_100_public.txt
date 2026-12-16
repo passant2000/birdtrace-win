@@ -1,0 +1,262 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/assert_pkg_100.py --public
+[模式] 公开包(--public)
+[PASS] exe 
+[PASS] 文件 assets/data/sp_regions.json 2453KB
+[PASS] 文件 assets/models/cub200_keypoint.onnx 261KB
+[PASS] 文件 assets/models/cub200_keypoint.onnx.data 96342KB
+[PASS] 文件 assets/models/BirdTraceBirdDetector_YOLO11lSeg.onnx 108551KB
+[PASS] 文件 assets/models/BirdTraceRecognitionModel.onnx 219616KB
+[PASS] 文件 assets/data/labels.json 927KB
+[PASS] rawpy三件套 
+[SKIP] 未配置高德/eBird Key(BT_PKG_KEYS 或 data/_pkg_keys.py)，跳过明文泄露检查
+[SKIP] 未配置 MapTiler Key(BT_MAPTILER_KEY 或 data/_pkg_keys.py)，跳过原作者 Key 清除检查
+[PASS] PYZ解析 
+[PASS] 版本=1.0.0-test13 
+[PASS] sp_engine核心符号 
+[PASS] engine工厂keypoint接线 
+[PASS] amap_view无混淆解码+无明文Key+DEFAULT_*仍在(2026-12-13) 
+[PASS] map_page弹卡重建+双击改名 
+[PASS] timeline树导航 
+[PASS] db未识别桶 
+[PASS] 鸟种库未识别入口 
+[PASS] 选鸟器键盘流 
+[PASS] WebEngine预热模块 
+[PASS] main预热接线 
+[PASS] sharecard DPI守卫_fit 
+[PASS] migration配色A 
+[PASS] timeline列宽统一公式 
+[PASS] sp引擎语义(有鸟就写名+多取景最佳+0.80锚定) 
+[PASS] db不是鸟+中文名覆盖 
+[PASS] 待复核不是鸟按钮 
+[PASS] 中文名覆盖文件 
+[PASS] 时间线日期/Shift选择+树刷新 
+[PASS] 启动species版本重刷 
+[PASS] SPECIES_DATA_VERSION常量 
+[PASS] 名录拆分映射(中杓鹬/上海539种) 
+[PASS] 包内名录与仓库名录字节一致(sha256) 
+[PASS] casgul4(蒙古银鸥)在CN-11 
+[PASS] casgul4(蒙古银鸥)在CN-15 
+[PASS] casgul4(蒙古银鸥)在CN-31 
+[PASS] casgul4(蒙古银鸥)在CN 
+[PASS] 旧泄漏种不在CN-11(amepip/strher2/eurnut3/comhom1/himblu1/eurgol) 
+[PASS] 旧泄漏种不在CN-15(amepip/strher2) 
+[PASS] CN-11(北京)名录数=533 
+[PASS] CN-15(内蒙古)名录数=436 
+[PASS] CN-31(上海)名录数=551 
+[PASS] CN(全国)名录数=1430 
+[PASS] id_map恰有503条 
+[PASS] id_map映射CN-NM=CN-15 
+[PASS] id_map映射CN-HK=HK 
+[PASS] id_map映射CN-MO=MO 
+[PASS] id_map映射CN-TW=TW 
+[PASS] id_map映射US-PR=PR 
+[PASS] id_map映射AX=FI 
+[PASS] id_map映射IN-OD=IN-OR 
+[PASS] id_map映射MX-CMX=MX-DIF 
+[PASS] CN-15(内蒙古)名录数=436(第二轮) 
+[PASS] 可选拍摄地区(503个)全部在id_map且映射名单非空 缺映射=[] 空名单=[]
+[PASS] 文件星级读取 read_rating 在包内 
+[PASS] XMP 只读文件头 read_xmp_head 在包内 
+[PASS] 导入带入星级 apply_file_ratings 在包内 
+[PASS] 工具菜单「从照片文件读取星级…」在包内 
+[PASS] 补带星级入口 _read_file_ratings 在包内 
+[PASS] 全选口径(_visible_ids/_view_narrowed) 在包内 
+[PASS] 全选判定 _all_selected 在包内 
+[PASS] 十八图/分享卡排除拒绝片(锚点) 在包内 
+[PASS] 批量打三态保留备注(锚点) 在包内 
+[PASS] sidecar模块 
+[PASS] sidecar核心 
+[PASS] burst核心 
+[PASS] offline三态 
+[PASS] exporter核心 
+[PASS] phash模块 
+[PASS] 导出向导对话框 
+[PASS] 批量分享卡对话框 
+[PASS] db 0.8方法 
+[PASS] 时间线0.8入口 
+[PASS] 主窗口sidecar定时器(编排已在controller) 
+[PASS] 连拍鸟种统一(unify) 
+[PASS] 导入地区确认弹窗 
+[PASS] 重新识别地区/鸟点 
+[PASS] 待复核全rank(多鸟低置信) 
+[PASS] 批量分享卡张数+快捷范围 
+[PASS] 导出模板/快捷/开文件夹 
+[PASS] 迁徙非模态+切鸟种 
+[PASS] 迁徙目录缓存优先 
+[PASS] 主题感知配色(OLIVE) 
+[PASS] share_dialog复用函数 
+[PASS] 罕见度百分位 
+[PASS] 百分位格式化 
+[PASS] MapTiler符号已删 
+[PASS] POI单数据源 
+[PASS] 分布地图悬浮定位 
+[PASS] 名录覆盖>=1000条 1097条
+[PASS] 紫寿带覆盖 
+[PASS] CBR优先样例(麻雀覆盖+旋木雀原名即对) 
+[PASS] 繁体修复 
+[PASS] 重新识别地区弹窗在包内(0.8-test3) (参数修复+国家级data由verify_rerecog_region功能级覆盖)
+[PASS] 连拍统一限EXIF(0.8-test3) 
+[PASS] v_records视图带top5_json(0.8-test4) 
+[PASS] 启动自愈去重(0.8-test4) 
+[PASS] 候选补齐(0.8-test4) 
+[PASS] 图鉴地区按照片实际(0.8-test4) 
+[PASS] 侧边栏拖动重排重做(0.8.0重建) 
+[PASS] 日期框自绘(0.8.0重建) 
+[PASS] 稀有度分值(0.8.1) 
+[PASS] IUCN胶囊接口(0.8.1) 
+[PASS] 卡宽2000(0.8.1) 
+[PASS] 时间线批量挂鸟点入口(0.8.2) 
+[PASS] BatchSpotDialog整批取消挂载(0.8.2) 
+[PASS] db批量改判API(0.8.2) 
+[PASS] 鸟种库多选批量改判(0.8.2) 
+[PASS] sharecard版式引擎(0.8.3) 
+[PASS] 单卡版式下拉(0.8.3) 
+[PASS] 批量版式下拉(0.8.3) 
+[PASS] 原图分辨率档(0.8.3) 
+[PASS] best_share_cards带框/尺寸(0.8.3) 
+[PASS] 鸟点上卡(0.8.3) 
+[PASS] 鸟点简称(0.8.3) 
+[PASS] 3:5文字区压缩进包(0.8.3→0.8.5竖版3:5) 
+[PASS] 眼点惰性助手(0.8.4) 
+[PASS] eye_json落库+按选出行(0.8.4) 
+[PASS] 3:5标题区重做(0.8.4→0.8.5竖版3:5) 
+[PASS] focus_point眼锚链路(0.8.4) 
+[PASS] 多选出卡入口(0.8.4) 
+[PASS] 胶囊流式换行布局(0.8.4) 
+[PASS] 鸟点详情时间树重做(0.8.4) 
+[PASS] 定位数学单源+手动裁切引擎(0.8.5) 
+[PASS] 3:5版式文案(0.8.5) 
+[PASS] 单卡重做: 左预览右选项+拖裁交互(0.8.5) 
+[PASS] 批量出卡防覆盖递增后缀(0.8.5; 2026-12-13改锚) 
+[PASS] 网格档位引擎(0.8.5) 
+[PASS] 三页档位接入(0.8.5) 
+[PASS] 图库档位tile参数(0.8.5) 
+[PASS] 文字区缩放引擎(0.8.6) 
+[PASS] 交界线拖动交互(0.8.6) 
+[PASS] 无裁切双边界+自动默认分界线(0.8.6修) 
+[PASS] 圆角可选+英文标题整串+副名换语种(0.8.6) 
+[PASS] 时间线鸟种胶囊+缩略图说明+批量预设日期(0.8.6) 
+[PASS] 鸟点详情胶囊跟树点击+惰性月组(0.8.6) 
+[PASS] 信息面板宽自适应panel_width_of(0.8.6英文适配) 
+[PASS] 连拍组级操作P1改判+P2整组重识别(0.8.6) 
+[PASS] rebox追加落库append_record(0.8.6修旧bug) 
+[PASS] 站点模板 index.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 gallery.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 species.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 timeline.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 regions.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 style.css (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 app.js (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 _shell.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 year.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 collection.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 about.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 404.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 life.html (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 sw.js (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 站点模板 manifest.webmanifest (D:\tmp2\_impl_41\packaging\dist\birdtrace\assets\templates\site)
+[PASS] 选片: set_pick (app.db.set_pick)
+[PASS] 选片: set_rating (app.db.set_rating)
+[PASS] 隔离区: quarantine_move (app.db.quarantine_move)
+[PASS] 隔离区: quarantine_restore (app.db.quarantine_restore)
+[PASS] 拆合组: split_from_group (app.db.split_from_group)
+[PASS] 增量重识别: _has_human_edit (app.db._has_human_edit)
+[PASS] 查重: find_duplicates (app.db.find_duplicates)
+[PASS] 记录中心: birdreport_rows (app.db.birdreport_rows)
+[PASS] 装备榜: gear_stats (app.db.gear_stats)
+[PASS] 时段: hour_stats (app.db.hour_stats)
+[PASS] 静态站: site_data (app.db.site_data)
+[PASS] 版权: effective_copyright (app.db.effective_copyright)
+[PASS] 作品集: collection_set_photos (app.db.collection_set_photos)
+[PASS] 标签: photo_tags_set (app.db.photo_tags_set)
+[PASS] 重链: relink_one (app.db.relink_one)
+[PASS] RAW列: raw_path (app.db.raw_path)
+[PASS] 版权列: cp_json (app.db.cp_json)
+[PASS] 扫描: scan_increment (app.core.scan.scan_increment)
+[PASS] 成对: _merge_pairs (app.core.importer._merge_pairs)
+[PASS] 静态站导出: build_site (app.core.static_site.build_site)
+[PASS] 年鉴页面模型 (app.core.yearbook.YearbookDoc)
+[PASS] 年鉴统一绘制 (app.core.yearbook.Pg)
+[PASS] 年鉴组装 (app.core.yearbook.build_doc)
+[PASS] 年鉴PDF (app.ui.yearbook_pdf.write_pdf)
+[PASS] 年鉴预览 (app.ui.yearbook_page._Preview)
+[PASS] 别名: alias_of (app.core.camera_aliases.alias_of)
+[PASS] 对比对话框 (app.ui.compare_dialog.CompareDialog)
+[PASS] 隔离区对话框 (app.ui.quarantine_dialog.QuarantineDialog)
+[PASS] 查重对话框 (app.ui.dup_dialog.DupDialog)
+[PASS] 记录中心对话框 (app.ui.birdreport_dialog.BirdReportDialog)
+[PASS] 标签编辑 (app.ui.tag_pick_dialog.TagPickDialog)
+[PASS] 网格角标stars (app.theme.widgets.stars)
+[PASS] 鸟名拼音: bird_pinyin_normal (app.core.pinyin.bird_pinyin_normal)
+[PASS] 静态站模板驱动: _render_body (app.core.static_site._render_body)
+[PASS] 年度回顾页 (app.ui.year_review_page.YearReviewPage)
+[PASS] 年度回顾: 逐省鸟种数 (app.ui.year_review_page.year_province_species_counts)
+[PASS] 年鉴今年新种页 (app.core.yearbook._new_species)
+[PASS] 年鉴预览取图分档 (app.ui.yearbook_page.preview_cap_px)
+[PASS] 足迹两栏铺满 (app.ui.life_page._FpHost)
+[PASS] 鸟点分段挂载 (app.core.spots.segment_by_time)
+[PASS] 鸟点分段: 分批取数 (app.ui.spot_dialog.fetch_photo_state)
+[PASS] 视频队列防重复 (app.controller._vid_done)
+[PASS] XMP写回瞬时占用重试 (app.core.xmp_write._retry_transient)
+[PASS] 分享卡挑片指引 (app.ui.batch_share_dialog.pick_hint)
+[PASS] 同步: deploy_folder (app.core.site_sync.deploy_folder)
+[PASS] 同步: wrangler同款哈希file_hash (app.core.site_sync.file_hash)
+[PASS] 同步: 取消异常SyncCancelled (app.core.site_sync.SyncCancelled)
+[PASS] 同步: check-missing端点 (app.core.site_sync./pages/assets/check-missing)
+[PASS] 同步: upsert-hashes端点 (app.core.site_sync./pages/assets/upsert-hashes)
+[PASS] 同步: token混淆存储 (app.core.site_sync.cf_pages_token)
+[PASS] 同步: 工具菜单入口 (app.ui.timeline.actions._sync_site_cloud)
+[PASS] 同步: 设置页token保存 (app.ui.settings_page._save_cf_token)
+[PASS] 同步: 设置页检查连接 (app.ui.settings_page._cf_check_connection)
+[PASS] 同步: 内置CF凭据常量 (app.core.site_sync.DEFAULT_CF_TOKEN)
+[PASS] 同步: 内置Account常量 (app.core.site_sync.DEFAULT_CF_ACCOUNT)
+[PASS] blake3 已打入包 ([WindowsPath('D:/tmp2/_impl_41/packaging/dist/birdtrace/_internal/blake3'), WindowsPath('D:/tmp2/_impl_41/packaging/dist/birdtrace/_internal/blake3')])
+[PASS] 时间线虚拟网格+缩略图/扫描后台任务(test10) 
+[PASS] 原图可用性后台扫描数据层(test10) 
+[PASS] 地图凭据走轻量模块map_creds(test10) 
+[PASS] 静态站生涯清单/PWA/下载地址(test10) (site_sync里常量按现状是带点的.webmanifest, webmanifest按子串扫全部字符串常量)
+[PASS] 设置页申请链接+帮助定位(test10) 
+[PASS] 导入页记忆方式与鸟点(test10) 
+[PASS] 软件更新检查(test11) 
+[PASS] 关于页检查更新UI(test11) 
+[PASS] 使用指南富文本(test11) 
+[PASS] 星级写回EXIF(test11) 
+[PASS] 收获卡等高行排版(test11) 
+[PASS] 选点弹窗分段代理(test11) 
+[PASS] 数据包data-latest地址(test11) 
+[PASS] 连拍与画面相似自动去重(test11) 
+[PASS] 导入小结过片入口与自动过片开关(test11) 
+[PASS] 时间线鸟种墙折叠(test12) 
+[PASS] 年度回顾四Tab无滚动条(test12) 
+[PASS] 足迹地图小省引线标签(test12) 
+[PASS] 年鉴v2页序与年度节奏(test12) 
+[PASS] 月度统计与最忙一天(test12) 
+[PASS] IUCN版本标签(test12) 
+[PASS] AviList×IUCN对照表与2026-2元数据(test12) 
+[PASS] 临时识别页(test12) 
+[PASS] 临时识别核心(test12) 
+[PASS] 查重取舍对话框(test12) 
+[PASS] 查重取舍行数据(test12) 
+[PASS] 侧栏工具组与两新页入口(test12) 
+[PASS] 时间线工具菜单查重取舍(test12) 
+[PASS] 公开包不含凭据(credentials_local不在PYZ) 
+[PASS] 公开包不含地图凭据(credentials_map_local不在PYZ) 
+[说明] 公开模式:「个人包已内置凭据/地图凭据」两条不检查(个人包专用)
+[SKIP] 本机密钥文件(credentials_local/credentials_map_local)不存在, Key值零出现检查已跳过
+[PASS] site_sync无混淆凭据残留(开源树干净) ([])
+[PASS] site_sync无明文cfut_串 
+[PASS] 包根有LICENSE.txt与NOTICE.md 
+[PASS] 包根许可证文件与仓库根逐字节一致 
+[PASS] 公开包含IUCN保护等级数据(iucn_status.json在包内) 
+[PASS] 公开包含IUCN元数据(iucn_meta.json在包内且版本与源码一致) 
+[PASS] 包根licenses目录存在 
+[PASS] licenses LGPL/GPL文本与仓库packaging/licenses逐字节一致 
+[PASS] licenses依赖子目录>=8 (10个)
+[PASS] rawpy许可目录含LICENSE.LibRaw 
+[PASS] licenses/README.txt存在 
+[PASS] 运行时资源清单完整(PKG-VERIFY-001) 
+[PASS] 模型模式区分(占位/真实) mode=real
+[PASS] 最终dist许可组件核对(LIC-002) missing=[] errors=[]
+
+===== 断言汇总: PASS=253 FAIL=0 =====
+EXIT_CODE=0

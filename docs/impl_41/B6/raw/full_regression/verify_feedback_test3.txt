@@ -1,0 +1,49 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_feedback_test3.py D:\tmp2\_final_regression_runs\verify_feedback_test3
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+species filled: 11171
+[A] 地图侧栏虚线根除
+  ✓ 面板自身右边框在(截图有效) (1.00)
+  ✓ 右缘内部无贯穿竖线(修复前x≈w-17覆盖0.79) ([])
+[B] 足迹图等比投影+缩放平移
+  ✓ 两轴比例尺一致(等比, 修复前差~2.6倍) (12.800/12.800)
+  ✓ 全图完整适配控件
+  ✓ 全图居中
+  ✓ 滚轮放大生效 (1.25)
+  ✓ 缩放锚点: 光标下的地理点不动
+  ✓ zoom封顶8 (8.0)
+  ✓ 放大态渲染
+  ✓ 拖动平移100px跟手 (100.0px)
+  ✓ 平移越界被夹回全图范围 (vx=44.70)
+  ✓ 双击复位=全图居中
+  ✓ 图例含操作提示
+[C] 生涯时间线鸟种搜索拼音
+  ✓ lifer_feed带拼音列
+  ✓ 拼音数据非空 (斑头大翠鸟→bantoudacuiniao/btdcn)
+  ✓ 首字母命中 (btdcn)
+  ✓ 全拼前缀命中 (bant)
+  ✓ 英文命中
+  ✓ 乱串不命中
+[D] 选鸟点=该点收录流(不再空白)
+  ✓ 东点收录流=[A] (['blykin1'])
+  ✓ A在东点首见=1月(生涯首见也在东点)
+  ✓ 南点收录流含A/B/C (['graher1', 'mdxmal1', 'blykin1'])
+  ✓ A在南点首见=4月(该点首见, 非生涯首见1月)
+  ✓ 首见照片=该点那张
+  ✓ no=全局lifer编号
+  ✓ spot_name=该点
+  ✓ spot_visits含rank2鸟种C(口径与spots_overview统一) (['blykin1', 'mdxmal1', 'graher1'])
+  ✓ 地图侧栏口径=3种(与下钻卡一致)
+  ✓ 空点(有照片无识别)=空收录流
+[E] 页面级冒烟
+  ✓ 选南点后时间线有条目(修复前=整页空白)
+  ✓ 鸟点口径头部文案=收录N种 (['▾ 2026 · 收录 3 种'])
+  ✓ 空点空态文案明确
+  ✓ 页面级首字母搜索有条目 (btdcn)
+
+FEEDBACK_TEST3 ALL PASS
+
+EXIT_CODE=0
+ELAPSED=8.55s

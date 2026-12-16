@@ -1,0 +1,24 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_det_recall.py /d/tmp2/_final_regression_runs/verify_det_recall_rerun
+  ✓ 检测模型存在(BirdTraceBirdDetector_YOLO11lSeg.onnx)
+
+[1] Z8全画幅难例(分块召回)
+  ✓ 夹具为全尺寸帧 8256x5504
+  ✓ 分块召回检出 1 个 (804ms)
+  ✓ 框落在已知鸟区且conf达标 (0.928, [2159,3417,3785,4074])
+
+[2] 对照图(全图快路径, 行为不变)
+  ✓ 翠鸟对照1检出 conf=0.970
+  ✓ 有检出路径不分块, 耗时 509ms
+
+[3] 纯色大图(分块不误检)
+  ✓ 纯色大图0误检
+
+[4] 小图无鸟(不触发分块)
+  ✓ 小图无鸟0误检
+  ✓ 小图走快路径
+
+[5] 确定性(DML mem_pattern修复)
+  ✓ 同输入两遍detect结果完全一致
+
+ALL PASS
+EXIT_CODE=0

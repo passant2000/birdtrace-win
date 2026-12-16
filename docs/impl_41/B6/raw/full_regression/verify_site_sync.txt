@@ -1,0 +1,44 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_site_sync.py D:\tmp2\_final_regression_runs\verify_site_sync
+CWD: D:\tmp2\_impl_41
+  ok  [1] file_hash=blake3(b64+ext)[:32]
+  ok  [1b] 32位hex
+  ok  [1c] 扩展名参与哈希
+  ok  [2] 请求顺序 token→missing→upload→upsert→deployments
+  ok  [2] jwt=upload-token响应
+  ok  [2] deployments=multipart
+  ok  [2] manifest含/a.html与/s/b.css
+  ok  [2] 无branch=生产部署
+  ok  [2] upload值解base64==原内容
+  ok  [2] contentType
+  ok  [2] 返回含项目网址
+  ok  [3] 无缺失时upload零调用
+  ok  [3b] upsert仍登记全部哈希
+  ok  [4] 404后POST创建
+  ok  [4b] 返回项目
+  ok  [5] 401抛SyncError
+  ok  [5b] 403走账户端点后仍失败则上抛
+  ok  [6] 31文件分2桶
+  ok  [6b] 每桶≤30个
+  ok  [7] 取消抛SyncCancelled
+  ok  [7b] 取消后未创建部署
+  ok  [8] token落库非明文
+  ok  [8b] read_config还原
+  ok  [8c] 空项目名回落默认
+  ok  [8d] 非法项目名拒绝
+  FAIL [8e] 空库回落内置Account len=0
+  FAIL [8f] 空库回落内置Token len=0
+  ok  [8g] 内置凭据未明文落库
+  ok  [9] 1005个哈希分2片
+  ok  [9b] 分片并集=全部
+  ok  [10] .webmanifest -> application/manifest+json
+  ok  [10b] 带目录的 .webmanifest 同样映射
+  ok  [10c] 其他类型映射不受影响(.html)
+  ok  [10d] sw.js 与 manifest 进上传文件集
+  ok  [10e] 上传集 manifest contentType
+  ok  [10f] sw.js contentType 为 JS
+  ok  [10g] 清单键以/开头且齐
+
+FAIL 2: ['[8e] 空库回落内置Account', '[8f] 空库回落内置Token']
+
+EXIT_CODE=1
+ELAPSED=1.33s

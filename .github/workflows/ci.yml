@@ -34,9 +34,10 @@ jobs:
         run: python tools/check_secrets.py --tracked-only
 
   # BT-CI-001: 精选无模型依赖 verify 脚本 + 占位模型冒烟。
-  # 说明：本分支(B6 起点)只包含现有 B1/B2/B3 脚本与本批新增脚本；B4/B5 合并
-  # 后需由 lead 复核本清单，把各批已就绪的精选脚本补入（不要引用不存在的
-  # 脚本导致 CI 失败）。真实模型/冻结包/真机验收仍单独在验收机执行。
+  # 说明：本分支(B6 起点)只包含现有 B1/B2/B3 脚本与本批新增脚本；lead 合并
+  # B4/B5 后已复核并补入无 Qt/无模型依赖的 B2/B3/B5 精选脚本；B4 与 B5 界面
+  # 类脚本依赖 PySide6/真窗口与模型，留到验收机执行。真实模型/冻结包/真机
+  # 验收仍单独在验收机执行。
   functional-checks:
     runs-on: windows-latest
     timeout-minutes: 25
@@ -81,6 +82,22 @@ jobs:
           python -X utf8 tools/verify_db_recovery_baseline_rebuild.py
           python -X utf8 tools/verify_atomic_write.py
           python -X utf8 tools/verify_ops_journal_writer.py
+
+      - name: B2/B3/B5 无 Qt 精选回归（人工数据/文件安全/dirty/统计）
+        run: |
+          python -X utf8 tools/verify_b2_ai_001.py
+          python -X utf8 tools/verify_b2_cull_001.py
+          python -X utf8 tools/verify_b2_fs_001.py
+          python -X utf8 tools/verify_b2_share_001.py
+          python -X utf8 tools/verify_b2_tag_001.py
+          python -X utf8 tools/verify_b3_db_007.py
+          python -X utf8 tools/verify_b3_fs_002_004.py
+          python -X utf8 tools/verify_b3_fs_003.py
+          python -X utf8 tools/verify_b3_fs_005.py
+          python -X utf8 tools/verify_b3_imp_003.py
+          python -X utf8 tools/verify_b3_journal_exporter.py
+          python -X utf8 tools/verify_b3_journal_raw_001.py
+          python -X utf8 tools/verify_b5_db_stats.py
 
       - name: 打包/文档/CI 自检
         run: |

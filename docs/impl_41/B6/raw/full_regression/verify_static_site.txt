@@ -1,0 +1,224 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_static_site.py D:\tmp2\_final_regression_runs\verify_static_site
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] 结构
+  ✓ 10 页齐(新增 life.html, WP-WEB) (10)
+  ✓ 样式/脚本/数据/SEO 文件齐
+  ✓ 模板占位符零残留 ([])
+  ✓ gallery.js 注入数据+标签
+[2] 标签
+  ✓ window.L 双语结构 (['en', 'regions_en', 'regions_zh', 'zh'])
+  ✓ zh/en 键与 LABELS 一致 (差 [])
+  ✓ app.js 引用的 T.* 键全部存在 (缺 [])
+  ✓ 导航/页面标签已本地化
+  ✓ 地区名双语可查 (China·Anhui Sheng)
+  ✓ LABELS 14 个新键在 zh/en 两套均存在
+[3] 破图零残留
+  ✓ 离线/视频/reject/低置信 hash 不被引用 (set())
+  ✓ 被引用 hash 全有 256 文件 (缺 [])
+  ✓ pruned 计数 (3)
+  ✓ photos_by_h 不含被剔除照片
+[4] 口径
+  ✓ 每鸟种 sum(months)==count==len(photos)
+  ✓ sum(months[].n)==meta.photos (3==3)
+  ✓ sum(regions[].n)>=meta.photos
+  ✓ best 在 photos 清单里
+  ✓ reject 高星照片无 1280 档
+  ✓ meta.photos==3 (3)
+[5] 置信门
+  ✓ 低置信独占鸟种不上站
+  ✓ excluded_species>=1 (1)
+[6] 档位
+  ✓ 256 数==上站照片数 (3==3)
+  ✓ 640 数==代表/月墙/best18/封面 (3==3)
+  ✓ 1280 数==big 清单 (3==3)
+  ✓ 1920 数==每张上站照片(WP-M M4) (3==3)
+  ✓ 每张上站照片都有 1920 大图文件 (缺 [])
+  ✓ 返回统计 thumb/mid/web/xl (3/3/3/3)
+[7] 隐私
+  ✓ 鸟点名不进站点
+  ✓ 隐私键名不出现 ([])
+  ✓ 全站 html/css/js 无本机路径片段 ([])
+[7b] v2 schema
+  ✓ species 字段齐 (缺 set())
+  ✓ photos 元素键 {'r', 'k', 'w', 'd', 'ex', 'h', 'ht'}
+  ✓ species.regions 数组 (['中国·安徽'])
+  ✓ curated 整数
+  ✓ GLOBAL 默认地区无稀有度
+  ✓ 顶层键齐 (缺 set())
+  ✓ months[].ns (3)
+  ✓ 月墙带日期
+  ✓ days[0] (2026-05-20 n=3 sp=3)
+  ✓ years[2026]
+  ✓ 年度口径含全部记录 (7>=3)
+  ✓ years 三块齐
+  ✓ years 无 spots 键
+  ✓ regions 增强(ns+墙)
+  ✓ tags n+code
+  ✓ 空标签剔除
+  ✓ collections 增强 ({'first', 'name', 'photos', 'species', 'cover', 'id', 'last', 'n'})
+  ✓ collections 统计
+  ✓ about 结构
+  ✓ 版权五字段
+  ✓ photos_by_h (3 项)
+  ✓ 代表照 big=1
+  ✓ hero 焦点字段 ({'h': '46ea75370b11e2a2e18265f3f4f801b232cd540d', 'cn': '苍鹭', 'en': 'Gray Heron', 'date': '2026-05-20', 'w': 1024, 'h_px': 683, 'fx': None, 'fy': None})
+  ✓ meta.provinces
+  ✓ site_title 回落署名 ('测试摄影师')
+[9] 构建期渲染
+  ✓ 首页统计来自真实数据(3 作品)
+  ✓ 首页精选为构建期渲染(卡片在 HTML 里)
+  ✓ 首页含 i18n 切换锚
+  ✓ 时间轴: 年份大标题
+  ✓ 时间轴: 月份分组
+  ✓ 时间轴: 日级 details 展开
+  ✓ 时间轴: 月墙+日期
+  ✓ 地区: 省界路径 (45)
+  ✓ 地区: 点位(省域中心)
+  ✓ 地区: 鸟种封面墙
+  ✓ 地区: 可点击链接
+  ✓ 关于: 版权块
+  ✓ 年度页壳
+  ✓ 作品集页壳
+[10] SEO
+  ✓ 9 页 SEO meta 齐 ([])
+  ✓ 每页 og:image 指向文件真实存在 ([])
+  ✓ sitemap 条数 9==9
+  ✓ robots.txt 含 Sitemap
+[10b] 静态站 v2 专项检查
+  ✓ year.html 仅顶导年度回顾高亮、底栏无高亮 (nav=1 tab=0)
+  ✓ collection.html 与 404.html 顶导/底栏均无高亮
+  ✓ 中文构建全部 data-i18n 文本与 L.zh 逐字相等 ([] [])
+  ✓ 不存在 data-i18n='month_*' ([])
+  ✓ 最近记录不再使用 <a class='rentry'>
+  ✓ 最近记录 .rthumbs 全带 data-list 且子元素全为 button.ph[data-h] (n=1)
+  ✓ 最近记录 .rinfo b 含成对 data-l=zh/en (1==1)
+  ✓ 时间轴 .mwall(1) 与 .dthumbs(2) 全带 data-list
+  ✓ 页脚 creator 不重复、含 ©、BirdTrace 链接与下载链接(noopener)
+  ✓ year.html #ybody 含默认空状态元素
+  ✓ collection.html #cbody 含默认空状态元素
+  ✓ photos_by_h ex.body 去品牌重复 ('Canon EOS R7')
+  ✓ about.gear.body 无品牌重复 (['Canon EOS R7'])
+[10c] 稀有度地区双语 + 英文构建冒烟
+  ✓ 非空 rarity_region 全部覆盖 regions_zh/regions_en ({'中国·北京'})
+  ✓ 英文构建全部 data-i18n 文本与 L.en 逐字相等 ([] [])
+  ✓ 英文构建页脚含 © 与英文署名
+[8] 空库
+species filled: 11171
+  ✓ 空库 Hero 用渐变(不虚构图片)
+  ✓ 空库渐变兜底存在
+  ✓ 空库统计 0/0
+  ✓ 空库数组全空
+  ✓ 空库返回统计
+  ✓ 空库 时间轴/地区/年度/关于四页均有空状态 ([])
+  ✓ 空库 sitemap.xml 仍生成
+[11] 返回值
+  ✓ 返回键齐 (缺 set())
+[12] 模板驱动
+  ✓ _render_body 覆盖全部 9 个模板 (10/10, 差 [])
+  ✓ _fill 单次替换防二次替换注入 ('<h1>__B__</h1><p>OK</p>')
+[13] 中英并建 + CSS 切换
+  ✓ style.css 含 data-l 与 .en[data-i18n] 切换规则
+  ✓ style.css 避免 .mlab/.rinfo 后代 span 与 data-l 串味
+  ✓ 全部 9 页含 bt-lang 首绘脚本和 <body data-page=...>
+  ✓ 中文构建 index/timeline/regions data-l 成对且无嵌套 ([] [])
+  ✓ data-l=en 内部无中文残留 ([])
+  ✓ app.js 无硬编码中文标签文案
+  ✓ 英文构建 <html lang='en'>
+  ✓ 英文构建 index/timeline/regions data-l 成对且无嵌套 ([] [])
+[14] 地区张数
+  ✓ 每鸟种 rc: dict 且键集合==regions 且 sum(rc)==count
+  ✓ 离线剔除后 rc 同步重算 (count=1 rc={'中国·安徽': 1})
+  ✓ 英文构建 rc 键均可在 regions_en/species.regions 查到
+  ✓ app.js 卡片按筛选地区取 rc 并在链接带 &r=
+[15] 精选作品区块
+  ✓ 无保留/4★ 时 site_data featured 为空 (得 0)
+  ✓ 无保留/4★ 时首页不渲染精选作品区块
+  ✓ keep 与 4★ 照片进 featured (得 2)
+  ✓ 档位排序: 4★ 在「未评星且保留」前
+  ✓ featured 元素键与 species.photos 同构
+  ✓ r/k 字段带上星级与保留
+  ✓ 首页渲染「精选作品」区块(统计区之后)
+  ✓ 区块位置: hero(含统计)之后、精选鸟种区块之前
+  ✓ 区块缩略图带 data-h 指纹(点击进现有灯箱)
+  ✓ 鸟种best(恰为4★)有 1280 档(详情页大图显示用)
+  ✓ featured 照片都有 1920 大图(灯箱取图, WP-M M4)
+[16] 站点只同步精华(WP-M M4)
+  ✓ excluded_reject 统计 (1)
+  ✓ 无待定/低星时剔除计数 0
+  ✓ 文件总数=实际遍历 (35==35)
+  ✓ 每张照片平均文件数 (11.67)
+  ✓ app.js 灯箱一律取 1920 大图(bigSrc)
+  ✓ 待定片不出现在站点数据
+  ✓ 待定片没有任何图片文件
+  ✓ 待定剔除后统计 (2)
+  ✓ excluded_pending==1 (1)
+  ✓ 1★/2★ 计入 excluded_low_star (1)
+  ✓ 2★片不上站且无图片文件
+  ✓ 3★ 照常上站(只有低星1/2剔除)
+  ✓ 上站照片全有 1920 大图文件
+  ✓ 预检提示含占比与『尚未上传』 (得 本站文件数 35 个，已到 Cloudflare Pages 单次部署上限（35 个）的 95%…)
+  ✓ 正常上限内预检通过且清单齐 (35)
+[17] WP-WEB 生涯清单 + PWA 离线缓存
+  ✓ 夹具 lifers() 4 种 (4)
+  ✓ 页头总数=「生涯 4 种 / 4 species」
+  ✓ 行序号与 lifers() 的 lifer_no 逐行一致 (['1', '2', '3', '4'])
+  ✓ 行首见日期按 lifers() 升序 (['2026-05-20', '2026-05-20', '2026-05-20', '2026-05-24'])
+  ✓ 每行都有中文名
+  ✓ 站上 3 种行有链接、站外 1 种(低置信整种)无链接 (3+1)
+  ✓ 行链接沿用图鉴页 URL 形式
+  ✓ blykin1 缩略图=站内最早上站照片(256 档)
+  ✓ mdxmal1 缩略图=站内最早上站照片(256 档)
+  ✓ graher1 缩略图=站内最早上站照片(256 档)
+  ✓ 离线/视频/拒绝/低置信照片不进生涯清单
+  ✓ 缩略图懒加载
+  ✓ 按首见年份分组 + 年份胶囊锚点跳转
+  ✓ 生涯清单隐私红线: 无鸟点名与坐标, 只有日期
+  ✓ 顶导 life 入口存在于所有页面 ([])
+  ✓ 底栏 life 入口存在于所有页面 ([])
+  ✓ life.html 顶导/底栏 life 高亮 (1/1)
+  ✓ manifest 字段齐 (测试摄影师 / standalone)
+  ✓ manifest 图标声明 192/512 ({'192x192', '512x512'})
+  ✓ 图标文件存在 (icon-192.png)
+  ✓ 图标文件存在 (icon-512.png)
+  ✓ icon-192.png 实际尺寸 (192, 192)
+  ✓ icon-512.png 实际尺寸 (512, 512)
+  ✓ sw.js 含 install/activate/fetch + skipWaiting/clients.claim
+  ✓ sw.js 页面超时 4 秒 / 图片缓存上限 400
+  ✓ 缓存名带构建版本号 (v1797430912596897100)
+  ✓ 预缓存外壳含页面/样式/脚本/数据/manifest (18 项)
+  ✓ sw.js 与 manifest 占位符零残留
+  ✓ 全部页面引用 manifest ([])
+  ✓ 全部页面含 http(s) 限定注册脚本 ([])
+  ✓ 空库生涯清单有空状态且总数 0
+  ✓ sitemap 含 life.html
+[18] WP-SITE2 软件介绍与下载地址
+  ✓ 常量 PROJECT_URL/DOWNLOAD_URL (https://github.com/passant2000/birdtrace-win -> https://github.com/passant2000/birdtrace-win/releases)
+  ✓ 全部页面页脚有项目主页+下载链接(noopener 新窗口) ([])
+  ✓ 首页页脚 noopener=3(zh/en 生成链接+下载链接)
+  ✓ 关于页末尾有软件介绍卡
+  ✓ 介绍文案(中文原文逐字, data-i18n 可切换)
+  ✓ 下载按钮(Windows)指向 GitHub Releases 最新版
+  ✓ 次级链接=项目主页
+  ✓ about.html 占位符零残留
+[19] 连拍去重: 鸟种墙垫尾不丢片 / 月墙一组一张
+species filled: 11171
+  ✓ 鸟种张数不变: count=4(总张数, 非去重数) (4)
+  ✓ 鸟种墙仍4张全可达(唯一全量清单, 不丢片)
+  ✓ 墙序: 组内最前5★+组外4★在前, 2张姊妹帧垫尾 (['54f98b971aea9112c1173b2a26e76de82d2d95ed', 'a37de85d2a6cc774d1116ada53a34ed2610de25d', 'a1a5e01c12efad3bd1185ba73f1ba8da9bd34b50', '6e57ba2806519e7ecc5c538b873d6454175b0d16'])
+  ✓ 封面best=排序最前的连拍帧(5★), 墙头一致
+  ✓ 去重后不变式保持: sum(months)==count==len(photos)
+  ✓ 垫尾之前的墙头无相邻同组条目
+  ✓ 12张同组连拍: 鸟种墙12张全在 (12/12)
+  ✓ 12张同组: 墙头与封面=组内排序最前一张
+  ✓ 3月墙: n=4(统计不变), 墙=组内最前+组外 (4/2)
+  ✓ 6月墙: 12张同组5★不霸墙——n=12, 墙只出组内最前1张 (12/1)
+  ✓ 日墙同口径: n=4, 墙2张 (4/2)
+  ✓ 构建期时间轴: 6月墙只渲染组内最前1张(不再12张近重复缩略图)
+  ✓ 构建期时间轴: 3月墙=组内最前5★+组外4★两张
+  ✓ 生涯清单缩略图引用不受墙序影响
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=24.82s

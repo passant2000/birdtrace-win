@@ -1,0 +1,50 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_collections_io.py D:\tmp2\_final_regression_runs\verify_collections_io
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] collections_export_json 结构/顺序/单集
+  ✓ format/version 正确
+  ✓ exported_at=本地时间ISO (2026-12-16T21:41:24)
+  ✓ 集成员=库内顺序的 file_hash
+  ✓ 第二个集成员顺序也保持库内顺序
+  ✓ 导出全部=两个集
+  ✓ 按 id 只导出指定的那一集
+[2] 导出→清空→导入往返一致
+  ✓ JSON 文件中文原样(ensure_ascii=False, 无 \u 转义)
+  ✓ 文件能被 json.loads 读回且与导出 dict 相等
+  ✓ 已清空全部作品集
+  ✓ 往返导入返回三个数 (got {'collections': 2, 'linked': 5, 'missing': 0})
+  ✓ 集名还原 (['云南之行', '猛禽专题'])
+  ✓ 成员按导入顺序还原(=原库内顺序)
+  ✓ 共享照片的集成员也还原
+  ✓ 导入只建集与成员关系, 不动照片
+[3] 导入容错/missing/同指纹/同名冲突/回滚
+  ✓ 非 dict→ValueError 带那句话
+  ✓ format 不对→ValueError 带那句话
+  ✓ version 不对→ValueError 带那句话
+  ✓ collections 非数组→ValueError
+  ✓ 缺 name→ValueError
+  ✓ members 含非串→ValueError
+  ✓ 空清单合法返回三个0 (got {'collections': 0, 'linked': 0, 'missing': 0})
+  ✓ missing=不在本库的成员数 (got {'collections': 1, 'linked': 1, 'missing': 2})
+  ✓ 同指纹多条取 id 最小 (got [7], want [7])
+  ✓ 第一次冲突→(导入) (['云南之行', '云南之行 (导入)', '猛禽专题'])
+  ✓ 第二次冲突→(导入 2) (['云南之行', '云南之行 (导入 2)', '云南之行 (导入)', '猛禽专题'])
+  ✓ 原集不受影响, 不改名
+  ✓ 中途出错把异常抛出
+  ✓ 回滚后不留半截作品集与成员关系
+[4] 页面三个入口与对话框接线(桩 QFileDialog/QMessageBox)
+  ✓ 导出菜单含两个清单项 (['导出画册 PDF…', '导出原图…（导出向导）', '', '导出作品集清单…', '导出全部作品集…'])
+  ✓ 「导入作品集…」按钮在 list 模式
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+  ✓ detail 模式隐藏导入按钮
+  ✓ 触发菜单项「导出作品集清单…」真的写出本集清单
+  ✓ 选完目录已记进 prefs(collections_io)
+  ✓ 「导出全部作品集…」写出全集清单
+  ✓ 坏文件导入弹 warning 报那句话 (['不是鸟迹的作品集清单文件'])
+  ✓ 坏文件不建任何集
+  ✓ 导入完成弹 information 报三个数 (['导入 2 个作品集，关联 5 张，0 张照片不在本库'])
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=6.48s

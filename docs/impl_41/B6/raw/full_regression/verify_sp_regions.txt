@@ -1,0 +1,123 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_sp_regions.py --sp-src D:/tmp2/study/SuperPicky
+CWD: D:\tmp2\_impl_41
+
+[1] 资产结构: 顶层键/id_map条数/抽查映射
+  ✓ 顶层键恰为 regions+id_map (['id_map', 'regions'])
+  ✓ id_map 503 条 (336原有+167接线) (503)
+  ✓ regions 498 个键 (343原有+155接线新键) (498)
+  ✓ id_map 键集合 == 可选地区集合 (503)
+  ✓ id_map CN-SH -> CN-31
+  ✓ id_map CN-BJ -> CN-11
+  ✓ id_map CN -> CN
+  ✓ id_map US -> US
+  ✓ id_map AU -> AU
+
+[2] 列表码全部在labels里; 每个列表有序且无重复
+  ✓ 码全部是labels物种码 (坏例0: [])
+  ✓ 全部已排序且无重复 (坏例[])
+
+[3] id_map 的每个值都是 regions 的键
+  ✓ id_map值全部有名录 (缺失0: [])
+
+[4] 真实数据锚点: 保留项/归错删除项/规模
+  ✓ 北京CN-11保留 casgul4/norgos1/eurnut4/strher1/comhom2/refblu2/sibpip1 (缺[])
+  ✓ casgul4 在 CN-31 与 CN
+  ✓ whcfor1 在 CN-33 (白冠燕尾经拆分回溯保留)
+  ✓ houswi1 在 CN-31 (小白腰雨燕经合并跟随保留)
+  ✓ vivnil2 在 CN-51
+  ✓ eurjay1 在 CN-65
+  ✓ eurnut3 在 CN-23 与 CN-63 (豁免保留)
+  ✓ veggul1 在 CN-62 (整码豁免保留)
+  ✓ whimbr5 在 CN-31 且 len(CN-31)>=535 (实际551)
+  ✓ amepip(美洲黄腹鹨) 已从 CN 与 CN-11 删除
+  ✓ CN-15 == 436 (7地区补齐后按eBird规则处理, 实际436)
+  ✓ CN-15 保留 casgul4/blephe1/sibpip1/norgos1/comhom2/tstlar1/eurnut3 (缺[])
+  ✓ CN-15 删除 amepip/strher2 (残留[])
+  ✓ strher2/eurnut3/himblu1/comhom1/eurgol 已从 CN-11 删除 (残留[])
+  ✓ vivnil3(台湾棕腹蓝仙鹟) 已从 CN-51 删除
+  ✓ crbwoo6(红枕啄木鸟) 已从 CN-53 删除
+  ✓ CN-11 == 533 (实际533)
+  ✓ CN-31 == 551 (实际551)
+  ✓ CN == 1430 (实际1430)
+
+[5] 离线构建幂等 + [4b] 全地区不变量(EB⊆列表/无应删残留)
+分类表缓存缺失, 已兜底抓取: 18631 条
+  ✓ 构建三依赖齐备(分类表缓存/IOC参考库/SP对照表)
+  ✓ 构建结果与磁盘资产完全一致(幂等)
+  ✗ 全部地区都有缓存并按eBird规则处理 == 498 (0)
+  ✓ [4b] 每个有缓存地区 EB(r) ⊆ 名录 (坏例[])
+  ✓ [4b] 无「应判归错」条目残留(豁免表已排除) (坏例[])
+  ✗ 343个地区键全部有缓存, 无「原样不动」地区 (缺缓存: ['AC', 'AD', 'AE', 'AF', 'AG', 'AI', 'AL'])
+
+[5b] 接线: SpRegionFilter.tiers 全可选≥1层且首层非空 + 接线锚点
+  ✓ id_map 键集合 == 可选地区集合 (503)
+  ✓ 每个可选拍摄地区 tiers≥1层且首层非空 (坏例[])
+  ✓ 接线 CN-NM→CN-15
+  ✓ CN-NM tiers = [CN-15:436, CN:1430] (实际[436, 1430])
+  ✓ 接线 CN-HK→HK
+  ✓ 接线 CN-MO→MO
+  ✓ 接线 CN-TW→TW
+  ✓ 接线 US-PR→PR
+  ✓ 接线 AX→FI
+  ✓ JP-01 tiers 两层且第一层非空 ([421, 661])
+
+[6a] 五级映射: ①码直中 ②学名 ③英文名 ④拆分回溯(学名/英文名) ⑤不映射
+  ✓ ①码直中
+  ✓ ②学名归一
+  ✓ ③英文名归一
+  ✓ ④拆分回溯: 亚种加词对上IOC旧种, 学名唯一→旧种标签
+  ✓ ④拆分回溯: 学名组不唯一时退英文名唯一
+  ✓ ⑤全不中返回None
+
+[6b] 清单条目: 杂交码直取/form-issf按reportAs归并/无reportAs丢弃
+  ✓ 杂交码(模型标签)直取, issf归并到reportAs, 无reportAs的form与非模型码丢弃 (['sp1', 'x00123'])
+
+[6c] kins 三来源: (i)IOC三名 (ii)SP人工对照 (iii)同学名分组
+  ✓ (i) IOC: 物种双名与亚种双名对应的标签互为同源 (k1<->k2)
+  ✓ (ii) SP对照: 旧类三级回退标签 与 指向它的eBird码标签 互为同源 (k3<->k4)
+  ✓ (iii) 学名归一相同的标签互为同源 (k5<->k6)
+  ✓ 同源不含自身
+
+[6d] 构建: 新增/归错删除/豁免生效/无缓存不动/输出格式确定性
+  ✓ 接线: 可选地区JP-01不在id_map → id_map[JP-01]=JP-01
+  ✓ 接线新键 JP-01 名单 = EB (['new1'])
+  ✓ G6/G7: 接线守卫通过(现条目不动/新键=接线目标/可选全覆盖)
+  ✓ AA = 原有 ∪ eBird新增 − 归错删除 (['k1', 'kinof', 'new1'])
+  ✓ gone 不在EB但有同源近缘kinof∈EB → 判归错删除
+  ✓ BB 同源但 gone2 命中整码豁免 → 保留 (['gone2', 'k1', 'kinof2'])
+  ✓ G1: 无缓存地区CC原样不动 (['keep'])
+  ✓ LEAK 记录正确且豁免不进 LEAK
+  ✓ 地区键集合不变(自检不抛)
+  ✓ G3 删除总数>2000 → 抛ValueError
+  ✓ G4 规模<0.9倍 → 抛ValueError
+  ✓ 接线目标无缓存 → 抛ValueError(拒绝空名单)
+  ✓ 新格式: json.loads后重新序列化逐字节一致
+  ✓ 新格式: 一个地区一行/地区码升序/LF/末尾一个换行
+  ✓ 地区码升序
+
+[6e] 网络与IO层: 429/403/中断流/原子写重试/Key不外泄
+  ✓ HTTP 429 → RateLimited 异常
+  ✓ HTTP 403 → ApiForbidden 异常
+  ✓ replace前两次占用→第3次成功/间隔0.1与0.3/无.tmp残留 (尝试3次, 间隔[0.1, 0.3])
+  ✓ 占用重试耗尽→抛最后一次PermissionError且不残留.tmp (尝试3次)
+  ✓ winerror不在(5,32)→不重试原样抛
+  ✓ IncompleteRead→重试耗尽原样抛出 (重试间隔[2, 4, 8, 16])
+  ✓ 中断流→fetch_splists跳过记录而不崩溃 (skipped=[('CN-77', 'IncompleteRead')])
+  ✓ 分类表中断→软失败打印异常类型名返回None不落盘
+  ✓ 假opener成功取回并解析JSON
+  ✓ Key只进请求头, 不进URL
+  ✓ 成功抓取落盘且全部打印输出里无Key
+  ✓ 环境变量优先于文件, 且都去首尾空白
+  ✓ 无环境变量时读token文件
+  ✓ 两者皆无→None(不报错)
+
+[6f] main装配: 分类表请求不带Key / 资产缺失保护
+  ✓ 分类表请求(不带Key调用)请求头无 X-eBirdApiToken
+  ✓ 对照: 带Key调用请求头含 X-eBirdApiToken
+名录资产缺失或损坏: 请加 --from-sp 从 SuperPicky 参考库生成，或恢复 assets/data/sp_regions.json
+  ✓ 资产缺失且无--from-sp→main返回2且不写文件 (rc=2)
+
+FAILED
+
+EXIT_CODE=1
+ELAPSED=33.01s

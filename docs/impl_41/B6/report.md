@@ -339,3 +339,11 @@ B1 测试脚本，本批文件未新增命中。
   `tools/verify_b6_xmp_001.py`、`tools/verify_b6_zip_e2e.py`、`docs/impl_41/B6/report.md`、
   `docs/impl_41/B6/raw/*`（含 12 张截图）
 - 未修改禁用文件；未修改主工作树；未合并/推送/发布。
+
+## 6. lead 合并期集成更新（2026-12-16）
+
+- §4-1 静态站同步 UI 接线：`app/ui/timeline/actions.py` 已在 `deploy_folder` 传 `state_dir=self.lib.root`，并在 `site_sync_done_text` 追加 `cleanup_summary_text(out)` 清理摘要（含缓存残余说明）。
+- §4-3 XMP 批量写回原因显示：`app/ui/timeline/select_bar.py` 的 `_batch_write_xmp` 改用 `maybe_write_for_photo_detail`，完成框按「成功 / 跳过(非JPEG等) / 失败 + 原因计数」展示。
+- §4-6 文档同步：`docs/PRIVACY.md` 已追加与 NOTICE 一致的「本地凭据、隐私与授权残余风险」章节。
+- §4-5 CI 收口：`.github/workflows/ci.yml` 已补入 13 个 B2/B3/B5 无 Qt 精选脚本（B4/界面类仍由验收机执行），`tools/verify_b6_ci.py` 同步校验；在仅含跟踪文件的干净副本中实跑 29 个 CI 功能脚本全部 exit 0（见 `raw/full_regression/` 与 lead 报告）。仓库基线 `check_i18n_static`/`check_secrets` 失败仍属既有问题，未在本批修改。
+- §4-2 Cloudflare 真机、§4-4 打包/发布验收、§4-7 真实旧图库演练、§4-8 风险声明仍未完成/待验收；见 lead 最终报告。

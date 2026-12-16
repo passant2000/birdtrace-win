@@ -1,0 +1,22 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_perf.py D:\tmp2\_final_regression_runs\verify_perf_rerun_heavy
+species filled: 11171
+造 5000 张合成库…
+  数据就绪 370.5s
+  缩略图缓存 5000 张 14.6s
+  ✓ timeline() 查询 53ms (阈值2000ms)
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+  ✓ 时间线首刷(5000张, 无折叠) 0.65s (阈值15s)
+  ✓ 切回(签名跳过) 9ms (阈值300ms)
+  ✓ 连拍折叠重刷 0.45s (阈值12s)
+This plugin does not support propagateSizeHints()
+  ✓ 鸟种库列表(11171种) 0.49s (阈值6s)
+  已评分 715 张 查询 0ms
+
+结论: 数据已给出——网格虚拟化是否需要, 以真机大库滚动体感为准(offscreen计时不含GPU合成, 阈值只拦结构性退化)
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=426.1s

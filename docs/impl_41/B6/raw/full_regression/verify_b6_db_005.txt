@@ -1,0 +1,61 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_db_005.py D:\tmp2\_final_regression_runs\verify_b6_db_005
+CWD: D:\tmp2\_impl_41
+[1] 手动完整 integrity_check
+  PASS 正常库 → 通过(ok, 完整性检查通过)
+  PASS 正常库外键检查 0 条
+  PASS 完整性检查不改动数据库文件
+  PASS 分级 ok/warning/error(ok/warning/error)
+  PASS 损坏库 → 严重级别(error: file is not a database)
+  PASS 损坏库检查不改动原文件
+  PASS 缺失 catalog.db → 明确错误
+[2] foreign_key_check 孤立记录只报告
+  PASS 孤立外键 1 条被报告([['child', 2, 'parent', 0]])
+  PASS 外键只报告不修改/不删除记录
+[3] _needs_attention 统一读取
+  PASS 统一读取三个来源(['reconcile', 'recovery_marker', 'schema'])
+  PASS 三类条目明细字段保留
+[4] 恢复报告明细/诊断文本/JSON 导出
+  PASS 恢复报告与 baseline 分别读取
+  PASS 诊断 JSON 汇总完整性/外键/恢复报告/需人工处理项
+  PASS 诊断明细文本含「完整性检查」
+  PASS 诊断明细文本含「外键检查」
+  PASS 诊断明细文本含「恢复报告」
+  PASS 诊断明细文本含「需人工处理项」
+  PASS 诊断明细文本含「rid123.json」
+  PASS 诊断明细文本含「needs_user」
+  PASS 诊断明细文本含「photo_tags」
+  PASS 诊断明细文本含「共 1 条」
+  PASS 诊断报告导出为 JSON
+  PASS 导出 JSON 内容完整可解析
+  PASS 导出后无临时文件残留
+[5] 非 NTFS 人工处理指引
+  PASS 非 NTFS → 生成人工处理指引
+  PASS 诊断报告包含非 NTFS 指引
+[6] 设置页控件/分级显示/明细对话框
+  PASS 设置页控件存在：integrity_btn
+  PASS 设置页控件存在：integrity_label
+  PASS 设置页控件存在：integrity_detail_btn
+  PASS 设置页控件存在：diag_export_btn
+  PASS 设置页控件存在：needs_attention_label
+  PASS 设置页控件存在：credential_hint_map
+  PASS 设置页控件存在：credential_hint_cf
+  PASS 点击完整性检查 → 后台执行并得到通过结果
+  PASS 分级结果显示通过(通过 — 完整性检查通过)
+  PASS 警告分级显示
+  PASS 严重分级与前缀外键计数显示
+  PASS 需人工处理项入口显示(需人工处理项：1 项（点击「查看明细 / 恢复报告 / 外键异常」查看，可导出诊断报告）)
+  PASS 明细对话框展示完整性/外键/恢复报告/需人工处理
+  PASS 明细对话框有导出按钮
+  PASS 地图卡片凭据说明行披露本地明文/公开版差异
+  PASS 同步卡片说明行披露混淆非加密/残余缓存
+[7] 独立复核：复跑 B1 G/H/K/M/N 关键验收（不重写恢复逻辑）
+  PASS B1 G verify_db_recovery_crash.py 复核通过(rc=0) ['G SUMMARY: 229 passed, 0 failed', 'G RESULT: PASS']
+  PASS B1 H verify_db_recovery_partial_archive.py 复核通过(rc=0) ['H SUMMARY: 34 passed, 0 failed', 'H RESULT: PASS']
+  PASS B1 K verify_db_recovery_fk_history.py 复核通过(rc=0) ['K SUMMARY: 17 passed, 0 failed', 'K RESULT: PASS']
+  PASS B1 M verify_db_recovery_tmp_ownership.py 复核通过(rc=0) ['M SUMMARY: 21 passed, 0 failed', 'M RESULT: PASS']
+  PASS B1 N verify_db_recovery_baseline_rebuild.py 复核通过(rc=0) ['N SUMMARY: 49 passed, 0 failed', 'N RESULT: PASS']
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=15.1s

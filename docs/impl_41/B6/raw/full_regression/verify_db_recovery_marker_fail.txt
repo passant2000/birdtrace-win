@@ -1,0 +1,5 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_recovery_marker_fail.py D:\tmp2\_final_regression_runs\verify_db_recovery_marker_fail
+CWD: D:\tmp2\_impl_41
+
+EXIT_CODE=TIMEOUT
+ELAPSED=300.07s

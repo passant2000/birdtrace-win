@@ -1,0 +1,20 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_det_recall.py D:\tmp2\_final_regression_runs\verify_det_recall
+CWD: D:\tmp2\_impl_41
+  ✓ 检测模型存在(BirdTraceBirdDetector_YOLO11lSeg.onnx)
+
+[1] Z8全画幅难例(分块召回)
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\tools\verify_det_recall.py", line 113, in <module>
+    main()
+    ~~~~^^
+  File "D:\tmp2\_impl_41\tools\verify_det_recall.py", line 55, in main
+    frame = np.asarray(Image.open(
+                       ~~~~~~~~~~^
+        PROJ / "data/raw_probe_extract.jpg").convert("RGB"))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\tmp2\birdtrace-win\.venv\Lib\site-packages\PIL\Image.py", line 3654, in open
+    fp = builtins.open(filename, "rb")
+FileNotFoundError: [Errno 2] No such file or directory: 'D:\\tmp2\\_impl_41\\data\\raw_probe_extract.jpg'
+
+EXIT_CODE=1
+ELAPSED=2.33s

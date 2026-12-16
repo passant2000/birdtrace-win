@@ -1,0 +1,119 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_temp_id_page.py D:\tmp2\_final_regression_runs\verify_temp_id_page
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+
+[0] 侧栏: tools组 / 1280×820 不滚动
+  ✓ _nav() tools组恰好[临时识别,查重取舍] (['tempid', 'dupcull'])
+  ✓ tools组位于整理组之后、bottom之前
+  ✓ 组标题映射 tools→工具 (工具)
+  ✓ tempid是页面; dupcull不是页面
+  ✓ 1280×820 100%浅色 导航区不滚动 (内容自然高609/可见高657, max=0)
+  ✓ 「首页」到「打开示例库」全部可见
+  ✓ 切到临时识别页, 显示空状态大投放框
+  [shot] 01_empty.png
+  [shot] 08_main_window_1280x820.png
+
+[1] 粘贴路径 / 方向键 / Delete
+  ✓ Ctrl+V粘贴路径→1张卡片 (1)
+  ✓ 卡片入队 (state=recognizing)
+  ✓ 再入队1张(共2张)
+  ✓ →键移动选择 (Anas_platyrhynchos.jpg)
+  ✓ ←键移回
+  ✓ Delete移除当前卡片 (剩1张)
+  ✓ 单张识别完成 (['done'])
+  [shot] 02_single.png
+
+[2] 3张图(含无鸟图)状态与详情面板
+  ✓ 鸟图→done且有检测记录
+  ✓ 点击卡片→选中
+  ✓ 详情面板显示
+  ✓ 详情=选中卡的文件名 (Anas_platyrhynchos.jpg)
+  ✓ 路径可查看(悬停全文)
+  ✓ 识别地区行 (识别地区：中国·云南)
+  ✓ 前5名概率条行数=响应top5 (5)
+  ✓ 首行概率值来自响应 (0.9788997277690883 vs 0.9788997277690883)
+  ✓ 地区先验(CN-YN)下响应top5有5个候选 (5)
+  ✓ 候选列表5行全部显示 (5)
+  ✓ 两行操作按钮完整在面板内 (底边605 ≤ 面板高606)
+  [shot] 09_five_candidates.png
+  ✓ 1280×820下详情面板无滚动条 (max=0)
+  ✓ 5行候选时页面minimumSizeHint高度≤500 (442)
+  ✓ 夹具图就绪 (batch=6)
+  ✓ 加入3张后共4张 (4)
+  ✓ 3张卡片状态正确(2鸟+1无鸟) (['done', 'done', 'nobird'])
+  ✓ 无鸟卡副行 (没有检测到鸟)
+  ✓ photos/records 表零新增(临时识别不落库)
+
+[3] 批量6张(横竖混合)
+  ✓ 队尾追加 (共10张)
+  ✓ 批量识别中(有在途/排队卡片)
+  [shot] 03_batch6_recognizing.png
+  ✓ 批量全部完成 (['done', 'done', 'done', 'nobird', 'done', 'done', 'done', 'nobird', 'done', 'done'])
+  [shot] 04_batch6_done.png
+
+[4] 停止: 清掉未开始的队列, 在途照常
+  ✓ 追加4张(1在途+3排队)
+  ✓ 排队3张被清掉 (剩11)
+  ✓ 无排队状态残留
+  ✓ 在途那张结果照常显示 (done)
+
+[4b] T4编号标签(小图/大图/双框/滚轮) + T5小窗口
+  ✓ 标签视口高度(小图) 17.0px ∈ [12,18]
+  ✓ 框线换算宽度(小图) 2.00px ≈ 2
+  [shot] 10_box_label_small.png
+  ✓ 2400×1600大图识别出检测框 (1个)
+  ✓ 标签视口高度(大图2400×1600) 17.0px ∈ [12,18]
+  [shot] 11_box_label_big.png
+  ✓ 双框记录+2个检测框图形 (2/2)
+  ✓ 双框标签高度 17.0/17.0px ∈ [12,18]
+  ✓ 点击第2框→选中 (sel_box=1)
+  ✓ 标题切到第2框 (识别结果（前 5 名 · 第 2 框）)
+  [shot] 12_multi_box.png
+  ✓ 滚轮放大两档生效 (0.24→0.37)
+  ✓ 滚轮放大后标签高度不变 17.0px ∈ [12,18]
+  ✓ 滚轮放大后框线换算宽度 2.00px ≈ 2
+  ✓ 主窗口仍能resize到860×540 (实际540)
+  ✓ 1024×600下ensureWidgetVisible把底部按钮滚入可视区
+  [shot] 13_small_1024x600.png
+
+[4c] T7识别地区选择
+  ✓ 夹具default_region仍为CN-YN (CN-YN)
+  ✓ 选择器初始值=设置地区 (CN-YN)
+  ✓ 改地区前蓝山雀=无鸟 (bird4=nobird)
+  ✓ 页内改地区不写回default_region设置
+  ✓ 选择器=全球 (GLOBAL)
+  ✓ 重排后全部到终态 (['done', 'done', 'done', 'nobird', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'])
+  ✓ 各item.region=新地区(GLOBAL存'') ([''])
+  ✓ 切地区后蓝山雀=完成 (bird4=done)
+  ✓ 投放条一行放得下 (按钮右缘1024 ≤ 条宽1034)
+  ✓ 选中国后省级下拉恢复显示 (35项)
+  ✓ 全球时省级下拉隐藏(无空灰框)
+  ✓ 投放条提示完整显示 (文字91px ≤ 标签534px, 文本「把照片拖到这里」)
+  [shot] 14_region_picker.png
+
+[4d] B4纯函数: box_request_line / image_box
+  ✓ box_request_line 字节格式 (b'7\tD:/x/a b.jpg\tCN-YN\t\t10,20,300,400\n')
+  ✓ 5段/第4列空/第5列原图坐标 (['7', 'D:/x/a b.jpg', 'CN-YN', '', '10,20,300,400'])
+  ✓ image_box 除以k换算
+  ✓ image_box 元组输入
+  ✓ image_box 越界clamp到图内
+  ✓ image_box 负坐标clamp
+  ✓ image_box 最小宽高≥1
+  ✓ image_box k<=0按1处理
+
+[4e] B1大图框位置(6000×4000, 预览缩小到2200后框仍对准)
+  ✗ sample_01.jpg 存在(只读使用) (D:\tmp2\_impl_41\data\sample_photos\src\sample_01.jpg)
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\tools\verify_temp_id_page.py", line 1682, in <module>
+    main()
+    ~~~~^^
+  File "D:\tmp2\_impl_41\tools\verify_temp_id_page.py", line 718, in main
+    PILImage.open(str(src01)).convert("RGB").resize(
+    ~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "D:\tmp2\birdtrace-win\.venv\Lib\site-packages\PIL\Image.py", line 3654, in open
+    fp = builtins.open(filename, "rb")
+FileNotFoundError: [Errno 2] No such file or directory: 'D:\\tmp2\\_impl_41\\data\\sample_photos\\src\\sample_01.jpg'
+QProcess: Destroyed while process ("D:\\tmp2\\birdtrace-win\\.venv\\Scripts\\python.exe") is still running.
+
+EXIT_CODE=1
+ELAPSED=61.87s

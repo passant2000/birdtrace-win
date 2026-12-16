@@ -75,9 +75,11 @@ def main() -> int:
         done_loop.exec()
         n_rec = lib.conn.execute(
             "SELECT COUNT(DISTINCT photo_id) c FROM records").fetchone()["c"]
-        if n_rec >= 5:
+        n_no = lib.conn.execute(
+            "SELECT COUNT(*) c FROM photos WHERE rec_fail>=3").fetchone()["c"]
+        if n_rec + n_no >= 5:
             break
-        if not worker_ref["w"].isRunning() and n_rec < 5:
+        if not worker_ref["w"].isRunning() and lib.pending_photo_ids():
             # worker提前退出(跑完首批时新增还没入库): 模拟导入页的反复拉起
             start_worker()
     n_rec = lib.conn.execute(
@@ -89,6 +91,11 @@ def main() -> int:
         "SELECT COUNT(*) c FROM photos WHERE rec_fail>=3").fetchone()["c"]
     check(n_rec + n_nobird == 5 and pending == 0,
           f"5张全部处理完(有记录={n_rec}, 无鸟={n_nobird}, 待识别={pending})")
+    # 等第一轮 worker 线程真正退出后再丢弃引用，避免 QThread 销毁竞态
+    w0 = worker_ref.get("w")
+    if w0 is not None and w0.isRunning():
+        w0.wait(15000)
+    app.processEvents()
 
     # worker已退出后再新增 -> 重启拉起(导入页_import_progress的行为)
     import_files(lib, [imgs[5]], mode="ref", dest_root=None, region_id="CN")
@@ -109,6 +116,13 @@ def main() -> int:
         "SELECT COUNT(*) c FROM photos WHERE rec_fail>=3").fetchone()["c"]
     check(n_all6 == 6 and len(lib.pending_photo_ids()) == 0,
           f"退出后重启worker拾取新增(有记录={n6}+无鸟={n_all6 - n6}/6)")
+
+    # 收尾：等最后一批识别线程退出，避免 QThread 在解释器退出时被销毁报错
+    w = worker_ref.get("w")
+    if w is not None and w.isRunning():
+        w.stop()
+        w.wait(5000)
+    app.processEvents()
 
     print()
     print("FAILED" if FAILED["v"] else "ALL PASS")

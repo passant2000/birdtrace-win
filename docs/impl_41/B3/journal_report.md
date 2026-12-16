@@ -135,3 +135,7 @@ $PY tools/verify_relink.py
 $PY tools/check_undef_names.py
 $PY tools/check_dead_code.py
 ```
+
+## 6. lead 合并期集成更新（2026-12-16）
+
+- §5-5 IMP-004 UI 明细已接入：`app/ui/import_page.py` 保存最近一次导入 `stats`，状态栏追加「未入库失败 / 已入库后处理警告 / 纯RAW未入库」计数；`app/ui/import_summary.py` 新增可选 `stats` 参数展示前 8 条失败/警告/纯 RAW 明细与剩余计数（无明细不新增控件）。提交 `e3effc2`；回归 `verify_b3_journal_importer`、`verify_import_confirm` 通过，`verify_import_enh` 功能断言通过、仅既有 i18n 静态检查退出 1。

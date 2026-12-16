@@ -1,0 +1,60 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_migration.py D:\tmp2\_final_regression_runs\verify_migration
+CWD: D:\tmp2\_impl_41
+
+[1] 下载/缓存/校验(本地模拟服务)
+  ✓ 首次下载发生网络请求
+  ✓ 物种包落在 <库>/migration/ 下
+  ✓ 二次调用物种包全缓存命中(零下载)
+  ✓ from_cache标记正确
+  ✓ 缓存损坏后自动重新下载
+  ✓ 重下后SHA256与目录一致
+  ✓ 服务器数据损坏报sha错误(实际sha)
+  ✓ 损坏下载未落盘
+  ✓ 目录外物种报not_in_catalog(实际not_in_catalog)
+  ✓ 断网时目录+包缓存回退成功
+
+[2] 解码器(构造数据)
+  ✓ 52周
+  ✓ 活跃cell=10(4+2+骑线拆双4, 实得10)
+  ✓ u8值域0..150
+  ✓ tile A首cell几何[100.00,55.00,101.00,56.00]
+  ✓ tile A峰周=22
+  ✓ tile B峰周=2
+  ✓ tile C峰周=40
+  ✓ 跨日界线后经度均∈[-180,180]
+  ✓ 跨日界线cell拆成东西两半
+  ✓ tile B东侧cell落在区间末端(≈17.7..21)
+  ✓ tile C东端cell平移回西半球 (实得[[-140.23812500000003, 41.4325, -133.15000000000003, 43.05]])
+  ✓ bbox过滤后tile A的4格 (实得4)
+  ✓ view解码cells带lod键
+  ✓ 不相交bbox解码为空
+  ✓ week_counts峰周计数 (w23=4 w3=2 w41=4 w11=0)
+  ✓ LOD缩放阈值
+  ✓ 周历52条首周1月4日
+
+[3] 解码器(真实barswa数据, 语义)
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\app\core\migration.py", line 206, in decode_view
+    con = sqlite3.connect(f"file:{Path(sqlite_path).as_posix()}?mode=ro",
+                          uri=True)
+sqlite3.OperationalError: unable to open database file
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\tools\verify_migration.py", line 628, in <module>
+    main()
+    ~~~~^^
+  File "D:\tmp2\_impl_41\tools\verify_migration.py", line 615, in main
+    semantic_tests()
+    ~~~~~~~~~~~~~~^^
+  File "D:\tmp2\_impl_41\tools\verify_migration.py", line 291, in semantic_tests
+    d = decode_world(PROJ / "data/migration_probe/barswa_surface_tiles.sqlite")
+  File "D:\tmp2\_impl_41\app\core\migration.py", line 300, in decode_world
+    d = decode_view(sqlite_path, "world")
+  File "D:\tmp2\_impl_41\app\core\migration.py", line 210, in decode_view
+    con = sqlite3.connect(str(sqlite_path))
+sqlite3.OperationalError: unable to open database file
+
+EXIT_CODE=1
+ELAPSED=1.38s

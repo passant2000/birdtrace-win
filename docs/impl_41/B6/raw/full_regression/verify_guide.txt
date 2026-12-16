@@ -1,0 +1,39 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_guide.py D:\tmp2\_final_regression_runs\verify_guide
+CWD: D:\tmp2\_impl_41
+  ✓ 使用指南.txt: 行尾全为 CRLF(无孤立 LF)
+  ✓ 使用说明.txt: 行尾全为 CRLF(无孤立 LF)
+  ✓ help_guide.txt: 行尾全为 CRLF(无孤立 LF)
+  ✓ help_guide_en.txt: 行尾全为 CRLF(无孤立 LF)
+[1] 使用说明 == 文件头 + 使用指南
+  ✓ 使用说明以「…使用说明」开头, 恰有一个指南标题行且在行首
+  ✓ 使用说明.txt == 文件头 + 使用指南.txt(文件头按现状定位, 不写死行数)
+  ✓ 文件头在第一个「## 」章节行之前(头里无章节行)
+[2] help_guide 章节标题 ⊆ 使用指南
+  ✓ help_guide 的 15 个章节标题(不含序号)按顺序都在使用指南里
+[3] 章节序号连续
+  ✓ 使用指南: 章节序号 一..十六 连续, 无跳号重号
+  ✓ help_guide: 章节序号 一..十五 连续, 无跳号重号
+[4] 「见第X节」引用
+  ✓ 所有「见第X节」都指向存在的章节
+[5] 「申请」章与 --library 换库说明
+  ✓ 使用指南: 标题含「申请」的章唯一且正文齐全(高德/Cloudflare/Account ID/API Token/检查连接)
+  ✓ help_guide: 标题含「申请」的章唯一且正文齐全(高德/Cloudflare/Account ID/API Token/检查连接)
+  ✓ 使用指南: --library 换库说明在「安装与启动」或「数据与备份」章
+  ✓ help_guide: --library 换库说明在「安装与启动」或「数据与备份」章
+  ✓ 使用说明: 不再有「可换位置 / 可以在 设置 → 照片库 里换位置」
+  ✓ 使用指南: 不再有「可换位置 / 可以在 设置 → 照片库 里换位置」
+  ✓ help_guide: 不再有「可换位置 / 可以在 设置 → 照片库 里换位置」
+[6] 英文版
+  ✓ 英文章节数(15) == 中文 help_guide(15)
+  ✓ 英文「Apply for … Amap … Cloudflare」章唯一且正文齐全(Account ID/API Token/Check connection)
+  ✓ 英文版含 --library
+  ✓ 英文版不再出现 “change it in Settings → Library”
+[7] 禁用词
+  ✓ 使用说明: 不出现「低置信」「置信度」
+  ✓ 使用指南: 不出现「低置信」「置信度」
+  ✓ help_guide: 不出现「低置信」「置信度」
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=0.21s

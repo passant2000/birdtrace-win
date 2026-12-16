@@ -1,0 +1,3 @@
+COMMAND: python make_archive D:/tmp2/_birdtrace_public_rc.zip from packaging/dist/birdtrace
+D:\tmp2\_birdtrace_public_rc.zip
+EXIT_CODE=0

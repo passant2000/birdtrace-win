@@ -1,0 +1,24 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_db_007.py D:\tmp2\_final_regression_runs\verify_b3_db_007
+CWD: D:\tmp2\_impl_41
+PASS set_rating 后 dirty 持久化到 settings.sidecar_dirty_json
+PASS 重启后 dirty 仍保留
+PASS flush 成功后清 dirty
+PASS flush 写出 sidecar 文件
+PASS Sidecar 写失败保留 dirty（不丢标记）
+PASS 业务事务回滚时 dirty 标记同回滚
+PASS set_pick 后持久 dirty 生效
+PASS set_confirmed 后持久 dirty 生效
+PASS photo_tags_set 后持久 dirty 生效
+PASS set_photo_copyright 后持久 dirty 生效
+PASS set_photo_spot 后持久 dirty 生效
+PASS add_manual_record 后持久 dirty 生效
+PASS db.py 全部调用点函数已调用 _mark_dirty_tx (missing=[])
+PASS db.py 无内部旧 _sidecar_touch 调用 (got [])
+PASS app/core/exporter.py 使用持久 dirty 事务标记
+PASS app/core/importer.py 使用持久 dirty 事务标记
+PASS app/ui/timeline/actions.py 使用持久 dirty 事务标记
+DB_007 SUMMARY: 0 failed
+DB_007 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=3.09s

@@ -264,3 +264,8 @@
 7. **BT-MAP-003 真实相机样本**：边界/NaN/Inf/错误 Ref/越界已在函数与合成 JPEG `read_exif` 链路验证；未收集真实异常相机样片。Windows 文件分级补证已用 WIC `System.SimpleRating` 6 组冲突样本实测，未逐张人工目检资源管理器 UI。
 8. **BT-BURST-001 与未拍板 BURST-DESIGN-001 边界**：只按台账增加手动合并的时间/同种/不跨日期过滤；自动分组与人工锁语义未改；未改变连拍折叠封面/分组算法。
 9. **截图改前基线**：`before` 截图使用 `git archive f28c759 app` + 复制 `assets` 的基线副本生成（未操作任何其他 worktree/主工作树）；`before` 为 15 captures/组合，`after` 为 18 captures/组合（多出分享卡开关开启态与失败明细弹窗）。
+
+## 6. lead 合并期集成更新（2026-12-16）
+
+- `BT-REV-001` 撤销栈统一：lead 在 `impl-41` 提交 `e3effc2` 已扩展 `app/core/mark_undo.py`（`push_annotate` / `last_kind` / `undo` 的 annotate 分支走 `remove_manual_records`），并在 `app/ui/species_page.py` 的 `_batch_annotate` 入栈、`_undo_last_annotate` 改用 `MarkUndo.undo()`。§5 第 2 条集成遗留已处理；回归 `verify_b5_ui_core`、`verify_marks_value`、`verify_notify_undo` 在合并后重跑均 exit 0。
+- 其余 §5 未验证项保持原状（未在真实图库副本/5 万张规模实测等）。

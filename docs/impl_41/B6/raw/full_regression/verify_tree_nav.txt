@@ -1,0 +1,11 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_tree_nav.py D:\tmp2\_final_regression_runs\verify_tree_nav
+CWD: D:\tmp2\_impl_41
+树: 顶层(年) 0 个
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\tools\verify_tree_nav.py", line 62, in seq2
+    print(f"  首年: {y0.text(0)!r} 月数={y0.childCount()}", flush=True)
+                     ^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'text'
+
+EXIT_CODE=TIMEOUT
+ELAPSED=300.08s

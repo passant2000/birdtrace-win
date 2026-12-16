@@ -1,0 +1,13 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_zip_e2e.py --dist D:\tmp2\_final_regression_runs\_placeholder_bundle --placeholder-models --json-out D:\tmp2\_final_regression_runs\verify_b6_zip_e2e\out.json
+CWD: D:\tmp2\_impl_41
+[1] 运行时资源清单校验
+  PASS 运行时资源清单完整（模式=placeholder）
+  [INFO] 占位模型模式：仅验证资源与启动链路，不代表真实模型验收
+[2] 冻结包首次启动/建库/关闭/重开
+  [SKIP-EXE] 未找到 鸟迹BirdTrace.exe（源码/合成包），冻结包启动端到端未验证
+
+ALL PASS
+NOTE: 冻结 exe 启动未验证；真实模型识别/评分未验证
+
+EXIT_CODE=0
+ELAPSED=0.79s

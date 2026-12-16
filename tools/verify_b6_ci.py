@@ -45,6 +45,11 @@ def main() -> int:
                 "verify_b6_lic_001_002.py", "verify_b6_config_sec.py",
                 "verify_b6_placeholder_smoke.py"):
         check(req in refs, f"精选 B6 验证脚本纳入 CI: {req}")
+    for req in ("verify_b2_ai_001.py", "verify_b2_fs_001.py",
+                "verify_b2_tag_001.py", "verify_b3_db_007.py",
+                "verify_b3_fs_003.py", "verify_b3_journal_exporter.py",
+                "verify_b5_db_stats.py"):
+        check(req in refs, f"精选 B2/B3/B5 无 Qt 脚本纳入 CI: {req}")
     check("pillow" in text and "blake3" in text,
           "CI 安装轻量依赖 pillow/blake3")
     check("verify_b6_placeholder_smoke.py" in text
@@ -63,7 +68,8 @@ def main() -> int:
     # 占位/真实分层说明
     print()
     print("NOTE: 本机无 PyYAML，未做 YAML 解析器级校验；已做结构/引用检查。"
-          " 各批合并后需由 lead 最终核对 CI 精选脚本清单（B4/B5）。")
+          " lead 已核对合并后的 CI 精选脚本清单（B4 与 B5 界面类依赖 Qt/模型，"
+          "不纳入无头 CI）。")
     print("FAILED" if FAILED["v"] else "ALL PASS")
     return 1 if FAILED["v"] else 0
 

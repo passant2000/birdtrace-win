@@ -1,0 +1,46 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_site_settings.py D:\tmp2\_final_regression_runs\verify_site_settings
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+  ✓ 设置页构造不导入 amap_view / QtWebEngineWidgets
+[1] 站点卡控件
+  ✓ 三个输入控件存在
+  ✓ 站名占位含回落提示
+  ✓ 网址占位为 https
+[2] 保存路径
+  ✓ 站名 strip 保存
+  ✓ 站名留空存空串(前端回落署名)
+  ✓ 网址去尾斜杠
+  ✓ 简介多行保存
+[3] 回填现值且构造不写库
+  ✓ 站名回填正确
+  ✓ 网址回填正确
+  ✓ 简介多行回填正确
+  ✓ 构造回填过程不触发站点设置写库
+[4] 不改文本触发 editingFinished 不丢值
+  ✓ 未修改时触发 editingFinished 保持原值
+This plugin does not support propagateSizeHints()
+[5] 三个输入框左缘对齐
+  ✓ 三个输入框在同一父卡片内
+  ✓ 三个输入框 x 坐标完全相等 ([180, 180, 180])
+[6] 同步完成框文案(site_sync_done_text)
+  ✓ 中文 excluded=3 含识别把握低提示(2026-12-13 措辞统一)
+  ✓ 中文 excluded=0 不含识别把握低提示
+  ✓ 中文无 excluded 键不含识别把握低
+  ✓ 英文 excluded=3 含英文提示与部署统计
+  ✓ 英文 excluded=0 不含低置信
+[7] WP-KEYS: 申请方法链接与占位文案(按是否内置)
+  ✓ 地图卡与云端卡各有「申请方法详见使用说明」链接(共2个)
+  ✓ win=None(测试桩)时点申请链接不报错
+  ✓ 全部未内置: 占位/说明不再出现「已内置」
+  ✓ 全部未内置: 出现「未内置」提示
+  ✓ 全部未内置: sync_hint 换成自填说明
+  ✓ 全部未内置: 申请链接仍在
+  ✓ 恢复内置: 三个高德占位保持原文
+  ✓ 恢复内置: Cloudflare 占位保持原文
+  ✓ 恢复内置: sync_hint 保持原文
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=0.71s

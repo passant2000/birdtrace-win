@@ -1,0 +1,67 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_ops_journal_writer.py D:\tmp2\_final_regression_runs\verify_ops_journal_writer
+CWD: D:\tmp2\_impl_41
+[PASS] W1 import_copy: create writes planned log with op_type/expected_hash/timestamps
+[PASS] W1 import_copy: no identity fields fabricated before acquisition
+[PASS] W1 import_copy: src_identity persisted from real file + state verified
+[PASS] W1 import_copy: tmp_identity from exclusive create; state tmp_ready; created_at immutable, updated_at present
+[PASS] W1 import_copy: rename verified new path identity==tmp identity; final_identity read from dst; hash ok
+[PASS] W1 import_copy: entry done but op state still planned
+[PASS] W1 import_copy: delete refused before op terminal state
+[PASS] W1 import_copy: finish sets completed
+[PASS] W1 import_copy: terminal journal deleted; no tmp residue
+[PASS] W1 import_move: full two-phase writer flow persists all identities
+[PASS] W1 copy_export: part/final identities persisted; final identity from dst stat
+[PASS] W1 rename_batch: src_identity recorded; rename verifies new path; final_identity from dst
+[PASS] W1 rename_batch: persisted JSON has op_type/expected_hash/identities
+[PASS] W2 src hash mismatch -> IdentityError; journal unchanged; no fake identity
+[PASS] W2 exclusive_create_temp existing path -> JournalError, unknown file untouched
+[PASS] W2 record_file_identity expected identity mismatch -> IdentityError; no write
+[PASS] W2 verify_copy_complete wrong hash -> IdentityError; state unchanged
+[PASS] W2 rename_file_verified destination exists -> JournalError; both files untouched
+[PASS] W2 verify_and_record_final wrong object -> IdentityError; state/identity not overwritten
+[PASS] W3 create interrupted -> JournalError; no journal file/partial tmp left -- []
+[PASS] W3 update interrupted during write -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261216-220741-cce7ff05.json']
+[PASS] W3 update interrupted at replace -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261216-220741-cce7ff05.json']
+[PASS] W3 retry after interruption succeeds; journal valid JSON
+[PASS] W4 writer rejects invalid contract (missing expected_hash)
+[PASS] W4 writer rejects invalid contract (bad hash format)
+[PASS] W4 writer rejects invalid contract (missing batch_id)
+[PASS] W4 writer rejects invalid contract (identity field wrong type)
+[PASS] W4 invalid writes left no journal files
+[PASS] W5: planned -> running persisted
+[PASS] W5: exclusive create -> fstat identity persisted before content copy
+[PASS] W5: record tmp_identity without exclusive-creation expected_identity refused
+[PASS] W5: verify_and_record_final without expected_identity refused
+[PASS] W4b writer rejects invalid db_file_hash (empty string)
+[PASS] W4b writer rejects invalid db_file_hash (whitespace)
+[PASS] W4b writer rejects invalid db_file_hash (garbage)
+[PASS] W4b writer rejects invalid db_file_hash (non-hex 40)
+[PASS] W4b writer rejects invalid db_file_hash (39 chars)
+[PASS] W4b writer rejects invalid db_file_hash (41 chars)
+[PASS] W4b writer rejects invalid db_file_hash (63 chars)
+[PASS] W4b writer rejects invalid db_file_hash (65 chars)
+[PASS] W4b writer rejects invalid db_file_hash (non-string)
+[PASS] W4b invalid db_file_hash writes left no journal files
+[PASS] W4b db_file_hash 40hex accepted; entry_db_hash returns trimmed value
+[PASS] W4b db_file_hash 64hex accepted
+[PASS] W4b missing db_file_hash falls back to expected_hash
+[PASS] W4b valid db_file_hash entries did not disturb other files
+[PASS] W6 delete_verified_source success: src removed, state src_deleted persisted
+[PASS] W6 delete_verified_source target hash mismatch -> IdentityError; src kept
+[PASS] W6 delete_verified_source target identity mismatch -> IdentityError; src kept
+[PASS] W6 delete_verified_source source hash mismatch -> IdentityError; src kept
+[PASS] W6 delete_verified_source source identity mismatch -> IdentityError; src kept
+[PASS] W6 delete_verified_source os.remove OSError -> JournalError; src kept; journal unchanged
+[PASS] W6 delete crash window: src deleted, old journal state dst_ready kept for recovery
+[PASS] W7 rename_batch paired file photo_id=null + main_photo_id accepted
+[PASS] W7 writer rejects invalid rename_batch entry (missing photo_id)
+[PASS] W7 writer rejects invalid rename_batch entry (photo_id=0)
+[PASS] W7 writer rejects invalid rename_batch entry (main_photo_id=0)
+[PASS] W7 writer rejects invalid rename_batch entry (main_photo_id str)
+[PASS] W7 invalid rename entries left no journal files
+------------------------------------------------------------------------
+OPS_JOURNAL_WRITER SUMMARY: 59 passed, 0 failed
+OPS_JOURNAL_WRITER RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=4.59s

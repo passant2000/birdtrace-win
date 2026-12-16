@@ -1,0 +1,13 @@
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b6_zip_e2e.py --zip D:/tmp2/_birdtrace_public_rc.zip --timeout 90 --json-out D:/tmp2/_rc_e2e_zip.json
+[1] 运行时资源清单校验
+  PASS 运行时资源清单完整（模式=real）
+  PASS 真实模型大小达标
+[2] 冻结包首次启动/建库/关闭/重开
+  PASS 首次启动未提前退出(rc=None)
+  PASS 首次启动创建 catalog.db
+  PASS 首启数据库 quick_check 通过(['ok'])
+  PASS 再次启动(升级/重开)未提前退出(rc=None)
+  PASS 重开后数据库仍可打开且 quick_check 通过
+
+ALL PASS
+EXIT_CODE=0

@@ -107,3 +107,10 @@
 
 - 本批代码范围内实现了 V12 §3.9 的统一退出状态机、超时可重试/强制退出独立原子标记（写失败不退出）、下次启动交由既有 B1 `startup_gate` T0–T14 + B3 ops_journal/dirty 对账收敛；POI 代际保护与 BT-MAP-002 坐标显式清空已实现并通过本批专项与相关回归；人工标注/照片文件在强制退出对账测试中未丢失/未误删。
 - 由于第 1–3 项需跨文件集成（尤其扫描线程逐文件停止、BurstWorker 停止 API）以及全量/真机验收未由本批执行，**不将 B4 记为最终验收通过**；请 lead 集成并复核后再统一验收。
+
+## 五、lead 合并期集成更新（2026-12-16）
+
+- §三-1 扫描线程逐文件停止：lead 已在 `app/core/scan.py` 为 `scan_increment(lib, root, should_stop=None)` 增加枚举/配对/主循环文件边界检查并返回 `cancelled`；`app/controller.py` 传入 `should_stop=self._stop_event.is_set` 并兼容旧两参 monkeypatch（签名探测）。提交 `e3effc2`；`verify_b4_exit` 重跑 exit 0。
+- §三-2 `BurstWorker` 协作停止：`app/core/aesthetic_worker.py` 已加 `stop()/is_stop_requested()` 并在 `regroup_bursts`/`unify_burst_species` 步骤间检查与 `stopped` 汇总；`verify_b4_exit`/`verify_b4_async_001`/`verify_b4_map_002` 合并后均 exit 0。
+- §三-3 临时识别解码线程停止：`app/ui/temp_id_page.py` `_RawDecodeThread` 已加 `stop()/is_stop_requested()` 并在解码前后检查，`on_app_closing` 先 stop 再 wait；B4 专项无回归（temp_id 相关回归见全量回归记录）。
+- §三-4 线程本地 SQLite 显式关闭与 §三-5 模态对话框 worker 全量注册表仍未做，保持未验证/遗留；§三-6 全量回归与冻结包验收见 lead 报告。

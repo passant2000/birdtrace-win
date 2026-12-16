@@ -1,0 +1,103 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_data_pack.py D:\tmp2\_final_regression_runs\verify_data_pack
+CWD: D:\tmp2\_impl_41
+[1] 内置清单/has_update
+  ✓ 内置清单读取正常(版本2026-11-01, 4文件)
+  ✓ 清单缺失 → 未知/空(规格兜底)
+  ✓ 远端版本==内置 → 无更新
+  ✓ 远端版本不同且未应用 → 有更新
+  ✓ 远端版本已应用(data_version_applied) → 无更新
+  ✓ 内置清单缺失(未知)而远端有版本 → 有更新
+127.0.0.1 - - [16/Dec/2026 21:45:18] "GET /datapack-manifest.json HTTP/1.1" 200 -
+[2] 检查更新: 无更新/有更新/连不上/清单损坏
+  ✓ 远端清单拉取正常(含User-Agent请求)
+127.0.0.1 - - [16/Dec/2026 21:45:18] "GET /datapack-manifest.json HTTP/1.1" 200 -
+  ✓ 结果①无更新
+127.0.0.1 - - [16/Dec/2026 21:45:18] "GET /datapack-manifest.json HTTP/1.1" 200 -
+  ✓ 结果②有更新
+  ✓ 结果③连不上 → 人话提示(连不上更新服务（http://127.0.0.1:8056/datapack-manifest.json），请检查网络或稍后再试)
+127.0.0.1 - - [16/Dec/2026 21:45:20] "GET /datapack-manifest.json HTTP/1.1" 200 -
+  ✓ 结果④a JSON损坏 → corrupt(更新服务返回的清单损坏，请稍后再试)
+127.0.0.1 - - [16/Dec/2026 21:45:20] "GET /datapack-manifest.json HTTP/1.1" 200 -
+  ✓ 结果④b format不对 → format(更新服务返回的清单格式不对，请稍后再试)
+127.0.0.1 - - [16/Dec/2026 21:45:22] "GET /datapack-manifest.json HTTP/1.1" 200 -
+  ✓ 后台worker检查成功回信号(kind=check)
+127.0.0.1 - - [16/Dec/2026 21:45:22] "GET /birdtrace-data-2026-12-20.zip HTTP/1.1" 200 -
+[3] 下载与校验
+  ✓ SHA不符 → 拒绝且.part已删(sha)
+127.0.0.1 - - [16/Dec/2026 21:45:22] "GET /birdtrace-data-2026-12-20.zip HTTP/1.1" 200 -
+  ✓ 字节数不符 → 拒绝且不留半截文件
+127.0.0.1 - - [16/Dec/2026 21:45:22] "GET /birdtrace-data-2026-12-20.zip HTTP/1.1" 200 -
+  ✓ 取消 → cancelled且.part已删
+127.0.0.1 - - [16/Dec/2026 21:45:22] "GET /birdtrace-data-2026-12-20.zip HTTP/1.1" 200 -
+  ✓ 正常下载落地且字节一致
+  ✓ 进度回调有被调用(1次)
+[4] 暂存 stage_pack
+  ✓ 接受1个/忽略2个白名单外({'accepted': 1, 'ignored': 2})
+  ✓ 白名单文件落盘+清单写出, labels.json 没进 pending
+  ✓ 含..条目 → 拒绝且清掉pending(path)
+  ✓ 中间含..条目 → 拒绝且清掉pending(path)
+  ✓ 盘符条目 → 拒绝且清掉pending(path)
+  ✓ 绝对路径条目 → 拒绝且清掉pending(path)
+  ✓ 符号链接条目 → 拒绝(path)
+  ✓ 全白名单外 → accepted=0 不留半截暂存({'accepted': 0, 'ignored': 2})
+[5] 应用 apply_pending: 备份/替换/设置
+  ✓ 正式包暂存进 lib_apply
+  ✓ 应用成功(out={'applied': True, 'reason': '', 'data_version': '2026-12-20', 'n': 1})
+  ✓ 程序目录文件已被替换成包里的新内容
+  ✓ 旧文件先备份到 data_backup/2026-11-01/ 且字节=原文件
+  ✓ pending/ 已清, applied.json 已留档
+  ✓ 设置 data_version_applied / data_update_notice=1 已写
+[6] fill_species 新中文名覆盖重刷
+species filled: 11171
+  ✓ 重刷前库里是[5]应用过的名字(数据包新中名)
+  ✓ 第二个包应用成功
+species filled: 11171
+  ✓ fill_species 用数据包的中文名覆盖重刷(数据包新中名 → 二次改名乙)
+[7] 恢复内置 restore_builtin
+  ✓ 从最近备份恢复(1个文件), 内容回到内置
+  ✓ 恢复后 data_version_applied 已清(回到内置基线)
+  ✓ 无备份 → no_backup(没有可用的备份，无法恢复内置数据)
+[8] 只读目录/中途失败回滚/连续失败放弃
+  ✓ 程序目录不可写 → 不替换并写 data_update_error(assets_readonly)
+  ✓ 只读失败时 pending/ 原样保留(下次再试)
+  ✓ 目标文件被占用 → 提示先关闭其他鸟迹窗口(replace_failed)
+  ✓ 释放占用后重试 → 应用成功
+  ✓ busy场景后已还原程序目录, 不影响后续断言
+  ✓ 中途失败(out.reason=replace_failed)
+  ✓ 已替换的 regions.json 已回滚, 另一文件未被碰
+  ✓ 失败后 pending/ 保留
+  ✓ 失败计数=1(得1)
+  ✓ 第3次连续失败 → 放弃并改名留档(['pending.failed-20261216-214538'])
+  ✓ 放弃后失败计数归零
+  ✓ 放弃留档不动程序目录文件
+[9] build_datapack: --write-builtin / --pack
+  ✓ --write-builtin 退出码0且清单落盘(rc=0)
+  ✓ 内置清单只扫白名单且跳过缺失文件(['cn_name_overrides.json', 'country_zh.json', 'iucn_status.json', 'regions.json'])
+  ✓ 内置清单的 sha256/size 与实际文件一致
+  ✓ --pack 退出码0且 zip/清单 落盘(rc=0)
+  ✓ 只打相对基线有变化的文件(['cn_name_overrides.json'])
+  ✓ 远端清单比内置多 url/sha256/size 三个字段且指向zip本身
+  ✓ 清单里的文件 sha 是打包内容的新 sha
+  ✓ --pack 无变化也出清单(rc=0)
+  ✓ 基线一致 → 空包(files=[])
+[10] 设置页「数据与更新」卡
+  ✓ 控件在: 版本显示
+  ✓ 控件在: 检查更新按钮
+  ✓ 控件在: 自动检查开关
+  ✓ 控件在: 恢复内置按钮
+  ✓ 控件在: 更新地址输入框
+  ✓ 控件在: 说明文案
+  ✓ 「自动检查更新」默认关
+  ✓ 版本显示取内置清单(2026-11-01（2026-11-01）)
+  ✓ 无备份时「恢复内置数据」置灰
+  ✓ 更新地址输入框回填已存的设置值
+  ✓ 占位文案展示内置地址(DEFAULT_DATA_URL)
+  ✓ 英文模式哨兵显示 Unknown 不冒中文(Up to date (current Unknown).)
+[11] 启动冒烟(子进程 -m app.main)
+  ✓ 启动10秒进程仍存活(未崩溃退出)
+  ✓ 冒烟进程已结束(terminate)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=36.49s

@@ -1,0 +1,15 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b2_fs_001.py D:\tmp2\_final_regression_runs\verify_b2_fs_001
+CWD: D:\tmp2\_impl_41
+PASS 迁移后 quarantine.photo_id 可空
+PASS 迁移后隔离历史行数保留 (got 1)
+PASS 迁移前备份存在
+PASS 备份 quick_check ok
+PASS 隔离恢复成功
+PASS 恢复后 remove_photo 不报外键错误 (None)
+PASS 照片行已移除
+PASS 隔离历史保留且 photo_id=NULL
+FS_001 SUMMARY: 0 failed
+FS_001 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.88s

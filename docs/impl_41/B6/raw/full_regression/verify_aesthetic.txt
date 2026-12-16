@@ -1,0 +1,37 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_aesthetic.py D:\tmp2\_final_regression_runs\verify_aesthetic
+CWD: D:\tmp2\_impl_41
+
+[1] 评分器
+  ✓ 清晰图评分 5.36 在1~10内
+  ✓ 模糊图 3.36 < 清晰图 5.36
+  ✓ 两张评分共耗时 537ms
+
+[2] 库与数据
+species filled: 11171
+  ✓ 导入 10 张
+  ✓ 旧库迁移补回 aesthetic 列
+
+[3] 回填线程
+  ✓ 待评分 10 张
+  ✓ 回填完成 10/10 (耗时6s)
+  ✓ 待评分清零
+
+[4] 排序与封面
+  ✓ photos_of_species 最美在前(评分降序)
+  ✓ 封面=该种最美照片
+  ✓ 详情首项带★最美徽章
+  ✓ 其余项无徽章
+
+[5] 年度十八图
+  ✓ 选出 3 张
+  ✓ 每种鸟最多2张
+  ✓ 按评分降序
+  ✓ yearly_report带best18
+  ✓ 报告含年度十八图卡片
+  ✓ 长图渲染成功 1600x2097
+  ✓ photo_detail携带美学分
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=23.86s

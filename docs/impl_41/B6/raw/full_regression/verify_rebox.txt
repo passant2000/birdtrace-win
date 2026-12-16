@@ -1,0 +1,41 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_rebox.py D:\tmp2\_final_regression_runs\verify_rebox
+CWD: D:\tmp2\_impl_41
+[1] pipeline.recognize_box
+  ✓ 检测到鸟 1框
+  ✓ 返回记录且source=rebox
+  ✓ 同框重认结果一致 comkin1
+[2] 子进程协议box列(向后兼容无box行)
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\tools\verify_rebox.py", line 251, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "D:\tmp2\_impl_41\tools\verify_rebox.py", line 58, in main
+    p = subprocess.Popen(
+        [str(PROJ / ".venv/Scripts/python.exe"), "-u", "-X", "utf8", "-m",
+    ...<2 lines>...
+        cwd=str(PROJ), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+  File "C:\Python314\Lib\subprocess.py", line 1039, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                        pass_fds, cwd, env,
+                        ^^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+                        gid, gids, uid, umask,
+                        ^^^^^^^^^^^^^^^^^^^^^^
+                        start_new_session, process_group)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python314\Lib\subprocess.py", line 1553, in _execute_child
+    hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                       ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+                             # no special security
+                             ^^^^^^^^^^^^^^^^^^^^^
+    ...<4 lines>...
+                             cwd,
+                             ^^^^
+                             startupinfo)
+                             ^^^^^^^^^^^^
+FileNotFoundError: [WinError 2] 系统找不到指定的文件。
+
+EXIT_CODE=1
+ELAPSED=5.2s
