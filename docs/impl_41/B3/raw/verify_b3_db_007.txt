@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_db_007.py /d/tmp2/_b3_verify_run/verify_b3_db_007
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b3_db_007.py D:/tmp2/_b3_verify_run/final/verify_b3_db_007
 PASS set_rating 后 dirty 持久化到 settings.sidecar_dirty_json
 PASS 重启后 dirty 仍保留
 PASS flush 成功后清 dirty

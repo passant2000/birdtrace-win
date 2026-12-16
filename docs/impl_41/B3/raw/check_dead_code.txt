@@ -1,2 +1,3 @@
-DEAD_BLOCKS=0 FILES=309
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe tools/check_dead_code.py
+DEAD_BLOCKS=0 FILES=312
 EXIT_CODE=0

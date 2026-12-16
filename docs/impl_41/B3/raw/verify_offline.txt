@@ -1,4 +1,4 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_offline.py
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_offline.py D:/tmp2/_b3_verify_run/final/verify_offline
 
 [1] core.offline 三态判定 (离线盘模拟=Z:)
   ✓ 存在文件=OK
@@ -21,7 +21,7 @@ species filled: 11171
 
 [3] relink_photos: hash校验 / 改名找回 / 假货不误配
   ✓ 重新链接1张 (n=1)
-  ✓ 按size+hash找回改名文件, 同名假货不误配 (D:\tmp2\_impl_41\data\offline_check\moved\renamed.jpg)
+  ✓ 按size+hash找回改名文件, 同名假货不误配 (D:\tmp2\_task_b3_journal\data\offline_check\moved\renamed.jpg)
   ✓ relink后missing=0
   ✓ 重扫无丢失
   ✓ 离线照片不受relink影响
@@ -37,7 +37,7 @@ This plugin does not support propagateSizeHints()
   ✓ 离线横幅含盘符 (['📴 1 张原图离线（Z: 未接入）——缩略图、标注、统计照常可用；插回硬盘后自动恢复，只有查看大图/重新识别/分享卡需要原图。'])
   ✓ 丢失横幅 (['⚠️ 1 张照片的原文件不在原位置（被移动/改名/删除，或引用模式记录的是另一台电脑的路径）。'])
   ✓ 只有丢失横幅带重新链接按钮 (['重新链接…'])
-  ✓ 角标区分离线/丢失 ({'文件丢失', None, '原图离线', '首见'})
+  ✓ 角标区分离线/丢失 ({None, '文件丢失', '原图离线', '首见'})
 This plugin does not support propagateSizeHints()
   ✓ 全离线重识别→离线提示(含盘符) (原图离线)
 This plugin does not support propagateSizeHints()

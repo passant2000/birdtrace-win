@@ -1,3 +1,10 @@
-COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_relink.py
+COMMAND: /d/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_relink.py D:/tmp2/_b3_verify_run/final/verify_relink
 species filled: 11171
+---- data/relink_result.txt ----
+PASS 导入6张
+PASS 缺失检测(6)=6
+PASS 重新链接(6)=6
+PASS 链接后文件全部存在
+PASS 重链后识别(records=5, 无鸟=1)>=6-无鸟
+VERDICT: ALL PASS
 EXIT_CODE=0

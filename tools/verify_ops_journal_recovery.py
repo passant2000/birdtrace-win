@@ -872,6 +872,306 @@ def main():
     if gate2.library:
         gate2.library.close()
 
+    # ================= R15: db_file_hash 校验/回退/冲突/非法 =================
+    import hashlib
+    root, db, P, jdir, media = make_root(base, "r15a_db_hash_40_trim")
+    src = media / "src.jpg"
+    dst = media / "dst.jpg"
+    tmp = media / ".dst.tmp"
+    payload = b"R15-DB-HASH-40"
+    h = write_file(src, payload)
+    dbh = hashlib.sha1(payload).hexdigest()
+    op = J.create_operation(root, "import_copy", [{
+        "src": str(src), "dst": str(dst), "tmp": str(tmp),
+        "expected_hash": h, "db_file_hash": "  " + dbh + "  ",
+        "batch_id": 1}])
+    J.record_src_identity(root, op, 0)
+    fd, ti = J.exclusive_create_temp(tmp)
+    os.write(fd, payload)
+    os.fsync(fd)
+    os.close(fd)
+    J.record_file_identity(root, op, 0, tmp, "tmp_identity",
+                           expected_identity=ti, path_field="tmp")
+    gate, called, ui = run_gate(root)
+    assert_ready(c, "R15a db_file_hash 40hex (trimmed) recovery", root, P, jdir,
+                 gate, called)
+    rows = query_db(db, "SELECT file_hash FROM photos WHERE path=?", (str(dst),))
+    c.check("R15a: restricted INSERT uses trimmed db_file_hash (40hex), not expected_hash",
+            len(rows) == 1 and rows[0]["file_hash"] == dbh
+            and rows[0]["file_hash"] != h)
+    if gate.library:
+        gate.library.close()
+
+    root, db, P, jdir, media = make_root(base, "r15b_db_hash_fallback")
+    src = media / "src.jpg"
+    dst = media / "dst.jpg"
+    tmp = media / ".dst.tmp"
+    payload = b"R15-DB-HASH-FALLBACK"
+    h = write_file(src, payload)
+    op = J.create_operation(root, "import_copy", [{
+        "src": str(src), "dst": str(dst), "tmp": str(tmp),
+        "expected_hash": h, "batch_id": 1}])
+    J.record_src_identity(root, op, 0)
+    fd, ti = J.exclusive_create_temp(tmp)
+    os.write(fd, payload)
+    os.fsync(fd)
+    os.close(fd)
+    J.record_file_identity(root, op, 0, tmp, "tmp_identity",
+                           expected_identity=ti, path_field="tmp")
+    gate, called, ui = run_gate(root)
+    assert_ready(c, "R15b missing db_file_hash fallback recovery", root, P, jdir,
+                 gate, called)
+    rows = query_db(db, "SELECT file_hash FROM photos WHERE path=?", (str(dst),))
+    c.check("R15b: no db_file_hash falls back to expected_hash for DB row",
+            len(rows) == 1 and rows[0]["file_hash"] == h)
+    if gate.library:
+        gate.library.close()
+
+    root, db, P, jdir, media = make_root(base, "r15c_db_hash_conflict")
+    src = media / "src.jpg"
+    dst = media / "dst.jpg"
+    payload = b"R15-DB-HASH-CONFLICT"
+    h = write_file(src, payload)
+    dbh = "a" * 40
+    write_file(dst, payload)
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE photos SET path=?, file_hash=? WHERE id=1",
+                (str(dst), "b" * 40))
+    con.commit()
+    con.close()
+    op = J.create_operation(root, "import_copy", [{
+        "src": str(src), "dst": str(dst), "expected_hash": h,
+        "db_file_hash": dbh, "batch_id": 1, "state": "dst_ready",
+        "final_identity": S.current_identity(dst)}])
+    db_rec = S.file_record(P["db"])
+    tbl = db_tables(db)
+    snap = snap_root(root)
+    med = media_state(media)
+    jb = jdir_bytes(jdir)
+    gate, called, ui = run_gate(root)
+    assert_blocked(c, "R15c db_file_hash conflicts with DB row hash", root, db, P,
+                   jdir, db_rec, tbl, snap, med, jb, gate, called, ui)
+    rows = query_db(db, "SELECT file_hash FROM photos WHERE id=1")
+    c.check("R15c: conflicting DB row hash preserved; dst preserved; not silently accepted",
+            rows and rows[0]["file_hash"] == "b" * 40
+            and dst.exists() and S.sha256_file(dst) == h)
+
+    root, db, P, jdir, media = make_root(base, "r15d_db_hash_invalid")
+    src = media / "src.jpg"
+    dst = media / "dst.jpg"
+    payload = b"R15-BAD-DB-HASH"
+    h = write_file(src, payload)
+    write_file(dst, payload)
+    jpath = jdir / "bad-dbh.json"
+    jpath.write_text(json.dumps({
+        "contract_version": 2, "op_id": "bad-dbh", "op_type": "import_copy",
+        "state": "verified", "created_at": J.now_iso(), "updated_at": J.now_iso(),
+        "entries": [{"idx": 0, "state": "verified", "src": str(src),
+                     "dst": str(dst), "expected_hash": h,
+                     "db_file_hash": "not-a-hash", "batch_id": 1}]}),
+        encoding="utf-8")
+    db_rec = S.file_record(P["db"])
+    tbl = db_tables(db)
+    snap = snap_root(root)
+    med = media_state(media)
+    jb = jdir_bytes(jdir)
+    gate, called, ui = run_gate(root)
+    assert_blocked(c, "R15d invalid db_file_hash journal rejected", root, db, P,
+                   jdir, db_rec, tbl, snap, med, jb, gate, called, ui)
+    c.check("R15d: invalid db_file_hash journal preserved byte-identical; files untouched",
+            jdir_bytes(jdir) == jb and dst.exists() and S.sha256_file(dst) == h)
+
+    # ================= R16: rename_batch photo_id=null 成对附属文件 ==========
+    # R16a dst already renamed, no DB rows at src/dst, main raw_path old->new
+    root, db, P, jdir, media = make_root(base, "r16a_pair_dst_ok_raw_sync")
+    oldraw = media / "old.arw"
+    newraw = media / "new.arw"
+    payload = b"R16-PAIRED-RAW"
+    h = write_file(newraw, payload)
+    jp = media / "photo.jpg"
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE photos SET path=?, raw_path=?, file_hash=? WHERE id=1",
+                (str(jp), str(oldraw), "c" * 40))
+    con.commit()
+    con.close()
+    op = J.create_operation(root, "rename_batch", [{
+        "src": str(oldraw), "dst": str(newraw), "expected_hash": h,
+        "photo_id": None, "main_photo_id": 1, "state": "dst_renamed",
+        "final_identity": S.current_identity(newraw)}])
+    gate, called, ui = run_gate(root)
+    assert_ready(c, "R16a paired photo_id=null dst verified + raw_path sync",
+                 root, P, jdir, gate, called)
+    row = query_db(db, "SELECT path, raw_path FROM photos WHERE id=1")[0]
+    c.check("R16a: raw_path updated old->new via main_photo_id; dst preserved; journal removed",
+            row["raw_path"] == str(newraw) and row["path"] == str(jp)
+            and newraw.exists() and S.sha256_file(newraw) == h
+            and not list(jdir.glob("*.json")))
+    if gate.library:
+        gate.library.close()
+
+    # R16b DB row still at raw src -> needs_user (not silent done)
+    root, db, P, jdir, media = make_root(base, "r16b_pair_db_row_at_src")
+    oldraw = media / "old.arw"
+    newraw = media / "new.arw"
+    payload = b"R16-PAIR-DB-SRC"
+    h = write_file(newraw, payload)
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE photos SET path=?, raw_path=? WHERE id=1",
+                (str(media / "photo.jpg"), str(oldraw)))
+    con.execute("UPDATE photos SET path=? WHERE id=2", (str(oldraw),))
+    con.commit()
+    con.close()
+    op = J.create_operation(root, "rename_batch", [{
+        "src": str(oldraw), "dst": str(newraw), "expected_hash": h,
+        "photo_id": None, "main_photo_id": 1, "state": "dst_renamed",
+        "final_identity": S.current_identity(newraw)}])
+    db_rec = S.file_record(P["db"])
+    tbl = db_tables(db)
+    snap = snap_root(root)
+    med = media_state(media)
+    jb = jdir_bytes(jdir)
+    gate, called, ui = run_gate(root)
+    assert_blocked(c, "R16b paired photo_id=null DB row still at src", root, db, P,
+                   jdir, db_rec, tbl, snap, med, jb, gate, called, ui)
+    rows = query_db(db, "SELECT id,path,raw_path FROM photos WHERE id IN (1,2) ORDER BY id")
+    c.check("R16b: DB row at raw src preserved; raw_path unchanged; dst preserved",
+            len(rows) == 2 and rows[1]["path"] == str(oldraw)
+            and rows[0]["raw_path"] == str(oldraw)
+            and newraw.exists() and S.sha256_file(newraw) == h)
+
+    # R16c DB row still at raw dst -> needs_user (not silent done)
+    root, db, P, jdir, media = make_root(base, "r16c_pair_db_row_at_dst")
+    oldraw = media / "old.arw"
+    newraw = media / "new.arw"
+    payload = b"R16-PAIR-DB-DST"
+    h = write_file(newraw, payload)
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE photos SET path=?, raw_path=? WHERE id=1",
+                (str(media / "photo.jpg"), str(oldraw)))
+    con.execute("UPDATE photos SET path=? WHERE id=2", (str(newraw),))
+    con.commit()
+    con.close()
+    op = J.create_operation(root, "rename_batch", [{
+        "src": str(oldraw), "dst": str(newraw), "expected_hash": h,
+        "photo_id": None, "main_photo_id": 1, "state": "dst_renamed",
+        "final_identity": S.current_identity(newraw)}])
+    db_rec = S.file_record(P["db"])
+    tbl = db_tables(db)
+    snap = snap_root(root)
+    med = media_state(media)
+    jb = jdir_bytes(jdir)
+    gate, called, ui = run_gate(root)
+    assert_blocked(c, "R16c paired photo_id=null DB row still at dst", root, db, P,
+                   jdir, db_rec, tbl, snap, med, jb, gate, called, ui)
+    rows = query_db(db, "SELECT id,path FROM photos WHERE id IN (1,2) ORDER BY id")
+    c.check("R16c: DB row at raw dst preserved; raw_path unchanged; journal preserved",
+            len(rows) == 2 and rows[1]["path"] == str(newraw)
+            and newraw.exists() and S.sha256_file(newraw) == h)
+
+    # R16d paired src rename recovery (src present, dst absent) + raw_path sync
+    root, db, P, jdir, media = make_root(base, "r16d_pair_src_rename")
+    oldraw = media / "old.arw"
+    newraw = media / "new.arw"
+    payload = b"R16-PAIR-SRC-RENAME"
+    h = write_file(oldraw, payload)
+    jp = media / "photo.jpg"
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE photos SET path=?, raw_path=? WHERE id=1",
+                (str(jp), str(oldraw)))
+    con.commit()
+    con.close()
+    op = J.create_operation(root, "rename_batch", [{
+        "src": str(oldraw), "dst": str(newraw), "expected_hash": h,
+        "photo_id": None, "main_photo_id": 1, "state": "verified",
+        "src_identity": S.current_identity(oldraw)}])
+    gate, called, ui = run_gate(root)
+    assert_ready(c, "R16d paired src->dst recovery + raw_path sync", root, P, jdir,
+                 gate, called)
+    row = query_db(db, "SELECT path, raw_path FROM photos WHERE id=1")[0]
+    c.check("R16d: raw renamed with identity/hash verified; DB raw_path updated; src gone",
+            newraw.exists() and not oldraw.exists() and S.sha256_file(newraw) == h
+            and row["raw_path"] == str(newraw) and row["path"] == str(jp)
+            and not list(jdir.glob("*.json")))
+    if gate.library:
+        gate.library.close()
+
+    # R16e paired tmp branch with DB row at src -> needs_user, no rename
+    root, db, P, jdir, media = make_root(base, "r16e_pair_tmp_db_row")
+    oldraw = media / "old.arw"
+    newraw = media / "new.arw"
+    tmp = media / ".old.tmp"
+    payload = b"R16-PAIR-TMP"
+    h = write_file(tmp, payload)
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE photos SET path=?, raw_path=? WHERE id=1",
+                (str(media / "photo.jpg"), str(oldraw)))
+    con.execute("UPDATE photos SET path=? WHERE id=2", (str(oldraw),))
+    con.commit()
+    con.close()
+    op = J.create_operation(root, "rename_batch", [{
+        "src": str(oldraw), "tmp": str(tmp), "dst": str(newraw),
+        "expected_hash": h, "photo_id": None, "main_photo_id": 1,
+        "state": "tmp_renamed", "tmp_identity": S.current_identity(tmp)}])
+    db_rec = S.file_record(P["db"])
+    tbl = db_tables(db)
+    snap = snap_root(root)
+    med = media_state(media)
+    jb = jdir_bytes(jdir)
+    gate, called, ui = run_gate(root)
+    assert_blocked(c, "R16e paired tmp branch DB row still at src", root, db, P,
+                   jdir, db_rec, tbl, snap, med, jb, gate, called, ui)
+    c.check("R16e: tmp not renamed to dst when paired DB row remains; tmp preserved",
+            tmp.exists() and tmp.read_bytes() == payload and not newraw.exists()
+            and not oldraw.exists())
+
+    # ================= R17: 成对 raw_path 历史值/主行缺失 =================
+    # R17a unrelated historical raw_path must not be overwritten/deleted
+    root, db, P, jdir, media = make_root(base, "r17a_pair_historical_raw")
+    oldraw = media / "old.arw"
+    newraw = media / "new.arw"
+    hist = "D:/history/other.arw"
+    payload = b"R17-PAIR-HIST"
+    h = write_file(newraw, payload)
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE photos SET path=?, raw_path=? WHERE id=1",
+                (str(media / "photo.jpg"), hist))
+    con.commit()
+    con.close()
+    op = J.create_operation(root, "rename_batch", [{
+        "src": str(oldraw), "dst": str(newraw), "expected_hash": h,
+        "photo_id": None, "main_photo_id": 1, "state": "dst_renamed",
+        "final_identity": S.current_identity(newraw)}])
+    gate, called, ui = run_gate(root)
+    assert_ready(c, "R17a paired file with unrelated historical raw_path",
+                 root, P, jdir, gate, called)
+    row = query_db(db, "SELECT raw_path FROM photos WHERE id=1")[0]
+    c.check("R17a: historical raw_path preserved unchanged; paired file done",
+            row["raw_path"] == hist and newraw.exists()
+            and S.sha256_file(newraw) == h)
+    if gate.library:
+        gate.library.close()
+
+    # R17b main_photo_id row missing -> needs_user
+    root, db, P, jdir, media = make_root(base, "r17b_pair_missing_main_row")
+    oldraw = media / "old.arw"
+    newraw = media / "new.arw"
+    payload = b"R17-PAIR-MISSING-MAIN"
+    h = write_file(newraw, payload)
+    op = J.create_operation(root, "rename_batch", [{
+        "src": str(oldraw), "dst": str(newraw), "expected_hash": h,
+        "photo_id": None, "main_photo_id": 999, "state": "dst_renamed",
+        "final_identity": S.current_identity(newraw)}])
+    db_rec = S.file_record(P["db"])
+    tbl = db_tables(db)
+    snap = snap_root(root)
+    med = media_state(media)
+    jb = jdir_bytes(jdir)
+    gate, called, ui = run_gate(root)
+    assert_blocked(c, "R17b paired main_photo_id row missing", root, db, P,
+                   jdir, db_rec, tbl, snap, med, jb, gate, called, ui)
+    c.check("R17b: paired dst preserved; no rows modified",
+            newraw.exists() and S.sha256_file(newraw) == h)
+
     return c.finish()
 
 

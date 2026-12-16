@@ -17,6 +17,8 @@ from PIL import Image, ImageOps
 
 from ..db import Library
 from ..exif import SUPPORTED_EXTS, read_exif, read_rating
+from . import db_safety as S
+from . import ops_journal as J
 from .exporter import RAW_EXTS
 
 # 主导入链可收的扩展名=成品图 + RAW/DNG(成对编目: 同名 JPG 做主文件,
@@ -34,6 +36,42 @@ _IMPORT_EXTS = _IMPORT_EXTS | VIDEO_EXTS
 
 from ..i18n import t
 from ..media import ensure_thumbnail, file_hash
+
+
+class _StageError(Exception):
+    """带阶段标记的内部异常（IMP-004 失败明细用）。"""
+
+    def __init__(self, stage, exc):
+        super().__init__(str(exc))
+        self.stage = stage
+        self.exc = exc
+
+
+def _short_reason(exc) -> str:
+    s = str(exc).strip()
+    if s:
+        s = s.splitlines()[0].strip()
+    return (s or type(exc).__name__)[:300]
+
+
+def _failure(f, stage, exc, target=None) -> dict:
+    d = {"path": str(f), "stage": stage,
+         "error": type(exc).__name__, "reason": _short_reason(exc)}
+    if target is not None and str(target) != str(f):
+        d["target"] = str(target)
+    return d
+
+
+def _warning(path, stage, exc) -> dict:
+    return {"path": str(path), "stage": stage,
+            "error": type(exc).__name__, "reason": _short_reason(exc)}
+
+
+def _rollback_quiet(lib):
+    try:
+        lib.conn.rollback()
+    except Exception:
+        pass
 
 
 def _paired_raw_ok(f: Path) -> bool:
@@ -90,17 +128,318 @@ def _copy_dest(dest_root: Path, src: Path, dt_original: str | None) -> Path:
     return target
 
 
+def _same_volume(src, dst_parent) -> bool:
+    try:
+        return os.stat(str(src)).st_dev == os.stat(str(dst_parent)).st_dev
+    except OSError:
+        return False
+
+
+def _copy_file_to_fd(src, fd):
+    """把源文件字节写入已独占创建并记录身份的 tmp fd，fsync 由此处完成。"""
+    with open(str(src), "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            mv = memoryview(chunk)
+            while mv:
+                n = os.write(fd, mv)
+                mv = mv[n:]
+    os.fsync(fd)
+
+
+def _copy_stat_metadata(src, dst):
+    """保留 mtime/atime 等元数据（等价 shutil.copy2 的元数据部分）。"""
+    try:
+        shutil.copystat(str(src), str(dst))
+    except OSError:
+        try:
+            st = os.stat(str(src))
+            os.utime(str(dst), ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+
+
+def _journal_import_file(lib, f, target, mode, fh_db, batch_id, ex=None):
+    """import_copy / import_move：按 ops_journal v2 契约完成文件落定。
+
+    文件落定后返回已持久化的 op（跨盘 move 的源删除由调用方在 DB 写入后
+    通过 J.delete_verified_source 执行，避免 DB 失败时源已删且无恢复路径）。
+    本 helper 自持异常清理：任何异常都会在内部调用
+    `_abort_import_journal()` 回滚自有文件/收敛日志后再抛出，避免
+    `jop = _journal_import_file(...)` 右侧抛异常时外部拿不到 op 造成 tmp/
+    journal 泄漏（P1 回归）。
+    """
+    root = Path(lib.root)
+    op_type = "import_move" if mode == "move" else "import_copy"
+    op_id = J.new_op_id(op_type)
+    if ex is None:
+        try:
+            ex = read_exif(str(f))
+        except Exception:
+            ex = {}
+    w = ex.get("width") or 0
+    ht = ex.get("height") or 0
+    if not w and not is_video(f):
+        try:
+            with Image.open(f) as im:
+                w, ht = im.size
+        except Exception:
+            w, ht = 0, 0
+    st = os.stat(str(f))
+    size, mtime = int(st.st_size), float(st.st_mtime)
+    expected_hash = S.sha256_file(f)
+    if not J.valid_db_hash(fh_db):
+        fh_db = file_hash(f)
+    tmp = target.with_name(".%s.%s.tmp" % (target.name, op_id))
+    use_tmp = (op_type == "import_copy") or not _same_volume(f, target.parent)
+    entry = {"idx": 0, "state": "planned", "src": str(f), "dst": str(target),
+             "tmp": str(tmp) if use_tmp else None,
+             "expected_hash": expected_hash,
+             "db_file_hash": str(fh_db).strip(), "batch_id": int(batch_id),
+             "width": int(w or 0), "height": int(ht or 0),
+             "size": size, "mtime": mtime}
+    op = J.create_operation(root, op_type, [entry], op_id=op_id)
+    try:
+        J.start_operation(root, op)
+        J.record_src_identity(root, op, 0)
+        si = op["entries"][0]["src_identity"]
+        if op_type == "import_copy":
+            fd, ti = J.create_temp_and_record(
+                root, op, 0, tmp, "tmp_identity", path_field="tmp")
+            try:
+                _copy_file_to_fd(f, fd)
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            _copy_stat_metadata(f, tmp)
+            J.verify_copy_complete(root, op, 0, tmp,
+                                   identity_field="tmp_identity",
+                                   state="tmp_ready")
+            J.rename_file_verified(root, op, 0, tmp, target,
+                                   expected_identity=ti, state="dst_ready")
+        elif use_tmp:
+            fd, ti = J.create_temp_and_record(
+                root, op, 0, tmp, "tmp_identity", path_field="tmp")
+            try:
+                _copy_file_to_fd(f, fd)
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            _copy_stat_metadata(f, tmp)
+            J.verify_copy_complete(root, op, 0, tmp,
+                                   identity_field="tmp_identity",
+                                   state="tmp_ready")
+            J.rename_file_verified(root, op, 0, tmp, target,
+                                   expected_identity=ti, state="dst_ready")
+        else:
+            J.rename_file_verified(root, op, 0, f, target,
+                                   expected_identity=si, state="dst_ready")
+        return op
+    except Exception:
+        try:
+            _abort_import_journal(lib, op, target=target)
+        except Exception:
+            pass
+        raise
+
+
+def _abort_import_journal(lib, op, target=None):
+    """失败回滚/留证（IMP-001 P1/P2 闭环）。
+
+    - 目标已落定且能证明是本操作文件对象：
+      * move（同卷改名后 src 缺失）→ 无覆盖改回 src；失败则 needs_user；
+      * move 跨盘 / copy（src 仍在且 hash+身份完好）→ 删除本次创建的 dst；
+        源被外部修改/缺失 → 不删 dst，needs_user 保留现场；
+    - 目标不存在：仅删除身份证明为本次独占创建的 tmp，然后收敛
+      aborted/rolled_back 并删终态日志；tmp 身份不明/删除失败 → needs_user；
+    - 外部占用目标：绝不覆盖/删除，needs_user 保留日志与现场。
+    """
+    if op is None:
+        return
+    root = Path(lib.root)
+    try:
+        persisted = J.load_operation(root, op["op_id"])
+    except Exception:
+        persisted = op
+    try:
+        entry = persisted["entries"][0]
+        idx = entry.get("idx", 0)
+        h, _err = J.entry_hash(entry)
+        dst = entry.get("dst") or (str(target) if target is not None else None)
+        src = entry.get("src")
+        is_move = (persisted.get("op_type") == "import_move")
+        jpath = J.journal_path(root, persisted["op_id"])
+        if not jpath.is_file():
+            return
+
+        def _needs_user():
+            try:
+                J.set_entry_state(root, persisted, idx, "needs_user")
+            except Exception:
+                pass
+            try:
+                J.set_op_state(root, persisted, "needs_user")
+            except Exception:
+                pass
+
+        def _finish(state):
+            try:
+                J.set_entry_state(root, persisted, idx, state)
+                J.finish_operation(root, persisted)
+                J.delete_completed_journal(root, persisted["op_id"])
+            except Exception:
+                pass
+
+        def _owned(path):
+            if not path or not os.path.exists(str(path)):
+                return False
+            ident = (entry.get("final_identity") or entry.get("tmp_identity")
+                     or entry.get("src_identity"))
+            if not ident or not J.identity_rec_ok(ident) or not h:
+                return False
+            if not S.identity_matches(path, ident):
+                return False
+            try:
+                return J.hash_eq(S.sha256_file(path), h)
+            except OSError:
+                return False
+
+        def _src_intact():
+            if not src or not os.path.isfile(str(src)):
+                return False
+            si = entry.get("src_identity")
+            if not si or not J.identity_rec_ok(si) or not h:
+                return False
+            if not S.identity_matches(src, si):
+                return False
+            try:
+                return J.hash_eq(S.sha256_file(src), h)
+            except OSError:
+                return False
+
+        if dst and os.path.exists(str(dst)):
+            if not _owned(dst):
+                _needs_user()
+                return
+            if is_move:
+                if not os.path.exists(str(src)):
+                    # 同卷直接改名已落定：无覆盖移回 src
+                    try:
+                        os.rename(str(dst), str(src))
+                    except OSError:
+                        _needs_user()
+                        return
+                    ident = (entry.get("final_identity")
+                             or entry.get("src_identity"))
+                    S.restore_created_time(src, (ident or {}).get("created_ns"))
+                    if not _owned(src):
+                        _needs_user()
+                        return
+                    _finish("rolled_back")
+                    return
+                if not _src_intact():
+                    _needs_user()
+                    return
+                try:
+                    os.remove(str(dst))
+                except OSError:
+                    _needs_user()
+                    return
+                _finish("rolled_back")
+                return
+            # copy：源必须仍完好才删除本次创建的副本
+            if not _src_intact():
+                _needs_user()
+                return
+            try:
+                os.remove(str(dst))
+            except OSError:
+                _needs_user()
+                return
+            _finish("rolled_back")
+            return
+
+        # dst 不存在
+        changed = False
+        tmp = entry.get("tmp")
+        if tmp and os.path.exists(str(tmp)):
+            ident = entry.get("tmp_identity")
+            if not ident or not J.identity_rec_ok(ident) \
+                    or not S.identity_matches(tmp, ident):
+                _needs_user()
+                return
+            try:
+                os.remove(str(tmp))
+                changed = True
+            except OSError:
+                _needs_user()
+                return
+        _finish("rolled_back" if changed else "aborted")
+    except Exception:
+        pass
+
+
+def _finish_import_journal(lib, op) -> bool:
+    """文件已落定且 DB/收尾完成后持久化 done/completed 并清理日志。"""
+    if op is None:
+        return True
+    try:
+        root = lib.root
+        J.set_entry_state(root, op, 0, "done")
+        J.finish_operation(root, op)
+        J.delete_completed_journal(root, op["op_id"])
+        return True
+    except Exception:
+        # 日志最终态写/删失败：保留日志供下次恢复对账（不把成功操作改判失败）
+        return False
+
+
+def _import_metadata(target: Path, fh: str | None, is_vid: bool):
+    """读取目标 stat/EXIF/尺寸；EXIF/尺寸读取失败降级为 warning 信号。"""
+    fsize = target.stat().st_size
+    fmtime = target.stat().st_mtime
+    if not fh:
+        fh = file_hash(target)
+    ex_warn = None
+    try:
+        ex = read_exif(str(target))
+    except Exception as exc:
+        ex = {}
+        ex_warn = _warning(target, "exif_read", exc)
+    w = ex.get("width") or 0
+    h = ex.get("height") or 0
+    img_warn = None
+    if not w and not is_vid:
+        try:
+            with Image.open(target) as im:
+                w, h = im.size
+        except Exception as exc:
+            w, h = 0, 0
+            img_warn = _warning(target, "image", exc)
+    return fsize, fmtime, fh, ex, w, h, ex_warn, img_warn
+
+
 def import_files(lib: Library, files: list[Path], mode: str = "ref",
                  dest_root: Path | None = None, region_id: str | None = None,
                  spot_id: int | None = None, auto_spot: bool = True,
                  progress_cb=None, should_stop=None) -> dict:
     """执行导入, 返回 {batch_id, added, skipped_dup, failed, spots_created,
-    new_ids, cancelled}。
+    new_ids, cancelled, pure_raw_skipped, failures, warnings}。
 
     spot_id     指定鸟点: 本批全部照片挂到该点
     auto_spot   未指定鸟点时按EXIF GPS自动归组(300m, app.core.spots)
     should_stop 无参回调(WP-T T1 可取消导入): 每张照片处理前检查, 返回
                 True 就停下; 已入库的保留, stats 加 "cancelled": True
+    IMP-002: added 只统计真正 add_photo 成功的照片；入库后的 EXIF/鸟点/
+             缩略图等后处理异常只进 warnings，不改判 failed。
+    IMP-004: failures=[{path,stage,error,reason[,target]}]（未入库失败）；
+             warnings=[{path,stage,error,reason}]（已入库但后处理失败）。
     """
     cur = lib.conn.execute(
         "INSERT INTO batches(mode,dest,region_id,count) VALUES(?,?,?,0)",
@@ -110,9 +449,8 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
 
     stats = {"batch_id": batch_id, "added": 0, "skipped_dup": 0, "failed": 0,
              "spots_created": 0, "new_ids": [], "cancelled": False,
-             "pure_raw_skipped": []}
+             "pure_raw_skipped": [], "failures": [], "warnings": []}
     total = len(files)
-    hash_cache: dict[str, str] = {}
     imported: list[tuple[int, str, str]] = []   # (pid, hash, 源文件夹)
     fr_by_pid: dict[int, int] = {}   # pid→文件自带星级(read_exif已顺带读出)
 
@@ -154,59 +492,147 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 stopped = True
                 stats["cancelled"] = True
                 break
-            try:
-                if fh and fh in known:
-                    stats["skipped_dup"] += 1
-                    continue
-                target = f
-                if mode in ("copy", "move") and dest_root:
-                    ex = read_exif(str(f))
-                    target = _copy_dest(dest_root, f, ex.get("dt_original"))
-                    if mode == "move":
-                        shutil.move(str(f), str(target))
-                    else:
-                        shutil.copy2(f, target)
-                fsize = target.stat().st_size
-                fmtime = target.stat().st_mtime
-                fh = fh or file_hash(target)
-                ex = read_exif(str(target))
-                w, h = ex.get("width") or 0, ex.get("height") or 0
-                if not w and not is_video(target):
-                    with Image.open(target) as im:
-                        w, h = im.size
-                pid = lib.add_photo(str(target), fh, fsize, fmtime, w, h, batch_id)
-                if is_video(target):
-                    lib.conn.execute(
-                        "UPDATE photos SET is_video=1 WHERE id=?", (pid,))
-                lib.add_exif(pid, ex)
-                if spot_id is not None:
-                    lib.set_photo_spot(pid, spot_id)
-                elif auto_spot and ex.get("gps_lat") is not None \
-                        and ex.get("gps_lon") is not None:
-                    from .spots import auto_assign_spot
-                    _sid, created = auto_assign_spot(lib, pid,
-                                                     ex["gps_lat"], ex["gps_lon"])
-                    if created:
-                        stats["spots_created"] += 1
-                if not is_video(target):   # 视频缩略图走controller抽帧队列
-                    ensure_thumbnail(lib.root, str(target), fh, 512)
-                imported.append((pid, fh, str(f.parent)))
-                fr_by_pid[pid] = ex.get("rating") or 0
-                known.add(fh)
-                stats["added"] += 1
-                stats["new_ids"].append(pid)   # WP-T T4 导入小结用
-            except Exception:
-                if os.environ.get("BIRDTRACE_IMPORT_DEBUG"):
-                    import traceback
-                    traceback.print_exc()
+            if fh and fh in known:
+                stats["skipped_dup"] += 1
+                continue
+            target = f
+            jop = None
+            lock = S.LibraryLock(lib.root)
+            if not lock.acquire():
                 stats["failed"] += 1
-            if progress_cb:
-                progress_cb(stats["added"] + stats["skipped_dup"] + stats["failed"],
-                            total, f.name)
+                stats["failures"].append(_failure(
+                    f, "lock", S.SafetyError("library lock busy")))
+                if progress_cb:
+                    progress_cb(stats["added"] + stats["skipped_dup"]
+                                + stats["failed"], total, f.name)
+                continue
+            try:
+                stage = "prepare"
+                try:
+                    if mode in ("copy", "move") and dest_root:
+                        stage = "prepare"
+                        try:
+                            ex = read_exif(str(f))
+                        except Exception:
+                            ex = {}
+                        try:
+                            target = _copy_dest(dest_root, f,
+                                                ex.get("dt_original"))
+                        except Exception as exc:
+                            raise _StageError("prepare", exc)
+                        if not fh:
+                            try:
+                                fh = file_hash(f)
+                            except Exception as exc:
+                                raise _StageError("read", exc)
+                        stage = "file"
+                        try:
+                            jop = _journal_import_file(
+                                lib, f, target, mode, fh, batch_id, ex=ex)
+                        except Exception as exc:
+                            # helper 内部已自持清理/留证；此处仅记录失败
+                            raise _StageError("file", exc)
+                    stage = "read"
+                    is_vid = is_video(target)
+                    try:
+                        (fsize, fmtime, fh, ex, w, h,
+                         ex_warn, img_warn) = _import_metadata(
+                            target, fh, is_vid)
+                    except Exception as exc:
+                        raise _StageError("read", exc)
+                    stage = "db"
+                    try:
+                        pid = lib.add_photo(
+                            str(target), fh, fsize, fmtime, w, h, batch_id)
+                    except Exception as exc:
+                        raise _StageError("db", exc)
+                except _StageError as se:
+                    if jop is not None:
+                        try:
+                            _abort_import_journal(lib, jop, target=target)
+                        except Exception:
+                            pass
+                    stats["failed"] += 1
+                    stats["failures"].append(
+                        _failure(f, se.stage, se.exc,
+                                 target if str(target) != str(f) else None))
+                else:
+                    # ---------- 已真正入库：之后的失败只记 warning ----------
+                    stats["added"] += 1
+                    stats["new_ids"].append(pid)   # WP-T T4 导入小结用
+                    imported.append((pid, fh, str(f.parent)))
+                    fr_by_pid[pid] = ex.get("rating") or 0
+                    known.add(fh)
+                    if ex_warn:
+                        stats["warnings"].append(ex_warn)
+                    if img_warn:
+                        stats["warnings"].append(img_warn)
+                    # move: DB 写入成功后再删源（跨盘复制落定后源仍在）
+                    if jop is not None:
+                        journal_done = True
+                        if mode == "move" and os.path.exists(str(f)):
+                            try:
+                                J.delete_verified_source(
+                                    lib.root, jop, 0, str(f), str(target))
+                            except Exception as exc:
+                                stats["warnings"].append(
+                                    _warning(f, "src_delete", exc))
+                                journal_done = False
+                        if journal_done and not _finish_import_journal(lib, jop):
+                            stats["warnings"].append({
+                                "path": str(target), "stage": "journal",
+                                "error": "JournalError",
+                                "reason": "journal finalize failed; kept for recovery"})
+                    # 视频标记
+                    if is_vid:
+                        try:
+                            lib.conn.execute(
+                                "UPDATE photos SET is_video=1 WHERE id=?", (pid,))
+                            lib.conn.commit()
+                        except Exception as exc:
+                            _rollback_quiet(lib)
+                            stats["warnings"].append(
+                                _warning(target, "video_flag", exc))
+                    # EXIF
+                    try:
+                        lib.add_exif(pid, ex)
+                    except Exception as exc:
+                        _rollback_quiet(lib)
+                        stats["warnings"].append(
+                            _warning(target, "exif", exc))
+                    # 鸟点
+                    if spot_id is not None:
+                        try:
+                            lib.set_photo_spot(pid, spot_id)
+                        except Exception as exc:
+                            _rollback_quiet(lib)
+                            stats["warnings"].append(
+                                _warning(target, "spot", exc))
+                    elif auto_spot and ex.get("gps_lat") is not None \
+                            and ex.get("gps_lon") is not None:
+                        try:
+                            from .spots import auto_assign_spot
+                            _sid, created = auto_assign_spot(
+                                lib, pid, ex["gps_lat"], ex["gps_lon"])
+                            if created:
+                                stats["spots_created"] += 1
+                        except Exception as exc:
+                            _rollback_quiet(lib)
+                            stats["warnings"].append(
+                                _warning(target, "spot", exc))
+                    # 缩略图
+                    if not is_vid:   # 视频缩略图走controller抽帧队列
+                        try:
+                            ensure_thumbnail(lib.root, str(target), fh, 512)
+                        except Exception as exc:
+                            stats["warnings"].append(
+                                _warning(target, "thumbnail", exc))
+            finally:
+                lock.release()
+                if progress_cb:
+                    progress_cb(stats["added"] + stats["skipped_dup"]
+                                + stats["failed"], total, f.name)
 
-    lib.conn.execute("UPDATE batches SET count=? WHERE id=?",
-                     (stats["added"], batch_id))
-    lib.conn.commit()
     # 标注随文件夹走(0.8-①): 读源文件夹的 .birdtrace.json 回填
     # (确认码/记录/鸟点/评分/无鸟); 已有编辑优先。引用模式managed目录=
     # 源目录, 之后写回同一份; copy/move的managed目录是库内目标, 导入页
@@ -214,8 +640,9 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     try:
         from .sidecar import apply_for_imports
         stats["sidecar"] = apply_for_imports(lib, imported)
-    except Exception:
+    except Exception as exc:
         stats["sidecar"] = {"restored": 0, "spots": 0, "folders": 0}
+        stats["warnings"].append(_warning("", "sidecar", exc))
     # 文件自带星级带入(2026-12-13): 其他软件(Lightroom/Windows资源管理器等)
     # 写进照片文件的星级(xmp:Rating/EXIF Rating), 导入时一并带入。
     # 放在 sidecar 回填之后、逐张 _sidecar_touch 之前——这样:
@@ -226,15 +653,30 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     try:
         stats["file_rated"] = apply_file_ratings(
             lib, [(pid, stars) for pid, stars in fr_by_pid.items() if stars])
-    except Exception:
+    except Exception as exc:
         stats["file_rated"] = 0
+        stats["warnings"].append(_warning("", "rating", exc))
     if imported:
-        lib._mark_dirty_tx(photo_ids=[_pid for _pid, _fh, _src in imported])
-        lib.conn.commit()
+        try:
+            lib._mark_dirty_tx(photo_ids=[_pid for _pid, _fh, _src in imported])
+            lib.conn.commit()
+        except Exception as exc:
+            _rollback_quiet(lib)
+            stats["warnings"].append(_warning("", "sidecar_dirty", exc))
     try:
         stats["pairs"] = _merge_pairs(lib, batch_id)
-    except Exception:
+    except Exception as exc:
         stats["pairs"] = 0
+        stats["warnings"].append(_warning("", "pairs", exc))
+    # IMP-002: batches.count 与数据库实际 batch 行数一致（_merge_pairs 可能
+    # 删除配对的 RAW 独立行，故在配对之后按实际行数回填）。
+    try:
+        lib.conn.execute(
+            "UPDATE batches SET count=(SELECT COUNT(*) FROM photos "
+            "WHERE batch_id=?) WHERE id=?", (batch_id, batch_id))
+        lib.conn.commit()
+    except Exception:
+        _rollback_quiet(lib)
     return stats
 
 
