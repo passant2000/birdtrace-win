@@ -25,6 +25,9 @@ import shutil
 shutil.rmtree(BASE, ignore_errors=True)
 
 lib = Library(BASE / "lib")
+# B1 DB-004 之后线程连接强制外键：识别写入 records 前 species 表必须有对应鸟种
+# （真实启动 main.py 在识别前会 fill_species；本测试夹具补上同样的前置条件）
+lib.fill_species()
 win = MainWindow(lib, PROJ / "assets")
 win.show()
 r = []

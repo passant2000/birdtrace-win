@@ -103,9 +103,8 @@ def _marker_bytes(M: dict) -> bytes:
 
 
 def write_marker_new(root, M: dict):
-    rid = M["recovery_id"]
-    S.write_new_atomic(S.lib_paths(root)["marker"], _marker_bytes(M),
-                       tmp_path=S.marker_tmp_path(root, rid))
+    # 唯一 tmp（独占创建）；崩溃残留的旧 marker tmp 不自动清理（T0 残留扫描列出）
+    S.write_new_atomic(S.lib_paths(root)["marker"], _marker_bytes(M))
 
 
 def persist_update(root, M: dict, *, stage=None, results_update=None, bump=True):
@@ -116,9 +115,7 @@ def persist_update(root, M: dict, *, stage=None, results_update=None, bump=True)
     if bump:
         M["seq"] = int(M.get("seq", 0)) + 1
     M["updated_at"] = _now_iso()
-    rid = M["recovery_id"]
-    S.write_replace_atomic(S.lib_paths(root)["marker"], _marker_bytes(M),
-                           tmp_path=S.marker_tmp_path(root, rid))
+    S.write_replace_atomic(S.lib_paths(root)["marker"], _marker_bytes(M))
 
 
 def _persist(root, M, **kw):
@@ -586,6 +583,9 @@ def _advance(root, M):
                         _enter_rollback(root, M, "backup_tmp_ready",
                                         "land_failed: %s" % e)
                         continue
+                    # NTFS tunneling 会把旧 D 的创建时刻沿用给刚落定的 D；把 T 的
+                    # 创建时刻恢复回去，保持 M.tmp_identity 对 D 仍成立
+                    S.restore_created_time(D, (ti or {}).get("created_ns"))
                     if not _content_matches(D, B):
                         return _needs(root, M, "d_verify_failed",
                                       "落定后 D 与备份不一致")
@@ -736,12 +736,8 @@ def _advance(root, M):
             if not ok:
                 return Outcome("blocked", stage="completed",
                                reason="marker_delete_failed", message=last)
-            try:
-                mt = S.marker_tmp_path(root, rid)
-                if mt.exists():
-                    os.remove(str(mt))
-            except OSError:
-                pass
+            # 残留标记 tmp（.db_recovery.json.<token>.tmp）不在 completed 自动删除：
+            # 不按路径清理未知/无法证明归属的文件，由 T0 残留扫描列出（R-c）。
             return Outcome("completed", stage="completed")
 
         # ---------------------------------------------------------- rollback (G18/G19/G20)
@@ -842,6 +838,8 @@ def _rollback(root, M):
                     os.rename(str(arch), str(op))
                 except OSError as e:
                     raise _RollbackFail("restore %s failed: %s" % (part, e))
+                S.restore_created_time(
+                    op, (orig.get("file_identity") or {}).get("created_ns"))
                 _rec("%s archive->original" % part)
                 continue
             raise _RollbackFail("%s four-state conflict (orig=%s archive=%s)"
@@ -1432,9 +1430,15 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             if had_forced_exit:
                 from .db_reconcile import reconcile_ops_journal, read_sidecar_dirty
                 rinfo = reconcile_ops_journal(root, ui=ui, notices=notices)
-                recovery_ok = bool(rinfo.get("ok"))
+                # P0: 必须显式检查「完全收敛」——converged + ok + 无 needs_user，
+                # 不能只看 ok 字段；未收敛 → 不做 T10 备份 / T11 Library / 迁移
+                needs = rinfo.get("needs_user") or []
+                recovery_ok = (rinfo.get("converged") is True
+                               and rinfo.get("ok") is True
+                               and not needs)
                 if not recovery_ok:
-                    ui.notify("上次未完成操作对账失败：%s" % rinfo.get("message", ""))
+                    ui.notify("上次未完成操作对账未收敛：%s"
+                              % (rinfo.get("message") or "存在未完成/待人工项"))
             # T9 → T10' 受限状态：恢复未收敛 → 不做 T10、不迁移，保留 protect 与标记
             if had_forced_exit and not recovery_ok:
                 act = ui.blocked_action({

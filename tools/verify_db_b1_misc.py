@@ -116,10 +116,10 @@ def main():
         pf is None)
     lib.close()
 
-    # ================= DB-008: photo_tags / collection_photos 分别检查 =================
+    # ================= DB-008 基础烟测（异常结构专项见 verify_db_migration_db008.py） =================
     root = Path(base) / "db008_root"
     shutil.rmtree(root, ignore_errors=True)
-    lib = Library(root)          # 标准库（含 tags/photo_tags/collections/collection_photos）
+    lib = Library(root)
     lib.conn.execute("INSERT INTO tags(name) VALUES('t1')")
     lib.conn.execute("INSERT INTO collections(name) VALUES('c1')")
     lib.conn.commit()
@@ -128,8 +128,7 @@ def main():
     def tables_cols(db, t):
         con = sqlite3.connect(str(db))
         try:
-            r = con.execute('PRAGMA table_info("%s")' % t).fetchall()
-            return [x[1] for x in r]
+            return [x[1] for x in con.execute('PRAGMA table_info("%s")' % t).fetchall()]
         finally:
             con.close()
 
@@ -139,7 +138,6 @@ def main():
         con.commit()
         con.close()
 
-    # 场景 1: 只有 tags 存在、photo_tags 缺失（升级中途退出）→ 自动补建
     raw_exec("DROP TABLE photo_tags;")
     lib = Library(root)
     _ck("DB-008 only tags exists -> photo_tags auto-created",
@@ -148,26 +146,6 @@ def main():
         "SELECT count(*) FROM tags WHERE name='t1'").fetchone()[0] == 1)
     lib.close()
 
-    # 场景 2: 只有 photo_tags 存在、tags 缺失 → 自动补建 tags
-    raw_exec("DROP TABLE photo_tags; DROP TABLE tags;")
-    lib = Library(root)
-    _ck("DB-008 only photo_tags exists (tags missing) -> tags auto-created",
-        "name" in tables_cols(root / "catalog.db", "tags")
-        and "photo_id" in tables_cols(root / "catalog.db", "photo_tags"))
-    lib.close()
-
-    # 场景 3: 异常结构（photo_tags 缺 tag_id 关键列）→ 改名留证 + 重建
-    raw_exec("DROP TABLE photo_tags; CREATE TABLE photo_tags(photo_id INTEGER);")
-    lib = Library(root)
-    cols = tables_cols(root / "catalog.db", "photo_tags")
-    legacy = [r[0] for r in lib.conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'photo_tags__legacy_%'").fetchall()]
-    _ck("DB-008 abnormal photo_tags (missing key col) -> legacy renamed + rebuilt",
-        set(["photo_id", "tag_id"]) <= set(cols) and len(legacy) == 1,
-        "cols=%s legacy=%s" % (cols, legacy))
-    lib.close()
-
-    # 场景 4: collections 存在、collection_photos 缺失 → 补建
     raw_exec("DROP TABLE collection_photos;")
     lib = Library(root)
     _ck("DB-008 only collections exists -> collection_photos auto-created",
@@ -175,17 +153,6 @@ def main():
             tables_cols(root / "catalog.db", "collection_photos")))
     lib.close()
 
-    # 场景 5: collections 缺失、collection_photos 存在 → 补建 collections；旧表缺 sort_order/added_at 补列
-    raw_exec("DROP TABLE collections;")
-    lib = Library(root)
-    cc = tables_cols(root / "catalog.db", "collection_photos")
-    _ck("DB-008 collections missing -> auto-created; collection_photos columns complete",
-        "name" in tables_cols(root / "catalog.db", "collections")
-        and set(["collection_id", "photo_id", "sort_order", "added_at"]) <= set(cc),
-        "cc=%s" % cc)
-    lib.close()
-
-    # 场景 6: 幂等（再次打开无变化；行数一致）
     root2 = Path(base) / "db008_idem"
     shutil.rmtree(root2, ignore_errors=True)
     lib = Library(root2)
@@ -196,7 +163,7 @@ def main():
     n1 = {t: lib.conn.execute('SELECT count(*) FROM "%s"' % t).fetchone()[0]
           for t in ("photos", "tags", "collections", "photo_tags", "collection_photos")}
     lib.close()
-    lib = Library(root2)   # 再开一次（迁移幂等）
+    lib = Library(root2)
     n2 = {t: lib.conn.execute('SELECT count(*) FROM "%s"' % t).fetchone()[0]
           for t in ("photos", "tags", "collections", "photo_tags", "collection_photos")}
     lib.close()

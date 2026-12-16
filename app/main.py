@@ -231,6 +231,15 @@ def main():
         print(f"startup blocked: {_gate.reason} {_gate.message}")  # i18n:ok
         sys.exit(1)
     lib = _gate.library
+    _schema_attn = getattr(lib, "schema_attention", None)
+    if _schema_attn:
+        # DB-008: 无法无损自动修复的结构异常 → 明确进入人工处理状态
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.warning(
+            None, "鸟迹 BirdTrace",
+            "数据库结构异常，已进入人工处理状态（原表数据未删除）：\n"
+            + "\n".join("- %s: %s" % (x.get("table"), x.get("reason"))
+                        for x in _schema_attn))
     # 主题须在创建任何窗口前应用(库先行以读取设置)
     theme.apply_theme(app, lib.get_setting("theme", "system"))
     from . import i18n

@@ -93,35 +93,33 @@ def main():
     # (2) 磁盘满 ENOSPC（mock 写入抛 ENOSPC）
     root, bp, brec = fresh_cb_root(base, "i_enospc")
     before = snapshot_db(root)
-    orig_w = S._fsync_write
+    orig_w = S._write_all_fsync
 
-    def enospc_write(path, data):
+    def enospc_write(fd, data):
         raise OSError(errno.ENOSPC, "No space left on device")
-    S._fsync_write = enospc_write
+    S._write_all_fsync = enospc_write
     ui = choose_ui()
     try:
         res = R._cb_flow(root, ui=ui)
     finally:
-        S._fsync_write = orig_w
+        S._write_all_fsync = orig_w
     c.check("I(2) disk full ENOSPC: _cb_flow blocked", res == "blocked", res)
     check_cb_clean(c, root, "I(2) ENOSPC", before, bp, brec, ui)
 
     # (3) 临时文件写入失败（mock 写了一半抛 EIO → 需清理本次基线 tmp）
     root, bp, brec = fresh_cb_root(base, "i_write")
     before = snapshot_db(root)
-    orig_w = S._fsync_write
+    orig_w = S._write_all_fsync
 
-    def partial_write(path, data):
-        with open(str(path), "wb") as f:
-            f.write(data[: max(1, len(data) // 2)])
-            f.flush()
+    def partial_write(fd, data):
+        os.write(fd, data[: max(1, len(data) // 2)])
         raise OSError(errno.EIO, "Input/output error")
-    S._fsync_write = partial_write
+    S._write_all_fsync = partial_write
     ui = choose_ui()
     try:
         res = R._cb_flow(root, ui=ui)
     finally:
-        S._fsync_write = orig_w
+        S._write_all_fsync = orig_w
     c.check("I(3) write error mid-tmp: _cb_flow blocked", res == "blocked", res)
     check_cb_clean(c, root, "I(3) write", before, bp, brec, ui)
     if (root / "recovery_reports").is_dir():

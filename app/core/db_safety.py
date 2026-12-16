@@ -192,6 +192,42 @@ def identity_matches(path, rec_identity) -> bool:
     return bool(cur) and identity_equal(cur, rec_identity)
 
 
+def restore_created_time(path, created_ns) -> bool:
+    """把文件的创建时刻恢复为记录值（仅 Windows；用于对抗 NTFS 文件系统隧道）。
+
+    NTFS tunneling：同一路径在 15s 内被重新创建/改名落定时，系统会把该路径
+    「旧文件」的创建时刻沿用给新文件。恢复流程 T → D 落定后，D 的 created_ns
+    会变成先前损坏 D 的创建时刻（file_index/卷序列号仍是 T 的），导致已记录的
+    T 身份（含 created_ns）在落定后不再相等。落定后把创建时刻写回 T 记录值，
+    使 T 的身份记录在 D 上继续成立。失败不致命（返回 False，由调用方忽略）。
+    """
+    if os.name != "nt" or created_ns is None:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        ft_val = int(created_ns) // 100 + 116444736000000000
+        ft = wintypes.FILETIME(ft_val & 0xFFFFFFFF, (ft_val >> 32) & 0xFFFFFFFF)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        k32.SetFileTime.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME)]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k32.CreateFileW(str(path), 0x100, 7, None, 3, 0x80, None)
+        if not h or h == wintypes.HANDLE(-1).value:
+            return False
+        try:
+            return bool(k32.SetFileTime(h, ctypes.byref(ft), None, None))
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------- hashing
 def sha256_file(path, chunk: int = 1 << 20) -> str:
     h = hashlib.sha256()
@@ -256,41 +292,109 @@ def existence_matches(path, rec: dict) -> bool:
 
 
 # ---------------------------------------------------------------- atomic io
-def _fsync_write(path, data: bytes):
-    with open(str(path), "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
+class TempFileConflict(SafetyError):
+    """目标临时路径已存在且不能证明属于本次操作（不删除、不覆盖，停下报告）。"""
+
+
+def _tmp_default(target: Path) -> Path:
+    return target.parent / ("%s.%s.tmp" % (target.name, uuid.uuid4().hex[:12]))
+
+
+def _exclusive_create_tmp(tmp: Path):
+    """独占创建临时文件并返回 (fd, identity)。
+
+    - 路径已存在 → TempFileConflict（绝不删除/覆盖/重用已有文件）
+    - 创建后 fstat 记录身份（卷序列号 + file index）；之后失败清理先核身份
+    """
+    tmp = Path(tmp)
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(str(tmp), os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                     | getattr(os, "O_BINARY", 0), 0o600)
+    except FileExistsError as e:
+        raise TempFileConflict(
+            "temp file already exists and is not owned by this operation: %s"
+            % tmp) from e
+    try:
+        ident = _identity_from_stat(os.fstat(fd))
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return fd, ident
+
+
+def _write_all_fsync(fd, data: bytes):
+    mv = memoryview(data)
+    while mv:
+        n = os.write(fd, mv)
+        mv = mv[n:]
+    os.fsync(fd)
+
+
+def _discard_own_tmp(tmp: Path, ident: dict):
+    """只删除本次操作独占创建且身份仍一致的临时文件；否则不动（绝不按路径盲删）。"""
+    try:
+        tmp = Path(tmp)
+        if tmp.exists() and identity_matches(tmp, ident):
+            os.remove(str(tmp))
+    except OSError:
+        pass
+
+
+def _atomic_write(target, data: bytes, tmp_path=None, *, replace: bool = False) -> Path:
+    target = Path(target)
+    if tmp_path is not None:
+        tmp = Path(tmp_path)
+        if tmp.exists():
+            raise TempFileConflict(
+                "temp path already exists (not owned by this operation): %s" % tmp)
+    else:
+        tmp = _tmp_default(target)
+    fd, ident = _exclusive_create_tmp(tmp)      # 独占创建；已存在 → TempFileConflict
+    try:
+        _write_all_fsync(fd, data)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        _discard_own_tmp(tmp, ident)
+        raise
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    try:
+        if replace:
+            os.replace(str(tmp), str(target))
+        else:
+            os.rename(str(tmp), str(target))    # 无覆盖：目标已存在 → FileExistsError
+    except Exception:
+        _discard_own_tmp(tmp, ident)
+        raise
+    return target
 
 
 def write_new_atomic(target, data: bytes, tmp_path=None) -> Path:
-    """tmp → 完整写入 → flush + fsync → os.rename 无覆盖落定（目标已存在即失败）。"""
-    target = Path(target)
-    tmp = Path(tmp_path) if tmp_path else target.parent / (
-        ".%s.%s.tmp" % (target.name, uuid.uuid4().hex[:8]))
-    if tmp.exists():
-        try:
-            os.remove(str(tmp))
-        except OSError:
-            pass
-    _fsync_write(tmp, data)
-    os.rename(str(tmp), str(target))       # FileExistsError if target exists
-    return target
+    """独占创建 tmp → 完整写入 → fsync → os.rename 无覆盖落定（目标已存在即失败）。
+
+    临时文件所有权：O_CREAT|O_EXCL 独占创建 + fstat 身份；给定的临时路径已存在
+    → TempFileConflict（不删除、不覆盖、不重用）；失败时只清理本次创建且身份
+    一致的 tmp。**崩溃残留的 tmp 不由后续调用清理**（不按路径删未知文件；
+    由 T0 残留扫描列出）。
+    """
+    return _atomic_write(target, data, tmp_path=tmp_path, replace=False)
 
 
 def write_replace_atomic(target, data: bytes, tmp_path=None) -> Path:
-    """tmp → 完整写入 → flush + fsync → os.replace 原子替换（A-5 允许场景）。"""
-    target = Path(target)
-    tmp = Path(tmp_path) if tmp_path else target.parent / (
-        ".%s.%s.tmp" % (target.name, uuid.uuid4().hex[:8]))
-    if tmp.exists():
-        try:
-            os.remove(str(tmp))
-        except OSError:
-            pass
-    _fsync_write(tmp, data)
-    os.replace(str(tmp), str(target))
-    return target
+    """独占创建 tmp → 完整写入 → fsync → os.replace 原子替换（A-5 允许场景）。
+
+    同 write_new_atomic 的独占创建/身份/冲突规则；仅落定方式为 os.replace。
+    """
+    return _atomic_write(target, data, tmp_path=tmp_path, replace=True)
 
 
 def file_sha_or_none(path):
@@ -394,13 +498,65 @@ def _validate_backup_file(path) -> None:
         raise BackupError("backup quick_check not ok: %r" % (rows[:3],))
 
 
+def _sqlite_ro_uri(db_path) -> str:
+    """SQLite URI 只读打开（WAL 场景合规的只读源，§3.1）。"""
+    p = str(Path(db_path).resolve()).replace("\\", "/")
+    return "file:%s?mode=ro" % p
+
+
+def _exclusive_make_part(backups_dir: Path, base: str):
+    """本次独占创建 .part（带随机 token）；已有 .part 一律不删不用。"""
+    for _ in range(20):
+        token = uuid.uuid4().hex[:10]
+        part = backups_dir / ("%s.%s.part" % (base, token))
+        try:
+            fd = os.open(str(part), os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                         | getattr(os, "O_BINARY", 0), 0o600)
+        except FileExistsError:
+            continue
+        try:
+            ident = _identity_from_stat(os.fstat(fd))
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            continue
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return part, ident
+    raise BackupError("cannot create unique .part file under %s" % backups_dir)
+
+
+def _land_backup_noverwrite(part: Path, ident: dict, backups_dir: Path, base: str) -> Path:
+    """已校验 .part → 正式备份名：绝不覆盖已有备份；目标被并发占用则换唯一名重试。"""
+    for _ in range(100):
+        name = _unique_backup_name(backups_dir, base)
+        final = backups_dir / name
+        try:
+            os.rename(str(part), str(final))     # 无覆盖
+            return final
+        except FileExistsError:
+            continue                              # 并发出现同名 → 换下一个唯一名
+        except OSError as e:
+            if getattr(e, "winerror", None) in (183, 32, 5):
+                continue                          # 目标被占用/已存在 → 换名重试
+            raise
+    raise BackupError("cannot land backup without overwriting an existing file")
+
+
 def make_startup_safety_backup(db_path, backups_dir, kind: str = "protect",
                                now=None) -> Path:
-    """V12 §3.1 T3（protect）/ T10（normal）启动备份。
+    """V12 §3.1 T3（protect）/ T10（normal）启动备份（第二轮整改：只读源）。
 
-    独立只读源连接 + SQLite Backup API → 同目录 `.part` → 关闭 → quick_check
-    验证 → os.replace 落定。失败抛 BackupError（调用方重试 1 次或进流程 C）。
-    不依赖 Library（循环依赖消除，§3.1 第 5 条）。
+    - 源连接：SQLite URI `file:...?mode=ro` 只读打开（WAL 场景合规；不使用可写连接）
+    - SQLite Backup API 复制到本次独占创建的 `.part`（随机 token；不删已有 .part）
+    - 关闭 → quick_check 验证 → os.rename 无覆盖落定为正式名（不覆盖已有备份；
+      被并发占用时换唯一名重试）
+    - 失败只清理本次创建且身份一致的 .part，抛 BackupError
+    - 不依赖 Library（循环依赖消除，§3.1 第 5 条）
     """
     if kind not in ("protect", "normal"):
         raise ValueError("kind must be protect|normal")
@@ -413,18 +569,11 @@ def make_startup_safety_backup(db_path, backups_dir, kind: str = "protect",
         base = "catalog-protect-%s-%d.db" % (stamp, os.getpid())
     else:
         base = "catalog-%s.db" % stamp
+    part = None
+    part_ident = None
     try:
-        name = _unique_backup_name(backups_dir, base)
-    except BackupError:
-        raise
-    part = backups_dir / (name + ".part")
-    if part.exists():
-        try:
-            os.remove(str(part))
-        except OSError:
-            pass
-    try:
-        src = sqlite3.connect(str(db_path), timeout=30.0)
+        part, part_ident = _exclusive_make_part(backups_dir, base)
+        src = sqlite3.connect(_sqlite_ro_uri(db_path), uri=True, timeout=30.0)
         try:
             dst = sqlite3.connect(str(part))
             try:
@@ -434,21 +583,15 @@ def make_startup_safety_backup(db_path, backups_dir, kind: str = "protect",
         finally:
             src.close()
         _validate_backup_file(part)
-        final = backups_dir / name
-        os.replace(str(part), str(final))     # A-5：备份 .part → 正式名
+        final = _land_backup_noverwrite(part, part_ident, backups_dir, base)
+        part = None                       # 已落定（改名走），无需清理
     except BackupError:
-        try:
-            if part.exists():
-                os.remove(str(part))
-        except OSError:
-            pass
+        if part is not None:
+            _discard_own_tmp(part, part_ident)
         raise
     except Exception as e:
-        try:
-            if part.exists():
-                os.remove(str(part))
-        except OSError:
-            pass
+        if part is not None:
+            _discard_own_tmp(part, part_ident)
         raise BackupError("startup backup failed: %s" % e) from e
     if kind == "normal":
         try:
@@ -532,19 +675,10 @@ def write_baseline_file(root, recovery_id, backup_path, backup_rec, rows) -> Pat
     rep_dir = root / "recovery_reports"
     rep_dir.mkdir(parents=True, exist_ok=True)
     final = baseline_file_path(root, recovery_id)
-    tmp = rep_dir / ("%s-baseline.json.%s.tmp" % (recovery_id, recovery_id))
     doc = _baseline_doc(root, recovery_id, backup_path, backup_rec, rows)
     data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
-    try:
-        write_new_atomic(final, data, tmp_path=tmp)
-    except Exception:
-        # 规则 2：基线文件写入/校验失败 → 清理本次未落定的基线 tmp（只删本次创建者）
-        try:
-            if tmp.exists():
-                os.remove(str(tmp))
-        except OSError:
-            pass
-        raise
+    # 唯一 tmp + 独占创建；失败时由 write_new_atomic 只清理本次创建且身份一致的 tmp
+    write_new_atomic(final, data)
     # 重新读取校验：JSON 可解析、rows 排序后 sha256 == list_sha256、计数一致
     back = json.loads(final.read_text(encoding="utf-8"))
     s = fk_summary(back.get("rows") or [])
@@ -621,8 +755,7 @@ def rebuild_baseline_from_backup(root, M) -> tuple:
             "rows": rows,
         }
         data = json.dumps(doc, ensure_ascii=False).encode("utf-8")
-        tmp = rep_dir / ("%s-baseline.json.%s.tmp" % (rid, rid))
-        write_replace_atomic(target, data, tmp_path=tmp)
+        write_replace_atomic(target, data)
         ok, _rows, reason = read_baseline_file_check(root, fb)
         if not ok:
             return False, None, "rebuilt baseline verify failed: %s" % reason
@@ -669,10 +802,8 @@ def write_recovery_report(root, M, *, result: str = "completed",
     }
     if extra:
         doc.update(extra)
-    tmp = rep_dir / ("%s.json.%s.tmp" % (rid, rid))
     write_replace_atomic(report_file_path(root, rid),
-                         json.dumps(doc, ensure_ascii=False).encode("utf-8"),
-                         tmp_path=tmp)
+                         json.dumps(doc, ensure_ascii=False).encode("utf-8"))
     return report_file_path(root, rid)
 
 

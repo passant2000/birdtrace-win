@@ -146,15 +146,6 @@ class RecoveryDB:
                 pass
             return False, None, "integrity_error: %s" % e
 
-    def set_setting(self, key, value):
-        w = self._writer()
-        cur = w.execute("UPDATE settings SET value=? WHERE key=?", (value, key))
-        if cur.rowcount == 0:
-            w.execute("INSERT INTO settings(key,value) VALUES(?,?)", (key, value))
-        w.commit()
-        return cur.rowcount
-
-
 # ================================================================ helpers
 def _exists(p):
     return bool(p) and os.path.exists(str(p))
@@ -280,6 +271,9 @@ def _reconcile_entry(rdb, kind, e, root, needs):
             dh = _sha(dst)
             if h and dh != h:
                 return "nu", "dst hash != record"
+            if _exists(src):
+                # src 与 dst 同时存在（内容相同也无从判断哪份是目标）→ 交人工，不删不猜
+                return "nu", "src and dst both exist (conflict; do not decide which to keep)"
             row = rdb.photo_by_id(pid) if pid is not None else None
             if row is None:
                 return "nu", "photo_id missing in DB"
@@ -390,25 +384,47 @@ def _safe_remove_src(src, dst):
         return False
 
 
+KNOWN_OPS = ("import_move", "import_copy", "rename_batch", "copy_export", "relink")
+
+
+def _unconverged(out: dict, msg: str):
+    """记录「对账未收敛」：ok=False + converged=False + message（首条）。"""
+    out["converged"] = False
+    out["ok"] = False
+    out["errors"].append(msg)
+    if not out["message"]:
+        out["message"] = msg
+
+
 def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
-    """T6–T9：读 ops_journal，逐 entry 对账（recovery-mode 受限层）。"""
+    """T6–T9：读 ops_journal，逐 entry 对账（recovery-mode 受限层）。
+
+    收敛判定（P0 整改）：
+    - 只有「无日志 / 每条 entry 都 done|aborted|rolled_back」才是收敛
+      （converged=True 且 ok=True）；
+    - 任何 needs_user（日志损坏 / 未知操作类型 / 状态未知 / hash 不符 / 冲突 /
+      受限 INSERT 失败等）、仍有未完成 entry、日志写回失败、日志删除失败、
+      旧库缺最小列集 —— 都使 converged=False、ok=False；
+    - 调用方（startup_gate）必须检查 converged（不能只看 ok）→ 未收敛不得
+      T10 正常备份 / T11 Library / 迁移，保留 .forced_exit.marker 与保护备份。
+    """
     root = Path(root)
     P = S.lib_paths(root)
     notices = notices if notices is not None else []
-    out = {"ok": True, "processed": 0, "needs_user": [], "message": ""}
+    out = {"ok": True, "converged": True, "processed": 0,
+           "needs_user": [], "errors": [], "message": ""}
     jdir = P["journal"]
     if not jdir.is_dir():
-        return out                       # 无日志 = 无待对账操作
+        return out                       # 无日志 = 无待对账操作（收敛）
     try:
         rdb = RecoveryDB(P["db"])
     except RestrictedLayerUnavailable as e:
-        out["ok"] = False
-        out["message"] = "旧库缺最小列集/表，recovery-mode 无法对账：%s" % e
+        _unconverged(out, "旧库缺最小列集/表，recovery-mode 无法对账：%s" % e)
         notices.append(out["message"])
         return out
     except Exception as e:
-        out["ok"] = False
-        out["message"] = "recovery-mode 打开失败：%s" % e
+        _unconverged(out, "recovery-mode 打开失败：%s" % e)
+        notices.append(out["message"])
         return out
     try:
         files = sorted(f for f in jdir.glob("*.json")
@@ -416,10 +432,10 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
         for jf in files:
             try:
                 op = json.loads(jf.read_text(encoding="utf-8"))
-                if not isinstance(op, dict):
-                    raise ValueError("journal is not an object")
+                if not isinstance(op, dict) or not isinstance(op.get("entries"), list):
+                    raise ValueError("journal structure invalid")
             except Exception as e:
-                # 日志损坏 → 改名留证、needs_user、不自动动文件
+                # 日志损坏 → 改名留证（不删）、needs_user、不自动动文件；并判未收敛
                 try:
                     dst = jf.with_name("%s.corrupt-%s.json"
                                        % (jf.stem, time.strftime("%Y%m%d-%H%M%S")))
@@ -430,47 +446,72 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                       "file": str(dst)}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
+                _unconverged(out, "日志 JSON 损坏，需人工处理：%s" % jf.name)
                 continue
             kind = op.get("kind")
             entries = op.get("entries") or []
-            all_done = True
-            for idx, e in enumerate(entries):
-                if e.get("state") in ("done", "aborted", "rolled_back"):
-                    continue
-                try:
-                    st, detail = _reconcile_entry(rdb, kind, e, root, out["needs_user"])
-                except Exception as ex:  # 单项异常 → 交人工，不猜
-                    st, detail = "nu", "reconcile exception: %s" % ex
-                out["processed"] += 1
-                if st == "done":
-                    e["state"] = "done"
-                elif st == "pending":
-                    all_done = False
-                else:
-                    e["state"] = "needs_user"
-                    it = {"op": op.get("op_id") or op.get("id") or jf.stem,
-                          "idx": e.get("idx", idx), "reason": detail,
-                          "src": e.get("src"), "dst": e.get("dst"),
-                          "photo_id": e.get("photo_id")}
-                    out["needs_user"].append(it)
-                    _append_attention(root, it)
-            # 写回日志（含 actual_photo_id / state）
+            if kind not in KNOWN_OPS:
+                # 未知操作类型：不改日志、不动任何文件 → needs_user + 未收敛
+                it = {"op": op.get("op_id") or jf.stem, "reason": "unknown_kind",
+                      "kind": kind}
+                out["needs_user"].append(it)
+                _append_attention(root, it)
+                _unconverged(out, "未知操作类型 %r（%s）需人工处理" % (kind, jf.name))
+                continue
+            # 逐 entry 对账；pending 表示已推进事实（如 tmp→dst）→ 再跑一轮直到无进展
+            for _round in range(8):
+                progressed = False
+                for idx, e in enumerate(entries):
+                    if e.get("state") in ("done", "aborted", "rolled_back",
+                                          "needs_user"):
+                        continue
+                    try:
+                        st, detail = _reconcile_entry(rdb, kind, e, root,
+                                                      out["needs_user"])
+                    except Exception as ex:      # 单项异常 → 交人工，不猜
+                        st, detail = "nu", "reconcile exception: %s" % ex
+                    out["processed"] += 1
+                    if st == "done":
+                        e["state"] = "done"
+                        progressed = True
+                    elif st == "pending":
+                        progressed = True
+                    else:
+                        e["state"] = "needs_user"
+                        it = {"op": op.get("op_id") or op.get("id") or jf.stem,
+                              "idx": e.get("idx", idx), "reason": detail,
+                              "src": e.get("src"), "dst": e.get("dst"),
+                              "photo_id": e.get("photo_id")}
+                        out["needs_user"].append(it)
+                        _append_attention(root, it)
+                        _unconverged(out, "entry 需人工处理（%s #%s）：%s"
+                                     % (jf.name, e.get("idx", idx), detail))
+                if not progressed:
+                    break
+            unfinished = [e for e in entries
+                          if e.get("state") not in ("done", "aborted", "rolled_back")]
+            if unfinished:
+                _unconverged(out, "op %s 仍有 %d 条未完成" % (jf.name, len(unfinished)))
+            all_done = not unfinished
+            # 写回日志（state / actual_photo_id）：失败不得当成成功，也不得删日志
             try:
                 data = json.dumps(op, ensure_ascii=False).encode("utf-8")
-                P2 = jf
-                tmp = jf.with_name(jf.name + ".reconcile.tmp")
-                S.write_replace_atomic(P2, data, tmp_path=tmp)
-            except OSError:
-                pass
-            if all_done and all(e.get("state") in ("done", "aborted", "rolled_back")
-                                for e in entries):
+                S.write_replace_atomic(jf, data)       # 唯一 tmp（独占创建）
+            except Exception as e:
+                _unconverged(out, "日志写回失败（%s）：%s" % (jf.name, e))
+                continue
+            if all_done:
                 try:
-                    os.remove(str(jf))       # op 全部 done → 删日志
-                except OSError:
+                    os.remove(str(jf))                 # 全部 done → 删日志
+                except FileNotFoundError:
                     pass
+                except OSError as e:
+                    _unconverged(out, "日志删除失败（%s）：%s" % (jf.name, e))
         if out["needs_user"]:
             notices.append("上次文件操作有 %d 项需要人工确认（见 _needs_attention.json）"
                            % len(out["needs_user"]))
+        if not out["converged"]:
+            notices.append("上次未完成操作对账未收敛：%s" % (out.get("message") or ""))
     finally:
         rdb.close()
     return out
