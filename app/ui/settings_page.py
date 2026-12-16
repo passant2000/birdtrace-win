@@ -1159,11 +1159,18 @@ class SettingsPage(QWidget):
     def _backup_now(self):
         dst = self.lib.maybe_backup(force=True)
         self.bk_label.setText(self.lib.last_backup_info())
+        from PySide6.QtWidgets import QMessageBox
         if dst:
-            from PySide6.QtWidgets import QMessageBox
             QMessageBox.information(
                 self, t("备份完成", "Backup done"),
                 t(f"已备份到：\n{dst}", f"Backed up to:\n{dst}"))
+        else:
+            # B1 DB-003: 手动备份失败必须有明确提示（不再静默）
+            QMessageBox.warning(
+                self, t("备份失败", "Backup failed"),
+                t("数据库备份失败：请检查磁盘空间、库目录 backups/ 权限或文件占用后重试。",
+                  "Database backup failed: check free disk space, write permission "
+                  "on backups/ or file locks and retry."))
 
     def _open_lib(self):
         import subprocess

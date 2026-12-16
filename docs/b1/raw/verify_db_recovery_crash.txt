@@ -1,0 +1,233 @@
+[PASS] G1 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G2 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G3 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G4 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G5 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G6 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G7 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G7b outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS] G8 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G9 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G10 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G11 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G12 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G13 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G13b outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G14 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G15 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G16 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G17 outcome completed -- status=completed reason=
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G9a outcome needs_user + reason tmp_identity_unrecorded -- needs_user/tmp_identity_unrecorded
+[PASS] G9a T untouched (bytes unchanged)
+[PASS] G9a marker kept (stage needs_user)
+[PASS] G9a retry after user removes T -> completed -- completed/
+[PASS]   D == backup sha -- 237c30df49a4
+[PASS]   quick_check ok
+[PASS]   marker deleted
+[PASS]   report written
+[PASS]   baseline kept
+[PASS]   backup untouched
+[PASS]   archive db kept (not deleted)
+[PASS]   archive wal kept (not deleted)
+[PASS]   archive shm kept (not deleted)
+[PASS] G18 outcome rolled_back -- status=rolled_back reason=
+[PASS]   db restored to original bytes
+[PASS]   wal restored to original bytes
+[PASS]   shm restored to original bytes
+[PASS]   marker deleted
+[PASS]   restore-failed db kept
+[PASS]   archives gone
+[PASS] G19 outcome rolled_back -- status=rolled_back reason=
+[PASS]   db restored to original bytes
+[PASS]   wal restored to original bytes
+[PASS]   shm restored to original bytes
+[PASS]   marker deleted
+[PASS]   restore-failed db kept
+[PASS]   archives gone
+[PASS] G20 outcome rolled_back -- status=rolled_back reason=
+[PASS]   db restored to original bytes
+[PASS]   wal restored to original bytes
+[PASS]   shm restored to original bytes
+[PASS]   marker deleted
+[PASS]   restore-failed db kept
+[PASS]   archives gone
+[PASS] NEEDS_USER outcome needs_user (no auto action) -- needs_user/test_reason
+[PASS]   originals untouched
+[PASS]   marker kept
+[PASS] ROLLBACK_FAILED outcome rollback_failed (no auto action) -- rollback_failed/rollback_failed
+[PASS]   originals untouched
+[PASS]   marker kept
+------------------------------------------------------------------------
+G SUMMARY: 229 passed, 0 failed
+G RESULT: PASS
+EXIT_CODE=0

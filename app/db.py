@@ -336,39 +336,74 @@ class Library:
         # 自定义标签/作品集(1.0冲刺⑭⑮, 外部总纲吸收项): 照片↔标签/
         # 照片↔作品集双多对多; 标签扁平无层级无颜色(拍板), 作品集名
         # 避开星级"收藏"撞名(拍板)
-        if not self.conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='tags'").fetchone():
-            self.conn.execute(
-                "CREATE TABLE tags("
-                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                "name TEXT NOT NULL UNIQUE)")
-            self.conn.execute(
-                "CREATE TABLE photo_tags("
-                "photo_id INTEGER NOT NULL REFERENCES photos(id) "
-                "  ON DELETE CASCADE,"
-                "tag_id INTEGER NOT NULL REFERENCES tags(id) "
-                "  ON DELETE CASCADE,"
-                "PRIMARY KEY(photo_id, tag_id))")
-        if not self.conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='collections'").fetchone():
-            self.conn.execute(
-                "CREATE TABLE collections("
-                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                "name TEXT NOT NULL UNIQUE,"
-                "created_at TEXT DEFAULT (datetime('now','localtime')))")
-            self.conn.execute(
-                "CREATE TABLE collection_photos("
-                "collection_id INTEGER NOT NULL REFERENCES collections(id) "
-                "  ON DELETE CASCADE,"
-                "photo_id INTEGER NOT NULL REFERENCES photos(id) "
-                "  ON DELETE CASCADE,"
-                "sort_order INTEGER DEFAULT 0,"
-                "added_at TEXT DEFAULT (datetime('now','localtime')),"
-                "PRIMARY KEY(collection_id, photo_id))")
+        # B1 DB-008: 主表与关联表分别检查（升级中途退出也能补建/修复）
+        self._migrate_assoc_tables()
         self._dedupe_records()
         self._refresh_species_pinyin_if_stale()
+
+    def _ensure_assoc_table(self, name, ddl, required_cols, alterable_cols=()):
+        """DB-008: 单表结构核对与补齐（幂等；只增不删）。"""
+        import time as _t
+        row = self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (name,)).fetchone()
+        if not row:
+            self.conn.execute(ddl)
+            return
+        cols = [r["name"] for r in self.conn.execute(
+            'PRAGMA table_info("%s")' % name)]
+        missing = [c for c in required_cols if c not in cols]
+        if missing:
+            # 异常结构（缺关键列）：旧表改名留证（保留数据，不删除），按标准结构重建
+            legacy = "%s__legacy_%s" % (name, _t.strftime("%Y%m%d%H%M%S"))
+            self.conn.execute('ALTER TABLE "%s" RENAME TO "%s"' % (name, legacy))
+            self.conn.execute(ddl)
+            return
+        for col, coldef in (alterable_cols or ()):
+            if col not in cols:
+                self.conn.execute(
+                    'ALTER TABLE "%s" ADD COLUMN %s %s' % (name, col, coldef))
+
+    def _migrate_assoc_tables(self):
+        """DB-008: tags/photo_tags、collections/collection_photos 各自分别检查。
+        修复「只检查主表 → 关联表缺失永远不补建」的迁移缺口；重复执行幂等。"""
+        self._ensure_assoc_table(
+            "tags",
+            "CREATE TABLE tags(id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "name TEXT NOT NULL UNIQUE)",
+            ("id", "name"))
+        self._ensure_assoc_table(
+            "photo_tags",
+            "CREATE TABLE photo_tags("
+            "photo_id INTEGER NOT NULL REFERENCES photos(id) "
+            "  ON DELETE CASCADE,"
+            "tag_id INTEGER NOT NULL REFERENCES tags(id) "
+            "  ON DELETE CASCADE,"
+            "PRIMARY KEY(photo_id, tag_id))",
+            ("photo_id", "tag_id"))
+        self._ensure_assoc_table(
+            "collections",
+            "CREATE TABLE collections("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "name TEXT NOT NULL UNIQUE,"
+            "created_at TEXT DEFAULT (datetime('now','localtime')))",
+            ("id", "name", "created_at"),
+            alterable_cols=[("created_at",
+                             "TEXT DEFAULT (datetime('now','localtime'))")])
+        self._ensure_assoc_table(
+            "collection_photos",
+            "CREATE TABLE collection_photos("
+            "collection_id INTEGER NOT NULL REFERENCES collections(id) "
+            "  ON DELETE CASCADE,"
+            "photo_id INTEGER NOT NULL REFERENCES photos(id) "
+            "  ON DELETE CASCADE,"
+            "sort_order INTEGER DEFAULT 0,"
+            "added_at TEXT DEFAULT (datetime('now','localtime')),"
+            "PRIMARY KEY(collection_id, photo_id))",
+            ("collection_id", "photo_id"),
+            alterable_cols=[("sort_order", "INTEGER DEFAULT 0"),
+                            ("added_at",
+                             "TEXT DEFAULT (datetime('now','localtime'))")])
 
     def _dedupe_records(self):
         """自愈: 同一照片同一rank多条记录(0.8.0-test3识别与sidecar回填
@@ -436,6 +471,8 @@ class Library:
             conn = sqlite3.connect(self.db_path, timeout=30.0)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA busy_timeout=30000")
+            # B1 DB-004: 每个连接都要启用外键（SCHEMA 里的 PRAGMA 只对首个连接生效）
+            conn.execute("PRAGMA foreign_keys=ON")
             self._local.conn = conn
         return conn
 
@@ -3558,34 +3595,24 @@ class Library:
                      force: bool = False) -> Path | None:
         """距上次备份超过24h时, 备份catalog.db到 <库>/backups/。
 
-        用SQLite backup API(对WAL安全), 保留最近keep份; 失败静默(仅打印)。
-        返回备份文件路径; 未备份返回None。
-        (不做"库无变化跳过": WAL模式下主库mtime不可靠, 而库文件很小,
-         每天一份的成本可忽略)
+        B1（DB-002/DB-003）: 备份名含秒（同秒多次自动避让不覆盖）；复用
+        启动备份的同一验证逻辑（独立连接 + Backup API + quick_check 验证 +
+        .part 原子落定）；失败返回 None（设置页手动备份据此弹明确提示）。
         """
         import time
         try:
-            bdir = self.root / "backups"
-            bdir.mkdir(exist_ok=True)
             now = time.time()
             last_at = self.get_setting("last_backup_at", "")
             if not force and last_at and now - float(last_at) < min_interval_h * 3600:
                 return None
-            stamp = time.strftime("%Y%m%d-%H%M")
-            dst = bdir / f"catalog-{stamp}.db"
-            src = self.conn  # 线程本地连接
-            import sqlite3
-            with sqlite3.connect(dst) as dst_conn:
-                src.backup(dst_conn)
+            from .core.db_safety import (make_startup_safety_backup,
+                                         prune_normal_backups)
+            dst = make_startup_safety_backup(self.db_path, self.root / "backups",
+                                             kind="normal")
+            if keep != 7:
+                prune_normal_backups(self.root / "backups", keep=keep)
             self.set_setting("last_backup_at", str(now))
-            # 只保留最近keep份
-            backups = sorted(bdir.glob("catalog-*.db"))
-            for old in backups[:-keep]:
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
-            print(f"backup: {dst.name} (保留{min(len(backups), keep)}份)")  # i18n:ok
+            print(f"backup: {dst.name}")  # i18n:ok
             return dst
         except Exception as e:
             print(f"backup failed: {e}")
