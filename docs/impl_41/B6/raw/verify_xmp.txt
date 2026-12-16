@@ -1,0 +1,59 @@
+$ D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_xmp.py
+
+[1] build/read
+  ✓ 关键词入段
+  ✓ 日期入段
+  ✓ 版权入段
+  ✓ xpacket 头
+D:\tmp2\_task_b6\tools\verify_xmp.py:57: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  px0 = list(im0.convert("RGB").getdata())
+[2] write/replace/pixels
+  ✓ 原图可能有/没有XMP, 读接口不炸
+  ✓ 首次写入成功
+  ✓ 读回含关键词
+D:\tmp2\_task_b6\tools\verify_xmp.py:67: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  px1 = list(im1.convert("RGB").getdata())
+  ✓ 像素逐点不动 (699392px)
+  ✓ 二次写入(替换)
+  ✓ 旧段被整段替换
+  ✓ XMP 元数据只有一份
+  ✓ JPEG 结构仍可验证
+  ✓ 无临时文件残留 ([])
+[3] guard
+  ✓ PNG 拒写
+  ✓ PNG 读=None
+  ✓ 超64KB段拒写
+[4] hooks
+species filled: 11171
+  ✓ 默认关
+  ✓ 默认关: set_confirmed 不写文件
+  ✓ 开启后自动写(斑头大翠鸟…)
+  ✓ 版权声明单源入段
+  ✓ 批量入口返回成功
+  ✓ 不存在照片=False
+  ✓ 批量改判写回新种
+[5] fault injection (monkeypatch)
+  ✓ replace 前7次拒绝第8次成功→True (尝试8次, 耗时1.89s)
+  ✓ 重试成功后文件已更新
+  ✓ 无临时文件残留 ([])
+  ✓ 建临时文件前2次拒绝第3次成功→True (尝试3次, 耗时0.38s)
+  ✓ 无临时文件残留 ([])
+  ✓ replace 始终拒绝→False (耗时1.99s)
+  ✓ 原件逐字节不变
+  ✓ 最终失败也已清理临时文件 ([])
+  ✓ 退避有上限: 耗时<3s (实际1.99s)
+  ✓ 不可重试 OSError(FileNotFoundError)→False
+  ✓ 没走退避重试: 快速失败 (实际0.167s < 1s)
+  ✓ 原件仍逐字节不变
+  ✓ 无临时文件残留 ([])
+  ✓ 写临时文件遇不可重试 OSError(ENOSPC)→False (耗时0.005s)
+  ✓ 原件逐字节不变
+  ✓ 建出后失败也清掉刚建的临时文件 ([])
+  ✓ 首次写入拒绝→重试第2次成功→True (写入尝试2次, 耗时0.23s)
+  ✓ os.replace 只被调用1次 (实际1次)
+  ✓ 文件已更新
+  ✓ 第一次失败建的临时文件已被清掉 ([])
+
+ALL PASS
+
+EXIT_CODE=0

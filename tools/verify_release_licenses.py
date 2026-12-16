@@ -115,6 +115,109 @@ def main() -> int:
         check(count_dirs(out) == n_dirs_before,
               f"重复调用目录数不变({n_dirs_before})")
 
+        # ---- [6] LIC-001 内部例外清单 ----
+        print("[6] 内部例外清单机制(LIC-001)")
+        sys.path.insert(0, str(PROJ / "packaging"))
+        import runtime_manifest as rm
+        exc_doc, exc_errs = rm.load_license_exceptions()
+        check(not exc_errs, f"packaging/license_exceptions.json 合法({exc_errs})")
+        check(exc_doc.get("note") == rm.EXCEPTION_NOTE,
+              "note 明确为 internal accepted-risk record; NOT a license grant")
+        _resources = {e.get("resource") for e in exc_doc.get("exceptions") or []}
+        check(_resources == {"amap:keyless-tiles",
+                             "assets/map/china_provinces.json"},
+              f"仅收录 2 项已拍板资源({sorted(_resources)})")
+        check(not any(any(ch in str(e.get("resource") or "") for ch in "*?[]")
+                      for e in exc_doc.get("exceptions") or []),
+              "例外资源精确匹配，无通配符")
+        # 例外不自动扩展：野生 * 通配符/缺字段应被 validator 拒绝
+        bad_doc = {"note": rm.EXCEPTION_NOTE, "exceptions": [
+            {"resource": "assets/*", "reason": "x", "decided_by": "x",
+             "decided_at": "x", "scope": "x"}]}
+        check(bool(rm.validate_license_exceptions(bad_doc)),
+              "通配符例外被拒绝")
+
+        # ---- [7] LIC-002 严格组件核对（临时 fake dist / 清单路径） ----
+        print("[7] 严格许可组件核对(LIC-002 fake dist)")
+        fake = Path(td) / "fake_dist"
+        fake_lic = fake / "licenses"
+        for dname, fname in (("alpha-1.2.3", "LICENSE"),
+                             ("beta-2.0", "LICENSE.txt"),
+                             ("pyinstaller-6.0", "COPYING.txt")):
+            (fake_lic / dname).mkdir(parents=True, exist_ok=True)
+            (fake_lic / dname / fname).write_text("license text",
+                                                  encoding="utf-8")
+        (fake / "assets" / "map").mkdir(parents=True, exist_ok=True)
+        (fake / "assets" / "map" / "china_provinces.json").write_text(
+            "{}", encoding="utf-8")
+        fake_reqs = Path(td) / "fake_requirements.txt"
+        fake_reqs.write_text("alpha>=1\nbeta\nPyInstaller\n",
+                             encoding="utf-8")
+        fake_exc = Path(td) / "fake_exceptions.json"
+        import json as _json
+        okay_exc = {"note": rm.EXCEPTION_NOTE, "exceptions": [
+            {"resource": "amap:keyless-tiles", "reason": "r",
+             "decided_by": "d", "decided_at": "2026-12-16", "scope": "s"},
+            {"resource": "assets/map/china_provinces.json", "reason": "r",
+             "decided_by": "d", "decided_at": "2026-12-16", "scope": "s"}]}
+        fake_exc.write_text(_json.dumps(okay_exc), encoding="utf-8")
+        r_ok = rm.verify_dist_license_components(
+            fake, exceptions_path=fake_exc, requirements_file=fake_reqs)
+        check(r_ok["ok"], f"fake dist 许可齐全 → ok({r_ok['missing']})")
+        check(len(r_ok["components"]) == 3
+              and {c["name"] for c in r_ok["components"]}
+              == {"alpha", "beta", "PyInstaller"},
+              f"组件清单/版本记录({[c.get('version') for c in r_ok['components']]})")
+        check(set(r_ok["exceptions"]) == {
+            "amap:keyless-tiles", "assets/map/china_provinces.json"},
+            f"例外项被记录({r_ok['exceptions']})")
+        # 缺一个依赖许可 → 失败并列出缺项
+        shutil.rmtree(fake_lic / "beta-2.0")
+        r_bad = rm.verify_dist_license_components(
+            fake, exceptions_path=fake_exc, requirements_file=fake_reqs)
+        check(not r_bad["ok"] and any(
+            m.get("component") == "beta" for m in r_bad["missing"]),
+            f"缺 beta 许可 → 失败并列出缺项({r_bad['missing']})")
+        # 数据文件不在例外清单 → 失败
+        (fake_lic / "beta-2.0").mkdir()
+        (fake_lic / "beta-2.0" / "LICENSE").write_text("x", encoding="utf-8")
+        no_data_exc = {"note": rm.EXCEPTION_NOTE, "exceptions": [
+            okay_exc["exceptions"][0]]}
+        fake_exc2 = Path(td) / "fake_exceptions2.json"
+        fake_exc2.write_text(_json.dumps(no_data_exc), encoding="utf-8")
+        r_bad2 = rm.verify_dist_license_components(
+            fake, exceptions_path=fake_exc2, requirements_file=fake_reqs)
+        check(not r_bad2["ok"] and any(
+            m.get("component") == "assets/map/china_provinces.json"
+            for m in r_bad2["missing"]),
+            f"china_provinces 无例外 → 失败并列缺项({r_bad2['missing']})")
+        # 例外清单允许精确 pip 组件（机制；生产清单不含此类条目）
+        exc3 = {"note": rm.EXCEPTION_NOTE, "exceptions": [
+            *okay_exc["exceptions"],
+            {"resource": "pip:gamma", "reason": "r", "decided_by": "d",
+             "decided_at": "2026-12-16", "scope": "s"}]}
+        fake_exc3 = Path(td) / "fake_exceptions3.json"
+        fake_exc3.write_text(_json.dumps(exc3), encoding="utf-8")
+        fake_reqs3 = Path(td) / "fake_requirements3.txt"
+        fake_reqs3.write_text("alpha\nbeta\nPyInstaller\ngamma\n",
+                              encoding="utf-8")
+        r_exc = rm.verify_dist_license_components(
+            fake, exceptions_path=fake_exc3, requirements_file=fake_reqs3)
+        check(r_exc["ok"] and "pip:gamma" in r_exc["exceptions"],
+              f"精确例外条目允许且记录({r_exc.get('exceptions')})")
+
+        # ---- [8] 真实依赖收集 + 严格核对（临时 dist 结构） ----
+        print("[8] 真实依赖严格核对")
+        (Path(td) / "assets" / "map").mkdir(parents=True, exist_ok=True)
+        (Path(td) / "assets" / "map" / "china_provinces.json").write_text(
+            "{}", encoding="utf-8")
+        r_real = rm.verify_dist_license_components(
+            Path(td), exceptions_path=rm.LICENSE_EXCEPTIONS,
+            requirements_file=mr.REQS_FILE)
+        check(r_real["ok"],
+              f"真实收集的 licenses/ + 例外清单通过严格核对"
+              f"({r_real['missing'][:4]} errs={r_real['errors'][:2]})")
+
     if FAILED["v"]:
         print("FAILED")
         return 1

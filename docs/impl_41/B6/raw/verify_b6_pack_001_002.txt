@@ -1,0 +1,51 @@
+$ D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b6_pack_001_002.py
+
+[1] 出厂快照校验
+  PASS 缺失清单 → snapshot_missing(snapshot_missing)
+  PASS 损坏 JSON → snapshot_corrupt(snapshot_corrupt)
+  PASS format 不对 → snapshot_corrupt(snapshot_corrupt)
+  PASS 越界路径 → snapshot_corrupt(snapshot_corrupt)
+  PASS 非法 sha256 → snapshot_corrupt(snapshot_corrupt)
+[2] 多次增量更新 → 恢复出厂快照（真实 apply_pending 链路）
+  PASS 暂存 v1 accepted=1
+  PASS 应用 v1 成功 ()
+  PASS 暂存 v2 accepted=1
+  PASS 应用 v2 成功 ()
+  PASS 暂存 v3 accepted=2
+  PASS 应用 v3 成功 ()
+  PASS 增量更新后 data_version_applied=v3
+  PASS 恢复 3 个与出厂不一致/缺失文件（实际 3）
+  PASS 多余管理文件被移除(['bird_culture.sqlite'])
+  PASS 恢复后 cn_name_overrides.json 逐字节==出厂快照
+  PASS 恢复后 regions.json 逐字节==出厂快照
+  PASS 恢复后 country_zh.json 逐字节==出厂快照
+  PASS 恢复后 iucn_status.json 逐字节==出厂快照
+  PASS 非管理/非白名单文件未被动
+  PASS 快照外的管理文件已移除
+  PASS 恢复后 data_version_applied 清空
+  PASS 恢复前备份当前状态到 data_backup/restore-*(C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_b6_pack_n2cbet2y\lib\data_backup\restore-20261216-210117)
+  PASS 恢复前备份含修改前内容：cn_name_overrides.json
+  PASS 恢复前备份含修改前内容：regions.json
+  PASS 恢复前备份含修改前内容：country_zh.json
+  PASS 恢复前备份含修改前内容：bird_culture.sqlite
+  PASS 新增一个 restore 备份目录，原增量备份保留
+  PASS 无恢复临时文件残留([])
+[3] 重复恢复幂等
+  PASS 重复恢复 restored=0 不新建备份({'restored': 0, 'from': 'builtin_snapshot', 'data_version': 'factory-2026-01', 'backup': None, 'unchanged': 4, 'removed': []})
+  PASS 重复恢复文件不变
+  PASS 重复恢复不新增备份目录
+[4] 快照来源缺失 → 报错且不修改
+  PASS 找不到出厂副本 → snapshot_source_missing(snapshot_source_missing)
+  PASS 报错时文件未被修改
+  PASS 预检失败不创建 restore 备份目录
+[5] 中途失败回滚（无半恢复）
+  PASS 中途失败 → restore_failed(restore_failed)
+  PASS 回滚后逐文件与恢复前一致（新建的 A 被删、已改的保持原样）
+  PASS 回滚删除了本次新建的出厂文件
+  PASS 已替换文件已回滚到恢复前内容
+  PASS 回滚后无临时文件残留([])
+  PASS 失败场景恢复前备份仍保留（供人工核对）
+
+ALL PASS
+
+EXIT_CODE=0

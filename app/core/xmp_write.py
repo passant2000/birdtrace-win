@@ -16,6 +16,9 @@
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import io
 import os
 import re
 import struct
@@ -25,6 +28,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 XMP_NS_HDR = b"http://ns.adobe.com/xap/1.0/\x00"
+XMP_NS_EXT_HDR = b"http://ns.adobe.com/xmp/extension/\x00"
+XMP_NS_DC = "http://purl.org/dc/elements/1.1/"
+XMP_NS_PHOTOSHOP = "http://ns.adobe.com/photoshop/1.0/"
+XMP_NS_META = "adobe:ns:meta/"
+XMP_NS_BT = "https://birdtrace.app/ns/1.0/"
+XMP_APP1_MAX_PAYLOAD = 65533
+XMP_MAX_PACKET_BYTES = XMP_APP1_MAX_PAYLOAD - len(XMP_NS_HDR)
+XMP_BACKUP_KEEP = 20
 # xmp:Rating 所在命名空间(星级写回 WP-R 2026-12-13; 读端 app.exif 同口径)
 XMP_NS_XAP = "http://ns.adobe.com/xap/1.0/"
 # Windows 资源管理器(WIC) XMP 分级命名空间, 与 EXIF 0x4746/0x4749 配套
@@ -300,8 +311,20 @@ def _rebuild_jpeg(data: bytes, exif_action: bytes | None = None,
     return bytes(out)
 
 
-def _atomic_write(fp: Path, content: bytes) -> bool:
-    """同卷唯一临时文件 + 瞬时占用退避重试 + os.replace 原子落盘。
+class _XmpAbort(Exception):
+    """结构化中止原因（写入前/验证/备份阶段；调用方转成 reason/detail）。"""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(detail or reason)
+        self.reason = reason
+        self.detail = detail
+
+
+def _atomic_write_result(fp: Path, content: bytes, pre_replace=None) -> dict:
+    """同卷唯一临时文件 + flush/fsync + 可选替换前校验/备份 + os.replace。
+
+    pre_replace(tmp_path) 在临时文件完整落盘后、替换前调用；它可以读回
+    临时文件做全量验证、备份原 XMP 包；抛 _XmpAbort 则中止且原文件不变。
     任一步最终失败都尽力清理临时文件, 原件保持逐字节不变。"""
     tmp: Path | None = None
     try:
@@ -312,6 +335,8 @@ def _atomic_write(fp: Path, content: bytes) -> bool:
             try:
                 with os.fdopen(fd, "wb") as f:
                     f.write(content)
+                    f.flush()
+                    os.fsync(f.fileno())
             except BaseException:
                 try:                    # fdopen 本身失败时兜底, 防句柄泄漏
                     os.close(fd)
@@ -325,33 +350,829 @@ def _atomic_write(fp: Path, content: bytes) -> bool:
                 raise
             return Path(name)
         tmp = _retry_transient(_make_tmp)
+        info = {}
+        if pre_replace is not None:
+            try:
+                info = pre_replace(tmp) or {}
+            except _XmpAbort as exc:
+                _remove_quietly(tmp)
+                return {"ok": False, "reason": exc.reason,
+                        "detail": exc.detail}
         _retry_transient(lambda: os.replace(tmp, fp))   # 同卷原子替换
-    except OSError:
+    except OSError as exc:
         _remove_quietly(tmp)
+        return {"ok": False, "reason": "replace_failed",
+                "detail": str(exc)}
+    out = {"ok": True, "reason": "", "detail": ""}
+    out.update(info or {})
+    return out
+
+
+def _atomic_write(fp: Path, content: bytes) -> bool:
+    """兼容旧调用：无替换前校验的原子落盘。"""
+    return bool(_atomic_write_result(fp, content)["ok"])
+
+
+# ================================================================ XMP 合并写回
+# BT-XMP-001 / V12 §3.4：不整段替换；只在既有 XMP 包里改鸟迹管理字段，
+# 完整临时文件全量验证后再原子替换；无法可靠合并/验证/备份即中止，
+# 原文件逐字节不变。
+
+_RDF_MANAGED = {
+    (XMP_NS_DC, "subject"),
+    (XMP_NS_DC, "rights"),
+    (XMP_NS_PHOTOSHOP, "DateCreated"),
+    (XMP_NS_XAP, "Rating"),
+    (XMP_NS_MS_PHOTO, "Rating"),
+    (XMP_NS_BT, "BirdKeywords"),
+}
+
+
+def _q(ns: str, local: str) -> str:
+    return "{%s}%s" % (ns, local)
+
+
+def _split_tag(tag):
+    if not isinstance(tag, str):
+        return None, None
+    if tag.startswith("{"):
+        ns, _, local = tag[1:].partition("}")
+        return ns, local
+    return "", tag
+
+
+def _xml_parser():
+    try:
+        return ET.XMLParser(target=ET.TreeBuilder(
+            insert_comments=True, insert_pis=True))
+    except Exception:
+        return ET.XMLParser()
+
+
+def _parse_xml_bytes(data: bytes, what: str):
+    try:
+        return ET.fromstring(data, parser=_xml_parser())
+    except ET.ParseError as exc:
+        raise _XmpAbort(what, "XML parse error: %s" % exc) from exc
+
+
+def _root_span(text: str) -> tuple[int, int]:
+    """返回 XMP 文本中根元素 <x:xmpmeta> 或 <rdf:RDF> 的 [start, end)。"""
+    m = re.search(r"<(?![?!])(?:[A-Za-z_][\w.-]*:)?(?:xmpmeta|RDF)"
+                  r"(?=[\s/>])", text)
+    if not m:
+        raise _XmpAbort("xmp_structure",
+                        "XMP root is neither x:xmpmeta nor rdf:RDF")
+    qname = text[m.start() + 1:m.start() + 1 + 80]
+    qname = re.split(r"[\s/>]", qname, 1)[0]
+    close = re.search(r"</" + re.escape(qname) + r"\s*>", text[m.start():])
+    if not close:
+        raise _XmpAbort("xmp_structure", "missing closing root tag")
+    end = m.start() + close.end()
+    return m.start(), end
+
+
+def _register_ns_from_text(extra_texts: tuple[str, ...] = ()):
+    """把原 XMP 里出现的 namespace 前缀注册回 ElementTree，尽量保持前缀。"""
+    mapping: dict[str, str] = {}
+    for text in extra_texts:
+        if not text:
+            continue
+        for pf, uri in _xmlns_map(text).items():
+            if not uri or pf in ("xml", "xmlns"):
+                continue
+            mapping.setdefault(uri, pf)
+    # 本模块需要的标准/私有前缀兜底
+    defaults = {
+        XMP_NS_META: "x",
+        XMP_NS_RDF: "rdf",
+        XMP_NS_DC: "dc",
+        XMP_NS_PHOTOSHOP: "photoshop",
+        XMP_NS_XAP: "xmp",
+        XMP_NS_MS_PHOTO: "MicrosoftPhoto",
+        XMP_NS_BT: "birdtrace",
+    }
+    for uri, pf in defaults.items():
+        mapping.setdefault(uri, pf)
+    used_pf = set(mapping.values())
+    for uri, pf in list(mapping.items()):
+        if pf in used_pf and sum(1 for v in mapping.values() if v == pf) > 1:
+            # 同一前缀映射多个 URI：后面的换一个唯一前缀，保证合法 XML
+            k = 1
+            while ("%s%d" % (pf, k)) in used_pf:
+                k += 1
+            new_pf = "%s%d" % (pf, k)
+            mapping[uri] = new_pf
+            used_pf.add(new_pf)
+    for uri, pf in mapping.items():
+        try:
+            ET.register_namespace(pf, uri)
+        except Exception:
+            pass
+
+
+def _rdf_elem_of(root):
+    rns, rlocal = _split_tag(root.tag)
+    if (rns, rlocal) == (XMP_NS_RDF, "RDF"):
+        return root
+    if (rns, rlocal) == (XMP_NS_META, "xmpmeta"):
+        for ch in list(root):
+            if isinstance(ch.tag, str) and _split_tag(ch.tag) == (
+                    XMP_NS_RDF, "RDF"):
+                return ch
+    raise _XmpAbort("xmp_structure", "root is not x:xmpmeta/rdf:RDF")
+
+
+def _descriptions_of(root):
+    rdf = _rdf_elem_of(root)
+    descs = [ch for ch in list(rdf) if isinstance(ch.tag, str)
+             and _split_tag(ch.tag) == (XMP_NS_RDF, "Description")]
+    if not descs:
+        raise _XmpAbort("xmp_structure", "no rdf:Description")
+    return descs
+
+
+def _all_li_texts(elem) -> list[str]:
+    out = []
+    for node in elem.iter():
+        if not isinstance(node.tag, str):
+            continue
+        if _split_tag(node.tag) == (XMP_NS_RDF, "li"):
+            out.append((node.text or ""))
+    return out
+
+
+def _find_children(parent, ns, local):
+    return [ch for ch in list(parent) if isinstance(ch.tag, str)
+            and _split_tag(ch.tag) == (ns, local)]
+
+
+def _extract_xmp_fields(root, *, strict_structure: bool = True) -> dict:
+    """从 XMP DOM 提取鸟迹管理字段（用于读取 incoming/既有包）。"""
+    descs = _descriptions_of(root)
+    out = {
+        "keywords": [],
+        "keyword_els": [],
+        "subject_container": None,
+        "date": None,
+        "rights": None,
+        "rating": None,
+        "ms_rating": None,
+        "marked_keywords": [],
+        "has_marker": False,
+    }
+    for desc in descs:
+        for attr, val in list(desc.attrib.items()):
+            ans, aloc = _split_tag(attr)
+            if (ans, aloc) in _RDF_MANAGED:
+                if (ans, aloc) == (XMP_NS_DC, "subject"):
+                    out["keywords"].append(val)
+                elif (ans, aloc) == (XMP_NS_PHOTOSHOP, "DateCreated"):
+                    out["date"] = val
+                elif (ans, aloc) == (XMP_NS_DC, "rights"):
+                    out["rights"] = val
+                elif (ans, aloc) == (XMP_NS_XAP, "Rating"):
+                    try:
+                        out["rating"] = int(val)
+                    except (TypeError, ValueError):
+                        pass
+                elif (ans, aloc) == (XMP_NS_MS_PHOTO, "Rating"):
+                    try:
+                        out["ms_rating"] = int(val)
+                    except (TypeError, ValueError):
+                        pass
+        for ch in list(desc):
+            if not isinstance(ch.tag, str):
+                continue
+            ns, local = _split_tag(ch.tag)
+            if (ns, local) not in _RDF_MANAGED:
+                continue
+            if (ns, local) == (XMP_NS_DC, "subject"):
+                cont = next((x for x in list(ch) if isinstance(x.tag, str)),
+                            None)
+                if cont is not None and out["subject_container"] is None:
+                    out["subject_container"] = _split_tag(cont.tag)
+                out["keyword_els"].extend(
+                    li for li in ch.iter() if isinstance(li.tag, str)
+                    and _split_tag(li.tag) == (XMP_NS_RDF, "li"))
+                out["keywords"].extend(_all_li_texts(ch))
+            elif (ns, local) == (XMP_NS_PHOTOSHOP, "DateCreated"):
+                out["date"] = ch.text or ""
+            elif (ns, local) == (XMP_NS_DC, "rights"):
+                lis = _find_children(ch, XMP_NS_RDF, "li")
+                # 优先 xml:lang="x-default"
+                chosen = None
+                for li in ch.iter():
+                    if not isinstance(li.tag, str):
+                        continue
+                    if _split_tag(li.tag) == (XMP_NS_RDF, "li"):
+                        if li.attrib.get(
+                                "{http://www.w3.org/XML/1998/namespace}lang"
+                        ) == "x-default":
+                            chosen = li
+                            break
+                if chosen is None and lis:
+                    chosen = lis[0]
+                if chosen is None:
+                    for li in ch.iter():
+                        if isinstance(li.tag, str) and _split_tag(
+                                li.tag) == (XMP_NS_RDF, "li"):
+                            chosen = li
+                            break
+                out["rights"] = (chosen.text or "") if chosen is not None else ""
+            elif (ns, local) == (XMP_NS_XAP, "Rating"):
+                try:
+                    out["rating"] = int((ch.text or "").strip())
+                except (TypeError, ValueError):
+                    pass
+            elif (ns, local) == (XMP_NS_MS_PHOTO, "Rating"):
+                try:
+                    out["ms_rating"] = int((ch.text or "").strip())
+                except (TypeError, ValueError):
+                    pass
+            elif (ns, local) == (XMP_NS_BT, "BirdKeywords"):
+                out["has_marker"] = True
+                out["marked_keywords"] = _all_li_texts(ch)
+    if strict_structure:
+        # 受管字段若出现在非顶层 Description 的嵌套位置，无法安全合并 → 中止
+        for desc in descs:
+            for ch in desc.iter():
+                if not isinstance(ch.tag, str) or ch is desc:
+                    continue
+                if _split_tag(ch.tag) in _RDF_MANAGED:
+                    # 直接子元素已处理；嵌套的受管元素视为结构异常
+                    parent_is_desc = ch in list(desc)
+                    if not parent_is_desc:
+                        raise _XmpAbort(
+                            "xmp_structure",
+                            "managed field nested outside rdf:Description")
+    return out
+
+
+def _is_legacy_birdtrace_only(root) -> bool:
+    """无标记时识别旧版整段重建包（仅含鸟迹管理字段），避免旧鸟名残留。"""
+    rns, rlocal = _split_tag(root.tag)
+    try:
+        rdf = _rdf_elem_of(root)
+    except _XmpAbort:
         return False
-    return True
+    managed_count = 0
+    for ch in list(root):
+        if ch is rdf:
+            continue
+        if not isinstance(ch.tag, str):
+            return False
+        return False
+    for ch in list(rdf):
+        if isinstance(ch.tag, str) and _split_tag(ch.tag) == (
+                XMP_NS_RDF, "Description"):
+            continue
+        return False
+    for desc in _descriptions_of(root):
+        for attr in desc.attrib:
+            ans, aloc = _split_tag(attr)
+            if (ans, aloc) == (XMP_NS_RDF, "about"):
+                continue
+            if (ans, aloc) in _RDF_MANAGED:
+                managed_count += 1
+                continue
+            return False
+        for ch in list(desc):
+            if not isinstance(ch.tag, str):
+                return False
+            if _split_tag(ch.tag) in _RDF_MANAGED:
+                managed_count += 1
+                continue
+            return False
+    return managed_count > 0
 
 
-def write_xmp(path: str | Path, xmp_bytes: bytes) -> bool:
-    """把 XMP 写进 JPEG APP1 段(替换已有/新建)。失败返回 False, 原件不动。
+def _serialize_root(root, orig_text: str) -> str:
+    try:
+        start, end = _root_span(orig_text)
+    except _XmpAbort:
+        start, end = 0, len(orig_text)
+    prefix_text, suffix_text = orig_text[:start], orig_text[end:]
+    _register_ns_from_text((orig_text,))
+    return prefix_text + ET.tostring(root, encoding="unicode") + suffix_text
 
-    2026-12-12 Windows 间歇失败修复: 杀毒/索引类程序会短暂打开刚写出的
-    临时文件做扫描, 期间 os.replace 抛 PermissionError(5 拒绝访问), 实测
-    400 次连续写回挂 9 次。对策: ①临时文件用 tempfile.mkstemp 取每次唯一
-    的名字(同目录保证同卷原子替换), 避免上次失败残留的同名临时文件仍被
-    扫描器占用导致再次写不进去; ②建/写临时文件与 os.replace 两步都对
-    瞬时性 PermissionError(5/32)做有上限退避重试(共 8 次约 1.6 秒),
-    其它 OSError 立即失败; ③最终失败时尽力删除临时文件, 原件保持逐字节
-    不变。"""
+
+def _remove_managed_from_descriptions(descs):
+    for desc in descs:
+        for attr in list(desc.attrib.keys()):
+            if _split_tag(attr) in _RDF_MANAGED:
+                del desc.attrib[attr]
+        for ch in list(desc):
+            if isinstance(ch.tag, str) and _split_tag(ch.tag) in _RDF_MANAGED:
+                desc.remove(ch)
+
+
+def _make_li(text: str):
+    el = ET.Element(_q(XMP_NS_RDF, "li"))
+    el.text = text
+    return el
+
+
+def _add_managed_elements(desc, *, keywords, keyword_els, container,
+                          date, rights, rating, ms_rating,
+                          marked_keywords):
+    if keywords or keyword_els:
+        subj = ET.SubElement(desc, _q(XMP_NS_DC, "subject"))
+        cont_ns, cont_local = container if container and container in (
+            (XMP_NS_RDF, "Bag"), (XMP_NS_RDF, "Seq"), (XMP_NS_RDF, "Alt")
+        ) else (XMP_NS_RDF, "Bag")
+        bag = ET.SubElement(subj, _q(cont_ns, cont_local))
+        for old_li in keyword_els:
+            bag.append(old_li)
+        for kw in keywords:
+            bag.append(_make_li(kw))
+    if rating is not None and 1 <= rating <= 5:
+        r = ET.SubElement(desc, _q(XMP_NS_XAP, "Rating"))
+        r.text = str(rating)
+        mr = ET.SubElement(desc, _q(XMP_NS_MS_PHOTO, "Rating"))
+        mr.text = str(ms_rating if ms_rating is not None
+                      else _RATING_PERCENT[rating])
+    if date:
+        d = ET.SubElement(desc, _q(XMP_NS_PHOTOSHOP, "DateCreated"))
+        d.text = date
+    if rights:
+        rt = ET.SubElement(desc, _q(XMP_NS_DC, "rights"))
+        alt = ET.SubElement(rt, _q(XMP_NS_RDF, "Alt"))
+        li = ET.SubElement(alt, _q(XMP_NS_RDF, "li"))
+        li.set("{http://www.w3.org/XML/1998/namespace}lang", "x-default")
+        li.text = rights
+    if marked_keywords:
+        bk = ET.SubElement(desc, _q(XMP_NS_BT, "BirdKeywords"))
+        bag = ET.SubElement(bk, _q(XMP_NS_RDF, "Bag"))
+        for kw in marked_keywords:
+            bag.append(_make_li(kw))
+
+
+def _parse_incoming_xmp(xmp_bytes: bytes) -> dict:
+    root = _parse_xml_bytes(xmp_bytes, "merge_failed")
+    if not isinstance(root.tag, str) or _split_tag(root.tag) not in (
+            (XMP_NS_META, "xmpmeta"), (XMP_NS_RDF, "RDF")):
+        raise _XmpAbort("merge_failed", "incoming XMP root unexpected")
+    fields = _extract_xmp_fields(root)
+    return {"root": root, "fields": fields}
+
+
+def _merge_xmp(existing_text: str, incoming: dict) -> tuple[str, dict]:
+    try:
+        orig_root = ET.fromstring(existing_text.encode("utf-8"),
+                                  parser=_xml_parser())
+    except ET.ParseError as exc:
+        raise _XmpAbort("xmp_corrupt",
+                        "existing XMP parse error: %s" % exc) from exc
+    _rdf_elem_of(orig_root)     # 结构校验
+    descs = _descriptions_of(orig_root)
+    old = _extract_xmp_fields(orig_root)
+    inc = incoming["fields"]
+    legacy = (not old["has_marker"]) and _is_legacy_birdtrace_only(orig_root)
+    old_managed = set(old["marked_keywords"]) if old["has_marker"] else (
+        set(old["keywords"]) if legacy else set())
+    if old["has_marker"]:
+        # 标记存在但标记为空仍按已管理处理（避免旧种残留）
+        pass
+    # 既有第三方关键词（保留其 li 元素，丢了 li 属性之外的容器也统一重建）
+    third_texts: list[str] = []
+    third_els = []
+    seen = set()
+    for li in old["keyword_els"]:
+        txt = li.text or ""
+        if txt in old_managed:
+            continue
+        if txt in seen:
+            continue
+        seen.add(txt)
+        third_texts.append(txt)
+        third_els.append(copy.deepcopy(li))
+    # 一些 XMP 可能把关键词放属性里（极少见）
+    for txt in old["keywords"]:
+        if txt in old_managed or txt in seen or not txt:
+            continue
+        seen.add(txt)
+        third_texts.append(txt)
+        third_els.append(_make_li(txt))
+    # 期望的鸟迹关键词（去空、去重）
+    want_kw: list[str] = []
+    for kw in inc["keywords"]:
+        kw = (kw or "").strip()
+        if kw and kw not in want_kw:
+            want_kw.append(kw)
+    merged_kw = list(third_texts)
+    for kw in want_kw:
+        if kw not in merged_kw:
+            merged_kw.append(kw)
+    # 新 li 只放新增关键词（第三方 li 已在 third_els）
+    new_kw_els = [kw for kw in merged_kw if kw not in third_texts]
+    # 清理旧受管字段并写回
+    _remove_managed_from_descriptions(descs)
+    target = descs[0]
+    date = (inc["date"] or "").strip()
+    rights = (inc["rights"] or "").strip()
+    rating = inc["rating"] if inc["rating"] in (1, 2, 3, 4, 5) else None
+    ms_rating = inc["ms_rating"] if rating is not None else None
+    _add_managed_elements(
+        target,
+        keywords=new_kw_els,
+        keyword_els=third_els,
+        container=old["subject_container"],
+        date=date,
+        rights=rights,
+        rating=rating,
+        ms_rating=ms_rating,
+        marked_keywords=want_kw,
+    )
+    merged_text = _serialize_root(orig_root, existing_text)
+    expected = {
+        "keywords": merged_kw,
+        "date": date,
+        "rights": rights,
+        "rating": rating,
+        "ms_rating": (ms_rating if rating is not None else None),
+        "marked_keywords": want_kw,
+    }
+    return merged_text, expected
+
+
+def _new_xmp_with_marker(incoming: dict, incoming_text: str) -> tuple[str, dict]:
+    """无既有 XMP：从 incoming 包派生并加管理标记（不改 incoming 内容）。"""
+    root = ET.fromstring(incoming_text.encode("utf-8"),
+                         parser=_xml_parser())
+    descs = _descriptions_of(root)
+    inc = incoming["fields"]
+    want_kw = []
+    for kw in inc["keywords"]:
+        kw = (kw or "").strip()
+        if kw and kw not in want_kw:
+            want_kw.append(kw)
+    date = (inc["date"] or "").strip()
+    rights = (inc["rights"] or "").strip()
+    rating = inc["rating"] if inc["rating"] in (1, 2, 3, 4, 5) else None
+    ms_rating = inc["ms_rating"] if rating is not None else None
+    # incoming 已含受管字段；把标记加到第一个 Description（保留 incoming 原生结构）
+    if want_kw:
+        bk = ET.SubElement(descs[0], _q(XMP_NS_BT, "BirdKeywords"))
+        bag = ET.SubElement(bk, _q(XMP_NS_RDF, "Bag"))
+        for kw in want_kw:
+            bag.append(_make_li(kw))
+    merged_text = _serialize_root(root, incoming_text)
+    expected = {
+        "keywords": want_kw,
+        "date": date,
+        "rights": rights,
+        "rating": rating,
+        "ms_rating": (ms_rating if rating is not None else None),
+        "marked_keywords": want_kw,
+    }
+    return merged_text, expected
+
+
+def _canon_dom(node):
+    """DOM 语义规范化：忽略受管字段/属性、格式空白与命名空间前缀差异。"""
+    tag = node.tag
+    if tag is ET.Comment:
+        return ("#comment", node.text or "")
+    if tag is ET.ProcessingInstruction:
+        return ("#pi", node.text or "")
+    if not isinstance(tag, str):
+        return ("#other", str(tag))
+    if _split_tag(tag) in _RDF_MANAGED:
+        return None
+    attrs = tuple(sorted(
+        (k, v) for k, v in node.attrib.items()
+        if _split_tag(k) not in _RDF_MANAGED
+    ))
+    children = []
+    for ch in list(node):
+        c = _canon_dom(ch)
+        if c is not None:
+            children.append(c)
+    text = node.text or ""
+    if children and not text.strip():
+        text = ""
+    return (tag, attrs, text, tuple(children))
+
+
+def _verify_dom_preserved(orig_root, new_root):
+    if _canon_dom(orig_root) != _canon_dom(new_root):
+        raise _XmpAbort("validate_failed",
+                        "non-managed XMP fields changed")
+    a = _extract_xmp_fields(orig_root)
+    b = _extract_xmp_fields(new_root)
+    # 确认原非管理字段的命名空间仍逐项出现（canonical 已覆盖）
+
+
+def _verify_managed_values(root, expected: dict):
+    f = _extract_xmp_fields(root)
+    if f["keywords"] != expected["keywords"]:
+        raise _XmpAbort("validate_failed", "managed keywords mismatch")
+    if (f["date"] or "") != (expected["date"] or ""):
+        raise _XmpAbort("validate_failed", "managed date mismatch")
+    if (f["rights"] or "") != (expected["rights"] or ""):
+        raise _XmpAbort("validate_failed", "managed rights mismatch")
+    want_rating = expected["rating"]
+    if want_rating is None:
+        if f["rating"] is not None or f["ms_rating"] is not None:
+            raise _XmpAbort("validate_failed", "managed rating not removed")
+    else:
+        if f["rating"] != want_rating:
+            raise _XmpAbort("validate_failed", "managed rating mismatch")
+        if f["ms_rating"] != expected["ms_rating"]:
+            raise _XmpAbort("validate_failed",
+                            "managed MicrosoftPhoto rating mismatch")
+    if f["marked_keywords"] != expected["marked_keywords"]:
+        raise _XmpAbort("validate_failed", "managed marker mismatch")
+
+
+def _jpeg_tokens(data: bytes):
+    """严格 JPEG 段表解析：返回 (tokens, error)。
+
+    token: marker/start/end/payload；start 指向标记起始 0xFF（跳过 0xFF
+    填充字节后的那个 0xFF）；SOS 的 end 为文件末尾（含熵数据与 EOI）。"""
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None, "not_jpeg"
+    tokens = []
+    i = 2
+    n = len(data)
+    while i < n:
+        if data[i] != 0xFF:
+            return None, "bad_marker at %d" % i
+        j = i
+        while j + 1 < n and data[j + 1] == 0xFF:
+            j += 1
+        if j + 1 >= n:
+            return None, "truncated marker"
+        marker = data[j + 1]
+        if marker == 0x00:
+            return None, "invalid stuffing before SOS"
+        s = j
+        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+            if marker == 0xD9:
+                if j + 2 != n:
+                    return None, "trailing bytes after EOI"
+                tokens.append({"marker": marker, "start": s, "end": j + 2,
+                               "payload": b""})
+                i = n
+                break
+            tokens.append({"marker": marker, "start": s, "end": j + 2,
+                           "payload": b""})
+            i = j + 2
+            continue
+        if s + 4 > n:
+            return None, "truncated segment header"
+        seg_len = (data[s + 2] << 8) | data[s + 3]
+        if seg_len < 2:
+            return None, "bad segment length"
+        seg_end = s + 2 + seg_len
+        if seg_end > n:
+            return None, "segment length out of bounds"
+        if marker == 0xDA:
+            eoi = data.find(b"\xff\xd9", seg_end)
+            if eoi == -1 or eoi + 2 != n:
+                return None, "missing/odd EOI"
+            tokens.append({"marker": marker, "start": s, "end": n,
+                           "payload": data[s + 4:seg_end]})
+            i = n
+            break
+        tokens.append({"marker": marker, "start": s, "end": seg_end,
+                       "payload": data[s + 4:seg_end]})
+        i = seg_end
+    if not tokens or tokens[-1]["marker"] != 0xDA:
+        return None, "missing SOS"
+    if not data.endswith(b"\xff\xd9"):
+        return None, "missing EOI"
+    return tokens, ""
+
+
+def _is_exif_token(tok) -> bool:
+    return tok["marker"] == 0xE1 and tok["payload"].startswith(EXIF_HDR)
+
+
+def _is_xmp_token(tok) -> bool:
+    return tok["marker"] == 0xE1 and tok["payload"].startswith(XMP_NS_HDR)
+
+
+def _is_ext_xmp_token(tok) -> bool:
+    return tok["marker"] == 0xE1 and tok["payload"].startswith(XMP_NS_EXT_HDR)
+
+
+def _insert_pos_for_xmp(tokens) -> int:
+    """插在新 XMP 前的位置：跳过前导 APP0 与 EXIF APP1 段之后。"""
+    pos = 2
+    for tok in tokens:
+        if tok["marker"] == 0xE0 or _is_exif_token(tok):
+            pos = tok["end"]
+            continue
+        break
+    return pos
+
+
+def _backup_xmp_packet(backup_dir: Path, file_hash: str,
+                       packet: bytes) -> Path:
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    base = f"{file_hash}_{ts}"
+    dst = backup_dir / (base + ".xmp")
+    k = 1
+    while dst.exists():
+        k += 1
+        dst = backup_dir / (f"{base}_{k}.xmp")
+    tmp = None
+    try:
+        # 备份原语故意不走 tempfile.mkstemp/os.fdopen/os.replace：
+        # 这三个是写入临时文件路径的瞬时占用重试/故障注入观测点，备份操作
+        # 不应混入它们的调用计数；用独占创建 + 直接 fd 写入 + fsync +
+        # 无覆盖 rename（目标名已确保不存在）同样安全。
+        for attempt in range(10):
+            name = backup_dir / (
+                f".xmpbak-{os.getpid()}-{time.time_ns()}-{attempt}.tmp")
+            try:
+                fd = os.open(str(name),
+                             os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                             getattr(os, "O_BINARY", 0))
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise OSError("cannot create unique backup temp file")
+        tmp = Path(name)
+        try:
+            view = memoryview(packet)
+            while view:
+                n = os.write(fd, view)
+                if n <= 0:
+                    raise OSError("short write")
+                view = view[n:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(tmp, dst)
+        tmp = None
+    except OSError as exc:
+        _remove_quietly(tmp)
+        raise _XmpAbort("backup_failed", str(exc)) from exc
+    # 按 file_hash 保留最近 XMP_BACKUP_KEEP 份
+    try:
+        mine = sorted(backup_dir.glob(f"{file_hash}_*.xmp"),
+                      key=lambda p: (p.stat().st_mtime_ns, p.name))
+        for old in mine[:-XMP_BACKUP_KEEP] if len(mine) > XMP_BACKUP_KEEP \
+                else []:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return dst
+
+
+def _validate_written(tmp: Path, orig: bytes, *, token_idx: int | None,
+                      ins_pos: int, new_seg_len: int, merged_text: str,
+                      orig_root, expected: dict):
+    """对临时文件做全量验证（读回磁盘）。失败抛 _XmpAbort。"""
+    try:
+        out = tmp.read_bytes()
+    except OSError as exc:
+        raise _XmpAbort("validate_failed", "read tmp: %s" % exc) from exc
+    toks, err = _jpeg_tokens(out)
+    if toks is None:
+        raise _XmpAbort("validate_failed", "output JPEG structure: %s" % err)
+    # 非目标字节逐字节不变：去掉新 XMP 段后的完整字节流 == 原文件去掉旧段
+    out_wo = out[:ins_pos] + out[ins_pos + new_seg_len:]
+    if token_idx is None:
+        orig_wo = orig
+    else:
+        otoks, _ = _jpeg_tokens(orig)
+        ot = otoks[token_idx]
+        orig_wo = orig[:ot["start"]] + orig[ot["end"]:]
+    if out_wo != orig_wo:
+        raise _XmpAbort("validate_failed",
+                        "non-target JPEG bytes changed")
+    # 输出必须恰有 1 个标准 XMP，无扩展 XMP；位置/内容正确
+    xt = [t for t in toks if _is_xmp_token(t)]
+    if len(xt) != 1:
+        raise _XmpAbort("validate_failed", "output XMP count != 1")
+    if any(_is_ext_xmp_token(t) for t in toks):
+        raise _XmpAbort("validate_failed", "output has extended XMP")
+    new_text = xt[0]["payload"][len(XMP_NS_HDR):].decode("utf-8")
+    if new_text != merged_text:
+        raise _XmpAbort("validate_failed", "XMP segment content mismatch")
+    # XMP 语义验证
+    try:
+        new_root = ET.fromstring(new_text.encode("utf-8"),
+                                 parser=_xml_parser())
+    except ET.ParseError as exc:
+        raise _XmpAbort("validate_failed", "new XMP XML: %s" % exc) from exc
+    _verify_managed_values(new_root, expected)
+    _verify_dom_preserved(orig_root, new_root)
+    # 解码验证（Pillow 完整打开并解码）
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(out)) as im:
+            im.load()
+            if im.format != "JPEG":
+                raise _XmpAbort("validate_failed", "Pillow format != JPEG")
+    except _XmpAbort:
+        raise
+    except Exception as exc:
+        raise _XmpAbort("validate_failed",
+                        "Pillow decode failed: %s" % exc) from exc
+
+
+def write_xmp_detailed(path: str | Path, xmp_bytes: bytes, *,
+                       backup_dir: str | Path | None = None) -> dict:
+    """BT-XMP-001 合并写回（结构化结果）。
+
+    返回 {"ok", "reason", "detail", "backup_path", "merged_keywords"}；
+    ok=False 时原文件逐字节不变。reason 取值：not_jpeg/bad_jpeg/
+    extended_xmp/multiple_xmp/xmp_corrupt/xmp_structure/merge_failed/
+    xmp_too_large/validate_failed/backup_failed/replace_failed/read_failed。
+    """
     fp = Path(path)
     try:
-        data = fp.read_bytes()
-    except OSError:
-        return False
-    out = _rebuild_jpeg(data, xmp_action=xmp_bytes)
-    if out is None:
-        return False
-    return _atomic_write(fp, out)
+        orig = fp.read_bytes()
+    except OSError as exc:
+        return {"ok": False, "reason": "read_failed", "detail": str(exc)}
+    if orig[:2] != b"\xff\xd8":
+        return {"ok": False, "reason": "not_jpeg", "detail": "not SOI"}
+    toks, err = _jpeg_tokens(orig)
+    if toks is None:
+        return {"ok": False, "reason": "bad_jpeg", "detail": err}
+    xmp_ids = [i for i, t in enumerate(toks) if _is_xmp_token(t)]
+    if any(_is_ext_xmp_token(t) for t in toks):
+        return {"ok": False, "reason": "extended_xmp",
+                "detail": "extended XMP APP1 present"}
+    if len(xmp_ids) > 1:
+        return {"ok": False, "reason": "multiple_xmp",
+                "detail": "%d standard XMP APP1 segments" % len(xmp_ids)}
+    orig_token = toks[xmp_ids[0]] if xmp_ids else None
+    orig_packet = b""
+    orig_text = None
+    if orig_token is not None:
+        orig_packet = orig_token["payload"][len(XMP_NS_HDR):]
+        try:
+            orig_text = orig_packet.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return {"ok": False, "reason": "xmp_corrupt",
+                    "detail": "XMP UTF-8 error: %s" % exc}
+    try:
+        incoming = _parse_incoming_xmp(xmp_bytes)
+        if orig_text is not None:
+            merged_text, expected = _merge_xmp(orig_text, incoming)
+            orig_root = ET.fromstring(orig_text.encode("utf-8"),
+                                      parser=_xml_parser())
+        else:
+            try:
+                in_text = xmp_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise _XmpAbort("merge_failed",
+                                "incoming UTF-8 error: %s" % exc) from exc
+            merged_text, expected = _new_xmp_with_marker(incoming, in_text)
+            orig_root = incoming["root"]
+    except _XmpAbort as exc:
+        return {"ok": False, "reason": exc.reason, "detail": exc.detail}
+    payload = XMP_NS_HDR + merged_text.encode("utf-8")
+    if len(payload) > XMP_APP1_MAX_PAYLOAD:
+        return {"ok": False, "reason": "xmp_too_large",
+                "detail": "XMP APP1 payload %d > %d"
+                % (len(payload), XMP_APP1_MAX_PAYLOAD)}
+    new_seg = _make_app1(payload)
+    if orig_token is not None:
+        ins_pos = orig_token["start"]
+        out = orig[:ins_pos] + new_seg + orig[orig_token["end"]:]
+        token_idx = xmp_ids[0]
+    else:
+        ins_pos = _insert_pos_for_xmp(toks)
+        out = orig[:ins_pos] + new_seg + orig[ins_pos:]
+        token_idx = None
+    bdir = Path(backup_dir) if backup_dir is not None else (
+        fp.parent / ".birdtrace_xmp_backup")
+
+    def _pre(tmp: Path):
+        _validate_written(tmp, orig, token_idx=token_idx, ins_pos=ins_pos,
+                          new_seg_len=len(new_seg), merged_text=merged_text,
+                          orig_root=orig_root, expected=expected)
+        bpath = None
+        if orig_packet:
+            fh = hashlib.sha256(orig).hexdigest()
+            bpath = str(_backup_xmp_packet(bdir, fh, orig_packet))
+        return {"backup_path": bpath, "merged_keywords": expected["keywords"]}
+
+    res = _atomic_write_result(fp, out, _pre)
+    res.setdefault("backup_path", None)
+    res.setdefault("merged_keywords", expected["keywords"] if res.get("ok")
+                   else [])
+    return res
+
+
+def write_xmp(path: str | Path, xmp_bytes: bytes, *,
+              backup_dir: str | Path | None = None) -> bool:
+    """把 XMP 合并写进 JPEG APP1 段（保留第三方字段）。失败返回 False,
+    原件逐字节不变。详细原因见 write_xmp_detailed。"""
+    return bool(write_xmp_detailed(path, xmp_bytes, backup_dir=backup_dir)["ok"])
 
 
 # ---------- 星级写回(WP-R 2026-12-13, 与 app.exif.read_rating 读端互逆) ----------
@@ -741,13 +1562,13 @@ def write_rating(path: str | Path, rating: int) -> bool:
     return _atomic_write(fp, out)
 
 
-def maybe_write_for_photo(lib, photo_id: int) -> bool:
-    """按设置执行的照片级写回入口(人工确认/改判钩子调用):
-    xmp_writeback 关闭→False; 非JPEG/无生效鸟种→False;
-    写关键词=[中文名,英文名,学名], 日期, 版权声明(⑰单源);
-    2026-12-13(WP-R)起带库里当前星级——整段重建包不再冲掉原星级。"""
+def maybe_write_for_photo_detail(lib, photo_id: int) -> dict:
+    """按设置执行的照片级写回入口(结构化结果；人工确认/改判钩子调用):
+    xmp_writeback 关闭→跳过; 非JPEG/无生效鸟种→跳过;
+    写关键词=[中文名,英文名,学名], 日期, 版权声明(⑰单源), 当前星级;
+    合并写回保留第三方字段; 原始 XMP 包备份到 <库>/xmp_backup/。"""
     if lib.get_setting("xmp_writeback", "0") != "1":
-        return False
+        return {"ok": False, "reason": "disabled", "detail": ""}
     r = lib.conn.execute(
         "SELECT p.path, p.rating, v.eff_code, "
         "COALESCE(e.dt_original, p.added_at) ts "
@@ -755,10 +1576,10 @@ def maybe_write_for_photo(lib, photo_id: int) -> bool:
         "LEFT JOIN exif e ON e.photo_id=p.id WHERE p.id=?",
         (photo_id,)).fetchone()
     if not r or not r["path"] or not r["eff_code"]:
-        return False
+        return {"ok": False, "reason": "no_species", "detail": ""}
     path = Path(r["path"])
     if not path.is_file() or path.suffix.lower() not in (".jpg", ".jpeg"):
-        return False
+        return {"ok": False, "reason": "not_jpeg", "detail": ""}
     sp = lib.species_info(r["eff_code"])
     kws = []
     if sp:   # species_info 返回 sqlite3.Row
@@ -766,5 +1587,14 @@ def maybe_write_for_photo(lib, photo_id: int) -> bool:
         kws = [x for x in (sp.get("cn"), sp.get("en"), sp.get("sci")) if x]
     cp = lib.effective_copyright(photo_id)
     rights = cp.get("copyright_notice") or None
-    return write_xmp(path, build_xmp(kws, (r["ts"] or "")[:19].replace(
-        " ", "T")[:10], rights, rating=r["rating"] or 0))
+    res = write_xmp_detailed(
+        path,
+        build_xmp(kws, (r["ts"] or "")[:19].replace(" ", "T")[:10],
+                  rights, rating=r["rating"] or 0),
+        backup_dir=Path(lib.root) / "xmp_backup")
+    return res
+
+
+def maybe_write_for_photo(lib, photo_id: int) -> bool:
+    """按设置执行的照片级写回入口(布尔兼容包装)。"""
+    return bool(maybe_write_for_photo_detail(lib, photo_id)["ok"])

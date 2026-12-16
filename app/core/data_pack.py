@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import sqlite3
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -328,6 +329,195 @@ def has_backup(library) -> bool:
     return backups.is_dir() and any(d.is_dir() for d in backups.iterdir())
 
 
+# ================================================================ 出厂快照与事务恢复
+# BT-PACK-001/002 / V12 §3.11：内置清单 assets/data/data_manifest.json 即
+# 出厂基准（版本 + 逐文件 sha256）。恢复内置数据 = 校验快照 → 预检所有
+# 受影响文件都能从备份目录找到与出厂 sha256 一致的副本（或当前已是出厂
+# 内容）→ 备份当前状态 → 逐文件临时文件+校验+os.replace → 任一步失败回滚
+# 全部已应用动作。不再只依赖"最近一次备份"。
+
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def factory_snapshot(assets_data) -> dict:
+    """读取并校验出厂快照清单；缺失/损坏/条目非法 → DataPackError。"""
+    base = Path(assets_data)
+    mpath = base / BUILTIN_MANIFEST
+    if not mpath.is_file():
+        raise DataPackError("snapshot_missing", t(
+            "内置数据快照清单缺失（assets/data/data_manifest.json），无法恢复内置数据",
+            "The built-in data snapshot manifest is missing "
+            "(assets/data/data_manifest.json); cannot restore built-in data"))
+    try:
+        doc = json.loads(mpath.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise DataPackError("snapshot_corrupt", t(
+            "内置数据快照清单损坏，无法恢复内置数据",
+            "The built-in data snapshot manifest is corrupted; cannot "
+            "restore built-in data")) from exc
+    if not isinstance(doc, dict) or doc.get("format") != PACK_FORMAT:
+        raise DataPackError("snapshot_corrupt", t(
+            "内置数据快照清单格式不对，无法恢复内置数据",
+            "The built-in data snapshot manifest has an unexpected format; "
+            "cannot restore built-in data"))
+    ver = str(doc.get("data_version") or "").strip()
+    raw_files = doc.get("files")
+    if not ver or not isinstance(raw_files, list) or not raw_files:
+        raise DataPackError("snapshot_corrupt", t(
+            "内置数据快照清单缺少版本号或文件列表",
+            "The built-in data snapshot manifest lacks version or files"))
+    files = []
+    seen = set()
+    for ent in raw_files:
+        if not isinstance(ent, dict):
+            raise DataPackError("snapshot_corrupt", "bad manifest entry")
+        path = ent.get("path")
+        sha = str(ent.get("sha256") or "").strip().lower()
+        size = ent.get("size")
+        if not isinstance(path, str) or path not in WHITELIST:
+            raise DataPackError("snapshot_corrupt", t(
+                f"快照清单包含数据包管理范围之外的文件：{path!r}",
+                f"Snapshot manifest lists a file outside the managed data "
+                f"scope: {path!r}"))
+        if path in seen:
+            raise DataPackError("snapshot_corrupt", t(
+                f"快照清单文件重复：{path}", f"Duplicate snapshot entry: {path}"))
+        seen.add(path)
+        if not _SHA_RE.match(sha):
+            raise DataPackError("snapshot_corrupt", t(
+                f"快照清单 sha256 非法：{path}",
+                f"Invalid sha256 in snapshot manifest: {path}"))
+        if size is not None and (not isinstance(size, int) or size < 0):
+            raise DataPackError("snapshot_corrupt", t(
+                f"快照清单文件大小非法：{path}",
+                f"Invalid size in snapshot manifest: {path}"))
+        files.append({"path": path, "sha256": sha, "size": size})
+    return {"data_version": ver, "built_at": doc.get("built_at") or "",
+            "files": files}
+
+
+def _backup_dirs_oldest_first(root: Path) -> list[Path]:
+    backups = root / "data_backup"
+    if not backups.is_dir():
+        return []
+    dirs = [d for d in backups.iterdir() if d.is_dir()]
+    return sorted(dirs, key=lambda d: (d.stat().st_mtime_ns, d.name))
+
+
+def _find_factory_source(root: Path, rel: str, expected_sha: str,
+                         dirs: list[Path]) -> Path | None:
+    for d in dirs:
+        cand = d / rel
+        try:
+            if cand.is_file() and sha256_hex(cand.read_bytes()) == expected_sha:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _unique_dir(parent: Path, base: str) -> Path:
+    parent.mkdir(parents=True, exist_ok=True)
+    p = parent / base
+    if not p.exists():
+        p.mkdir(parents=True)
+        return p
+    k = 2
+    while True:
+        p = parent / f"{base}_{k}"
+        if not p.exists():
+            p.mkdir(parents=True)
+            return p
+        k += 1
+
+
+def _write_restore_temp(dst: Path, data: bytes, expected_sha: str,
+                        prefix_sfx: str) -> Path:
+    """在目标同目录写完整临时文件 + fsync + 读回校验 sha256；返回 tmp。"""
+    fd, name = tempfile.mkstemp(dir=str(dst.parent),
+                                prefix=f".{dst.name}.restore-{prefix_sfx}-",
+                                suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if sha256_hex(tmp.read_bytes()) != expected_sha:
+            raise DataPackError("snapshot_verify", t(
+                f"恢复临时文件校验失败（{dst.name}），已回滚",
+                f"Restore temp file verification failed ({dst.name}); "
+                "rolled back"))
+        return tmp
+    except BaseException:
+        _quiet_unlink(tmp)
+        raise
+
+
+def _apply_restore_plan(plan: list[dict], pre_backup: Path,
+                        ts: str) -> None:
+    """事务性执行恢复计划：逐文件临时替换/删除；失败回滚所有已做动作。"""
+    applied: list[dict] = []
+    try:
+        for idx, item in enumerate(plan):
+            dst = Path(item["dst"])
+            if item["action"] == "write":
+                data = Path(item["source"]).read_bytes()
+                if sha256_hex(data) != item["expected_sha256"]:
+                    raise DataPackError("snapshot_verify", t(
+                        f"恢复来源校验失败（{item['path']}），已回滚",
+                        f"Restore source verification failed "
+                        f"({item['path']}); rolled back"))
+                tmp = _write_restore_temp(dst, data, item["expected_sha256"],
+                                          f"{ts}-{idx}")
+                try:
+                    os.replace(tmp, dst)
+                except BaseException:
+                    _quiet_unlink(tmp)
+                    raise
+                applied.append(item)
+            elif item["action"] == "remove":
+                try:
+                    dst.unlink()
+                except FileNotFoundError:
+                    pass
+                applied.append(item)
+            else:
+                raise DataPackError("snapshot_corrupt",
+                                    f"unknown action {item.get('action')}")
+    except Exception as exc:
+        rollback_errors = []
+        for item in reversed(applied):
+            dst = Path(item["dst"])
+            try:
+                if item["existed"]:
+                    bfile = pre_backup / item["path"]
+                    data = bfile.read_bytes()
+                    tmp = _write_restore_temp(dst, data,
+                                              sha256_hex(data),
+                                              f"{ts}-rb-{item['path']}")
+                    try:
+                        os.replace(tmp, dst)
+                    except BaseException:
+                        _quiet_unlink(tmp)
+                        raise
+                else:
+                    _quiet_unlink(dst)
+            except Exception as rb_exc:  # noqa: BLE001
+                rollback_errors.append(f"{item['path']}: {rb_exc}")
+        if rollback_errors:
+            raise DataPackError("restore_rollback_failed", t(
+                "恢复内置数据失败且回滚未完成：" + "; ".join(rollback_errors),
+                "Restore failed and rollback was incomplete: "
+                + "; ".join(rollback_errors))) from exc
+        if isinstance(exc, DataPackError):
+            raise
+        raise DataPackError("restore_failed", t(
+            f"恢复内置数据失败，已回滚到恢复前状态（{exc}）",
+            f"Restoring built-in data failed and was rolled back ({exc})")
+            ) from exc
+
+
 def apply_pending(assets_data, library, log=print) -> dict:
     """启动早期调用: 把 pending/ 里的数据包备份后替换进程序目录。
 
@@ -467,26 +657,102 @@ def apply_pending(assets_data, library, log=print) -> dict:
 
 
 def restore_builtin(assets_data, library, log=print) -> dict:
-    """从最近一次备份恢复程序目录数据文件(设置页「恢复内置数据」用)。"""
+    """按出厂快照恢复程序目录数据文件（BT-PACK-001/002，设置页用）。
+
+    - 出厂基准 = assets/data/data_manifest.json（版本 + 逐文件 sha256）；
+      缺失/损坏 → snapshot_missing/snapshot_corrupt；
+    - 恢复前预检：所有与出厂不一致的受管文件都能在当前目录或历史备份
+      （任意一份 sha256 与出厂一致的副本）中找到；找不到 → 不改任何文件，
+      抛 snapshot_source_missing；
+    - 恢复前把当前受影响文件备份到 <库>/data_backup/restore-<ts>/；
+    - 逐文件写同目录临时文件 + fsync + 读回校验 sha256 + os.replace；任一步
+      失败回滚全部已应用动作（恢复前逐文件一致）；重复恢复幂等；
+    - 成功后清 data_version_applied（回到内置基线）。"""
     assets_data = Path(assets_data)
-    backups = _lib_root(library) / "data_backup"
-    dirs = [d for d in backups.iterdir() if d.is_dir()] if backups.is_dir() else []
+    root = _lib_root(library)
+    snap = factory_snapshot(assets_data)             # 校验出厂快照完整性
+    want = {f["path"]: f for f in snap["files"]}
+    backups_dir = root / "data_backup"
+    dirs = _backup_dirs_oldest_first(root)
     if not dirs:
         raise DataPackError("no_backup", t(
             "没有可用的备份，无法恢复内置数据",
             "No backup available; cannot restore built-in data"))
-    src = max(dirs, key=lambda d: d.stat().st_mtime)   # 最近一次备份
     ts = time.strftime("%Y%m%d-%H%M%S")
-    n = 0
-    for f in sorted(src.iterdir()):
-        if f.name not in WHITELIST or not f.is_file():
+
+    plan: list[dict] = []
+    unchanged: list[str] = []
+    missing_sources: list[str] = []
+    for rel in sorted(want):
+        ent = want[rel]
+        dst = assets_data / rel
+        cur_sha = None
+        cur_exists = dst.is_file()
+        if cur_exists:
+            try:
+                cur_sha = sha256_hex(dst.read_bytes())
+            except OSError as exc:
+                missing_sources.append(f"{rel} (read failed: {exc})")
+                continue
+        if cur_exists and cur_sha == ent["sha256"]:
+            unchanged.append(rel)
             continue
-        dst = assets_data / f.name
-        tmp = dst.with_name(dst.name + f".rbak_{ts}")
-        shutil.copy2(f, tmp)
-        os.replace(tmp, dst)
-        n += 1
+        src = _find_factory_source(root, rel, ent["sha256"], dirs)
+        if src is None:
+            missing_sources.append(rel)
+            continue
+        plan.append({"action": "write", "path": rel, "dst": dst,
+                     "source": src, "expected_sha256": ent["sha256"],
+                     "existed": cur_exists})
+    # 数据包管理范围内但不在出厂快照里的多余文件：恢复到出厂集合时移除
+    if assets_data.is_dir():
+        for p in sorted(assets_data.iterdir()):
+            if p.name in WHITELIST and p.name not in want and p.is_file():
+                plan.append({"action": "remove", "path": p.name, "dst": p,
+                             "source": None, "expected_sha256": "",
+                             "existed": True})
+    if missing_sources:
+        raise DataPackError("snapshot_source_missing", t(
+            "出厂快照中以下文件在当前目录/历史备份里找不到与出厂校验值一致的"
+            "副本，未做任何修改：" + ", ".join(missing_sources[:10]),
+            "No copy matching the factory checksum was found in the current "
+            "folder or backup history for: " + ", ".join(missing_sources[:10])
+            + " — nothing was changed"))
+    if not plan:
+        if hasattr(library, "set_setting"):
+            library.set_setting("data_version_applied", "")
+        log("data pack: already at built-in snapshot; nothing to restore")
+        return {"restored": 0, "from": "builtin_snapshot",
+                "data_version": snap["data_version"], "backup": None,
+                "unchanged": len(unchanged), "removed": []}
+
+    # 恢复前备份现状（只备份会被改动/删除的现有文件）
+    pre_backup = _unique_dir(backups_dir, f"restore-{ts}")
+    try:
+        for item in plan:
+            if item["existed"]:
+                shutil.copy2(item["dst"], pre_backup / item["path"])
+        (pre_backup / "_restore_meta.json").write_text(json.dumps({
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "target_data_version": snap["data_version"],
+            "actions": [{"action": it["action"], "path": it["path"]}
+                        for it in plan],
+        }, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError as exc:
+        shutil.rmtree(pre_backup, ignore_errors=True)
+        raise DataPackError("backup_failed", t(
+            f"恢复前备份当前数据失败，未做任何修改（{exc}）",
+            f"Could not back up current data before restoring; nothing was "
+            f"changed ({exc})")) from exc
+
+    _apply_restore_plan(plan, pre_backup, ts)
+
     if hasattr(library, "set_setting"):
         library.set_setting("data_version_applied", "")   # 回到内置基线
-    log(f"data pack: restored {n} file(s) from backup {src.name}")
-    return {"restored": n, "from": src}
+    n_written = sum(1 for it in plan if it["action"] == "write")
+    removed = [it["path"] for it in plan if it["action"] == "remove"]
+    log(f"data pack: restored {n_written} file(s) to built-in snapshot "
+        f"{snap['data_version']}; backup={pre_backup.name}")
+    return {"restored": n_written, "from": "builtin_snapshot",
+            "data_version": snap["data_version"], "backup": pre_backup,
+            "unchanged": len(unchanged), "removed": removed}

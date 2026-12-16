@@ -3,16 +3,425 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
+import tempfile
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
-                               QLineEdit, QProgressDialog, QPlainTextEdit,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout,
+                               QLabel, QLineEdit, QProgressDialog,
+                               QPlainTextEdit, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from ..core import regions
 from .. import theme
 from ..i18n import t
+
+
+# ================================================================ BT-DB-005 (B6)
+# 只展示/复核 B1 已产出的数据（恢复报告 JSON、foreign_key_check、恢复
+# 标记、_needs_attention*.json）；不重新实现恢复逻辑。
+
+def _diag_root(lib_or_root) -> Path:
+    if hasattr(lib_or_root, "root") and not isinstance(
+            lib_or_root, (str, os.PathLike)):
+        return Path(lib_or_root.root)
+    return Path(lib_or_root)
+
+
+def load_needs_attention(lib_or_root) -> list[dict]:
+    """统一读取 _needs_attention.json（对账/迁移后外键）+ schema 登记 +
+    恢复标记，返回带来源的明细列表（不改动任何文件）。"""
+    root = _diag_root(lib_or_root)
+    out: list[dict] = []
+    for fname, source in (("_needs_attention.json", "reconcile"),
+                          ("_needs_attention_schema.json", "schema")):
+        p = root / fname
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as exc:
+            out.append({"_source": source, "_file": fname,
+                        "kind": "unreadable_list",
+                        "message": f"{fname} unreadable: {exc}"})
+            continue
+        items = data if isinstance(data, list) else [data]
+        for it in items:
+            if isinstance(it, dict):
+                out.append({**it, "_source": source, "_file": fname})
+            else:
+                out.append({"_source": source, "_file": fname,
+                            "kind": "raw", "message": str(it)})
+    marker = root / ".db_recovery.json"
+    if marker.is_file():
+        try:
+            m = json.loads(marker.read_text(encoding="utf-8"))
+            if isinstance(m, dict):
+                out.append({
+                    "_source": "recovery_marker",
+                    "_file": ".db_recovery.json",
+                    "kind": "recovery_marker",
+                    "recovery_id": m.get("recovery_id"),
+                    "stage": m.get("stage"),
+                    "reason": m.get("reason"),
+                    "message": m.get("message")
+                    or f"stage={m.get('stage')} reason={m.get('reason')}",
+                    "updated_at": m.get("updated_at"),
+                })
+        except Exception as exc:
+            out.append({"_source": "recovery_marker",
+                        "_file": ".db_recovery.json",
+                        "kind": "unreadable_marker",
+                        "message": str(exc)})
+    return out
+
+
+def load_recovery_reports(lib_or_root) -> dict:
+    """读取 <库>/recovery_reports/*.json（B1 write_recovery_report 产物）。"""
+    root = _diag_root(lib_or_root)
+    rep_dir = root / "recovery_reports"
+    reports: list[dict] = []
+    baselines: list[str] = []
+    if rep_dir.is_dir():
+        files = sorted(rep_dir.glob("*.json"),
+                       key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        for p in files:
+            if p.name.endswith("-baseline.json"):
+                baselines.append(p.name)
+                continue
+            entry = {"file": p.name, "mtime": p.stat().st_mtime}
+            try:
+                doc = json.loads(p.read_text(encoding="utf-8"))
+                entry["doc"] = doc if isinstance(doc, dict) else {"value": doc}
+            except Exception as exc:
+                entry["error"] = str(exc)
+            reports.append(entry)
+    return {"reports": reports, "baselines": sorted(baselines),
+            "dir": str(rep_dir)}
+
+
+def grade_integrity_rows(rows) -> dict:
+    """把 PRAGMA integrity_check 的原始行分级（ok / warning / error）。"""
+    vals = []
+    for r in rows or []:
+        if isinstance(r, (tuple, list)):
+            vals.append(str(r[0]) if r else "")
+        else:
+            vals.append(str(r))
+    vals = [v for v in vals if v.strip()]
+    if vals == ["ok"]:
+        return {"level": "ok", "rows": [], "ok": True,
+                "summary": t("完整性检查通过", "Integrity check passed")}
+    if not vals:
+        return {"level": "error", "rows": ["integrity_check returned no rows"],
+                "ok": False,
+                "summary": t("完整性检查未返回结果", "Integrity check returned no result")}
+    text = "\n".join(vals).lower()
+    index_only = ("missing from index" in text
+                  or "wrong # of entries in index" in text
+                  or "non-unique entry in index" in text) \
+        and "corrupt" not in text and "malformed" not in text \
+        and "page" not in text
+    level = "warning" if index_only else "error"
+    summary = (
+        t("警告：索引与表数据不一致（建议先备份后重建索引/按恢复指引处理）",
+          "Warning: index/table mismatch (back up first, then rebuild index "
+          "or follow recovery guidance)")
+        if level == "warning" else
+        t("严重：数据库完整性检查发现损坏（请先备份并保留现场）",
+          "Critical: database integrity check found corruption (back up and "
+          "preserve the scene first)"))
+    return {"level": level, "rows": vals, "ok": False, "summary": summary}
+
+
+def non_ntfs_guidance(lib_or_root) -> str:
+    """B1 supports_auto_recovery → 非 NTFS 时的人工处理指引文案。"""
+    root = _diag_root(lib_or_root)
+    try:
+        from ..core import db_safety as S
+        if S.supports_auto_recovery(root):
+            return ""
+        info = S.volume_info(root)
+        fs = info.get("filesystem") or t("未知", "unknown")
+    except Exception:
+        fs = t("未知", "unknown")
+    return t(
+        f"当前图库位于非 NTFS 文件系统（检测到：{fs}）。B1 自动恢复仅对 NTFS "
+        "放行：若启动时发现数据库损坏，程序不会自动改写数据库；请按提示"
+        "退出并保留现场文件，用 backups/ 中可用备份在副本上人工恢复，"
+        "或联系维护者处理。",
+        f"The library volume is not NTFS (detected: {fs}). Automatic "
+        "recovery is only allowed on NTFS: if database corruption is found "
+        "at startup, the program will not rewrite the database automatically. "
+        "Exit as prompted, keep the scene intact, and restore manually from "
+        "a usable copy in backups/ on a copy, or contact the maintainer.")
+
+
+def run_full_integrity_check(lib_or_root, db_path=None) -> dict:
+    """手动完整 PRAGMA integrity_check + 当前 foreign_key_check（只读）。"""
+    root = _diag_root(lib_or_root)
+    db = Path(db_path) if db_path else (root / "catalog.db")
+    started = time.time()
+    out = {
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "db_path": str(db),
+        "duration_s": 0.0,
+        "level": "error",
+        "ok": False,
+        "summary": "",
+        "rows": [],
+        "fk": {"ok": False, "rows": [], "summary": {}, "error": ""},
+    }
+    if not db.is_file():
+        out["summary"] = t("数据库文件不存在", "Database file not found")
+        out["rows"] = [f"catalog.db not found: {db}"]
+        return out
+    uri_path = str(db).replace("\\", "/")
+    rows: list = []
+    err = ""
+    try:
+        con = sqlite3.connect(f"file:{uri_path}?mode=ro", uri=True,
+                              timeout=10.0)
+        try:
+            rows = con.execute("PRAGMA integrity_check").fetchall()
+        finally:
+            con.close()
+    except Exception as exc:  # noqa: BLE001
+        err = str(exc)
+    if err:
+        g = {"level": "error", "rows": [err], "ok": False,
+             "summary": t("完整性检查未能执行：", "Integrity check could not "
+                          "run: ") + err}
+    else:
+        g = grade_integrity_rows(rows)
+    out.update(level=g["level"], ok=g["ok"], summary=g["summary"],
+               rows=g["rows"])
+    try:
+        from ..core import db_safety as S
+        fk_rows = S.fk_rows(db)
+        fk_sum = S.fk_summary(fk_rows)
+        out["fk"] = {"ok": True, "rows": fk_rows, "summary": fk_sum,
+                     "error": ""}
+    except Exception as exc:  # noqa: BLE001
+        out["fk"] = {"ok": False, "rows": [], "summary": {},
+                     "error": str(exc)}
+    out["needs_attention"] = load_needs_attention(root)
+    out["reports"] = load_recovery_reports(root)
+    out["non_ntfs_guidance"] = non_ntfs_guidance(root)
+    out["duration_s"] = round(time.time() - started, 3)
+    return out
+
+
+def build_diagnostics_report(lib_or_root, lib=None) -> dict:
+    """汇总完整性/外键/恢复报告/需人工处理项为可导出 JSON 文档。"""
+    root = _diag_root(lib_or_root if lib is None else lib)
+    integrity = run_full_integrity_check(lib or root)
+    try:
+        from ..core import db_safety as S
+        vinfo = S.volume_info(root)
+        auto_rec = bool(S.supports_auto_recovery(root))
+    except Exception as exc:  # noqa: BLE001
+        vinfo = {"error": str(exc)}
+        auto_rec = False
+    return {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "library_root": str(root),
+        "db_path": str(root / "catalog.db"),
+        "filesystem": vinfo,
+        "auto_recovery_supported": auto_rec,
+        "non_ntfs_guidance": non_ntfs_guidance(root),
+        "integrity_check": {
+            "checked_at": integrity.get("checked_at"),
+            "level": integrity.get("level"),
+            "ok": integrity.get("ok"),
+            "summary": integrity.get("summary"),
+            "rows": integrity.get("rows") or [],
+            "duration_s": integrity.get("duration_s"),
+        },
+        "foreign_key_check": integrity.get("fk") or {},
+        "recovery_reports": integrity.get("reports") or {},
+        "needs_attention": integrity.get("needs_attention") or [],
+        "note": "Display/export of B1 recovery report JSON, "
+                "foreign_key_check results and _needs_attention entries; "
+                "no recovery logic is recomputed here.",
+    }
+
+
+def export_diagnostics_report(lib_or_root, dest, lib=None) -> Path:
+    """导出诊断报告到指定 JSON 路径（UTF-8，原子落盘）。"""
+    doc = build_diagnostics_report(lib_or_root, lib=lib)
+    dst = Path(dest)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=str(dst.parent), prefix=".bt_diag-",
+                                suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(json.dumps(doc, ensure_ascii=False, indent=1)
+                    .encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, dst)
+        tmp = None
+    except BaseException:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+    return dst
+
+
+def format_db_diagnostics_text(lib_or_root, lib=None) -> str:
+    """诊断明细界面文本（纯函数，便于测试）。"""
+    doc = build_diagnostics_report(lib_or_root, lib=lib)
+    lines: list[str] = []
+    lines.append(t("数据库诊断报告（只展示 B1 产物，不重算恢复逻辑）",
+                   "Database diagnostics (shows B1 outputs only; no recovery "
+                   "logic recomputed)"))
+    lines.append(f"{t('生成时间', 'Generated')}: {doc['generated_at']}")
+    lines.append(f"{t('图库', 'Library')}: {doc['library_root']}")
+    fs = doc.get("filesystem") or {}
+    lines.append(f"{t('文件系统', 'Filesystem')}: "
+                 f"{fs.get('filesystem') or t('未知', 'unknown')} | "
+                 f"{t('自动恢复放行', 'auto recovery allowed')}: "
+                 f"{doc['auto_recovery_supported']}")
+    if doc.get("non_ntfs_guidance"):
+        lines.append(doc["non_ntfs_guidance"])
+    ic = doc["integrity_check"]
+    lines.append("")
+    lines.append(f"== {t('完整性检查', 'Integrity check')} "
+                 f"[{ic.get('level')}] ==")
+    lines.append(str(ic.get("summary") or ""))
+    for r in ic.get("rows") or []:
+        for ln in str(r).splitlines():
+            lines.append("  " + ln)
+    fk = doc.get("foreign_key_check") or {}
+    lines.append("")
+    lines.append(f"== {t('外键检查', 'Foreign key check')} ==")
+    if fk.get("ok"):
+        summ = fk.get("summary") or {}
+        lines.append(t(f"共 {summ.get('total', 0)} 条孤立外键记录（只报告不删除）",
+                       f"{summ.get('total', 0)} orphan foreign-key row(s) "
+                       "(reported only, never deleted)"))
+        for k, v in (summ.get("by_table_parent") or {}).items():
+            lines.append(f"  {k}: {v}")
+        for row in (fk.get("rows") or [])[:200]:
+            lines.append(f"  {row}")
+        if len(fk.get("rows") or []) > 200:
+            lines.append(f"  ... (+{len(fk['rows']) - 200})")
+    else:
+        lines.append(t("外键检查未完成：", "Foreign key check failed: ")
+                     + str(fk.get("error") or ""))
+    rp = doc.get("recovery_reports") or {}
+    lines.append("")
+    lines.append(f"== {t('恢复报告', 'Recovery reports')} "
+                 f"({len(rp.get('reports') or [])}) ==")
+    for ent in rp.get("reports") or []:
+        d = ent.get("doc") or {}
+        lines.append(f"- {ent.get('file')}: result={d.get('result')} "
+                     f"finished={d.get('finished_at')} "
+                     f"recovery_id={d.get('recovery_id')}")
+        if d.get("error") or ent.get("error"):
+            lines.append(f"    error={d.get('error') or ent.get('error')}")
+            continue
+        lines.append(f"    backup={d.get('backup', {}).get('path')}")
+        lines.append(f"    quick_check={d.get('quick_check')} "
+                     f"fk_baseline_total="
+                     f"{(d.get('fk_baseline') or {}).get('total')} "
+                     f"fk_after_total="
+                     f"{(d.get('fk_after') or {}).get('total')} "
+                     f"added={len(d.get('added') or [])} "
+                     f"missing={len(d.get('missing') or [])}")
+    if rp.get("baselines"):
+        lines.append(f"  baselines: {len(rp['baselines'])} file(s)")
+    na = doc.get("needs_attention") or []
+    lines.append("")
+    lines.append(f"== {t('需人工处理项', 'Needs attention')} ({len(na)}) ==")
+    for it in na[:200]:
+        src = it.get("_source") or "?"
+        msg = (it.get("message") or it.get("reason") or it.get("kind") or "")
+        extra = ""
+        if it.get("table"):
+            extra = f" table={it.get('table')}"
+        lines.append(f"- [{src}]{extra} {msg}")
+        if it.get("detail"):
+            lines.append(f"    detail={it.get('detail')}")
+    if len(na) > 200:
+        lines.append(f"  ... (+{len(na) - 200})")
+    return "\n".join(lines)
+
+
+class _IntegrityWorker(QThread):
+    finished_check = Signal(object)
+
+    def __init__(self, root, parent=None):
+        super().__init__(parent)
+        self.root = root
+
+    def run(self):
+        try:
+            self.finished_check.emit(run_full_integrity_check(self.root))
+        except Exception as exc:  # noqa: BLE001
+            self.finished_check.emit({
+                "ok": False, "level": "error",
+                "summary": t("完整性检查失败：", "Integrity check failed: ")
+                + str(exc),
+                "rows": [str(exc)], "fk": {"ok": False, "rows": [],
+                                           "summary": {}, "error": str(exc)},
+                "needs_attention": [], "reports": {"reports": [],
+                                                   "baselines": []},
+                "non_ntfs_guidance": "",
+            })
+
+
+class DbDiagnosticsDialog(QDialog):
+    """BT-DB-005: 恢复报告/外键异常/_needs_attention 明细界面 + 导出。"""
+
+    def __init__(self, lib, parent=None):
+        super().__init__(parent)
+        self.lib = lib
+        self.setWindowTitle(t("数据库诊断与恢复报告",
+                              "Database diagnostics & recovery reports"))
+        self.resize(920, 660)
+        lay = QVBoxLayout(self)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setPlainText(format_db_diagnostics_text(lib, lib=lib))
+        lay.addWidget(self.text, 1)
+        row = QHBoxLayout()
+        self.export_btn = QPushButton(t("导出诊断报告…", "Export diagnostics…"))
+        self.export_btn.setCursor(Qt.PointingHandCursor)
+        self.export_btn.clicked.connect(self._export)
+        close_btn = QPushButton(t("关闭", "Close"))
+        close_btn.clicked.connect(self.accept)
+        row.addWidget(self.export_btn)
+        row.addStretch(1)
+        row.addWidget(close_btn)
+        lay.addLayout(row)
+
+    def _export(self):
+        from PySide6.QtWidgets import QMessageBox
+        default = Path(self.lib.root) / (
+            f"birdtrace_diagnostics_{time.strftime('%Y%m%d-%H%M%S')}.json")
+        path, _ = QFileDialog.getSaveFileName(
+            self, t("导出诊断报告", "Export diagnostics"), str(default),
+            "JSON (*.json)")
+        if not path:
+            return
+        try:
+            out = export_diagnostics_report(self.lib, path, lib=self.lib)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, t("导出失败", "Export failed"),
+                                str(exc))
+            return
+        QMessageBox.information(
+            self, t("已导出", "Exported"),
+            t(f"诊断报告已导出到：\n{out}", f"Diagnostics exported to:\n{out}"))
 
 
 class _DataPackWorker(QThread):
@@ -74,6 +483,9 @@ class SettingsPage(QWidget):
         super().__init__()
         self.lib = lib
         self.win = win
+        self._integrity_worker = None
+        self._last_integrity = None
+        self._diag_dialog = None
         self._build_ui()
 
     def _build_ui(self):
@@ -325,6 +737,60 @@ class SettingsPage(QWidget):
         bk_note.setObjectName("Hint")
         bk_note.setWordWrap(True)
         form3.addWidget(bk_note)
+
+        # ---- BT-DB-005 (B6): 手动完整 integrity_check + 报告明细/导出 ----
+        int_row = QHBoxLayout()
+        int_lab = QLabel(t("数据库完整性", "Database integrity"))
+        int_lab.setObjectName("RowLabel")
+        self.integrity_label = QLabel(t("未检查", "Not checked"))
+        self.integrity_label.setObjectName("RowValue")
+        self.integrity_label.setWordWrap(True)
+        self.integrity_btn = QPushButton(
+            t("运行完整完整性检查", "Run full integrity check"))
+        self.integrity_btn.setCursor(Qt.PointingHandCursor)
+        self.integrity_btn.clicked.connect(self._run_integrity_check)
+        int_row.addWidget(int_lab)
+        int_row.addWidget(self.integrity_label, 1)
+        int_row.addWidget(self.integrity_btn)
+        form3.addLayout(int_row)
+        int_note = QLabel(t(
+            "只读执行 PRAGMA integrity_check（大图库可能耗时数秒到数十秒），"
+            "不改动数据库；结果按 通过/警告/严重 分级。恢复报告、外键孤立记录"
+            "与需人工处理项可在明细界面查看并导出为 JSON 诊断报告。",
+            "Runs PRAGMA integrity_check read-only (may take seconds on large "
+            "libraries) without modifying the database; results are graded "
+            "passed/warning/critical. Recovery reports, foreign-key orphans "
+            "and needs-attention items can be viewed and exported as a JSON "
+            "diagnostics report."))
+        int_note.setObjectName("Hint")
+        int_note.setWordWrap(True)
+        form3.addWidget(int_note)
+        diag_row = QHBoxLayout()
+        self.integrity_detail_btn = QPushButton(
+            t("查看明细 / 恢复报告 / 外键异常",
+              "View details / recovery & FK reports"))
+        self.integrity_detail_btn.setCursor(Qt.PointingHandCursor)
+        self.integrity_detail_btn.clicked.connect(self._show_db_diagnostics)
+        self.diag_export_btn = QPushButton(
+            t("导出诊断报告…", "Export diagnostics…"))
+        self.diag_export_btn.setCursor(Qt.PointingHandCursor)
+        self.diag_export_btn.clicked.connect(self._export_db_diagnostics)
+        diag_row.addWidget(self.integrity_detail_btn)
+        diag_row.addWidget(self.diag_export_btn)
+        diag_row.addStretch(1)
+        form3.addLayout(diag_row)
+        self.needs_attention_label = QLabel()
+        self.needs_attention_label.setObjectName("Hint")
+        self.needs_attention_label.setWordWrap(True)
+        form3.addWidget(self.needs_attention_label)
+        self._refresh_needs_attention()
+        _guidance = non_ntfs_guidance(self.lib)
+        self.non_ntfs_label = None
+        if _guidance:
+            self.non_ntfs_label = QLabel(_guidance)
+            self.non_ntfs_label.setObjectName("Hint")
+            self.non_ntfs_label.setWordWrap(True)
+            form3.addWidget(self.non_ntfs_label)
         # BT-QUEUE-001: 视频时长成功但首帧缩略图失败后，显式重试入口
         vr_row = QHBoxLayout()
         vr_lab = QLabel(t("视频缩略图", "Video thumbnails"))
@@ -453,6 +919,27 @@ class SettingsPage(QWidget):
         key_hint.setObjectName("Hint")
         key_hint.setWordWrap(True)
         form5.addWidget(key_hint)
+        # BT-CONFIG-001 / BT-SEC-001 / BT-LIC-001: 维持现状 + 明确说明
+        # （凭据本地明文/可逆混淆不是加密；公开版无凭据；地图/省界授权披露）
+        self.credential_hint_map = QLabel(t(
+            "凭据与授权说明：高德 Key 仅保存在本机图库数据库（settings 表，"
+            "明文保存，不是加密）；公开版不内置任何 Key 或凭据，个人包可能"
+            "内置构建机本地凭据（残余风险按已接受方案披露，未轮换/未重构"
+            "存储）。默认免 Key 高德底图与随包省界数据的授权风险见 NOTICE.md"
+            "（按 2026-12-16 拍板维持现状并持续披露，不代表风险已消除）。"
+            "请勿把图库或程序目录交给不可信的人。",
+            "Credentials & licensing: Amap keys are stored only in the local "
+            "library database (settings table, plaintext — not encrypted). "
+            "Public builds embed no keys or credentials; personal builds may "
+            "embed build-machine credentials (residual risk disclosed and "
+            "accepted; no key rotation or storage redesign). License status "
+            "of the default keyless Amap tiles and bundled province boundary "
+            "data is documented in NOTICE.md (kept as-is per the 2026-12-16 "
+            "decision and continuously disclosed; not claimed resolved). Do "
+            "not hand your library or app folder to untrusted people."))
+        self.credential_hint_map.setObjectName("Hint")
+        self.credential_hint_map.setWordWrap(True)
+        form5.addWidget(self.credential_hint_map)
         form5.addWidget(self._apply_link())   # WP-KEYS 申请方法链接
         lay.addWidget(card5)
 
@@ -716,6 +1203,27 @@ class SettingsPage(QWidget):
         sync_hint.setObjectName("Hint")
         sync_hint.setWordWrap(True)
         form_s.addWidget(sync_hint)
+        self.credential_hint_cf = QLabel(t(
+            "凭据与隐私说明：Cloudflare Account ID / Token 保存在本机图库数据库"
+            "（Account 明文；Token 仅做可逆的简单混淆，不是加密，能读取图库文件"
+            "的人仍可还原）；公开版不内置任何凭据，个人包可能内置构建机凭据，"
+            "请勿转交他人。同步完成后会尝试删除旧预览部署（保留当前生产部署、"
+            "上一版回滚点、带别名或无法确认归属的部署）；删除部署不等于清除 "
+            "CDN/浏览器缓存，保留/失败项仍可能短期可访问。",
+            "Credentials & privacy: the Cloudflare Account ID / Token are "
+            "stored in the local library database (Account plaintext; Token "
+            "only reversibly obfuscated — NOT encryption; anyone who can read "
+            "the library files can recover it). Public builds embed no "
+            "credentials; personal builds may embed build-machine credentials, "
+            "so do not share them. After syncing, old preview deployments "
+            "are cleaned up where safe (current production deployment, "
+            "previous rollback version, aliased or unclassifiable "
+            "deployments are kept). Deleting deployments does NOT purge "
+            "CDN/browser caches; kept/failed items may stay reachable for a "
+            "short time."))
+        self.credential_hint_cf.setObjectName("Hint")
+        self.credential_hint_cf.setWordWrap(True)
+        form_s.addWidget(self.credential_hint_cf)
         lay.addWidget(card_s)
 
         card4, form4 = make_card(t("关于", "About"))
@@ -1110,21 +1618,24 @@ class SettingsPage(QWidget):
               "start BirdTrace."))
 
     def _restore_builtin(self):
-        """恢复内置数据(最近一次备份→程序目录), 点了先确认。"""
+        """恢复内置数据：按出厂快照校验并恢复全部受影响文件（事务化）。"""
         from PySide6.QtWidgets import QMessageBox
         from ..core import data_pack
         r = QMessageBox.question(
             self, t("恢复内置数据", "Restore built-in data"),
-            t("把程序目录的数据文件恢复到最近一次备份（更新数据前自动"
-              "备份的那份）？重启鸟迹后生效。",
-              "Restore the program folder's data files from the most "
-              "recent backup (made automatically before updating)? "
-              "Takes effect after restarting BirdTrace."),
+            t("按内置出厂快照（版本 + 逐文件 sha256）校验并恢复所有与出厂"
+              "不一致的数据文件？恢复前会自动备份当前数据，中途失败会回滚；"
+              "重启鸟迹后生效。",
+              "Verify against the built-in factory snapshot (version + "
+              "per-file sha256) and restore every file that differs from "
+              "the factory state? Current data is backed up first and "
+              "failures roll back. Takes effect after restarting "
+              "BirdTrace."),
             QMessageBox.Yes | QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         try:
-            data_pack.restore_builtin(self.assets_data, self.lib)
+            out = data_pack.restore_builtin(self.assets_data, self.lib)
         except data_pack.DataPackError as e:
             QMessageBox.warning(
                 self, t("恢复内置数据", "Restore built-in data"), str(e))
@@ -1133,9 +1644,84 @@ class SettingsPage(QWidget):
         self.lib.set_setting("species_data_version", "")
         QMessageBox.information(
             self, t("已恢复内置数据", "Built-in data restored"),
-            t("已从备份恢复内置数据，重启鸟迹后生效。",
-              "Restored from backup; takes effect after restarting "
-              "BirdTrace."))
+            t(f"已恢复到出厂快照（{out.get('data_version', '')}），"
+              f"写入 {out.get('restored', 0)} 个文件；重启鸟迹后生效。",
+              f"Restored to factory snapshot "
+              f"({out.get('data_version', '')}), "
+              f"{out.get('restored', 0)} file(s) written; takes effect after "
+              "restarting BirdTrace."))
+
+    # ---- BT-DB-005 (B6): 完整性检查/诊断明细/导出/需人工处理项 ----
+    def _refresh_needs_attention(self):
+        try:
+            items = load_needs_attention(self.lib)
+        except Exception as exc:  # noqa: BLE001
+            items = [{"_source": "error", "message": str(exc)}]
+        if items:
+            self.needs_attention_label.setText(t(
+                f"需人工处理项：{len(items)} 项（点击「查看明细 / 恢复报告 / "
+                "外键异常」查看，可导出诊断报告）",
+                f"Needs attention: {len(items)} item(s) (open View details / "
+                "recovery & FK reports, or export diagnostics)"))
+        else:
+            self.needs_attention_label.setText(t(
+                "需人工处理项：0 项", "Needs attention: 0 item(s)"))
+        return items
+
+    def _run_integrity_check(self):
+        if self._integrity_worker is not None \
+                and self._integrity_worker.isRunning():
+            return
+        self.integrity_btn.setEnabled(False)
+        self.integrity_label.setText(t("正在检查…", "Checking…"))
+        self._integrity_worker = _IntegrityWorker(self.lib.root, self)
+        self._integrity_worker.finished_check.connect(self._on_integrity_done)
+        self._integrity_worker.finished.connect(
+            self._integrity_worker.deleteLater)
+        self._integrity_worker.start()
+
+    def _on_integrity_done(self, result):
+        self.integrity_btn.setEnabled(True)
+        self._last_integrity = result
+        self.apply_integrity_result(result)
+
+    def apply_integrity_result(self, result: dict):
+        lvl = result.get("level")
+        name = {"ok": t("通过", "Passed"),
+                "warning": t("警告", "Warning"),
+                "error": t("严重", "Critical")}.get(lvl, str(lvl))
+        summary = result.get("summary") or ""
+        fk = result.get("fk") or {}
+        fk_n = (fk.get("summary") or {}).get("total", 0) if fk.get("ok") else 0
+        self.integrity_label.setText(
+            f"{name} — {summary}"
+            + (t(f"（外键孤立记录 {fk_n} 条，只报告）",
+                 f" ({fk_n} FK orphan row(s), report only)") if fk_n else ""))
+        self._refresh_needs_attention()
+
+    def _show_db_diagnostics(self):
+        dlg = DbDiagnosticsDialog(self.lib, self)
+        self._diag_dialog = dlg
+        dlg.exec()
+
+    def _export_db_diagnostics(self):
+        from PySide6.QtWidgets import QMessageBox
+        default = Path(self.lib.root) / (
+            f"birdtrace_diagnostics_{time.strftime('%Y%m%d-%H%M%S')}.json")
+        path, _ = QFileDialog.getSaveFileName(
+            self, t("导出诊断报告", "Export diagnostics"), str(default),
+            "JSON (*.json)")
+        if not path:
+            return
+        try:
+            out = export_diagnostics_report(self.lib, path, lib=self.lib)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, t("导出失败", "Export failed"),
+                                str(exc))
+            return
+        QMessageBox.information(
+            self, t("已导出", "Exported"),
+            t(f"诊断报告已导出到：\n{out}", f"Diagnostics exported to:\n{out}"))
 
     # ---- 迁徙缓存 ----
     def _refresh_mig_size(self):

@@ -69,6 +69,111 @@ def default_library_dir_hidden():
     return default_library_dir()
 
 
+# BT-PKG-001：启动前模型资产检查。识别主模型/检测模型缺失 = 无法识别，
+# 给出可见 GUI 对话框（中英双语、缺哪些资产、如何修复）后以退出码 2 退出；
+# 不再只用 sys.exit(文本)（console=False 的便携包看不到）。可选模型
+# （美学/眼点）缺失保持既有降级策略，只在主窗口建好后提示一句。
+REQUIRED_MODEL_FILES = ("models/BirdTraceRecognitionModel.onnx",)
+DETECTOR_MODEL_CANDIDATES = (
+    "BirdTraceBirdDetector_YOLO11lSeg.onnx",
+    "BirdTraceBirdDetector_YOLO11m.onnx",
+    "BirdTraceBirdDetector_FP32.onnx",
+)
+OPTIONAL_MODEL_FILES = (
+    ("models/AestheticTOPIQ_fp16.onnx", "美学评分 / Aesthetic scoring"),
+    ("models/cub200_keypoint.onnx", "眼点辅助构图 / Eye-anchor framing"),
+)
+
+
+def missing_model_assets(assets) -> list[str]:
+    """返回缺失的必需模型资产（相对 assets/ 的路径）；正常返回 []。"""
+    assets = Path(assets)
+    missing: list[str] = []
+    for rel in REQUIRED_MODEL_FILES:
+        if not (assets / rel).is_file():
+            missing.append(rel)
+    if not any((assets / "models" / n).is_file()
+               for n in DETECTOR_MODEL_CANDIDATES):
+        missing.append("models/BirdTraceBirdDetector_YOLO11lSeg.onnx"
+                       " (or fallback YOLO11m / FP32)")
+    return missing
+
+
+def missing_optional_models(assets) -> list[str]:
+    assets = Path(assets)
+    return [rel for rel, _label in OPTIONAL_MODEL_FILES
+            if not (assets / rel).is_file()]
+
+
+def missing_model_dialog_text(missing: list[str], assets) -> tuple[str, str]:
+    """缺失模型对话框标题与正文（中英双语，启动早期无设置可读）。"""
+    assets = Path(assets)
+    files = "\n".join("  - " + x for x in missing)
+    title = "鸟迹 BirdTrace — 缺少模型资产 / Missing model assets"  # i18n:ok
+    body = (
+        "鸟迹无法启动：缺少以下模型资产：\n"  # i18n:ok
+        f"{files}\n\n"  # i18n:ok
+        f"程序资产目录 / Assets folder：{assets}\n\n"  # i18n:ok
+        "修复方法：请把完整的 assets/ 目录放在程序（exe 或启动脚本）旁边，"  # i18n:ok
+        "或重新解压完整的便携版压缩包；从源码运行时可按 README 运行 "
+        "tools/extract_assets.py 准备资产。\n\n"  # i18n:ok
+        "BirdTrace cannot start because required model assets are missing:\n"
+        f"{files}\n\n"
+        "Fix: place the complete assets/ folder next to the executable "
+        "(or launcher), re-extract the full portable package, or when "
+        "running from source prepare the assets as described in README "
+        "(tools/extract_assets.py)."
+    )
+    return title, body
+
+
+def _native_message_box(title: str, body: str):
+    """Qt 不可用时的 Windows 原生兜底（纯 ctypes，无控制台也能看见）。"""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                None, body, title, 0x10 | 0x0)   # MB_ICONERROR | MB_OK
+            return True
+        except Exception:
+            pass
+    try:
+        print(body, file=sys.stderr)
+    except Exception:
+        pass
+    return False
+
+
+def show_missing_model_dialog(missing: list[str], assets) -> None:
+    """显示缺失模型资产的可见错误对话框（Qt QMessageBox，失败退原生）。"""
+    title, body = missing_model_dialog_text(missing, assets)
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        app = QApplication.instance()
+        if app is None:
+            app = QApplication(sys.argv[:1])
+        box = QMessageBox()
+        box.setIcon(QMessageBox.Icon.Critical)
+        box.setWindowTitle(title)
+        box.setText(title)
+        box.setInformativeText(body)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+        return
+    except Exception:
+        _native_message_box(title, body)
+
+
+def handle_missing_models(assets, show_fn=None) -> int:
+    """返回 0=资产齐全；2=缺必需模型（已调用对话框）。便于单元测试与
+    启动顺序保持：本函数必须在创建主 QApplication/启动门之前调用。"""
+    missing = missing_model_assets(assets)
+    if not missing:
+        return 0
+    (show_fn or show_missing_model_dialog)(missing, assets)
+    return 2
+
+
 class _QtStartupUI:
     """B1: 启动保护/恢复阶段的 Qt 对话框适配（StartupUI 协议）。"""
 
@@ -185,9 +290,10 @@ def main():
         return
 
     assets = assets_dir()
-    if not (assets / "models" / "BirdTraceRecognitionModel.onnx").exists():
-        sys.exit(t("缺少模型资产: 请将 assets/ 目录放在程序旁, 或运行 tools/extract_assets.py",
-          "Missing model assets: place the assets/ folder next to the app, or run tools/extract_assets.py"))
+    _model_rc = handle_missing_models(assets)
+    if _model_rc:
+        sys.exit(_model_rc)
+    optional_missing = missing_optional_models(assets)
 
     # WebEngine(地图页)要求: AA_ShareOpenGLContexts属性在QApplication创建前设置。
     # QtWebEngineWidgets本身懒加载(地图页首开时import), 不在启动期拉起194MB DLL
@@ -269,6 +375,14 @@ def main():
     _startup_mark("MainWindow构建")  # i18n:ok
     win.show()
     _startup_mark("show")  # i18n:ok
+    if optional_missing:
+        _notify_data_message(win, t(
+            "检测到可选模型缺失，相关功能将降级运行："
+            + ", ".join(optional_missing),
+            "Optional model assets are missing; related features will run "
+            "in degraded mode: " + ", ".join(optional_missing)))
+    if isinstance(_gate.notices, list) and _gate.notices:
+        _notify_data_message(win, "\n".join(str(x) for x in _gate.notices))
     # WP-G3: 数据包应用结果的两条提示(主窗口建好后), 提示完清掉标志
     if lib.get_setting("data_update_notice", "") == "1":
         _notify_data_message(win, t(

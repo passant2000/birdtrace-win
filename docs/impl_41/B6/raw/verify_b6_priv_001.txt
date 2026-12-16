@@ -1,0 +1,54 @@
+$ D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b6_priv_001.py
+
+[1] build_site 原子重建 + 唯一引用集清单
+  PASS 输出文件集合 == 唯一引用集清单(30 文件)
+  PASS manifest_count 一致
+  PASS gallery.json 与 256/1920 档图片生成
+  PASS 构建后无临时/旧目录残留
+  PASS 用户原图未被修改
+[2] 撤下照片重建 → 旧图/旧遗留文件清除
+  PASS 重建后文件集合==清单
+  PASS 撤下照片所有档位旧图已清除
+  PASS 旧站遗留文件不会残留
+  PASS 数据中不再引用撤下照片
+[3] 构建中断保留旧站；swap 失败恢复；中断恢复
+  PASS 构建中断抛出异常
+  PASS 构建中断后旧站点逐文件不变
+  PASS 中断后临时构建目录已清理
+  PASS swap 第二次 rename 失败抛错
+  PASS swap 失败后旧站点恢复
+  PASS swap 失败时新构建目录仍保留供重试/清理
+  PASS 两次 rename 间中断 → 自动恢复旧站点
+  PASS 恢复后清理旧目录
+[4] site_sync 唯一引用集清单（忽略遗留文件/缺文件拒同步）
+  PASS 目录遗留文件不进入同步 manifest
+  PASS manifest 键与文件列表一致
+  PASS gallery 引用图片 + 固定外壳在 manifest 中
+  PASS 引用图片缺失 → SyncError(站点不完整：缺少 images/86f7e437faa5a7fce15d1ddc)
+  PASS gallery.json 损坏 → SyncError
+  PASS 无 gallery.json 的普通目录保持遍历兼容
+[5] 旧部署分类保护 + 分页
+  PASS 仅删除较旧且无别名的 preview 部署(['prev-old'])
+  PASS 当前生产部署 + 上一版回滚点保留
+  PASS 更旧生产部署不自动删
+  PASS 最新分支预览部署保留
+  PASS 带活动别名的预览部署不静默强删
+  PASS 归属不明部署不删除并记录原因
+  PASS 分页跟随 total_pages 取完(2, ['d1', 'd2', 'd3'])
+  PASS 分页请求带 page/per_page 且读取 raw envelope
+[6] deploy_folder 清理/状态持久化/删除失败分类
+  PASS 清理结果：删除安全旧预览部署(1 / ['dep-prev-old'])
+  PASS 只调用目标旧部署 DELETE
+  PASS 保留最新分支/生产回滚部署并回报
+  PASS 结果摘要分三类报告并说明缓存残余
+  PASS 持久化最近部署 id/url 与资产清单
+  PASS 记录被撤下的旧资产文件名(['images/x.256.webp'])
+  PASS 删除失败按独立结果记录(partial, 1)
+  PASS 删除失败在摘要中单列
+  PASS 新建部署无法分类 → 跳过清理并如实报告残余
+
+NOTE: Cloudflare 真实旧 URL/旧部署/CDN/浏览器缓存行为未在本地验证
+
+ALL PASS
+
+EXIT_CODE=0

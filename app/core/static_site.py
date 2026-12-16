@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
+import shutil
+import tempfile
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -987,8 +991,137 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
     return data, pruned
 
 
+def _stale_swap_dirs(dest: Path) -> list[Path]:
+    try:
+        return sorted(dest.parent.glob(f".{dest.name}.old-*"),
+                      key=lambda p: p.stat().st_mtime_ns)
+    except OSError:
+        return []
+
+
+def _recover_interrupted_swap(dest: Path):
+    """上次整体替换在两次 rename 之间中断：dest 缺失而旧目录还在 → 恢复旧站。"""
+    if dest.exists():
+        for stale in _stale_swap_dirs(dest):
+            shutil.rmtree(stale, ignore_errors=True)
+        return
+    olds = [p for p in _stale_swap_dirs(dest) if p.is_dir()]
+    if olds:
+        try:
+            os.rename(olds[-1], dest)
+        except OSError:
+            pass
+
+
+def _swap_site_dir(work: Path, dest: Path):
+    """把完整构建好的 work 目录整体替换 dest（失败恢复旧 dest）。"""
+    old = None
+    if dest.exists():
+        old = dest.parent / f".{dest.name}.old-{uuid.uuid4().hex[:8]}"
+        os.rename(dest, old)
+    try:
+        os.rename(work, dest)
+    except BaseException:
+        if old is not None:
+            try:
+                os.rename(old, dest)
+            except OSError:
+                pass
+        raise
+    if old is not None:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _validate_site_tree(dest: Path, *, pages: dict, have: set, have640: set,
+                        have1280: set, have1920: set,
+                        fixed_shell: set) -> dict:
+    """校验输出目录 == 唯一引用集清单（无缺失/无多余）。"""
+    expected_images = (
+        {f"images/{h}.256.webp" for h in have}
+        | {f"images/{h}.640.webp" for h in have640}
+        | {f"images/{h}.1280.webp" for h in have1280}
+        | {f"images/{h}.1920.webp" for h in have1920}
+    )
+    missing_1920 = sorted(have - have1920)
+    if missing_1920:
+        raise RuntimeError(
+            "static site photos missing 1920 tier: %s" % missing_1920[:10])
+    expected = set(pages) | set(fixed_shell) | expected_images
+    actual = set()
+    for p in dest.rglob("*"):
+        if p.is_file():
+            actual.add(p.relative_to(dest).as_posix())
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    if missing or extra:
+        raise RuntimeError(
+            "static site reference set mismatch: missing=%s extra=%s"
+            % (missing[:10], extra[:10]))
+    # 文本内具体 images/ 引用必须都真实存在
+    ref_bad = []
+    ref_re = re.compile(r"images/([A-Za-z0-9_.-]+\.webp)")
+    for p in dest.rglob("*"):
+        if not p.is_file() or p.suffix.lower() not in (
+                ".html", ".css", ".js", ".webmanifest"):
+            continue
+        try:
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for m in ref_re.finditer(txt):
+            rel = "images/" + m.group(1)
+            if rel not in actual:
+                ref_bad.append((p.relative_to(dest).as_posix(), rel))
+    if ref_bad:
+        raise RuntimeError(
+            "static site references missing files: %s" % ref_bad[:10])
+    # 当前数据引用集合（gallery.json）必须全部落在实际 256 集合内
+    try:
+        g = json.loads((dest / "gallery.json").read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise RuntimeError("gallery.json unreadable: %s" % exc) from exc
+    data_hashes = set()
+    for sp in g.get("species") or []:
+        data_hashes |= {p.get("h") for p in sp.get("photos") or []}
+    for key in ("months", "days", "regions", "tags", "collections"):
+        for it in g.get(key) or []:
+            data_hashes |= {p.get("h") for p in it.get("photos") or []}
+    for y in g.get("years") or []:
+        data_hashes |= {b.get("h") for b in y.get("best18") or []}
+    data_hashes |= set((g.get("photos_by_h") or {}).keys())
+    if (g.get("meta") or {}).get("hero"):
+        data_hashes.add(g["meta"]["hero"].get("h"))
+    data_hashes.discard(None)
+    if not data_hashes <= have:
+        raise RuntimeError("gallery references non-published photos: %s"
+                           % sorted(data_hashes - have)[:10])
+    return {"manifest": sorted(expected), "manifest_count": len(expected),
+            "image_count": len(expected_images)}
+
+
 def build_site(lib, dest: Path) -> dict:
-    """生成多页静态站(静态站v2)。返回统计(verify 用)。"""
+    """原子重建静态站：独立临时目录完整构建 → 引用集==文件集校验 →
+    整体替换旧目录（BT-PRIV-001 / V12 §3.5）。旧目录只在构建+校验全通过后
+    才被替换；任一步失败旧站点不变。"""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _recover_interrupted_swap(dest)
+    work = Path(tempfile.mkdtemp(prefix=f".{dest.name}.build-",
+                                 dir=str(dest.parent)))
+    try:
+        ret = _build_site_into(lib, work)
+        _swap_site_dir(work, dest)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    ret["dest"] = str(dest)
+    ret["files"] = sum(1 for x in dest.rglob("*") if x.is_file())
+    return ret
+
+
+def _build_site_into(lib, dest: Path) -> dict:
+    """生成多页静态站到指定目录(调用方 build_site 已提供干净临时目录)。
+    返回统计(verify 用)。"""
     from urllib.parse import quote
     from ..media import ensure_thumbnail
     data = lib.site_data()
@@ -1292,14 +1425,16 @@ def build_site(lib, dest: Path) -> dict:
 
     # ---- SEO: favicon / robots / sitemap ----
     logo = assets_dir() / "brand" / "logo.png"
+    seo_icon_names: list[str] = []
     if logo.is_file():
         try:
             from PIL import Image as _Img
             im = _Img.open(logo).convert("RGBA")
             for size, nm in ((32, "favicon-32.png"), (180, "favicon-180.png")):
                 im.resize((size, size), _Img.LANCZOS).save(dest / nm)
+                seo_icon_names.append(nm)
         except Exception:
-            pass
+            seo_icon_names = []
 
     # ---- PWA(收口与长远 WP-WEB 16.2): 192/512 图标 + manifest + sw ----
     # 图标源图 = assets/brand/logo.png(505x520, 仓库无 >=512 正方源图):
@@ -1368,6 +1503,19 @@ def build_site(lib, dest: Path) -> dict:
         f"{urls}</urlset>", encoding="utf-8")
     (dest / "_redirects").write_text("# no SPA fallback\n", encoding="utf-8")
 
+    # ---- 唯一引用集清单校验（BT-PRIV-001）：输出文件集合必须恰等于
+    # 「gallery.json 引用到的图片档位 + 页面/固定外壳 + 实际生成的图标」。
+    fixed_shell = {"gallery.js", "gallery.json", "manifest.webmanifest",
+                   "sw.js", "robots.txt", "sitemap.xml", "_redirects"}
+    for nm in ("style.css", "app.js"):
+        if (_TMPL / nm).is_file():
+            fixed_shell.add(nm)
+    fixed_shell.update(seo_icon_names)
+    fixed_shell.update(ic["src"] for ic in icons_meta)
+    manifest_info = _validate_site_tree(
+        dest, pages=pages, have=have, have640=have640,
+        have1280=have1280, have1920=have1920, fixed_shell=fixed_shell)
+
     # ---- 文件数与剔除统计(收口与长远 WP-M M4) ----
     # files=站点目录文件总数, files_per_photo=每张照片平均文件数
     # (site_sync 预检 Cloudflare Pages 2万上限用); excluded_* =按原因
@@ -1393,7 +1541,10 @@ def build_site(lib, dest: Path) -> dict:
                                 if m["photos"] else 0.0),
             "excluded_pending": int(excl["pend"] or 0),
             "excluded_low_star": int(excl["low"] or 0),
-            "excluded_reject": int(excl["rej"] or 0)}
+            "excluded_reject": int(excl["rej"] or 0),
+            "manifest_files": manifest_info["manifest"],
+            "manifest_count": manifest_info["manifest_count"],
+            "image_files": manifest_info["image_count"]}
 
 
 def _hero_pos(m: dict) -> tuple[int, int]:

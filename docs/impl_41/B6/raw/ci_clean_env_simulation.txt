@@ -1,0 +1,19 @@
+$ clean tracked+new copy at /c/Users/ZHAOHP~1/AppData/Local/Temp/bt_ci_final_0__jq83z
+tools/verify_b6_priv_001.py rc=0
+tools/verify_b6_xmp_001.py rc=0
+tools/verify_b6_pack_001_002.py rc=0
+tools/verify_b6_pkg_001.py rc=0
+tools/verify_b6_lic_001_002.py rc=0
+tools/verify_b6_config_sec.py rc=0
+tools/verify_b6_placeholder_smoke.py rc=0
+tools/verify_db_recovery_partial_archive.py rc=0
+tools/verify_db_recovery_fk_history.py rc=0
+tools/verify_db_recovery_tmp_ownership.py rc=0
+tools/verify_db_recovery_baseline_rebuild.py rc=0
+tools/verify_atomic_write.py rc=0
+tools/verify_ops_journal_writer.py rc=0
+tools/verify_zip_release.py rc=0
+tools/verify_public_docs.py rc=0
+tools/verify_b6_ci.py rc=0
+FAILS=0
+EXIT_CODE=0

@@ -32,3 +32,58 @@ jobs:
 
       - name: check_secrets (明文密钥)
         run: python tools/check_secrets.py --tracked-only
+
+  # BT-CI-001: 精选无模型依赖 verify 脚本 + 占位模型冒烟。
+  # 说明：本分支(B6 起点)只包含现有 B1/B2/B3 脚本与本批新增脚本；B4/B5 合并
+  # 后需由 lead 复核本清单，把各批已就绪的精选脚本补入（不要引用不存在的
+  # 脚本导致 CI 失败）。真实模型/冻结包/真机验收仍单独在验收机执行。
+  functional-checks:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # 轻量依赖：XMP 合成 JPEG 校验/缩略图需要 pillow；静态站同步哈希需要 blake3
+      - name: Install lightweight test deps
+        run: python -m pip install --disable-pip-version-check pillow blake3
+
+      - name: 静态站清单/原子重建/旧部署清理保护 (PRIV-001)
+        run: python -X utf8 tools/verify_b6_priv_001.py
+
+      - name: XMP 合并写回 10 场景矩阵 (XMP-001)
+        run: python -X utf8 tools/verify_b6_xmp_001.py
+
+      - name: 数据包出厂快照/事务恢复 (PACK-001/002)
+        run: python -X utf8 tools/verify_b6_pack_001_002.py
+
+      - name: 缺模型对话框/运行时资源清单/许可严格模式 (PKG-001/PKG-VERIFY-001/LIC)
+        run: |
+          python -X utf8 tools/verify_b6_pkg_001.py
+          python -X utf8 tools/verify_b6_lic_001_002.py
+          python -X utf8 tools/verify_b6_config_sec.py
+
+      - name: 占位模型干净解压冒烟 (PKG-VERIFY-002 placeholder)
+        run: python -X utf8 tools/verify_b6_placeholder_smoke.py
+
+      - name: B1 恢复底座独立复核精选 (G/H/K/M/N 中的无模型脚本)
+        run: |
+          python -X utf8 tools/verify_db_recovery_partial_archive.py
+          python -X utf8 tools/verify_db_recovery_fk_history.py
+          python -X utf8 tools/verify_db_recovery_tmp_ownership.py
+          python -X utf8 tools/verify_db_recovery_baseline_rebuild.py
+          python -X utf8 tools/verify_atomic_write.py
+          python -X utf8 tools/verify_ops_journal_writer.py
+
+      - name: 打包/文档/CI 自检
+        run: |
+          python -X utf8 tools/verify_zip_release.py
+          python -X utf8 tools/verify_public_docs.py
+          python -X utf8 tools/verify_b6_ci.py

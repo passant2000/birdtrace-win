@@ -1138,6 +1138,37 @@ check("rawpy许可目录含LICENSE.LibRaw",
           for d in _licdirs if "rawpy" in d.name.lower()))
 check("licenses/README.txt存在", (DIST / "licenses/README.txt").is_file())
 
+# ---- B6 PKG-VERIFY-001 / LIC-002: 完整运行时资源清单 + 许可组件核对 ----
+_PLACEHOLDER_MODELS = "--placeholder-models" in sys.argv[1:]
+try:
+    sys.path.insert(0, str(PROJ / "packaging"))
+    import runtime_manifest as _rm  # noqa: E402
+    _rr = _rm.check_runtime_resources(
+        DIST, placeholder_models=_PLACEHOLDER_MODELS)
+    _rr_detail = ""
+    if not _rr.get("ok"):
+        _rr_detail = (
+            f"missing={_rr.get('missing', [])[:4]} "
+            f"too_small={_rr.get('too_small', [])[:4]} "
+            f"unexpected={_rr.get('unexpected', [])[:4]} "
+            f"licenses={_rr.get('license_issues', [])[:4]}")
+    check("运行时资源清单完整(PKG-VERIFY-001)",
+          bool(_rr.get("ok")), _rr_detail)
+    check("模型模式区分(占位/真实)",
+          _rr.get("model_mode") == ("placeholder" if _PLACEHOLDER_MODELS
+                                    else "real"),
+          f"mode={_rr.get('model_mode')}")
+    if _PLACEHOLDER_MODELS:
+        print("[INFO] 占位模型模式：仅验证资源清单与启动链路，不代表真实模型验收通过")
+    _lic_res = _rm.verify_dist_license_components(
+        DIST, exceptions_path=PROJ / "packaging" / "license_exceptions.json",
+        requirements_file=PROJ / "requirements.txt")
+    check("最终dist许可组件核对(LIC-002)", bool(_lic_res.get("ok")),
+          f"missing={_lic_res.get('missing', [])[:4]} "
+          f"errors={_lic_res.get('errors', [])[:2]}")
+except Exception as _rm_exc:
+    check("运行时资源清单/许可组件核对", False, repr(_rm_exc))
+
 print(f"\n===== 断言汇总: PASS={ok} FAIL={fail} =====")
 sys.exit(1 if fail else 0)
 

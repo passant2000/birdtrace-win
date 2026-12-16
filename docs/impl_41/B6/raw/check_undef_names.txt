@@ -1,0 +1,5 @@
+$ D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/check_undef_names.py
+
+UNDEF_CANDIDATES=0 FILES=114 SKIPPED_STAR_IMPORT=0
+
+EXIT_CODE=0
