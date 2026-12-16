@@ -12,27 +12,27 @@
 [PASS] N2 no planned marker written
 [PASS] N2 no DB file operation started (D/W unchanged; SHM existence same)
 [PASS] N2 no archives/restoring files created
-[PASS] N2 no official baseline file (only tmp possible) -- files=['bc63e47f-7457-4dad-af59-a57d9702d7d4-baseline.json.crashtmp']
+[PASS] N2 no official baseline file (only tmp possible) -- files=['a8e06953-25d2-426e-bc10-d90aeba0c39f-baseline.json.crashtmp']
 [PASS] N2 re-run T5b completes -- completed
 [PASS] N2 after re-run marker deleted & D valid
 [PASS] N3 child crashed (exit=17) -- rc=17
 [PASS] N3 no planned marker written
 [PASS] N3 no DB file operation started (D/W unchanged; SHM existence same)
 [PASS] N3 no archives/restoring files created
-[PASS] N3 no official baseline file (only tmp possible) -- files=['ffd57fde-8fde-4fd4-a38d-0fb37a0f2bb8-baseline.json.crashtmp']
+[PASS] N3 no official baseline file (only tmp possible) -- files=['9a70100d-6d3f-479f-ab3f-9c39eda596fa-baseline.json.crashtmp']
 [PASS] N3 re-run T5b completes -- completed
 [PASS] N3 after re-run marker deleted & D valid
 [PASS] N4 child crashed (exit=17) -- rc=17
 [PASS] N4 no planned marker written
 [PASS] N4 no DB file operation started (D/W unchanged; SHM existence same)
 [PASS] N4 no archives/restoring files created
-[PASS] N4 orphan baseline file landed (old rid) and not deleted -- baselines=['61351e15-d13b-4d88-9dac-1a7a8795eb26-baseline.json']
+[PASS] N4 orphan baseline file landed (old rid) and not deleted -- baselines=['d407c390-b2e7-4019-8fcf-0bf1f3db3a7c-baseline.json']
 [PASS] N4 re-run T5b completes -- completed
 [PASS] N4 after re-run marker deleted & D valid
 [PASS] N4 orphan baseline file still untouched after re-run
 [PASS] N5 corrupted baseline -> rebuilt & completed -- completed/
 [PASS] N5 rebuilt baseline file valid & equals M.fk_baseline
-[PASS] N5 rebuild used os.replace on baseline path -- replaced=['n-80a447f5e424-baseline.json', '.db_recovery.json', 'n-80a447f5e424.json', '.db_recovery.json']
+[PASS] N5 rebuild used os.replace on baseline path -- replaced=['n-9df051cc4229-baseline.json', '.db_recovery.json', 'n-9df051cc4229.json', '.db_recovery.json']
 [PASS] N5 report exists (rebuilt run finished)
 [PASS] N6 missing baseline -> rebuilt & completed -- completed/
 [PASS] N7 rebuilt hash != M.fk_baseline -> needs_user baseline_unverifiable -- needs_user/baseline_unverifiable

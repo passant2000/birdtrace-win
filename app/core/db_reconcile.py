@@ -148,6 +148,9 @@ class RecoveryDB:
             return False, None, "integrity_error: %s" % e
 
 # ================================================================ helpers
+from . import ops_journal as J
+
+
 def _exists(p):
     return bool(p) and os.path.exists(str(p))
 
@@ -160,206 +163,45 @@ def _sha(p):
 
 
 def _ehash(e):
-    return e.get("file_hash") or e.get("hash")
+    h, _err = J.entry_hash(e)
+    return h
 
 
 def _norm_path(p):
-    if not isinstance(p, str):
-        return ""
-    return p.replace("\\", "/").rstrip("/").lower()
+    return J.norm_path(p)
 
 
 def _is_int(v):
-    return isinstance(v, int) and not isinstance(v, bool)
+    return J.is_int(v)
 
 
 def _is_num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return J.is_num(v)
 
 
 def _nonempty_str(v):
-    return isinstance(v, str) and bool(v.strip())
+    return J.nonempty_str(v)
 
 
-_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
-_ENTRY_STATES = frozenset({
-    "planned", "verified", "tmp_renamed", "dst_ready", "src_deleted",
-    "dst_renamed", "db_updated", "files_done", "db_done", "done",
-    "aborted", "rolled_back", "needs_user",
-})
-_IDENTITY_FIELDS = ("src_identity", "tmp_identity", "part_identity",
-                    "final_identity", "dst_identity")
+_ENTRY_STATES = J.ENTRY_STATES
+_IDENTITY_FIELDS = J.IDENTITY_FIELDS
+_SKIP_STATES = ("done", "aborted", "rolled_back", "needs_user")
 
 
 def _valid_hash(h):
-    return isinstance(h, str) and _SHA256_RE.match(h) is not None
+    return J.valid_hash(h)
 
 
 def _hash_eq(a, b):
-    return isinstance(a, str) and isinstance(b, str) and a.lower() == b.lower()
+    return J.hash_eq(a, b)
 
 
 def _identity_rec_ok(ident):
-    if not isinstance(ident, dict):
-        return False
-    vs = ident.get("volume_serial")
-    fi = ident.get("file_index")
-    if not _is_int(vs) or not _is_int(fi):
-        return False
-    if "created_ns" in ident and ident.get("created_ns") is not None:
-        if not _is_int(ident.get("created_ns")):
-            return False
-    return True
-
-
-def _optional_identity_err(e, key):
-    if key not in e or e.get(key) is None:
-        return None
-    if not _identity_rec_ok(e.get(key)):
-        return ("%s must be an identity object "
-                "(volume_serial/file_index[/created_ns])" % key)
-    return None
+    return J.identity_rec_ok(ident)
 
 
 def _file_owned(path, entry, identity_keys, expected_hash):
-    """证明路径上的文件属于当前操作（哈希 + 记录身份双条件）。
-
-    路径/文件名本身不构成归属证明。返回 (owned, reason)。
-    条件：文件存在；sha256 == 日志记录 hash；entry 中至少一个身份字段记录
-    了该文件创建/复验时的身份，且与当前文件身份一致（S.identity_matches）。
-    """
-    if path is None or not _nonempty_str(str(path)):
-        return False, "path missing"
-    if not _exists(path):
-        return False, "file missing"
-    if not _valid_hash(expected_hash):
-        return False, "journal hash missing/invalid"
-    actual = _sha(path)
-    if actual is None:
-        return False, "cannot read/hash file"
-    if actual.lower() != expected_hash.lower():
-        return False, "hash != journal record"
-    recs = []
-    bad = []
-    for k in identity_keys:
-        if k in entry and entry.get(k) is not None:
-            v = entry.get(k)
-            if not _identity_rec_ok(v):
-                bad.append(k)
-            else:
-                recs.append((k, v))
-    if bad:
-        return False, "identity record invalid: %s" % ",".join(bad)
-    if not recs:
-        return False, "file identity not recorded (path alone is not ownership proof)"
-    for k, v in recs:
-        if S.identity_matches(path, v):
-            return True, "hash + identity match (%s)" % k
-    return False, "file identity mismatch (external or replaced file)"
-
-
-def _validate_entry(kind, e, pos, seen_idx):
-    if not isinstance(e, dict):
-        return "entry #%d is not an object (%s)" % (pos, type(e).__name__)
-    if "idx" not in e:
-        return "missing idx"
-    if not _is_int(e["idx"]) or e["idx"] < 0:
-        return "idx must be int >= 0"
-    if e["idx"] in seen_idx:
-        return "duplicate idx %r" % (e["idx"],)
-    seen_idx.add(e["idx"])
-    if ("state" not in e or not isinstance(e["state"], str)
-            or e["state"] not in _ENTRY_STATES):
-        return "missing/invalid state"
-    if "hash" in e and "file_hash" in e and e.get("hash") != e.get("file_hash"):
-        return "conflicting hash/file_hash"
-    if not _valid_hash(_ehash(e)):
-        return "missing/invalid hash (expect 64 hex sha256)"
-    if "mtime" in e and e.get("mtime") is not None and not _is_num(e["mtime"]):
-        return "mtime must be number"
-    for f in ("size", "width", "height"):
-        if f in e and e.get(f) is not None:
-            if not _is_int(e[f]) or e[f] < 0:
-                return "%s must be non-negative int" % f
-    if "photo_id" in e and e.get("photo_id") is not None:
-        if not _is_int(e["photo_id"]) or e["photo_id"] <= 0:
-            return "photo_id must be positive int"
-    for k in _IDENTITY_FIELDS:
-        err = _optional_identity_err(e, k)
-        if err:
-            return err
-    if kind in ("import_move", "import_copy"):
-        if not _nonempty_str(e.get("src")):
-            return "missing/invalid src"
-        d = e.get("dst") if e.get("dst") is not None else e.get("path")
-        if not _nonempty_str(d):
-            return "missing/invalid dst"
-        if (e.get("dst") is not None and e.get("path") is not None
-                and _norm_path(e.get("dst")) != _norm_path(e.get("path"))):
-            return "conflicting dst/path"
-        if "tmp" in e and e.get("tmp") is not None and not _nonempty_str(e.get("tmp")):
-            return "tmp must be non-empty string or null"
-        if not _is_int(e.get("batch_id")) or e.get("batch_id") <= 0:
-            return "missing/invalid batch_id"
-        if _norm_path(e.get("src")) == _norm_path(d):
-            return "src and dst are the same path"
-    elif kind == "rename_batch":
-        if not _nonempty_str(e.get("src")):
-            return "missing/invalid src"
-        if not _nonempty_str(e.get("dst")):
-            return "missing/invalid dst"
-        if "tmp" in e and e.get("tmp") is not None and not _nonempty_str(e.get("tmp")):
-            return "tmp must be non-empty string or null"
-        if not _is_int(e.get("photo_id")) or e.get("photo_id") <= 0:
-            return "missing/invalid photo_id"
-        if _norm_path(e.get("src")) == _norm_path(e.get("dst")):
-            return "src and dst are the same path"
-    elif kind == "copy_export":
-        part = e.get("part") if e.get("part") is not None else e.get("tmp")
-        final = e.get("final") if e.get("final") is not None else e.get("dst")
-        if not _nonempty_str(part):
-            return "missing/invalid part"
-        if not _nonempty_str(final):
-            return "missing/invalid final"
-        if _norm_path(part) == _norm_path(final):
-            return "part and final are the same path"
-    elif kind == "relink":
-        if not _is_int(e.get("photo_id")) or e.get("photo_id") <= 0:
-            return "missing/invalid photo_id"
-        if not _nonempty_str(e.get("old_path")):
-            return "missing/invalid old_path"
-        if not _nonempty_str(e.get("new_path")):
-            return "missing/invalid new_path"
-        if _norm_path(e.get("old_path")) == _norm_path(e.get("new_path")):
-            return "old_path and new_path are the same path"
-    else:
-        return "unknown kind"
-    return None
-
-
-def _validate_journal_op(op):
-    """Journal structure/semantic validation BEFORE any file/DB action."""
-    if not isinstance(op, dict):
-        return "journal root is not an object"
-    if not _nonempty_str(op.get("op_id")):
-        return "missing/invalid op_id"
-    kind = op.get("kind")
-    if not isinstance(kind, str) or not kind:
-        return "missing/invalid kind"
-    if "entries" not in op or not isinstance(op.get("entries"), list):
-        return "entries must be a list"
-    if ("state" in op and op.get("state") is not None
-            and not isinstance(op.get("state"), str)):
-        return "state must be string"
-    if ("meta" in op and op.get("meta") is not None
-            and not isinstance(op.get("meta"), dict)):
-        return "meta must be object"
-    seen = set()
-    for pos, e in enumerate(op["entries"]):
-        err = _validate_entry(kind, e, pos, seen)
-        if err:
-            return "entry #%d: %s" % (pos, err)
-    return None
+    return J.file_owned(path, entry, identity_keys, expected_hash)
 
 
 def _append_attention(root, item):
@@ -383,11 +225,10 @@ def _append_attention(root, item):
 
 # ================================================================ reconcile
 def _reconcile_entry(rdb, kind, e, root, needs):
-    """按 §3.2.3-M 矩阵对一条 entry 做对账。返回 ('done'|'pending'|'nu', detail)。
+    """按统一契约（ops_journal v2）对一条 entry 做三方对账。
 
-    第三轮加固：任何删除 / 改名 / 移动 / 覆盖动作前，必须先通过
-    `_file_owned()`（哈希 == 日志记录 + 文件身份 == entry 记录身份）。
-    路径/文件名不是归属证明；无法证明归属一律返回 nu（needs_user）且不动文件。
+    返回 ('done'|'pending'|'nu', detail)。任何删除/改名/落定前必须通过
+    `_file_owned()`（hash + 日志记录的真实文件身份）；无法证明 → nu（needs_user）。
     """
     state = e.get("state") or "planned"
     h = _ehash(e)
@@ -411,11 +252,15 @@ def _reconcile_entry(rdb, kind, e, root, needs):
             dh = _sha(dst)
             if dh is None or not _hash_eq(dh, h):
                 return "nu", "dst hash != record (target is someone else's file)"
+            d_owned, d_why = _file_owned(
+                dst, e,
+                ("final_identity", "dst_identity", "tmp_identity", "src_identity"), h)
+            if not d_owned:
+                return "nu", "dst not verifiably ours: %s" % d_why
             row_path = rdb.photo_by_path(dst)
             if row_path is not None:
                 if not _hash_eq(row_path.get("file_hash"), h):
                     return "nu", "db row at dst has different hash"
-                # DB 已有记录（path 已是 dst）→ 收尾
                 if kind == "import_move" and src_exists:
                     sh = _sha(src)
                     if sh is not None and _hash_eq(sh, h):
@@ -425,20 +270,33 @@ def _reconcile_entry(rdb, kind, e, root, needs):
                                 return "nu", why
                             return "pending", why
                 return "done", "db already registered"
-            # DB 无记录 → 需要受限 INSERT 补登记（条件：batch 存在等）
+            # DB 无记录 → 受限 INSERT 补登记；import_move 补删 src 前核验源对象
             if kind == "import_move" and src_exists:
                 sh = _sha(src)
                 if sh is not None and _hash_eq(sh, h):
-                    # os.link 中间态（src 与 dst 同时存在）
-                    try:
-                        same = os.path.samefile(str(src), str(dst))
-                    except OSError:
-                        same = False
-                    if not same:
-                        return "nu", "src and dst both exist with different identities"
-                    owned, why = _file_owned(src, e, ("src_identity",), h)
-                    if not owned:
-                        return "nu", "src ownership unproven (link intermediate): %s" % why
+                    si = e.get("src_identity")
+                    if si is None or not _identity_rec_ok(si) \
+                            or not S.identity_matches(src, si):
+                        return "nu", ("src exists with matching hash but src identity unproven "
+                                      "(do not delete src)")
+                    tmp_id = e.get("tmp_identity")
+                    if tmp_id is not None:
+                        # 跨盘复制：dst 必须是 tmp 落定后的同一文件对象
+                        if not (S.identity_matches(dst, tmp_id) or
+                                (e.get("final_identity") is not None and
+                                 S.identity_matches(dst, e.get("final_identity")))):
+                            return "nu", "dst identity != tmp_identity/final_identity"
+                    else:
+                        # 同卷直接 rename / os.link 中间态：dst 必须就是 src 原对象
+                        if not S.identity_matches(dst, si):
+                            return "nu", ("dst identity != src_identity "
+                                          "(path occupied by other file)")
+                        try:
+                            same = os.path.samefile(str(src), str(dst))
+                        except OSError:
+                            same = False
+                        if not same:
+                            return "nu", "src and dst both exist with different identities"
             if bid is None or not rdb.batch_exists(bid):
                 return "nu", "batch missing for restricted INSERT"
             ok, new_id, reason = rdb.insert_photo(
@@ -447,7 +305,6 @@ def _reconcile_entry(rdb, kind, e, root, needs):
                 w, ht, bid)
             if not ok:
                 return "nu", "restricted INSERT failed: %s" % reason
-            # 回写日志 actual_photo_id（由调用方负责落盘）
             e["actual_photo_id"] = new_id
             if kind == "import_move" and src_exists:
                 sh = _sha(src)
@@ -459,31 +316,43 @@ def _reconcile_entry(rdb, kind, e, root, needs):
                         return "pending", why
             return "done", "inserted photo id=%s" % new_id
         # dst 不存在
-        if tmp_exists and src_exists:
-            # planned/verified 且 tmp 在 src 在 dst 不在 → 删 tmp 回滚（矩阵）
-            # 删除前必须证明：src 仍与记录一致；tmp 哈希+身份属本次操作
-            sh = _sha(src)
-            if sh is None or not _hash_eq(sh, h):
-                return "nu", "src exists but hash != record (external/new file); tmp preserved"
-            si = e.get("src_identity")
-            if si is not None:
-                if not _identity_rec_ok(si) or not S.identity_matches(src, si):
-                    return "nu", "src identity mismatch/external file; tmp preserved"
+        if tmp_exists:
             owned, why = _file_owned(tmp, e, ("tmp_identity",), h)
             if not owned:
-                return "nu", "tmp rollback refused: %s" % why
-            if not S.identity_matches(tmp, e.get("tmp_identity")):
-                return "nu", "tmp identity changed before delete"
+                return "nu", "tmp not verifiably ours: %s" % why
+            if not src_exists:
+                return "nu", "tmp exists but src missing (cannot verify source object)"
+            sh = _sha(src)
+            if sh is None or not _hash_eq(sh, h):
+                return "nu", "src hash != record; refusing tmp landing"
+            si = e.get("src_identity")
+            if si is None:
+                return "nu", "src identity not recorded; refusing tmp landing"
+            if not _identity_rec_ok(si) or not S.identity_matches(src, si):
+                return "nu", "src identity mismatch; refusing tmp landing"
+            if _exists(dst):
+                return "nu", "dst exists (collision)"
             try:
-                os.remove(str(tmp))
+                os.rename(str(tmp), str(dst))
+            except FileExistsError:
+                return "nu", "dst appeared while landing tmp"
             except OSError as ex:
-                return "nu", "tmp remove failed: %s" % ex
-            return "done", "rolled back: tmp removed"
-        if kind == "import_move" and state == "dst_ready" and src_exists and not tmp_exists:
-            # dst 不在但 src 在（可能被用户动过）→ 不动文件
-            return "nu", "dst missing while src exists"
+                return "nu", "tmp->dst rename failed: %s" % ex
+            S.restore_created_time(dst, (e.get("tmp_identity") or {}).get("created_ns"))
+            actual = S.current_identity(dst)
+            if not _identity_rec_ok(actual) \
+                    or not S.identity_equal(actual, e.get("tmp_identity")):
+                return "nu", "dst identity after rename != recorded tmp_identity"
+            dh2 = _sha(dst)
+            if dh2 is None or not _hash_eq(dh2, h):
+                return "nu", "dst hash after rename mismatch"
+            e["final_identity"] = actual
+            e["state"] = "dst_ready"
+            return "pending", "tmp->dst landed, db update next"
+        if state in ("tmp_created", "tmp_ready", "dst_ready", "src_deleted", "db_done"):
+            return "nu", "tmp/dst missing in state %s" % state
         if not tmp_exists and not dst_exists and src_exists:
-            # planned, src 在, tmp/dst 不在 → 文件未动 → 回滚（无副作用）
+            # planned/verified 且未创建任何临时/目标文件 → 文件未动，关闭操作
             return "done", "nothing happened; op closed"
         return "nu", "unknown state (dst=%s src=%s tmp=%s state=%s)" % (
             dst_exists, src_exists, tmp_exists, state)
@@ -492,7 +361,7 @@ def _reconcile_entry(rdb, kind, e, root, needs):
     if kind == "rename_batch":
         src = e.get("src")
         tmp = e.get("tmp")
-        dst = e.get("dst")
+        dst = e.get("dst") if e.get("dst") is not None else e.get("path")
         pid = e.get("photo_id")
         src_exists = _exists(src)
         tmp_exists = _exists(tmp) if tmp is not None else False
@@ -504,6 +373,11 @@ def _reconcile_entry(rdb, kind, e, root, needs):
             if src_exists:
                 # src 与 dst 同时存在（内容相同也无从判断哪份是目标）→ 交人工，不删不猜
                 return "nu", "src and dst both exist (conflict; do not decide which to keep)"
+            d_owned, d_why = _file_owned(
+                dst, e,
+                ("final_identity", "dst_identity", "tmp_identity", "src_identity"), h)
+            if not d_owned:
+                return "nu", "rename destination not verifiably ours: %s" % d_why
             row = rdb.photo_by_id(pid) if pid is not None else None
             if row is None:
                 return "nu", "photo_id missing in DB"
@@ -524,27 +398,52 @@ def _reconcile_entry(rdb, kind, e, root, needs):
         if tmp_exists:
             if src_exists:
                 return "nu", "src and tmp both exist (conflict; do not guess)"
-            owned, why = _file_owned(tmp, e, ("tmp_identity",), h)
+            # 两阶段改名：tmp 身份应有 tmp_identity；若崩溃发生在 src→tmp
+            # 改名后、tmp_identity 持久化前且日志留有 src_identity：只在
+            # 当前 tmp 真实身份 == src_identity（新路径仍指向预期对象）时接受
+            owned, why = _file_owned(tmp, e, ("tmp_identity", "src_identity"), h)
             if not owned:
                 return "nu", "rename tmp refused: %s" % why
+            pident = e.get("tmp_identity") or e.get("src_identity")
+            if _exists(dst):
+                return "nu", "dst exists (collision)"
             try:
                 os.rename(str(tmp), str(dst))
             except FileExistsError:
                 return "nu", "dst appeared while landing tmp"
             except OSError as ex:
                 return "nu", "tmp->dst rename failed: %s" % ex
+            S.restore_created_time(dst, (pident or {}).get("created_ns"))
+            actual = S.current_identity(dst)
+            if not _identity_rec_ok(actual) or not S.identity_equal(actual, pident):
+                return "nu", "dst identity after rename != recorded tmp/src identity"
+            th = _sha(dst)
+            if th is None or not _hash_eq(th, h):
+                return "nu", "dst hash after rename mismatch"
+            e["final_identity"] = actual
             e["state"] = "dst_renamed"
             return "pending", "tmp->dst landed, db update next"
         if src_exists:
             owned, why = _file_owned(src, e, ("src_identity",), h)
             if not owned:
                 return "nu", "rename src refused: %s" % why
+            if _exists(dst):
+                return "nu", "dst exists (collision)"
             try:
                 os.rename(str(src), str(dst))
             except FileExistsError:
                 return "nu", "dst exists (collision)"
             except OSError as ex:
                 return "nu", "rename failed: %s" % ex
+            S.restore_created_time(dst, (e.get("src_identity") or {}).get("created_ns"))
+            actual = S.current_identity(dst)
+            if not _identity_rec_ok(actual) \
+                    or not S.identity_equal(actual, e.get("src_identity")):
+                return "nu", "dst identity after rename != recorded src_identity"
+            sh = _sha(dst)
+            if sh is None or not _hash_eq(sh, h):
+                return "nu", "dst hash after rename mismatch"
+            e["final_identity"] = actual
             e["state"] = "dst_renamed"
             return "pending", "renamed src->dst, db update next"
         return "nu", "rename_batch unknown state"
@@ -552,19 +451,18 @@ def _reconcile_entry(rdb, kind, e, root, needs):
     # ---------------- copy_export ----------------
     if kind == "copy_export":
         part = e.get("part") if e.get("part") is not None else e.get("tmp")
-        final = e.get("final") if e.get("final") is not None else e.get("dst")
+        final = e.get("dst") if e.get("dst") is not None else e.get("final")
         final_exists = _exists(final)
         part_exists = _exists(part)
         if final_exists:
-            # final 必须证明是本操作文件（final_identity 或 part_identity：
-            # part→final rename 保留身份），否则可能是用户后来放入的同名文件
+            # final 必须证明是本操作文件对象（final_identity / dst_identity /
+            # part_identity：part→final rename 保留同一文件对象），且 hash 匹配
             f_ok, f_why = _file_owned(
-                final, e, ("final_identity", "part_identity"), h)
+                final, e, ("final_identity", "dst_identity", "part_identity"), h)
             if not f_ok:
                 return "nu", "copy_export final unverifiable: %s" % f_why
             if part_exists:
-                # final 已存在：part 并存时只允许清理同时满足「哈希匹配 +
-                # 记录身份匹配」的本操作 part；外部替换/身份不明/哈希不符 → nu
+                # final 已存在时，part 也必须同时满足 hash + 身份；外部 part 不删
                 p_ok, p_why = _file_owned(
                     part, e, ("part_identity", "tmp_identity"), h)
                 if not p_ok:
@@ -580,12 +478,23 @@ def _reconcile_entry(rdb, kind, e, root, needs):
                 part, e, ("part_identity", "tmp_identity"), h)
             if not p_ok:
                 return "nu", "copy_export part unverifiable: %s" % p_why
+            if _exists(final):
+                return "nu", "final exists (collision)"
             try:
                 os.rename(str(part), str(final))
             except FileExistsError:
                 return "nu", "final appeared while landing part"
             except OSError as ex:
                 return "nu", "part->final rename failed: %s" % ex
+            pident = e.get("part_identity") or e.get("tmp_identity")
+            S.restore_created_time(final, (pident or {}).get("created_ns"))
+            actual = S.current_identity(final)
+            if not _identity_rec_ok(actual) or not S.identity_equal(actual, pident):
+                return "nu", "final identity after rename != part_identity"
+            fh = _sha(final)
+            if fh is None or not _hash_eq(fh, h):
+                return "nu", "final hash after rename mismatch"
+            e["final_identity"] = actual
             return "done", "part landed to final"
         return "done", "nothing to do (export rolled back)"
 
@@ -618,11 +527,8 @@ def _reconcile_entry(rdb, kind, e, root, needs):
     return "nu", "unknown op kind: %r" % kind
 
 
-_SKIP_STATES = ("done", "aborted", "rolled_back", "needs_user")
-
-
 def _safe_remove_src(src, dst, entry, h):
-    """import_move 补删 src：仅在哈希与身份都证明属于本次操作时才删。"""
+    """import_move 补删 src：仅在 hash 与 src_identity 都证明属于本次操作时才删。"""
     owned, why = _file_owned(src, entry, ("src_identity",), h)
     if not owned:
         return False, "ownership unproven: %s" % why
@@ -648,17 +554,16 @@ def _unconverged(out: dict, msg: str):
 def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
     """T6–T9：读 ops_journal，逐 entry 对账（recovery-mode 受限层）。
 
-    收敛判定：
-    - 只有「无日志 / 每条 entry 都 done|aborted|rolled_back」才是收敛
-      （converged=True 且 ok=True）；
-    - 任何 needs_user（日志损坏/结构非法 / 未知操作类型 / 状态未知 /
-      hash 不符 / 冲突 / 归属无法证明 / 受限 INSERT 失败等）、仍有未完成
-      entry、日志写回失败、日志删除失败、旧库缺最小列集 —— 都使
-      converged=False、ok=False；
-    - 结构/语义非法或需要人工的日志：保留现场（不改写/不删除日志、不动文件），
-      且同一日志内其余 entry 不再继续处理；
-    - 调用方（startup_gate）必须检查完全收敛 → 未收敛不得 T10 正常备份 /
-      T11 Library / 迁移，保留 .forced_exit.marker 与保护备份。
+    契约：ops_journal v2（见 app/core/ops_journal.py 与集成契约文档）。
+    - 旧日志兼容字段：kind→op_type、hash/file_hash→expected_hash、
+      path/final→dst 别名；缺失 created_at/updated_at 容忍；缺身份字段不伪造，
+      需要文件动作时一律进入 needs_user；终态 entry（done/aborted/rolled_back）
+      不要求身份且不执行文件操作。
+    - 结构/语义非法：日志字节原样保留（不改名/不改写/不删），needs_user；
+      同一日志任何 entry 不处理。
+    - op/entry 处于 needs_user：不自动继续，整份日志保留现场。
+    - entry 对账出现 needs_user：停止该日志剩余 entry，不写回/不删日志。
+    - 只有「无日志 / 每条 entry 都 done|aborted|rolled_back」且无错误才收敛。
     """
     root = Path(root)
     P = S.lib_paths(root)
@@ -685,7 +590,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
             try:
                 op = json.loads(jf.read_text(encoding="utf-8"))
             except Exception as e:
-                # 日志 JSON 损坏 → 改名留证（不删）、needs_user、不自动动文件；并判未收敛
+                # 日志 JSON 损坏 → 改名留证（不删）、needs_user、不自动动文件
                 try:
                     dst = jf.with_name("%s.corrupt-%s.json"
                                        % (jf.stem, time.strftime("%Y%m%d-%H%M%S")))
@@ -699,26 +604,30 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 _unconverged(out, "日志 JSON 损坏，需人工处理：%s" % jf.name)
                 continue
             if not isinstance(op, dict):
-                # JSON 合法但根不是对象：保留现场（不改名/不改写/不删）
                 it = {"op": jf.stem, "reason": "journal_invalid",
                       "detail": "journal root is not an object", "file": str(jf)}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
                 _unconverged(out, "日志结构/语义非法，需人工处理：%s" % jf.name)
                 continue
-            kind = op.get("kind")
+            kind, kerr = J.resolve_op_type(op)
+            if kerr:
+                it = {"op": op.get("op_id") if isinstance(op.get("op_id"), str) else jf.stem,
+                      "reason": "journal_invalid", "detail": kerr, "file": str(jf)}
+                out["needs_user"].append(it)
+                _append_attention(root, it)
+                _unconverged(out, "日志结构/语义非法，需人工处理：%s（%s）"
+                             % (jf.name, kerr))
+                continue
             if kind not in KNOWN_OPS:
-                # 未知操作类型：不改日志、不动任何文件 → needs_user + 未收敛
                 it = {"op": op.get("op_id") if isinstance(op.get("op_id"), str) else jf.stem,
                       "reason": "unknown_kind", "kind": kind}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
                 _unconverged(out, "未知操作类型 %r（%s）需人工处理" % (kind, jf.name))
                 continue
-            err = _validate_journal_op(op)
+            err = J.validate_journal_op(op)
             if err:
-                # 结构/语义非法（entries 非 list/entry 非 dict/缺字段/类型错/
-                # 语义非法）：保留现场（日志字节不变、不处理该日志任何 entry）
                 it = {"op": op.get("op_id") if isinstance(op.get("op_id"), str) else jf.stem,
                       "reason": "journal_invalid", "detail": err, "file": str(jf)}
                 out["needs_user"].append(it)
@@ -727,6 +636,15 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                              % (jf.name, err))
                 continue
             entries = op["entries"]
+            # needs_user 状态阻止自动恢复继续（整份日志不处理、保留现场）
+            if op.get("state") == "needs_user" or any(
+                    e.get("state") == "needs_user" for e in entries):
+                it = {"op": op.get("op_id") or jf.stem, "reason": "needs_user_state",
+                      "detail": "journal/entry state is needs_user; no automatic action"}
+                out["needs_user"].append(it)
+                _append_attention(root, it)
+                _unconverged(out, "日志/条目处于 needs_user，不自动继续：%s" % jf.name)
+                continue
             failed = False
             # 逐 entry 对账；pending 表示已推进事实（如 tmp→dst）→ 再跑一轮直到无进展
             for _round in range(8):
@@ -767,9 +685,9 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 # 保留现场：不改写/不删除日志文件，后续人工处理
                 continue
             all_done = not unfinished
-            # 写回日志（state / actual_photo_id）：失败不得当成成功，也不得删日志
+            # 写回日志（state / actual_photo_id / final_identity）：失败不得当成成功
             try:
-                data = json.dumps(op, ensure_ascii=False).encode("utf-8")
+                data = json.dumps(op, ensure_ascii=False, sort_keys=True).encode("utf-8")
                 S.write_replace_atomic(jf, data)       # 唯一 tmp（独占创建）
             except Exception as e:
                 _unconverged(out, "日志写回失败（%s）：%s" % (jf.name, e))

@@ -1,7 +1,7 @@
-[PASS] M1a O_CREAT|O_EXCL on existing file -> FileExistsError, bytes unchanged -- [Errno 17] File exists: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_db_recovery_m\\m1_root\\excl.tmp'
+[PASS] M1a O_CREAT|O_EXCL on existing file -> FileExistsError, bytes unchanged -- [Errno 17] File exists: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r4_run_130712_51088\\verify_db_recovery_tmp_ownership\\m1_root\\excl.tmp'
 [PASS] M1b existing T (identity unrecorded) -> needs_user, T untouched -- needs_user/tmp_identity_unrecorded
 [PASS] M1b no other file touched
-[PASS] M2(G10) partial T with verified identity -> completed, T replaced by new file -- status=completed old=27021597765846313 new=27303072742556969
+[PASS] M2(G10) partial T with verified identity -> completed, T replaced by new file -- status=completed old=1970324838619166 new=2251799815329822
 [PASS] M2 only T was removed/replaced (archives kept)
 [PASS] M3 external T replacement -> needs_user tmp_identity_mismatch -- needs_user/tmp_identity_mismatch
 [PASS] M3 external file bytes unchanged, still exists
