@@ -9,7 +9,9 @@ normal library, then measures with an independent script (no BirdTrace import):
   3  Connection.backup time: cold (fresh process) x3 and hot (in-process) x3
   4  backup file size
   5  PRAGMA quick_check time on the backup
-  6  disk usage of 7 retained backups (steady) and peak (8th in progress)
+  6  retained-backup capacity: ONLY keep-*.db (steady = 7 files) and peak
+     (7 kept + actual in-progress .part = 8 files); cold-*.db / hot-*.db are
+     measurement files and are NOT counted (fixed after 12th review)
   7  estimated startup latency increment (T3 protect + T10 normal = 2 x backup+verify)
 
 It is synthetic data only; no real library, source file or config is touched.
@@ -307,19 +309,40 @@ def main():
     print('5 backup quick_check: %.3fs result=%s' % (qc_sec, qc))
     c.check('5 backup quick_check == ok', qc == [('ok',)], str(qc))
 
-    # ---- 6 seven retained backups: steady vs peak ----
+    # ---- 6 retained backups: steady (keep-*.db only) vs peak (7 keep + 1 .part) ----
+    # cold-*.db and hot-*.db are measurement files: they must NOT be counted in
+    # retained-backup capacity. Only keep-*.db count as the 7 retained backups.
     for k in range(7):
         dst = os.path.join(bakdir, 'keep-%d.db' % k)
-        if k == 0:
-            shutil.copyfile(sample, dst)
-        else:
-            shutil.copyfile(sample, dst)
-    steady = sum(os.path.getsize(os.path.join(bakdir, f)) for f in os.listdir(bakdir))
-    part = os.path.join(bakdir, 'catalog-protect-new.db.part')
+        shutil.copyfile(sample, dst)
+    keep_files = sorted(f for f in os.listdir(bakdir)
+                        if f.startswith('keep-') and f.endswith('.db'))
+    steady_count = len(keep_files)
+    steady = sum(os.path.getsize(os.path.join(bakdir, f)) for f in keep_files)
+    part_name = 'catalog-protect-new.db.part'
+    part = os.path.join(bakdir, part_name)
     shutil.copyfile(sample, part)
-    peak = sum(os.path.getsize(os.path.join(bakdir, f)) for f in os.listdir(bakdir))
-    print('6 backups dir: 7 kept files = %d bytes (%.1f MiB); with 1 in-progress .part peak = '
-          '%d bytes (%.1f MiB)' % (steady, steady / 1048576.0, peak, peak / 1048576.0))
+    peak_files = sorted(f for f in os.listdir(bakdir)
+                        if (f.startswith('keep-') and f.endswith('.db')) or f == part_name)
+    peak_count = len(peak_files)
+    peak = sum(os.path.getsize(os.path.join(bakdir, f)) for f in peak_files)
+    measure_files = sorted(f for f in os.listdir(bakdir)
+                           if f.startswith(('cold-', 'hot-')) and f.endswith('.db'))
+    print('6 retained backups: steady keep-*.db files=%d size=%d bytes (%.1f MiB); '
+          'peak keep + actual .part files=%d size=%d bytes (%.1f MiB); '
+          'measurement files NOT counted: cold-*/hot-* = %d'
+          % (steady_count, steady, steady / 1048576.0,
+             peak_count, peak, peak / 1048576.0, len(measure_files)))
+    c.check('6a steady retained backups = exactly 7 files, all keep-*.db',
+            steady_count == 7 and len(keep_files) == 7,
+            'files=%s' % keep_files)
+    c.check('6b peak = 7 kept + actual .part = exactly 8 files',
+            peak_count == 8 and os.path.exists(part),
+            'files=%s' % peak_files)
+    c.check('6c measurement files (cold-*/hot-*) excluded: steady == 7*bsize, peak == 8*bsize',
+            len(measure_files) == 6 and steady == 7 * bsize and peak == 8 * bsize,
+            'measure_files=%d steady=%d (7*bsize=%d) peak=%d (8*bsize=%d)'
+            % (len(measure_files), steady, 7 * bsize, peak, 8 * bsize))
 
     # ---- 7 startup latency increment estimate (T3 protect + T10 normal) ----
     avg_cold = sum(cold) / len(cold)

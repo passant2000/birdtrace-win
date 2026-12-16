@@ -5,6 +5,7 @@
 - 执行范围：**只执行 A 类前置测试 P-1～P-6、P-8**。
 - 边界：**未修改 BirdTrace 业务源码，未执行数据库迁移，未操作任何真实图库数据**；测试只在自己的临时工作目录（`D:\tmp2\_b1_precheck_run\<test>_raw`，仓库外）读写。
 - 结论：**7 项全部 PASS**（P-3 通过 → 不触发 §3.8.6-G 版本化方案切换）。
+- 第十二轮复审修正（2026-12-16）：**P-8 保留空间统计口径修正并重跑**（旧代码把 cold-*/hot-* 测量文件计入保留容量，见 §3 P-8「修正记录」）；**P-1～P-6 未重跑，其结果未改动**。
 - 未执行项（不得当作已通过）：P-7（属 B3 前置，不在本轮范围）；P-1/P-6 的 FAT32/exFAT/可移动/SMB 分支（本机无此类卷）；P-3 的 F2 操作系统崩溃与 F3 断电（本环境不可测，**结果不得外推**）；全部 B 类实施后验收测试；B1 源码实施未开始。
 
 ## 1. 测试环境（7 项测试共用）
@@ -29,7 +30,7 @@
 | P-4 | 文件身份与 SHA-256 / WAL 只读 SHM | `p4_identity_sha256.py` | **PASS**（10/10 断言） | `raw/p4_identity_sha256.txt` |
 | P-5 | 字节锁原语（`.birdtrace.lock`） | `p5_byte_lock.py` | **PASS**（3/3 断言） | `raw/p5_byte_lock.txt` |
 | P-6 | 卷文件系统类型探测 | `p6_fs_type_probe.py` | **PASS**（5/5 断言） | `raw/p6_fs_type_probe.txt` |
-| P-8 | 5 万张库备份基线（合成库） | `p8_backup_baseline_50k.py` | **PASS**（测量完成，quick_check ok） | `raw/p8_backup_baseline_50k.txt` |
+| P-8 | 5 万张库备份基线（合成库） | `p8_backup_baseline_50k.py` | **PASS**（5/5 断言；含 6a/6b/6c 保留容量断言；第十二轮复审后重跑） | `raw/p8_backup_baseline_50k.txt` |
 
 **复跑**：见 `tools/precheck/README.md`，例如 `python tools/precheck/p3_atomic_replace_crash.py --workdir D:/tmp/p3 --iterations 100`。各脚本输出逐条 `[PASS]/[FAIL]`、`SUMMARY`、`RESULT` 与退出码（0 通过 / 1 失败 / 2 环境不符）。
 
@@ -279,24 +280,24 @@ EXIT_CODE=0
 
 ### P-8  5 万张图库备份基线（合成库，独立脚本）
 
-- **测试目的**：按 V12 §3.1 第 8 条为 B1 备份时机提供独立基线（不 import BirdTrace）：用 test13 `app/db.py` 的 SCHEMA + `_migrate` 常见列合成 50,000 张照片的图库，测：① `catalog.db` 大小；② 带未 checkpoint 数据时 `-wal`/`-shm` 大小；③ `Connection.backup` 耗时（冷 3 次 / 热 3 次）；④ 备份文件大小；⑤ 备份 `PRAGMA quick_check` 耗时；⑥ 7 份备份稳态占用与峰值；⑦ 启动延迟增量估算（T3 protect + T10 normal）。
+- **测试目的**：按 V12 §3.1 第 8 条为 B1 备份时机提供独立基线（不 import BirdTrace）：用 test13 `app/db.py` 的 SCHEMA + `_migrate` 常见列合成 50,000 张照片的图库，测：① `catalog.db` 大小；② 带未 checkpoint 数据时 `-wal`/`-shm` 大小；③ `Connection.backup` 耗时（冷 3 次 / 热 3 次）；④ 备份文件大小；⑤ 备份 `PRAGMA quick_check` 耗时；⑥ 7 份保留备份稳态占用与峰值（**只计 `keep-*.db`；峰值 = 7 份 `keep-*.db` + 实际临时 `.part`**）；⑦ 启动延迟增量估算（T3 protect + T10 normal）。
 - **测试环境**：同 §1（workdir 所在卷：D: NTFS DRIVE_FIXED 0xCC2478A5）。
-- **测试脚本**：`tools/precheck/p8_backup_baseline_50k.py`
+- **测试脚本**：`tools/precheck/p8_backup_baseline_50k.py`（**第十二轮复审后已修正保留空间统计并重跑；见本节「修正记录」**）
 
-**原始执行输出**（`docs/prechecks/raw/p8_backup_baseline_50k.txt` 全文）：
+**原始执行输出**（`docs/prechecks/raw/p8_backup_baseline_50k.txt` 全文；**第十二轮复审修正后的重跑输出**）：
 
 ```text
 ========================================================================
 TEST P-8: 50,000-photo synthetic library backup baseline
-time_utc   : 2026-12-16T02:44:04Z
+time_utc   : 2026-12-16T02:57:48Z
 python     : 3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]
 platform   : Windows-11-10.0.26200-SP0
 windows    : 10.0 build 26200 (11)
-workdir    : D:\tmp2\_b1_precheck_run\p8_backup_baseline_50k_raw
+workdir    : D:\tmp2\_pre_p8\p8
 volume     : root=D:\ drive_type=DRIVE_FIXED filesystem=NTFS serial=0xCC2478A5
 ========================================================================
 synthetic library: 50000 photos; schema = test13 app/db.py SCHEMA + _migrate columns; sqlite 3.50.4
-build synthetic library: 3.8s
+build synthetic library: 3.7s
   rows photos         50000
   rows exif           50000
   rows records        54546
@@ -307,29 +308,42 @@ build synthetic library: 3.8s
 after clean close: files=['catalog.db']
 1 catalog.db size = 40693760 bytes (38.8 MiB)
 2 with uncheckpointed WAL: -wal=2290752 bytes(2.18 MiB) -shm=32768 bytes
-3 cold backup #1: 0.860s -> 41975808 bytes
-3 cold backup #2: 0.710s -> 41975808 bytes
-3 cold backup #3: 0.863s -> 41975808 bytes
-3 hot  backup #1: 0.640s -> 41975808 bytes
-3 hot  backup #2: 0.676s -> 41975808 bytes
-3 hot  backup #3: 0.731s -> 41975808 bytes
+3 cold backup #1: 0.821s -> 41975808 bytes
+3 cold backup #2: 0.827s -> 41975808 bytes
+3 cold backup #3: 0.664s -> 41975808 bytes
+3 hot  backup #1: 0.714s -> 41975808 bytes
+3 hot  backup #2: 0.723s -> 41975808 bytes
+3 hot  backup #3: 0.718s -> 41975808 bytes
 4 backup file size = 41975808 bytes (40.0 MiB)
-5 backup quick_check: 0.083s result=[('ok',)]
+5 backup quick_check: 0.148s result=[('ok',)]
 [PASS] 5 backup quick_check == ok -- [('ok',)]
-6 backups dir: 7 kept files = 545685504 bytes (520.4 MiB); with 1 in-progress .part peak = 587661312 bytes (560.4 MiB)
-7 latency: cold backup avg=0.811s, hot avg=0.682s, verify=0.083s; 1x(backup+verify)=0.894s; T3+T10 estimate=1.789s
+6 retained backups: steady keep-*.db files=7 size=293830656 bytes (280.2 MiB); peak keep + actual .part files=8 size=335806464 bytes (320.2 MiB); measurement files NOT counted: cold-*/hot-* = 6
+[PASS] 6a steady retained backups = exactly 7 files, all keep-*.db -- files=['keep-0.db', 'keep-1.db', 'keep-2.db', 'keep-3.db', 'keep-4.db', 'keep-5.db', 'keep-6.db']
+[PASS] 6b peak = 7 kept + actual .part = exactly 8 files -- files=['catalog-protect-new.db.part', 'keep-0.db', 'keep-1.db', 'keep-2.db', 'keep-3.db', 'keep-4.db', 'keep-5.db', 'keep-6.db']
+[PASS] 6c measurement files (cold-*/hot-*) excluded: steady == 7*bsize, peak == 8*bsize -- measure_files=6 steady=293830656 (7*bsize=293830656) peak=335806464 (8*bsize=335806464)
+7 latency: cold backup avg=0.770s, hot avg=0.718s, verify=0.148s; 1x(backup+verify)=0.919s; T3+T10 estimate=1.838s
    -> below 2s line on this synthetic library
 [PASS] 1-6 measurements recorded -- db=38.8MiB wal=2.18MiB backup=40.0MiB
 NOTE: synthetic 50k library, local NTFS; real-library numbers must be re-measured (P-8 is a baseline, B1 acceptance re-runs it).
 ------------------------------------------------------------------------
-P-8 SUMMARY: 2 assertions, 2 passed, 0 failed
+P-8 SUMMARY: 5 assertions, 5 passed, 0 failed
 P-8 RESULT: PASS
 EXIT_CODE=0
 ```
 
-- **通过/失败判定**：**PASS** — 测量完成，`quick_check` = ok。实测（合成库 + 一个 2000 张待入库批留在未 checkpoint 的 WAL 中）：catalog.db 40,693,760 B（38.8 MiB）；`-wal` 2,290,752 B（2.18 MiB）、`-shm` 32,768 B；冷备 0.860 / 0.710 / 0.863 s（均值 0.811 s），热备 0.640 / 0.676 / 0.731 s（均值 0.682 s）；备份文件 41,975,808 B（40.0 MiB）；备份 quick_check 0.083 s；7 份稳态 545,685,504 B（520.4 MiB），加 1 个 `.part` 峰值 587,661,312 B（560.4 MiB）；1×(备份+校验)=0.894 s，T3+T10 估算 1.789 s（**低于 2 s 线**，本次按合成库口径）。
+- **通过/失败判定**：**PASS** — 5/5 断言通过（含新增 6a/6b/6c），`quick_check` = ok。实测（合成库 + 一个 2000 张待入库批留在未 checkpoint 的 WAL 中）：catalog.db 40,693,760 B（38.8 MiB）；`-wal` 2,290,752 B（2.18 MiB）、`-shm` 32,768 B；冷备 0.821 / 0.827 / 0.664 s（均值 0.770 s），热备 0.714 / 0.723 / 0.718 s（均值 0.718 s）；备份文件 41,975,808 B（40.0 MiB）；备份 quick_check 0.148 s；**保留容量：稳态 7 个 `keep-*.db` = 293,830,656 B（280.2 MiB）；峰值 7 keep + 1 个实际 `.part` = 8 个文件 = 335,806,464 B（320.2 MiB）**；1×(备份+校验)=0.919 s，T3+T10 估算 1.838 s（**低于 2 s 线**，本次按合成库口径）。
 - **失败时的具体错误和影响（本次未发生）**：这是基线测量不是正确性门槛；若在真实 5 万张库上备份+验证 > 2 s → 启动必须增加「正在备份数据库…」状态提示；> 10 s → 必须提交实测报告与可选策略给复审与负责人决定，**不得自行取消备份**（§3.1 第 8 条判定线）。若备份在 5 万张库上失败/超时 → B1 备份设计需要调整。
 - **备注**：**合成库**（非真实图库）：50,000 photos / 50,000 exif / 54,546 records / 250 species / 5,000 photo_tags / 100 batches；SQLite 3.50.4；schema = test13 SCHEMA + `_migrate` 常见列。**真实图库数字须在 B1 验收时复测**（本项只是基线）。运行方差：本脚本另一次运行中冷备出现 1.425 s 的离群值（当时 T3+T10 估算 2.03 s 刚过 2 s），说明结果接近 2 s 线——B1 实现应按规格准备「正在备份数据库…」提示入口与真实库复测。
+
+**修正记录（第十二轮复审：P-8 保留空间统计计算错误）**
+
+- **复审意见**：P-8 的备份保留空间统计存在计算错误。
+- **问题原因（修正前口径，错误）**：旧脚本第 6 步用 `sum(os.path.getsize(...) for f in os.listdir(bakdir))` 对 backups 目录内**全部文件**求和，把 `cold-0.db`～`cold-2.db`、`hot-0.db`～`hot-2.db` 共 6 个**测试测量文件**也算进了「7 份保留备份」。
+  - 修正前（错误）：稳态 = 13 个文件（6 测量 + 7 `keep-*.db`）= 545,685,504 B（520.4 MiB）；峰值 = 14 个文件（再加 1 个 `.part`）= 587,661,312 B（560.4 MiB）。
+  - 修正后（正确）：稳态**只统计 `keep-*.db`** = 7 个文件 = 293,830,656 B（280.2 MiB）；峰值 = 这 7 个 `keep-*.db` + 1 个实际存在的临时 `catalog-protect-new.db.part` = 8 个文件 = 335,806,464 B（320.2 MiB）；`cold-*.db` / `hot-*.db` 是测量文件，**不计入**保留容量。
+- **脚本修正**：`tools/precheck/p8_backup_baseline_50k.py` 第 6 步改为只对 `keep-*.db` 求和（稳态）；峰值对 `keep-*.db` + 实际 `.part` 求和；新增断言 **6a**（稳态恰好 7 个文件且全部是 `keep-*.db`）、**6b**（峰值恰好 8 个文件 = 7 keep + 实际 `.part`）、**6c**（6 个 cold/hot 测量文件未计入，`steady == 7*bsize`、`peak == 8*bsize`）。
+- **重跑**：2026-12-16T02:57:48Z 用修正后的脚本重新执行 P-8，原始输出已更新为本节所附的这次运行（`docs/prechecks/raw/p8_backup_baseline_50k.txt`）。
+- **未改动**：**P-1～P-6 没有重跑，其结果、断言与原始输出未改动**（与上一版逐字相同）；未修改任何 BirdTrace 业务源码，未执行数据库迁移，未操作真实图库。其余测量项（db/WAL 大小、冷/热备份耗时、备份大小、quick_check、延迟估算）重跑数值与上次同量级（本次：冷备均值 0.770 s、热备均值 0.718 s、verify 0.148 s、T3+T10 估算 1.838 s），结论不变（低于 2 s 线）。
 
 ## 4. 与 V12 §3.8.6 的关系（P-3 结论的边界）
 

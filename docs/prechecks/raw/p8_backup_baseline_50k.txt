@@ -1,14 +1,14 @@
 ========================================================================
 TEST P-8: 50,000-photo synthetic library backup baseline
-time_utc   : 2026-12-16T02:44:04Z
+time_utc   : 2026-12-16T02:57:48Z
 python     : 3.14.6 (tags/v3.14.6:c63aec6, Jun 10 2026, 10:26:10) [MSC v.1944 64 bit (AMD64)]
 platform   : Windows-11-10.0.26200-SP0
 windows    : 10.0 build 26200 (11)
-workdir    : D:\tmp2\_b1_precheck_run\p8_backup_baseline_50k_raw
+workdir    : D:\tmp2\_pre_p8\p8
 volume     : root=D:\ drive_type=DRIVE_FIXED filesystem=NTFS serial=0xCC2478A5
 ========================================================================
 synthetic library: 50000 photos; schema = test13 app/db.py SCHEMA + _migrate columns; sqlite 3.50.4
-build synthetic library: 3.8s
+build synthetic library: 3.7s
   rows photos         50000
   rows exif           50000
   rows records        54546
@@ -19,21 +19,24 @@ build synthetic library: 3.8s
 after clean close: files=['catalog.db']
 1 catalog.db size = 40693760 bytes (38.8 MiB)
 2 with uncheckpointed WAL: -wal=2290752 bytes(2.18 MiB) -shm=32768 bytes
-3 cold backup #1: 0.860s -> 41975808 bytes
-3 cold backup #2: 0.710s -> 41975808 bytes
-3 cold backup #3: 0.863s -> 41975808 bytes
-3 hot  backup #1: 0.640s -> 41975808 bytes
-3 hot  backup #2: 0.676s -> 41975808 bytes
-3 hot  backup #3: 0.731s -> 41975808 bytes
+3 cold backup #1: 0.821s -> 41975808 bytes
+3 cold backup #2: 0.827s -> 41975808 bytes
+3 cold backup #3: 0.664s -> 41975808 bytes
+3 hot  backup #1: 0.714s -> 41975808 bytes
+3 hot  backup #2: 0.723s -> 41975808 bytes
+3 hot  backup #3: 0.718s -> 41975808 bytes
 4 backup file size = 41975808 bytes (40.0 MiB)
-5 backup quick_check: 0.083s result=[('ok',)]
+5 backup quick_check: 0.148s result=[('ok',)]
 [PASS] 5 backup quick_check == ok -- [('ok',)]
-6 backups dir: 7 kept files = 545685504 bytes (520.4 MiB); with 1 in-progress .part peak = 587661312 bytes (560.4 MiB)
-7 latency: cold backup avg=0.811s, hot avg=0.682s, verify=0.083s; 1x(backup+verify)=0.894s; T3+T10 estimate=1.789s
+6 retained backups: steady keep-*.db files=7 size=293830656 bytes (280.2 MiB); peak keep + actual .part files=8 size=335806464 bytes (320.2 MiB); measurement files NOT counted: cold-*/hot-* = 6
+[PASS] 6a steady retained backups = exactly 7 files, all keep-*.db -- files=['keep-0.db', 'keep-1.db', 'keep-2.db', 'keep-3.db', 'keep-4.db', 'keep-5.db', 'keep-6.db']
+[PASS] 6b peak = 7 kept + actual .part = exactly 8 files -- files=['catalog-protect-new.db.part', 'keep-0.db', 'keep-1.db', 'keep-2.db', 'keep-3.db', 'keep-4.db', 'keep-5.db', 'keep-6.db']
+[PASS] 6c measurement files (cold-*/hot-*) excluded: steady == 7*bsize, peak == 8*bsize -- measure_files=6 steady=293830656 (7*bsize=293830656) peak=335806464 (8*bsize=335806464)
+7 latency: cold backup avg=0.770s, hot avg=0.718s, verify=0.148s; 1x(backup+verify)=0.919s; T3+T10 estimate=1.838s
    -> below 2s line on this synthetic library
 [PASS] 1-6 measurements recorded -- db=38.8MiB wal=2.18MiB backup=40.0MiB
 NOTE: synthetic 50k library, local NTFS; real-library numbers must be re-measured (P-8 is a baseline, B1 acceptance re-runs it).
 ------------------------------------------------------------------------
-P-8 SUMMARY: 2 assertions, 2 passed, 0 failed
+P-8 SUMMARY: 5 assertions, 5 passed, 0 failed
 P-8 RESULT: PASS
 EXIT_CODE=0
