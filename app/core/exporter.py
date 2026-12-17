@@ -452,9 +452,23 @@ def _execute_copy_journaled(ops, root, lib):
     return {"done": done, "failed": failed}
 
 
-def _execute_rename_journaled(ops, root, lib):
+def _rename_plan_fail(op, error, *, stage="file", phase="",
+                      file_renamed=False, needs_recovery=False):
+    return {"op": op, "error": str(error), "stage": stage, "phase": phase,
+            "file_renamed": bool(file_renamed),
+            "needs_recovery": bool(needs_recovery),
+            "photo_id": op.get("photo_id")}
+
+
+def _execute_rename_journaled(ops, root, lib, should_stop=None):
+    """按完整重命名计划执行两阶段协调（单 journal，不按批次切分）。
+
+    顺序：预检并采集全部身份 → 创建并持久化全计划 journal（src_identity 等）
+    → 全计划阶段一 src→tmp → 全计划阶段二 tmp→dst → 返回文件阶段结果。
+    DB 更新与 journal 终态由 apply_rename_to_db_detailed() 完成。
+    """
     if not ops:
-        return {"done": [], "failed": []}
+        return {"done": [], "failed": [], "cancelled": False}
     two = _conflict_needs_two_phase(ops)
     failed = []
     op_id = J.new_op_id("rename_batch")
@@ -463,10 +477,17 @@ def _execute_rename_journaled(ops, root, lib):
         try:
             src = Path(op["src"])
             dst = Path(op["dst"])
+            if not src.is_file():
+                raise FileNotFoundError("source missing: %s" % src)
             h = S.sha256_file(src)
+            ident = J.require_identity(src)
+            ident2 = J.require_identity(src)
+            if not S.identity_equal(ident, ident2):
+                raise J.IdentityError(
+                    "source identity changed during rename preflight: %s" % src)
             dbh = _db_hash_for_entry(lib, src, op.get("photo_id"))
         except Exception as e:
-            failed.append({"op": op, "error": str(e)})
+            failed.append(_rename_plan_fail(op, e, phase="prepare"))
             continue
         idx = len(work)
         tmp = None
@@ -474,14 +495,17 @@ def _execute_rename_journaled(ops, root, lib):
             tmp = src.with_name(
                 f"{src.stem}.__bt{os.getpid()}_{idx}{src.suffix}")
         work.append({"op": op, "idx": idx, "h": h, "dbh": dbh,
-                     "src": src, "dst": dst, "tmp": tmp})
+                     "src": src, "dst": dst, "tmp": tmp, "ident": ident})
     if not work:
-        return {"done": [], "failed": failed}
+        return {"done": [], "failed": failed, "cancelled": False}
+    if should_stop is not None and should_stop():
+        return {"done": [], "failed": failed, "cancelled": True}
+    # 持久化完整计划信息与全部必要身份（在任何阶段一 rename 之前一次性落盘）
     entries = []
     for w in work:
-        e = {"idx": w["idx"], "state": "planned",
+        e = {"idx": w["idx"], "state": "verified",
              "src": str(w["src"]), "dst": str(w["dst"]),
-             "expected_hash": w["h"]}
+             "expected_hash": w["h"], "src_identity": w["ident"]}
         if w["dbh"]:
             e["db_file_hash"] = w["dbh"]
         if w["op"].get("photo_id"):
@@ -494,16 +518,25 @@ def _execute_rename_journaled(ops, root, lib):
         J.start_operation(root, jop)
     except Exception as e:
         for w in work:
-            failed.append({"op": w["op"], "error": "journal: %s" % e})
-        return {"done": [], "failed": failed}
+            failed.append(_rename_plan_fail(
+                w["op"], "journal: %s" % e, phase="journal"))
+        return {"done": [], "failed": failed, "cancelled": False}
+    if should_stop is not None and should_stop():
+        # 文件操作尚未开始：允许取消；日志已创建但无文件变更，清理该计划日志
+        try:
+            J.set_op_state(root, jop, "aborted")
+            J.delete_completed_journal(root, jop["op_id"])
+        except Exception:
+            pass
+        return {"done": [], "failed": failed, "cancelled": True}
     done = []
+    done_ws = []
     if not two:
         for w in work:
             op = w["op"]
             idx = w["idx"]
             src, dst = w["src"], w["dst"]
             try:
-                J.record_src_identity(root, jop, idx)
                 ent = _entry_by_idx(jop, idx)
                 if src == dst:
                     J.set_entry_state(root, jop, idx, "done")
@@ -513,24 +546,32 @@ def _execute_rename_journaled(ops, root, lib):
                         expected_identity=ent.get("src_identity"),
                         state="dst_renamed")
                 done.append(_journal_ctx(op, root, op_id, idx))
+                done_ws.append(w)
             except Exception as e:
-                failed.append({"op": op, "error": str(e)})
+                failed.append(_rename_plan_fail(op, e, phase="direct"))
     else:
         tmps = []
+        # 阶段一：完整计划 src -> tmp；失败不覆盖、不删除，保留现场与日志
         for w in work:
             op = w["op"]
             idx = w["idx"]
             src, dst, tmp = w["src"], w["dst"], w["tmp"]
             try:
-                J.record_src_identity(root, jop, idx)
                 ent = _entry_by_idx(jop, idx)
                 si = ent.get("src_identity")
+                if not J.identity_rec_ok(si):
+                    raise J.IdentityError("src_identity missing/invalid")
                 if src == dst:
                     J.set_entry_state(root, jop, idx, "done")
                     done.append(_journal_ctx(op, root, op_id, idx))
+                    done_ws.append(w)
                     continue
                 if tmp.exists():
                     raise J.JournalError("temp rename target exists (collision)")
+                current = J.require_identity(src)
+                if not S.identity_equal(current, si):
+                    raise J.IdentityError(
+                        "src identity != src_identity before phase1 rename")
                 try:
                     os.rename(str(src), str(tmp))
                 except FileExistsError as ex:
@@ -549,7 +590,10 @@ def _execute_rename_journaled(ops, root, lib):
                 J.set_entry_state(root, jop, idx, "tmp_renamed")
                 tmps.append(w)
             except Exception as e:
-                failed.append({"op": op, "error": str(e)})
+                moved = not src.exists()
+                failed.append(_rename_plan_fail(
+                    op, e, phase="phase1", needs_recovery=bool(moved)))
+        # 阶段二：仅对阶段一已成功的 tmp 落定；目标存在不覆盖
         for w in tmps:
             op = w["op"]
             idx = w["idx"]
@@ -561,15 +605,24 @@ def _execute_rename_journaled(ops, root, lib):
                     root, jop, idx, tmp, dst,
                     expected_identity=pident, state="dst_renamed")
                 done.append(_journal_ctx(op, root, op_id, idx))
+                done_ws.append(w)
             except Exception as e:
-                failed.append({"op": op, "error": str(e)})
+                failed.append(_rename_plan_fail(
+                    op, e, phase="phase2", needs_recovery=True))
     try:
         states = [e.get("state") for e in jop.get("entries", [])]
         if states and all(st in ("dst_renamed", "done") for st in states):
             J.set_op_state(root, jop, "files_done")
-    except Exception:
-        pass
-    return {"done": done, "failed": failed}
+    except Exception as e:
+        # 日志状态持久化失败不得当作完成；文件已改名条目交恢复流程处理
+        if done:
+            for w in done_ws:
+                failed.append(_rename_plan_fail(
+                    w["op"], "journal state update failed: %s" % e,
+                    stage="journal", phase="files_done",
+                    file_renamed=True, needs_recovery=True))
+            done = []
+    return {"done": done, "failed": failed, "cancelled": False}
 
 
 def execute_plan(ops: list[dict], action: str = "copy", lib=None,
@@ -587,17 +640,26 @@ def execute_plan(ops: list[dict], action: str = "copy", lib=None,
     if root_path is None:
         return _legacy_execute_plan(ops, action)
     if action == "rename":
-        return _execute_rename_journaled(ops, root_path, lib)
+        return _execute_rename_journaled(ops, root_path, lib,
+                                         should_stop=should_stop)
     return _execute_copy_journaled(ops, root_path, lib)
 
 
-def apply_rename_to_db(lib, done: list[dict]) -> int:
-    """原地重命名后按 file_hash 更新 photos.path（逐条对应 done，旧值条件）。
+def _rename_db_fail(op, error, *, stage, needs_recovery=True,
+                    file_renamed=True):
+    return {"op": op, "error": str(error), "stage": stage,
+            "phase": "db" if stage == "db" else stage,
+            "file_renamed": bool(file_renamed),
+            "needs_recovery": bool(needs_recovery),
+            "photo_id": op.get("photo_id")}
 
-    同事务两阶段（先临时 path 再目标 path）以支持 A↔B 换名而不触发
-    photos.path UNIQUE 冲突；任一旧值条件失败整体 rollback（返回 0，不标记
-    done、日志保留）。有 _journal 上下文的 done op 在 DB 成功后持久化
-    entry=done；日志全部 entry 终态后 finish/删除日志。
+
+def apply_rename_to_db_detailed(lib, done: list[dict]) -> dict:
+    """原地重命名后的 DB/journal 结算，返回结构化结果。
+
+    严格区分：文件阶段 done（由 execute_plan 返回）→ DB 实际更新数量 →
+    日志 entry/op 终态确认与清理。任何 DB 缺行/hash 不匹配/旧路径不匹配/
+    事务失败/日志加载保存终态删除失败都进入 failed，不静默跳过，不伪装成功。
     """
     groups = {}
 
@@ -610,107 +672,205 @@ def apply_rename_to_db(lib, done: list[dict]) -> int:
         return groups[key]
 
     items = []
+    failed = []
     for op in done:
         ctx = op.get("_journal")
-        ent = None
-        root = None
-        jop = None
-        op_id = None
+        it = {"op": op, "ent": None, "root": None, "jop": None,
+              "op_id": None, "ctx": ctx, "ctx_error": "", "failed": False,
+              "photo_id": op.get("photo_id")}
         if ctx:
             try:
                 root, jop, byidx = _get_journal(ctx["root"], ctx["op_id"])
                 ent = byidx.get(ctx["idx"])
-                op_id = ctx["op_id"]
-            except Exception:
-                ent = None
-                root = None
-                jop = None
-        items.append({"op": op, "ent": ent, "root": root, "jop": jop,
-                      "op_id": op_id})
+                if ent is None:
+                    raise RuntimeError("journal entry missing for idx %r"
+                                       % (ctx.get("idx"),))
+                it.update(root=root, jop=jop, ent=ent,
+                          op_id=ctx["op_id"])
+            except Exception as e:
+                it["ctx_error"] = str(e)
+        if it["ctx"] and it["ctx_error"]:
+            failed.append(_rename_db_fail(
+                op, "journal context: %s" % it["ctx_error"],
+                stage="context", needs_recovery=True))
+            it["failed"] = True
+        items.append(it)
 
     # 校验并可更新项（有 photo_id）
-    upd = []
+    valid_updates = []
     for it in items:
+        if it["failed"]:
+            continue
         op = it["op"]
         pid = op.get("photo_id")
         if not pid:
             continue
-        row = lib.conn.execute(
-            "SELECT file_hash FROM photos WHERE id=?", (pid,)).fetchone()
+        try:
+            row = lib.conn.execute(
+                "SELECT file_hash FROM photos WHERE id=?", (pid,)).fetchone()
+        except Exception as e:
+            failed.append(_rename_db_fail(
+                op, "photo lookup failed: %s" % e, stage="db"))
+            it["failed"] = True
+            continue
         if not row:
+            failed.append(_rename_db_fail(
+                op, "photo row missing in DB (photo_id=%s)" % pid,
+                stage="db"))
+            it["failed"] = True
             continue
         if it["ent"] is not None:
             dbh = J.entry_db_hash(it["ent"])
             if dbh and not J.hash_eq(row["file_hash"], dbh):
+                failed.append(_rename_db_fail(
+                    op, "db file_hash mismatch (photo_id=%s)" % pid,
+                    stage="db"))
+                it["failed"] = True
                 continue
-        upd.append(it)
+        valid_updates.append(it)
 
     n = 0
-    if upd:
+    if valid_updates:
         try:
-            for it in upd:
+            for pos, it in enumerate(valid_updates):
                 op = it["op"]
                 pid = op["photo_id"]
-                tmp = "%s.__bt_db_%d" % (op["dst"], len(upd))
+                tmp = "%s.__bt_db_%d_%d" % (op["dst"], len(valid_updates), pos)
                 cur = lib.conn.execute(
                     "UPDATE photos SET path=? WHERE id=? AND path=?",
                     (tmp, pid, op["src"]))
-                if not cur.rowcount:
-                    raise RuntimeError("rename DB old-value mismatch")
+                if cur.rowcount != 1:
+                    raise RuntimeError(
+                        "rename DB old-value mismatch (photo_id=%s)" % pid)
                 it["_tmp"] = tmp
-            for it in upd:
+            for it in valid_updates:
                 op = it["op"]
                 pid = op["photo_id"]
                 cur = lib.conn.execute(
                     "UPDATE photos SET path=?, missing=0, size=("
                     "  SELECT size FROM photos WHERE id=?) WHERE id=? AND path=?",
                     (op["dst"], pid, pid, it["_tmp"]))
-                if not cur.rowcount:
-                    raise RuntimeError("rename DB final update failed")
+                if cur.rowcount != 1:
+                    raise RuntimeError(
+                        "rename DB final update failed (photo_id=%s)" % pid)
             lib.conn.commit()
-            n = len(upd)
-        except Exception:
+            n = len(valid_updates)
+        except Exception as e:
             try:
                 lib.conn.rollback()
             except Exception:
                 pass
-            return 0
+            for it in valid_updates:
+                failed.append(_rename_db_fail(
+                    it["op"], e, stage="db"))
+                it["failed"] = True
+            valid_updates = []
+            n = 0
 
-    # 成功后才标记 entry done
-    dirty = set()
+    # 文件阶段成功且 DB/上下文已满足的条目，才允许进入 journal 结算
+    intended = []
     for it in items:
-        op = it["op"]
-        ent = it["ent"]
-        if ent is None:
+        if it["failed"]:
             continue
-        pid = op.get("photo_id")
-        if pid:
-            if not any(it is u for u in upd):
+        if it["photo_id"]:
+            if any(it is u for u in valid_updates):
+                intended.append(it)
+        else:
+            # 成对无 photo_id 条目：无 DB 行；若带 journal 上下文必须已成功加载
+            if it["ctx"] and it["ent"] is None:
                 continue
-        ent["state"] = "done"
-        ent["updated_at"] = J.now_iso()
-        dirty.add((str(it["root"]), it["op_id"]))
-    for key in list(dirty):
+            intended.append(it)
+
+    # 标记 entry=done 并按 journal 组持久化；任何保存/终态/删除失败都不吞掉
+    changed_groups = {}
+    for it in intended:
+        if not it["ctx"]:
+            continue
+        it["ent"]["state"] = "done"
+        it["ent"]["updated_at"] = J.now_iso()
+        key = (str(it["root"]), it["op_id"])
+        changed_groups.setdefault(key, []).append(it)
+
+    journal_failed_items = set()
+    completed_groups = set()
+    for key, its in list(changed_groups.items()):
         root, jop, _ = groups[key]
         try:
             J.save_operation(root, jop)
-        except Exception:
+        except Exception as e:
+            err = "journal save failed: %s" % e
+            for it in its:
+                failed.append(_rename_db_fail(
+                    it["op"], err, stage="journal"))
+                it["failed"] = True
+                journal_failed_items.add(id(it))
             continue
-        try:
-            if all(e.get("state") in J.TERMINAL_ENTRY_STATES
-                   for e in jop.get("entries", [])):
+        all_terminal = all(
+            e.get("state") in J.TERMINAL_ENTRY_STATES
+            for e in jop.get("entries", []))
+        if all_terminal:
+            try:
                 J.finish_operation(root, jop)
+            except Exception as e:
+                err = "journal finish failed: %s" % e
+                for it in its:
+                    failed.append(_rename_db_fail(
+                        it["op"], err, stage="journal"))
+                    it["failed"] = True
+                    journal_failed_items.add(id(it))
+                continue
+            try:
                 J.delete_completed_journal(root, jop["op_id"])
-        except Exception:
-            pass
+                completed_groups.add(key)
+            except Exception as e:
+                err = "journal delete failed: %s" % e
+                for it in its:
+                    failed.append(_rename_db_fail(
+                        it["op"], err, stage="journal"))
+                    it["failed"] = True
+                    journal_failed_items.add(id(it))
+                continue
+
+    done_out = []
+    for it in intended:
+        if it["failed"] or id(it) in journal_failed_items:
+            continue
+        done_out.append(it["op"])
+
     if n:
+        db_done_ops = [it["op"] for it in valid_updates]
         try:
-            old_dirs = {os.path.dirname(o["src"]) for o in done
+            old_dirs = {os.path.dirname(o["src"]) for o in db_done_ops
                         if o.get("photo_id")}
-            new_dirs = {os.path.dirname(o["dst"]) for o in done
+            new_dirs = {os.path.dirname(o["dst"]) for o in db_done_ops
                         if o.get("photo_id")}
             lib._sidecar_touch(paths=list(old_dirs | new_dirs))
         except Exception:
             pass
-        lib.invalidate_file_status()
-    return n
+        try:
+            lib.invalidate_file_status()
+        except Exception:
+            pass
+
+    expected_db = sum(1 for op in done if op.get("photo_id"))
+    pending = [f for f in failed if f.get("needs_recovery")]
+    done_op_ids = {id(op) for op in done_out}
+    return {
+        "ok": (not failed and n == expected_db
+               and len(done_out) == len(done)),
+        "done": done_out,
+        "file_done": len(done),
+        "expected_db_updates": expected_db,
+        "db_updated": n,
+        "journal_entries_done": sum(
+            1 for it in intended
+            if it["ctx"] and id(it["op"]) in done_op_ids),
+        "journal_groups_completed": len(completed_groups),
+        "failed": failed,
+        "pending_recovery": pending,
+    }
+
+
+def apply_rename_to_db(lib, done: list[dict]) -> int:
+    """兼容包装：保留返回整数语义；详细结果见 apply_rename_to_db_detailed()。"""
+    return apply_rename_to_db_detailed(lib, done)["db_updated"]

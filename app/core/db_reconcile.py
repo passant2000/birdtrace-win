@@ -18,6 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
+from ..i18n import t
 from . import db_safety as S
 
 MIN_COLS = ("id", "path", "file_hash", "size", "mtime", "width", "height",
@@ -625,11 +626,177 @@ def _batch_update_paths(rdb, updates):
         return False, "reconcile exception: %s" % e
 
 
-def _reconcile_renames(rdb, entries, root, out, jf_name, op_id):
-    """rename_batch 专用：文件阶段逐条 → DB path 更新整批同事务（换名安全）。"""
+def _rename_reconcile_nu(out, root, op_id, jf_name, e, idx, detail):
+    e["state"] = "needs_user"
+    it = {"op": op_id, "idx": e.get("idx", idx), "reason": detail,
+          "src": e.get("src"), "dst": e.get("dst"),
+          "photo_id": e.get("photo_id")}
+    out["needs_user"].append(it)
+    _append_attention(root, it)
+    _unconverged(
+        out, t("entry 需人工处理（%s #%s）：%s",
+               "Entry requires manual handling (%s #%s): %s")
+        % (jf_name, e.get("idx", idx), detail))
+
+
+def _reconcile_rename_phase1(entries, root, out, jf_name, op_id):
+    """两阶段 rename_batch 恢复：先完成完整计划阶段一 src→tmp。
+
+    在全部阶段一未解决条目完成前不进入阶段二。任何身份/路径无法证明 →
+    needs_user、保留现场与 journal；不覆盖、不猜测。返回 (failed, progressed)。
+    """
     failed = False
+    progressed = False
+    for idx, e in enumerate(entries):
+        if e.get("state") in _SKIP_STATES:
+            continue
+        tmp = e.get("tmp")
+        if not tmp:
+            continue
+        src = e.get("src")
+        dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+        h = _ehash(e)
+        if isinstance(h, str):
+            h = h.lower()
+        src_exists = _exists(src)
+        tmp_exists = _exists(tmp)
+        dst_exists = _exists(dst)
+        # 已在阶段二落定（含 crash 于 tmp→dst 后、状态写回前）：阶段一已完成
+        if e.get("state") in ("dst_renamed", "done"):
+            continue
+        if dst_exists:
+            owned, _why = _file_owned(
+                dst, e, ("final_identity", "dst_identity",
+                         "tmp_identity", "src_identity"), h)
+            if owned:
+                continue
+        if tmp_exists:
+            # tmp 已存在：阶段一已完成；src 路径可能已被另一条 entry 的落定目标占用，
+            # 不能因为 src 存在而误判或再次移动（必须用 tmp 身份+hash 证明确属本 entry）
+            owned, why = _file_owned(
+                tmp, e, ("tmp_identity", "src_identity"), h)
+            if not owned:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "phase1 tmp not verifiably ours: %s" % why)
+                failed = True
+                break
+            if e.get("state") != "tmp_renamed":
+                e["state"] = "tmp_renamed"
+                progressed = True
+            if not e.get("tmp_identity"):
+                try:
+                    actual = S.current_identity(tmp)
+                    if _identity_rec_ok(actual):
+                        e["tmp_identity"] = actual
+                except Exception:
+                    pass
+            continue
+        if src_exists:
+            owned, why = _file_owned(src, e, ("src_identity",), h)
+            if not owned:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "phase1 src not verifiably ours: %s" % why)
+                failed = True
+                break
+            try:
+                os.rename(str(src), str(tmp))
+            except FileExistsError:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "tmp exists during phase1 recovery")
+                failed = True
+                break
+            except OSError as ex:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "phase1 src->tmp failed: %s" % ex)
+                failed = True
+                break
+            si = e.get("src_identity")
+            S.restore_created_time(tmp, (si or {}).get("created_ns"))
+            actual = S.current_identity(tmp)
+            if not _identity_rec_ok(actual) \
+                    or not S.identity_equal(actual, si):
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "tmp identity after phase1 rename != src_identity")
+                failed = True
+                break
+            th = _sha(tmp)
+            if th is None or not _hash_eq(th, h):
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "tmp hash after phase1 rename mismatch")
+                failed = True
+                break
+            e["tmp_identity"] = actual
+            e["state"] = "tmp_renamed"
+            out["processed"] += 1
+            progressed = True
+            continue
+        if dst_exists:
+            # 目标存在但无法证明归属：留给阶段二 _rename_dst_prepare 报错
+            continue
+        _rename_reconcile_nu(
+            out, root, op_id, jf_name, e, idx,
+            "rename_batch unknown state (src/tmp/dst missing)")
+        failed = True
+        break
+    return failed, progressed
+
+
+def _reconcile_renames(rdb, entries, root, out, jf_name, op_id):
+    """rename_batch 专用：先完成全计划阶段一，再阶段二落定，最后 DB 批量更新。"""
+    failed = False
+    # 计划级两阶段协调：只要存在阶段一未解决条目，不得进入阶段二
+    if any(e.get("tmp") for e in entries):
+        failed, _p1 = _reconcile_rename_phase1(
+            entries, root, out, jf_name, op_id)
+        if failed:
+            return True
     for _round in range(8):
         progressed = False
+        # 阶段二：先把所有可落定的 tmp/src 落定到 dst；全部落定前不做 DB 批量更新
+        for idx, e in enumerate(entries):
+            if e.get("state") in _SKIP_STATES:
+                continue
+            dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+            if _exists(dst):
+                continue
+            try:
+                st, detail = _reconcile_entry(rdb, "rename_batch", e, root,
+                                              out["needs_user"])
+            except Exception as ex:
+                st, detail = "nu", "reconcile exception: %s" % ex
+            out["processed"] += 1
+            if st == "done":
+                e["state"] = "done"
+                progressed = True
+            elif st == "pending":
+                progressed = True
+            else:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx, detail)
+                failed = True
+                break
+        if failed:
+            break
+        # 严格检查：仍有未终态 entry 缺 dst → 不得进入 DB 更新
+        unresolved = [e for e in entries
+                      if e.get("state") not in _SKIP_STATES
+                      and not _exists(e.get("dst") if e.get("dst") is not None
+                                      else e.get("path"))]
+        if unresolved:
+            e = unresolved[0]
+            idx = entries.index(e)
+            _rename_reconcile_nu(
+                out, root, op_id, jf_name, e, idx,
+                "rename file landing incomplete: dst missing")
+            failed = True
+            break
+        # 阶段三：全部文件落定后，统一准备并批量更新 DB
         pending = []
         for idx, e in enumerate(entries):
             if e.get("state") in _SKIP_STATES:
@@ -638,48 +805,18 @@ def _reconcile_renames(rdb, entries, root, out, jf_name, op_id):
             h = _ehash(e)
             if isinstance(h, str):
                 h = h.lower()
-            if _exists(dst):
-                status, detail, upd = _rename_dst_prepare(rdb, e, h, dst)
-                if status == "nu":
-                    e["state"] = "needs_user"
-                    it = {"op": op_id, "idx": e.get("idx", idx), "reason": detail,
-                          "src": e.get("src"), "dst": e.get("dst"),
-                          "photo_id": e.get("photo_id")}
-                    out["needs_user"].append(it)
-                    _append_attention(root, it)
-                    _unconverged(out, "entry 需人工处理（%s #%s）：%s"
-                                 % (jf_name, e.get("idx", idx), detail))
-                    failed = True
-                    break
-                if status == "done":
-                    e["state"] = "done"
-                    out["processed"] += 1
-                    progressed = True
-                else:
-                    pending.append((e, upd))
-            else:
-                try:
-                    st, detail = _reconcile_entry(rdb, "rename_batch", e, root,
-                                                  out["needs_user"])
-                except Exception as ex:
-                    st, detail = "nu", "reconcile exception: %s" % ex
+            status, detail, upd = _rename_dst_prepare(rdb, e, h, dst)
+            if status == "nu":
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx, detail)
+                failed = True
+                break
+            if status == "done":
+                e["state"] = "done"
                 out["processed"] += 1
-                if st == "done":
-                    e["state"] = "done"
-                    progressed = True
-                elif st == "pending":
-                    progressed = True
-                else:
-                    e["state"] = "needs_user"
-                    it = {"op": op_id, "idx": e.get("idx", idx), "reason": detail,
-                          "src": e.get("src"), "dst": e.get("dst"),
-                          "photo_id": e.get("photo_id")}
-                    out["needs_user"].append(it)
-                    _append_attention(root, it)
-                    _unconverged(out, "entry 需人工处理（%s #%s）：%s"
-                                 % (jf_name, e.get("idx", idx), detail))
-                    failed = True
-                    break
+                progressed = True
+            else:
+                pending.append((e, upd))
         if failed:
             break
         if pending:
@@ -694,7 +831,10 @@ def _reconcile_renames(rdb, entries, root, out, jf_name, op_id):
                       "photo_id": pending[0][0].get("photo_id")}
                 out["needs_user"].append(it)
                 _append_attention(root, it)
-                _unconverged(out, "entry 需人工处理（%s）：%s" % (jf_name, err))
+                _unconverged(
+                    out, t("entry 需人工处理（%s）：%s",
+                           "Entry requires manual handling (%s): %s")
+                    % (jf_name, err))
                 failed = True
                 break
             for e, _u in pending:
