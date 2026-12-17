@@ -31,6 +31,14 @@ def _diag_root(lib_or_root) -> Path:
     return Path(lib_or_root)
 
 
+def _w_running(w) -> bool:
+    try:
+        fn = getattr(w, "isRunning", None)
+        return bool(fn()) if callable(fn) else False
+    except Exception:
+        return False
+
+
 def load_needs_attention(lib_or_root) -> list[dict]:
     """统一读取 _needs_attention.json（对账/迁移后外键）+ schema 登记 +
     恢复标记，返回带来源的明细列表（不改动任何文件）。"""
@@ -1336,24 +1344,130 @@ class SettingsPage(QWidget):
         self.lib.copyright_defaults_set(
             **{k: e.text() for k, e in self.cp_edits.items()})
 
+    def _ask_rebuild_timeout(self, result: dict) -> str:
+        """P1-16: 重建等待超时对话框（测试可替换）；返回 retry/cancel。"""
+        from PySide6.QtWidgets import QMessageBox
+        names = "、".join(result.get("names") or [])
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(t("正在重建窗口", "Rebuilding window"))
+        box.setText(t(
+            f"后台任务尚未停止，暂时不能重建窗口。\n\n仍在运行：{names or '—'}\n\n"
+            "继续等待可让任务安全结束；取消重建将保留当前窗口，不会销毁仍在运行的任务。",
+            f"Background tasks are still running; cannot rebuild yet.\n\n"
+            f"Still running: {names or '—'}\n\n"
+            "Keep waiting to let them finish, or cancel to keep the current window "
+            "(running tasks will not be destroyed)."))
+        b_wait = box.addButton(t("继续等待", "Keep waiting"),
+                               QMessageBox.ButtonRole.AcceptRole)
+        b_cancel = box.addButton(t("取消重建", "Cancel rebuild"),
+                                 QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(b_wait)
+        box.exec()
+        return "retry" if box.clickedButton() is b_wait else "cancel"
+
     def _rebuild_window(self):
-        """整窗重建(语言/主题切换共用): 新窗构建时按当前设置重新取文案。"""
-        from PySide6.QtWidgets import QApplication
+        """整窗重建(语言/主题切换共用): 新窗构建时按当前设置重新取文案。
+
+        P1-16: 与主窗口退出共用统一后台任务关闭状态机（controller
+        stop_for_rebuild），检查每个任务真正结束；超时/取消保留旧窗口，
+        绝不在 QThread 仍运行时销毁其所属对象。
+        """
         old = self.win
-        if old.worker and old.worker.isRunning():
-            old.worker.stop()
-            old.worker.wait(3000)
-        if getattr(old, "aes_worker", None) and old.aes_worker.isRunning():
-            old.aes_worker.stop()
-            old.aes_worker.wait(3000)
+        ctl = getattr(old, "_ctl", None)
+        self._last_rebuild_result = {"ok": False, "reason": "not_started"}
+        if ctl is not None and hasattr(ctl, "stop_for_rebuild"):
+            while True:
+                res = ctl.stop_for_rebuild()
+                self._last_rebuild_result = dict(res or {})
+                if res.get("ok"):
+                    break
+                if res.get("reason") == "shutdown_in_progress":
+                    break
+                action = self._ask_rebuild_timeout(res)
+                if action == "retry":
+                    continue
+                # 保留旧窗口，显示失败/等待状态
+                try:
+                    chip = getattr(old, "status_chip", None)
+                    if chip is not None:
+                        chip.setText(t("重建已取消：后台任务仍在运行",
+                                       "Rebuild cancelled: background tasks still running"))
+                except Exception:
+                    pass
+                return False
+        else:
+            # 无 controller 的极简/测试宿主：仍检查全部已知 worker 是否真正结束
+            workers = []
+            for obj in (getattr(old, "worker", None),
+                        getattr(old, "aes_worker", None),
+                        getattr(old, "burst_worker", None),
+                        getattr(old, "_roots_thread", None),
+                        getattr(self, "_dp_worker", None),
+                        getattr(self, "_integrity_worker", None)):
+                if obj is not None:
+                    workers.append(obj)
+            for w in workers:
+                try:
+                    if w.isRunning():
+                        fn = getattr(w, "stop", None) or getattr(w, "cancel", None)
+                        if callable(fn):
+                            fn()
+                except Exception:
+                    pass
+            deadline = time.monotonic() + 5.0
+            while any(_w_running(w) for w in workers):
+                if time.monotonic() >= deadline:
+                    res = {"ok": False, "timed_out": True,
+                           "names": [type(w).__name__ for w in workers
+                                     if _w_running(w)]}
+                    self._last_rebuild_result = res
+                    action = self._ask_rebuild_timeout(res)
+                    if action == "retry":
+                        deadline = time.monotonic() + 5.0
+                        continue
+                    try:
+                        chip = getattr(old, "status_chip", None)
+                        if chip is not None:
+                            chip.setText(t("重建已取消：后台任务仍在运行",
+                                           "Rebuild cancelled: background tasks still running"))
+                    except Exception:
+                        pass
+                    return False
+                try:
+                    from PySide6.QtWidgets import QApplication
+                    app = QApplication.instance()
+                except Exception:
+                    app = None
+                if app is not None:
+                    app.processEvents()
+                time.sleep(0.02)
+            self._last_rebuild_result = {"ok": True, "names": []}
         from .main_window import MainWindow
         from .window_registry import get_window_registry
         get_window_registry().close_all(owner=old)
-        new = MainWindow(old.lib, old.assets)
+        try:
+            new = MainWindow(old.lib, old.assets)
+        except Exception as exc:
+            try:
+                chip = getattr(old, "status_chip", None)
+                if chip is not None:
+                    chip.setText(t(f"重建失败：{exc}", f"Rebuild failed: {exc}"))
+            except Exception:
+                pass
+            self._last_rebuild_result = {"ok": False, "reason": f"build_failed: {exc}"}
+            return False
         new.show()
         new.switch_to("settings")
         old.hide()
         old.deleteLater()
+        # 旧 MainWindow 持有的隐藏窗口引用也释放（P1-17）
+        try:
+            old._help_dlg = None
+        except Exception:
+            pass
+        self._last_rebuild_result = {"ok": True, "names": []}
+        return True
 
     def _save_lang(self, idx: int):
         lang = "en" if idx == 1 else "zh"

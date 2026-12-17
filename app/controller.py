@@ -666,6 +666,18 @@ class AppController(QObject):
 
         add("burst", t("连拍分组线程", "Burst grouping"), 3,
             lambda: self.burst_worker, _stop_burst)
+        # P1-16: 设置页自身的后台线程也纳入统一关闭清单
+        try:
+            sp = self.win.pages.get("settings")
+        except Exception:
+            sp = None
+        if sp is not None:
+            add("settings_dp", t("数据更新后台线程", "Data update worker"), 3,
+                lambda: getattr(sp, "_dp_worker", None),
+                lambda th: th.cancel())
+            add("settings_integrity", t("完整性检查线程", "Integrity check"), 3,
+                lambda: getattr(sp, "_integrity_worker", None),
+                lambda th: None)
         try:
             from .ui import auto_cull_dialog as _acd
             for w in list(getattr(_acd, "_LIVE", []) or []):
@@ -693,6 +705,70 @@ class AppController(QObject):
                 "stop_requested": False, "stop_at": None, "obj": tp,
             })
         return items
+
+    def stop_for_rebuild(self, *, timeout_per: float | None = None,
+                         timeout_total: float | None = None,
+                         cancel_cb=None) -> dict:
+        """P1-16: 整窗重建统一关闭后台任务（复用退出流程的完整清单/停止接口）。
+
+        与主窗口退出相同：收集扫描/导入/预览/识别/美学/连拍/清晰度/临时识别/
+        设置页后台线程，全部发出停止请求，轮询直到所有任务真正结束；超时或
+        用户取消返回 ok=False（调用方必须保留旧窗口，不得销毁仍在运行的线程）。
+        """
+        if self._shutting_down or self._shutdown_completed:
+            return {"ok": False, "timed_out": False, "cancelled": False,
+                    "reason": "shutdown_in_progress", "remaining": []}
+        items = self._collect_shutdown_items()
+        if not items:
+            return {"ok": True, "timed_out": False, "cancelled": False,
+                    "remaining": [], "names": []}
+        for it in items:
+            self._stop_item(it)
+        per = float(timeout_per if timeout_per is not None
+                    else getattr(self, "stop_wait_per_worker", 5.0))
+        total = float(timeout_total if timeout_total is not None
+                      else getattr(self, "stop_wait_total", 15.0))
+        try:
+            from PySide6.QtWidgets import QApplication
+            app = QApplication.instance()
+        except Exception:
+            app = None
+        start = time.monotonic()
+        while True:
+            remaining = [it for it in items if self._is_item_running(it)]
+            if not remaining:
+                return {"ok": True, "timed_out": False, "cancelled": False,
+                        "remaining": [], "names": [],
+                        "elapsed": time.monotonic() - start}
+            now = time.monotonic()
+            elapsed = now - start
+            per_hit = any(
+                it.get("stop_at") is not None
+                and (now - float(it["stop_at"])) >= per
+                for it in remaining)
+            if elapsed >= total or per_hit:
+                names = self._names_of(remaining)
+                return {"ok": False, "timed_out": True, "cancelled": False,
+                        "remaining": [{"key": it["key"], "name": it["name"]}
+                                      for it in remaining],
+                        "names": names, "elapsed": elapsed}
+            if cancel_cb is not None:
+                try:
+                    if cancel_cb():
+                        return {"ok": False, "timed_out": False,
+                                "cancelled": True,
+                                "remaining": [{"key": it["key"], "name": it["name"]}
+                                              for it in remaining],
+                                "names": self._names_of(remaining),
+                                "elapsed": elapsed}
+                except Exception:
+                    pass
+            if app is not None:
+                try:
+                    app.processEvents()
+                except Exception:
+                    pass
+            time.sleep(0.02)
 
     def _stop_item(self, item, *, reissue: bool = False):
         if item["stop_requested"] and not reissue:

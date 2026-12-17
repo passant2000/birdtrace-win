@@ -26,9 +26,13 @@
         "'": "&#39;" }[c];
     });
   }
-  function img(h, size) { return "images/" + h + "." + size + ".webp"; }
+  function img(h, size) {
+    return "images/" + encodeURIComponent(String(h == null ? "" : h)) +
+      "." + encodeURIComponent(String(size)) + ".webp";
+  }
   function speciesUrl(code) {
-    return "species.html?code=" + encodeURIComponent(code);
+    return "species.html?code=" + encodeURIComponent(String(code == null ? "" : code))
+      .replace(/'/g, "%27");
   }
   window.imgErr = function (im) {
     im.classList.add("missing");
@@ -425,7 +429,7 @@
           on: F.tag === t.name });
       });
       (G.collections || []).forEach(function (c) {
-        groups.push({ href: "collection.html?c=" + c.id,
+        groups.push({ href: "collection.html?c=" + encodeURIComponent(String(c.id == null ? "" : c.id)),
           label: c.name, n: c.photos ? c.photos.length : (c.n || 0),
           on: false });
       });
@@ -585,8 +589,9 @@
     var mx = Math.max.apply(null, months.concat([1]));
     var bars = months.map(function (v) {
       var h = Math.max(3, Math.round(v / mx * 78));
-      return '<i class="' + (v ? "" : "z") + '" style="height:' + h +
-        'px" title="' + v + '"></i>';
+      var vnum = Number(v) || 0;
+      return '<i class="' + (vnum ? "" : "z") + '" style="height:' + h +
+        'px" title="' + esc(vnum) + '"></i>';
     }).join("");
     var ruler = months.map(function (_v, i) {
       return "<span>" + (i + 1) + "</span>";
@@ -738,13 +743,13 @@
     }).join("");
     host.innerHTML =
       '<div class="y4">' +
-      '<div><b>' + y.photos + "</b><label data-i18n=\"photosYear\">" +
+      '<div><b>' + esc(Number(y.photos) || 0) + "</b><label data-i18n=\"photosYear\">" +
       esc(T.photosYear || "") + "</label></div>" +
-      '<div><b>' + y.species + "</b><label data-i18n=\"species\">" +
+      '<div><b>' + esc(Number(y.species) || 0) + "</b><label data-i18n=\"species\">" +
       esc(T.species || "") + "</label></div>" +
-      '<div><b>' + y.new + "</b><label data-i18n=\"newSpecies\">" +
+      '<div><b>' + esc(Number(y.new) || 0) + "</b><label data-i18n=\"newSpecies\">" +
       esc(T.newSpecies || "") + "</label></div>" +
-      '<div><b>' + y.days + "</b><label data-i18n=\"shootDays\">" +
+      '<div><b>' + esc(Number(y.days) || 0) + "</b><label data-i18n=\"shootDays\">" +
       esc(T.shootDays || "") + "</label></div></div>" +
       '<div class="ydual"><div class="legend"><span><i class="a" ' +
       'style="background:var(--accent)"></i>' +

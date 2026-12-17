@@ -36,7 +36,27 @@ def audit_source():
                         found_tx.add(node.name)
                     elif sub.func.attr == "_sidecar_touch":
                         found_touch_calls.append(node.name)
-    missing = EXPECTED_DB_FUNCS - found_tx
+    # P1-08: quarantine_move/restore 已迁移到 app/core/quarantine_ops.py 的
+    # 事务提交函数（_commit_move_db/_commit_restore_db），静态审计需跟踪委派模块。
+    missing = set(EXPECTED_DB_FUNCS) - found_tx
+    delegated = {"quarantine_move", "quarantine_restore"}
+    qops = (PROJ / "app" / "core" / "quarantine_ops.py")
+    if qops.is_file():
+        qsrc = qops.read_text(encoding="utf-8")
+        qtree = ast.parse(qsrc)
+        qfound = set()
+        for node in ast.walk(qtree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for sub in ast.walk(node):
+                    if (isinstance(sub, ast.Call)
+                            and isinstance(sub.func, ast.Attribute)
+                            and sub.func.attr == "_mark_dirty_tx"):
+                        qfound.add(node.name)
+        if {"_commit_move_db", "_commit_restore_db"} <= qfound and                 all(("from .core.quarantine_ops import" in src
+                     or "core.quarantine_ops" in src) for _ in [0]):
+            # 确认 db.py 两个入口确为委派
+            if "def quarantine_move" in src and "def quarantine_restore" in src:
+                missing -= delegated
     check(not missing, "db.py 全部调用点函数已调用 _mark_dirty_tx (missing=%s)" % sorted(missing))
     # 兼容壳自身除外，不应再有函数调用旧 _sidecar_touch
     check(not [n for n in found_touch_calls if n != "_sidecar_touch"],

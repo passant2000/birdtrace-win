@@ -435,7 +435,15 @@ class SelectBarMixin:
         mu = self._mark_undo()
         if mu is None or not mu.can_undo():
             return
-        if not mu.undo():
+        ent = mu.undo()
+        if not ent or ent.get("ok") is False:
+            if ent:
+                try:
+                    from ..notify_popup import NotifyPopup
+                    NotifyPopup.show(self.win, t("撤销失败：%s", "Undo failed: %s")
+                                     % (ent.get("error") or ""), ms=4000)
+                except Exception:
+                    pass
             return
         # 星级/标记不在数据签名里, refresh()会被签名门跳过→force重建
         self.refresh(force=True)

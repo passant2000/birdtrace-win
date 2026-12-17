@@ -219,7 +219,8 @@ def _write_atomic(path: Path, text: str):
 def build_entries(lib, folder: str) -> dict[str, dict]:
     """本库中位于 folder 的照片 → {hash: entry}。"""
     rows = lib.conn.execute(
-        "SELECT p.id, p.path, p.file_hash, p.rating, p.rec_fail, p.aesthetic, "
+        "SELECT p.id, p.path, p.file_hash, p.strong_hash, "
+        "  p.rating, p.rec_fail, p.aesthetic, "
         "  p.pick, p.pick_note, p.cp_json, "
         "  p.spot_id, s.name AS spot_name, s.lat AS spot_lat, s.lon AS spot_lon, "
         "  s.note AS spot_note, s.city AS spot_city "
@@ -258,6 +259,7 @@ def build_entries(lib, folder: str) -> dict[str, dict]:
                 "top5": top5, "eye": eye})
         entry = {
             "file": os.path.basename(r["path"]),
+            "content_sha256": (r["strong_hash"] if "strong_hash" in r.keys() else None),
             "records": records,
             "no_bird": bool(not records and (r["rec_fail"] or 0) >= 3),
             "rating": int(r["rating"] or 0),
@@ -497,6 +499,26 @@ def apply_for_imports(lib, items: list[tuple[int, str, str]]) -> dict:
         entry = st["photos"].get(fh)
         if not entry:
             continue
+        # P2-01: 跨机器回填若有强哈希则核对当前文件完整内容，防止快速指纹碰撞
+        exp_strong = entry.get("content_sha256") if isinstance(entry, dict) else None
+        if exp_strong:
+            try:
+                rowp = lib.conn.execute(
+                    "SELECT path FROM photos WHERE id=?", (pid,)).fetchone()
+                from .. import media as _media
+                actual = _media.strong_file_hash(rowp["path"]) if rowp else ""
+                if actual != exp_strong:
+                    out["failed"].append({
+                        "photo_id": int(pid), "file_hash": fh,
+                        "folder": str(src_dir),
+                        "error": "content_sha256 mismatch (strong verification failed)"})
+                    continue
+            except OSError as exc:
+                out["failed"].append({
+                    "photo_id": int(pid), "file_hash": fh,
+                    "folder": str(src_dir),
+                    "error": "strong verification failed: %s" % exc})
+                continue
         try:
             done = apply_entry(lib, pid, entry)
         except Exception as exc:

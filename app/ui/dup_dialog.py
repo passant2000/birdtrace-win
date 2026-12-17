@@ -1677,7 +1677,11 @@ class DupDialog(QDialog):
         if self._cmp_on:
             self._cmp_exit()
         ent = MarkUndo.get(self.lib).undo()
-        if ent is None:
+        if not ent:
+            return
+        if ent.get("ok") is False:
+            self.set_status(t("撤销失败：未修改任何记录",
+                              "Undo failed: nothing changed"))
             return
         for pid in ent["ids"]:
             if pid in self._fh_map:

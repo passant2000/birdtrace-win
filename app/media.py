@@ -14,7 +14,11 @@ from PIL import Image, ImageOps
 
 
 def file_hash(path: str | Path) -> str:
-    """内容指纹: 大小 + 首尾256KB 的 SHA1 (快速去重足够)。"""
+    """快速内容指纹: 大小 + 首尾各 256KB 的 SHA1。
+
+    P2-01: 这不是完整文件内容哈希——中间内容变化而首尾/大小不变时可能
+    相同。用于快速去重/缓存键；关键去重、重链与跨机回填另做
+    strong_file_hash() 二次强校验。"""
     p = Path(path)
     h = hashlib.sha1()
     size = p.stat().st_size
@@ -26,6 +30,35 @@ def file_hash(path: str | Path) -> str:
             f.seek(-262144, 2)
             h.update(f.read())
     return h.hexdigest()
+
+
+def strong_file_hash(path: str | Path) -> str:
+    """P2-01 二次强校验：完整文件内容 SHA-256（流式读取）。"""
+    h = hashlib.sha256()
+    with open(str(path), "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def collision_fingerprint(strong_sha256: str) -> str:
+    """快速指纹碰撞且完整内容不同时使用的 40 位唯一键（与快速指纹同为 hex）。"""
+    return hashlib.sha1(("bt-strong:" + str(strong_sha256)).encode("ascii")).hexdigest()
+
+
+def files_same_content(a: str | Path, b: str | Path) -> bool:
+    """快速指纹 + 完整 SHA-256 双重确认两个路径内容相同。"""
+    pa, pb = Path(a), Path(b)
+    if not pa.is_file() or not pb.is_file():
+        return False
+    if pa.stat().st_size != pb.stat().st_size:
+        return False
+    if file_hash(pa) != file_hash(pb):
+        return False
+    return strong_file_hash(pa) == strong_file_hash(pb)
 
 
 def thumb_path(lib_root: Path, fhash: str, size: int) -> Path:

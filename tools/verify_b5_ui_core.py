@@ -500,7 +500,7 @@ def main():
     txt = ov.text() if ov is not None else ""
     check(pv.view._item.pixmap().isNull() and ov is not None
           and ov.isVisible() and "原图文件存在但无法解码" in txt
-          and str(badp) in txt,
+          and str(d / "bad.jpg") in txt,
           f"MED-001 文件存在但损坏 → 清空旧图并显示解码失败说明 ({txt[:30]!r})")
     # 缺失
     pv.index = 2

@@ -40,6 +40,7 @@ class CompareDialog(QDialog):
         self.rec_state = state
         self.b_idx = 1 if len(ranked) > 1 else 0
         self.mode = "safe"
+        self._on_closed_cb = None
         self.setWindowTitle(t("组内对比选片", "Compare & pick in burst"))
         self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
                             Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
@@ -299,14 +300,44 @@ class CompareDialog(QDialog):
                          "1-5 to rate, K/P/X to mark")}
         self.hint_lab.setText(hints.get(self.rec_state, ""))
 
+    # P1-18: 单例复用刷新契约（上下文/回调/显示状态）
+    def set_on_closed(self, cb):
+        self._on_closed_cb = cb
+
+    def _emit_closed(self, result=0):
+        cb = getattr(self, "_on_closed_cb", None)
+        if callable(cb):
+            cb(result)
+
+    def reopen(self, photo_id: int, on_closed=None):
+        if on_closed is not None or hasattr(self, "_on_closed_cb"):
+            self._on_closed_cb = on_closed if on_closed is not None else self._on_closed_cb
+        self.ids = group_photo_ids(self.lib, photo_id)
+        self.frames = self._load_frames()
+        self.a_idx = max(0, self.ids.index(photo_id)) if photo_id in self.ids else 0
+        self.ranked, self.rec_state = self._recommend(self.mode)
+        self.b_idx = 1 if len(self.ranked) > 1 else 0
+        self.setWindowTitle(t("组内对比选片", "Compare & pick in burst"))
+        self._render()
+
+
 def open_compare_dialog(lib, win, photo_id: int, *, owner=None, on_closed=None):
-    """打开/复用非模态 CompareDialog（单实例；重复打开置顶现有窗口）。"""
+    """打开/复用非模态 CompareDialog（单实例；重复打开刷新完整上下文与回调）。"""
     from .window_registry import get_window_registry
     from PySide6.QtWidgets import QWidget
     reg = get_window_registry()
     cls = globals()["CompareDialog"]
     if reg.has("compare_dialog"):
         ex = reg.get("compare_dialog")
+        if hasattr(ex, "set_on_closed"):
+            ex.set_on_closed(on_closed)
+        else:
+            try:
+                ex._on_closed_cb = on_closed
+            except Exception:
+                pass
+        if hasattr(ex, "reopen"):
+            ex.reopen(photo_id)
         reg.present(ex)
         return ex
     dlg = cls(lib, win, photo_id)
@@ -315,7 +346,11 @@ def open_compare_dialog(lib, win, photo_id: int, *, owner=None, on_closed=None):
         if on_closed:
             on_closed(res)
         return dlg
-    if on_closed:
+    if hasattr(dlg, "set_on_closed"):
+        dlg.set_on_closed(on_closed)
+    if hasattr(dlg, "_emit_closed"):
+        dlg.finished.connect(lambda r=0, _d=dlg: _d._emit_closed(r))
+    elif on_closed:
         dlg.finished.connect(lambda r=0: on_closed(r))
     return reg.open("compare_dialog", lambda: dlg, owner=owner or win,
                     category="A")

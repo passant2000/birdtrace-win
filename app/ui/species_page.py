@@ -1113,7 +1113,7 @@ class SpeciesPage(QWidget):
         if mu.last_kind() != "annotate":
             return False
         res = mu.undo()
-        if not res or res.get("kind") != "annotate":
+        if not res or res.get("kind") != "annotate" or res.get("ok") is False:
             try:
                 QMessageBox.warning(
                     self, t("撤销失败", "Undo failed"),

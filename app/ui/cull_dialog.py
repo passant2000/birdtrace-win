@@ -42,6 +42,7 @@ class CullDialog(QDialog):
         self.lib = lib
         self.win = win
         self._handlers = handlers or {}
+        self._on_closed_cb = None
         self._ids = [int(i) for i in (photo_ids or [])]   # 按显示顺序
         self._scope_ids: list[int] = []                   # 当前范围里的照片
         self._idx = 0
@@ -462,7 +463,12 @@ class CullDialog(QDialog):
         if self._ended:
             return
         ent = MarkUndo.get(self.lib).undo()
-        if ent is None:
+        if not ent:
+            return
+        if ent.get("ok") is False:
+            self.status_lab.setText(t("撤销失败：未修改任何记录",
+                                       "Undo failed: nothing changed"))
+            self._status_timer.start(2000)
             return
         ops = self._rating_ops if ent["kind"] == "rating" else self._pick_ops
         for pid in ent["ids"]:
@@ -611,15 +617,60 @@ class CullDialog(QDialog):
             pass                # 设置表异常不拦关闭
         super().done(r)
 
+    # P1-18: 单例复用刷新契约
+    def set_on_closed(self, cb):
+        self._on_closed_cb = cb
+
+    def _emit_closed(self, result=0):
+        cb = getattr(self, "_on_closed_cb", None)
+        if callable(cb):
+            cb(result)
+
+    def reopen(self, photo_ids, handlers=None, on_closed=None):
+        if on_closed is not None:
+            self._on_closed_cb = on_closed
+        self._handlers = handlers or {}
+        self._ids = [int(i) for i in (photo_ids or [])]
+        self._scope_ids = []
+        self._idx = 0
+        self._scope = 0
+        self._ended = False
+        self._cur_photo = None
+        self._pick_ops = {}
+        self._rating_ops = {}
+        try:
+            self.scope_combo.blockSignals(True)
+            self.scope_combo.setCurrentIndex(0)
+            self.scope_combo.blockSignals(False)
+        except Exception:
+            pass
+        try:
+            self.stack.setCurrentIndex(0)
+            self.status_lab.setText("")
+            self._status_timer.stop()
+        except Exception:
+            pass
+        self._rebuild_scope()
+
+
 def open_cull_dialog(lib, win, photo_ids, *, owner=None, handlers=None,
                      on_closed=None):
-    """打开/复用非模态过片窗口（单实例；重复打开置顶现有窗口）。"""
+    """打开/复用非模态过片窗口（单实例；重复打开刷新完整上下文/回调/显示）。"""
     from .window_registry import get_window_registry
     from PySide6.QtWidgets import QWidget
     reg = get_window_registry()
     cls = globals()["CullDialog"]
     if reg.has("cull"):
         ex = reg.get("cull")
+        if hasattr(ex, "set_on_closed"):
+            ex.set_on_closed(on_closed)
+        else:
+            try:
+                ex._on_closed_cb = on_closed
+            except Exception:
+                pass
+        if hasattr(ex, "reopen"):
+            ex.reopen(photo_ids, handlers=handlers)
         reg.present(ex)
         return ex
     dlg = cls(lib, win, photo_ids, parent=win, handlers=handlers)
@@ -628,6 +679,10 @@ def open_cull_dialog(lib, win, photo_ids, *, owner=None, handlers=None,
         if on_closed:
             on_closed(res)
         return dlg
-    if on_closed:
+    if hasattr(dlg, "set_on_closed"):
+        dlg.set_on_closed(on_closed)
+    if hasattr(dlg, "_emit_closed"):
+        dlg.finished.connect(lambda r=0, _d=dlg: _d._emit_closed(r))
+    elif on_closed:
         dlg.finished.connect(lambda r=0: on_closed(r))
     return reg.open("cull", lambda: dlg, owner=owner or win, category="A")

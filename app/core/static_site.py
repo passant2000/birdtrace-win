@@ -174,6 +174,20 @@ def _e(s) -> str:
     return html.escape("" if s is None else str(s), quote=True)
 
 
+def _url_part(s) -> str:
+    """URL 片段编码（hash/年份/集合 id 等；防属性注入与分隔符破坏）。"""
+    return quote("" if s is None else str(s), safe="")
+
+
+def _js_json(obj) -> str:
+    """嵌入外部 JS 文件的 JSON：转义 < > & 与行分隔符，防 </script> 注入。"""
+    txt = json.dumps(obj, ensure_ascii=False)
+    return (txt.replace("<", "\\u003c").replace(">", "\\u003e")
+            .replace("&", "\\u0026")
+            .replace(chr(0x2028), "\\u2028")
+            .replace(chr(0x2029), "\\u2029"))
+
+
 def _bi(zh_html: str, en_html: str) -> str:
     """双语并建 span(CSS 按 html[lang] 切换; 不可嵌套 data-l)。"""
     if zh_html == en_html:
@@ -325,11 +339,11 @@ def _map_svg(regions: list[dict], L: dict | None = None,
             r_zh = rz.get(raw_nm, raw_nm)
             r_en = re_.get(raw_nm, raw_nm)
             cur_r = r_zh if lang == "zh" else r_en
-            dot_title = (f'<title data-title-zh="{_e(r_zh)}: {n}" '
-                         f'data-title-en="{_e(r_en)}: {n}">'
-                         f'{_e(cur_r)}: {n}</title>')
+            dot_title = (f'<title data-title-zh="{_e(r_zh)}: {_e(n)}" '
+                         f'data-title-en="{_e(r_en)}: {_e(n)}">'
+                         f'{_e(cur_r)}: {_e(n)}</title>')
         else:
-            dot_title = f"<title>{_e(raw_nm)}: {n}</title>"
+            dot_title = f"<title>{_e(raw_nm)}: {_e(n)}</title>"
         dot = (f'<circle class="dot" cx="{c[0]:.0f}" cy="{c[1]:.0f}" r="7">'
                f"{dot_title}</circle>")
         if url:
@@ -619,7 +633,7 @@ def _year_brief_html(y0: dict | None, L: dict, lang: str = "zh") -> str:
             f'{_e(Lf["year"])}</span> <span>{_e(y0["y"])}</span></h2>'
             f'<div class="en" data-i18n="eyYear">'
             f'{_e(Lf["eyYear"])}</div></div>'
-            f'<a class="more" href="year.html?y={_e(y0["y"])}">'
+            f'<a class="more" href="year.html?y={_e(_url_part(y0["y"]))}">'
             f'<span data-i18n="year">{_e(Lf["year"])}</span> →</a></div>'
             f'<div class="ystats">{cells}</div>'
             f'<div class="ybscroll" data-list>{imgs}</div></div></section>')
@@ -853,13 +867,14 @@ def _hero_img(meta: dict, xl_ok: bool = False) -> str:
     """Hero 大图(Step3: srcset 1280/1920 + 焦点 object-position)。"""
     hero = meta.get("hero")
     if hero and hero.get("h"):
-        srcset = (f'srcset="images/{hero["h"]}.1280.webp 1280w, '
-                  f'images/{hero["h"]}.1920.webp 1920w" sizes="100vw"'
+        _hh = _url_part(hero["h"])
+        srcset = (f'srcset="images/{_hh}.1280.webp 1280w, '
+                  f'images/{_hh}.1920.webp 1920w" sizes="100vw"'
                   if xl_ok else "")
         fx, fy = hero.get("fx"), hero.get("fy")
         hx = round(fx * 100) if isinstance(fx, (int, float)) else 62
         hy = round(fy * 100) if isinstance(fy, (int, float)) else 50
-        return (f'<img class="bg" src="images/{hero["h"]}.1280.webp" '
+        return (f'<img class="bg" src="images/{_url_part(hero["h"])}.1280.webp" '
                 f'{srcset} alt="" fetchpriority="high" decoding="async" '
                 f'style="object-position:{hx}% {hy}%">')
     # 无照片: 不虚构图片, 用主题渐变兜底
@@ -872,7 +887,7 @@ def phImg(h, size, alt, cls="", alt_attr: str = ""):
     alt_s = alt_attr if alt_attr else f'alt="{_e(alt)}"'
     return (f'<img {f"class=\"{cls}\" " if cls else ""}'
             f'loading="lazy" decoding="async" '
-            f'src="images/{h}.{size}.webp" {alt_s} '
+            f'src="images/{_url_part(h)}.{size}.webp" {alt_s} '
             f'onerror="imgErr(this)">')
 
 
@@ -1482,6 +1497,8 @@ def _build_site_into(lib, dest: Path) -> dict:
     # ---- 站点设置(Step5 才有设置界面; get_setting 空默认即可用) ----
     site_url = ((lib.get_setting("site_url", "") or "").strip()
                 .rstrip("/") or "https://birdtrace.pages.dev")
+    if not re.match(r"^https?://", site_url, re.I):
+        site_url = "https://birdtrace.pages.dev"
     hero = data["meta"].get("hero")
     hero_h = (hero or {}).get("h") or ""
 
@@ -1606,8 +1623,8 @@ def _build_site_into(lib, dest: Path) -> dict:
 
     # gallery.js: 数据 + 双语标签(经典 script, file:// 也能用)
     (dest / "gallery.js").write_text(
-        "window.G=" + json.dumps(data, ensure_ascii=False) + ";\n"
-        "window.L=" + json.dumps(L, ensure_ascii=False) + ";\n",
+        "window.G=" + _js_json(data) + ";\n"
+        "window.L=" + _js_json(L) + ";\n",
         encoding="utf-8")
     # 原 gallery.json 保留(外部消费/调试)
     (dest / "gallery.json").write_text(
@@ -1707,7 +1724,7 @@ def _build_site_into(lib, dest: Path) -> dict:
          f"{Lf['regions']} · BirdTrace", Lf["privacyNote"])
 
     # ---- 年度回顾(JS 按 ?y= 切换) ----
-    ychips = "".join(f'<a class="chip" href="year.html?y={_e(y["y"])}">'
+    ychips = "".join(f'<a class="chip" href="year.html?y={_e(_url_part(y["y"]))}">'
                      f'{_e(y["y"])}</a>' for y in data.get("years") or [])
     yb_body = _render_body("year.html", {
         "__L_YEAR__": _e(Lf["year"]),
@@ -1838,11 +1855,13 @@ def _build_site_into(lib, dest: Path) -> dict:
     day = time.strftime("%Y-%m-%d")
     locs = ["index.html", "gallery.html", "species.html", "timeline.html",
             "regions.html", "life.html", "about.html"]
-    locs += [f"year.html?y={y['y']}" for y in data.get("years") or []]
-    locs += [f"collection.html?c={c['id']}"
+    locs += [f"year.html?y={quote(str(y['y']), safe='')}" for y in data.get("years") or []]
+    locs += [f"collection.html?c={quote(str(c['id']), safe='')}"
              for c in data.get("collections") or []]
+    # locs 的查询值已逐项 URL 编码（year/collection）；这里只做 XML 转义，
+    # 避免二次编码或恶意 id 注入。
     urls = "".join(
-        f"<url><loc>{_e(site_url)}/{_e(quote(lo))}</loc>"
+        f"<url><loc>{_e(site_url)}/{_e(lo)}</loc>"
         f"<lastmod>{day}</lastmod></url>" for lo in locs)
     (dest / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'

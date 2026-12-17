@@ -499,6 +499,7 @@ class SpotDetailDialog(QDialog):
         self.win = win
         self.spot_id = spot_id
         self.deleted = False
+        self._on_finished_cb = None
         self._sp_code = None            # 鸟种筛选(None=全部)
         self._date_key = None           # 树点击范围(0.8.6: 胶囊只显示该范围鸟种)
         self._photos = []               # 本鸟点全部照片(缓存, 筛选只过滤视图)
@@ -566,6 +567,27 @@ class SpotDetailDialog(QDialog):
         self._rz_timer.setSingleShot(True)
         self._rz_timer.setInterval(350)
         self._rz_timer.timeout.connect(self._refresh_view)
+        self._reload()
+
+    # P1-18: 单例复用刷新契约
+    def set_on_finished(self, cb):
+        self._on_finished_cb = cb
+
+    def _emit_finished(self):
+        cb = getattr(self, "_on_finished_cb", None)
+        if callable(cb):
+            cb(self)
+
+    def reopen(self, spot_id: int, on_finished=None):
+        if on_finished is not None:
+            self._on_finished_cb = on_finished
+        self.spot_id = int(spot_id)
+        self.deleted = False
+        self._sp_code = None
+        self._date_key = None
+        self._photos = []
+        self._groups = []
+        self.setWindowTitle(t("鸟点详情", "Spot details"))
         self._reload()
 
     # ---- 数据 ----
@@ -1469,13 +1491,22 @@ class MapPage(QWidget):
             self.coord_label.setText(t(f"缩放 {w_z:.0f}", f"Zoom {w_z:.0f}"))
 
 def open_spot_detail(lib, win, spot_id: int, *, owner=None, on_finished=None):
-    """打开/复用非模态鸟点详情窗口（单实例；重复打开置顶现有窗口）。"""
+    """打开/复用非模态鸟点详情窗口（单实例；重复打开刷新 spot_id/回调/显示）。"""
     from .window_registry import get_window_registry
     from PySide6.QtWidgets import QWidget
     reg = get_window_registry()
     cls = globals()["SpotDetailDialog"]
     if reg.has("spot_detail"):
         ex = reg.get("spot_detail")
+        if hasattr(ex, "set_on_finished"):
+            ex.set_on_finished(on_finished)
+        else:
+            try:
+                ex._on_finished_cb = on_finished
+            except Exception:
+                pass
+        if hasattr(ex, "reopen"):
+            ex.reopen(spot_id)
         reg.present(ex)
         return ex
     dlg = cls(lib, win, spot_id)
@@ -1484,7 +1515,11 @@ def open_spot_detail(lib, win, spot_id: int, *, owner=None, on_finished=None):
         if on_finished:
             on_finished(dlg)
         return dlg
-    if on_finished:
+    if hasattr(dlg, "set_on_finished"):
+        dlg.set_on_finished(on_finished)
+    if hasattr(dlg, "_emit_finished"):
+        dlg.finished.connect(lambda r=0, _d=dlg: _d._emit_finished())
+    elif on_finished:
         dlg.finished.connect(lambda r=0: on_finished(dlg))
     return reg.open("spot_detail", lambda: dlg, owner=owner or win,
                     category="A")

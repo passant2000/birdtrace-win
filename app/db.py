@@ -266,6 +266,10 @@ class Library:
             "CREATE INDEX IF NOT EXISTS idx_photos_spot ON photos(spot_id)")
         if "aesthetic" not in cols:
             self.conn.execute("ALTER TABLE photos ADD COLUMN aesthetic REAL")
+        # P2-01: 完整内容 SHA-256（二次强校验用；旧库增量加列，NULL=未计算）
+        if "strong_hash" not in cols:
+            self.conn.execute(
+                "ALTER TABLE photos ADD COLUMN strong_hash TEXT")
         self.conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_photos_aesthetic ON photos(aesthetic)")
         # 清晰度分(过片自动预选, 2026-12-15): 头部锐度Tenengrad×ISO折算,
@@ -963,10 +967,13 @@ class Library:
         return {r["file_hash"] for r in self.conn.execute(q, hashes)}
 
     def add_photo(self, path: str, file_hash: str, size: int, mtime: float,
-                  width: int, height: int, batch_id: int) -> int:
+                  width: int, height: int, batch_id: int,
+                  strong_hash: str | None = None) -> int:
         cur = self.conn.execute(
-            "INSERT INTO photos(path,file_hash,size,mtime,width,height,batch_id) "
-            "VALUES(?,?,?,?,?,?,?)", (path, file_hash, size, mtime, width, height, batch_id))
+            "INSERT INTO photos(path,file_hash,size,mtime,width,height,batch_id,"
+            "strong_hash) VALUES(?,?,?,?,?,?,?,?)",
+            (path, file_hash, size, mtime, width, height, batch_id,
+             strong_hash))
         self.conn.commit()
         return cur.lastrowid
 
@@ -1597,9 +1604,10 @@ class Library:
                 fst = fp.stat()
                 from . import media as _media
                 nh = _media.file_hash(fp)
+                strong = _media.strong_file_hash(fp)
                 self.conn.execute(
-                    "UPDATE photos SET file_hash=?, size=?, mtime=? WHERE id=?",
-                    (nh, int(fst.st_size), float(fst.st_mtime), pid))
+                    "UPDATE photos SET file_hash=?, size=?, mtime=?, strong_hash=? WHERE id=?",
+                    (nh, int(fst.st_size), float(fst.st_mtime), strong, pid))
                 self._mark_dirty_tx(photo_ids=[pid])
                 self.conn.commit()
                 updated.append(pid)
@@ -4040,18 +4048,73 @@ class Library:
         if photo_id is None:
             return 0
         r = self.conn.execute(
-            "SELECT path, file_hash FROM photos WHERE id=?", (photo_id,)).fetchone()
+            "SELECT path, file_hash, strong_hash FROM photos WHERE id=?",
+            (photo_id,)).fetchone()
         if not r or r["file_hash"] != expect_hash:
             return 0
+        # P2-01: 重要重链做完整内容 SHA-256 二次校验（有记录/可读时）
+        try:
+            from . import media as _media
+            new_strong = _media.strong_file_hash(new_path)
+            old_strong = r["strong_hash"]
+            if not old_strong:
+                op = Path(r["path"])
+                if op.is_file():
+                    old_strong = _media.strong_file_hash(op)
+            if old_strong and new_strong != old_strong:
+                return 0
+            self.conn.execute(
+                "UPDATE photos SET path=?, missing=0, strong_hash=? WHERE id=?",
+                (new_path, new_strong, photo_id))
+        except OSError:
+            self.conn.execute(
+                "UPDATE photos SET path=?, missing=0 WHERE id=?",
+                (new_path, photo_id))
         old_path = r["path"]
-        self.conn.execute(
-            "UPDATE photos SET path=?, missing=0 WHERE id=?",
-            (new_path, photo_id))
         # BT-FS-002: 重链后同步 Sidecar 脏标记（与业务更新同事务提交）
         self._mark_dirty_tx(paths=[old_path, new_path])
         self.conn.commit()
         self.invalidate_file_status()
         return 1
+
+    def restore_mark_snapshot(self, ids: list[int], old: dict,
+                              kind: str) -> dict:
+        """P2-02: 批量撤销星级/标记快照（单事务全有或全无）。
+
+        任一 UPDATE 或 dirty 标记失败 → 整批回滚，不出现部分撤销；
+        返回 {"ok", "restored_ids", "error"}。"""
+        ids = [int(i) for i in (ids or [])]
+        old = old or {}
+        restored = []
+        try:
+            if self.conn.in_transaction:
+                self.conn.commit()
+            self.conn.execute("BEGIN IMMEDIATE")
+            for pid in ids:
+                o = old.get(pid)
+                if o is None:
+                    continue
+                if kind == "rating":
+                    cur = self.conn.execute(
+                        "UPDATE photos SET rating=? WHERE id=?",
+                        (int(o.get("rating") or 0), pid))
+                else:
+                    cur = self.conn.execute(
+                        "UPDATE photos SET pick=?, pick_note=? WHERE id=?",
+                        (str(o.get("pick") or ""), str(o.get("note") or ""), pid))
+                if cur.rowcount == 1:
+                    restored.append(pid)
+            if restored:
+                self._mark_dirty_tx(photo_ids=restored)
+            self.conn.commit()
+            return {"ok": True, "restored_ids": restored}
+        except Exception as exc:
+            try:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+            except Exception:
+                pass
+            return {"ok": False, "restored_ids": [], "error": str(exc)}
 
     def birdreport_rows(self, date_from: str | None = None,
                         date_to: str | None = None) -> list[dict]:

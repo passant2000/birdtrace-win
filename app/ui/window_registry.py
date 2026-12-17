@@ -210,11 +210,15 @@ class WindowRegistry(QObject):
 
     # ---------- 关闭 / 注销 ----------
     def _forget_id(self, eid: int):
+        """彻底释放条目对窗口/owner/回调的强引用（P1-17）。"""
         e = self._entries.pop(eid, None)
         if e is not None:
             if e.key and self._by_key.get(e.key) == eid:
                 self._by_key.pop(e.key, None)
             e.closed = True
+            e.win = None
+            e.owner = None
+            e.on_close = None
 
     def unregister(self, win):
         eid = self._eid(win)
@@ -240,8 +244,9 @@ class WindowRegistry(QObject):
         n = 0
         for e in reversed(todo):
             win = e.win
+            eid = self._eid(win)
             e.closed = True
-            if e.key and self._by_key.get(e.key) == self._eid(win):
+            if e.key and self._by_key.get(e.key) == eid:
                 self._by_key.pop(e.key, None)
             try:
                 if e.on_close is not None:
@@ -253,6 +258,9 @@ class WindowRegistry(QObject):
                 n += 1
             except Exception:
                 pass
+            # 关闭后立即从注册表移除并清空强引用（包括不销毁仅隐藏的窗口，
+            # 如 HelpDialog delete_on_close=False）；不依赖 destroyed 信号。
+            self._forget_id(eid)
         app = QApplication.instance()
         if app is not None:
             try:
@@ -274,6 +282,8 @@ class WindowRegistry(QObject):
                         e.on_close(obj)
                     except Exception:
                         pass
+                # P1-17: 立即注销并释放强引用（隐藏不销毁的窗口也不留旧对象）
+                self._forget_id(eid)
         return super().eventFilter(obj, event)
 
 

@@ -551,8 +551,39 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 stats["cancelled"] = True
                 break
             if fh and fh in known:
-                stats["skipped_dup"] += 1
-                continue
+                # P2-01: 快速指纹命中后做完整 SHA-256 二次校验，
+                # 中间内容不同（首尾/大小相同的碰撞文件）不得误判重复。
+                strong_new = None
+                try:
+                    from .. import media as _media
+                    strong_new = _media.strong_file_hash(f)
+                    rows = lib.conn.execute(
+                        "SELECT id, path, strong_hash FROM photos WHERE file_hash=?",
+                        (fh,)).fetchall()
+                    same = False
+                    for rr in rows:
+                        sh = rr["strong_hash"]
+                        if not sh:
+                            rp = Path(rr["path"])
+                            if rp.is_file():
+                                try:
+                                    sh = _media.strong_file_hash(rp)
+                                except OSError:
+                                    sh = None
+                        if sh and sh == strong_new:
+                            same = True
+                            break
+                    if same:
+                        stats["skipped_dup"] += 1
+                        continue
+                    # 快速指纹碰撞但内容不同：使用基于强哈希的唯一键继续导入
+                    if rows:
+                        fh = _media.collision_fingerprint(strong_new)
+                except OSError:
+                    stats["skipped_dup"] += 1
+                    continue
+                else:
+                    pass
             target = f
             jop = None
             lock = S.LibraryLock(lib.root)
@@ -600,8 +631,14 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                         raise _StageError("read", exc)
                     stage = "db"
                     try:
+                        try:
+                            from .. import media as _media
+                            strong_h = _media.strong_file_hash(target)
+                        except OSError:
+                            strong_h = None
                         pid = lib.add_photo(
-                            str(target), fh, fsize, fmtime, w, h, batch_id)
+                            str(target), fh, fsize, fmtime, w, h, batch_id,
+                            strong_hash=strong_h)
                     except Exception as exc:
                         raise _StageError("db", exc)
                 except _StageError as se:

@@ -56,7 +56,7 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
     by_path = {}
     by_hash: dict[str, list] = {}
     for r in lib.conn.execute(
-            "SELECT id, path, size, mtime, file_hash, missing FROM photos"):
+            "SELECT id, path, size, mtime, file_hash, missing, strong_hash FROM photos"):
         by_path[os.path.normcase(os.path.normpath(
             os.path.abspath(r["path"])))] = r
         by_hash.setdefault(r["file_hash"], []).append(r)
@@ -162,9 +162,39 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
                 continue
             res["skipped_hash"] += 0
             mates = by_hash.get(h) or []
+            strong_ok = None
+            if mates:
+                try:
+                    from .. import media as _media
+                    strong_ok = _media.strong_file_hash(f)
+                    verified = []
+                    unverified = []
+                    for m in mates:
+                        sh = m["strong_hash"]
+                        if not sh:
+                            mp = Path(m["path"])
+                            if mp.is_file():
+                                try:
+                                    sh = _media.strong_file_hash(mp)
+                                except OSError:
+                                    sh = None
+                        if sh:
+                            if sh == strong_ok:
+                                verified.append(m)
+                        else:
+                            unverified.append(m)
+                        # 若有 strong_hash 且不等 → 该 mate 不是同一内容
+                    if verified:
+                        mates = verified
+                    else:
+                        # 无可比对强哈希的旧记录：保持历史兼容（标记未强验证）
+                        mates = unverified
+                except OSError:
+                    strong_ok = None
             gone_mates = [m for m in mates if m["missing"]]
             entry = {"path": str(f), "size": st.st_size,
-                     "mtime": st.st_mtime, "hash": h, "kind": kind}
+                     "mtime": st.st_mtime, "hash": h, "kind": kind,
+                     "strong_verified": strong_ok is not None}
             if gone_mates:
                 entry["relink_photo_ids"] = [m["id"] for m in gone_mates]
                 res["moved"].append(entry)
@@ -172,6 +202,10 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
                 entry["dup_of_ids"] = [m["id"] for m in mates]
                 res["moved"].append(entry)   # 同hash副本=路径变化语义
             else:
+                if strong_ok is not None:
+                    from .. import media as _media
+                    entry["collision_key"] = _media.collision_fingerprint(strong_ok)
+                    entry["hash"] = entry["collision_key"]
                 res["new"].append(entry)
         else:
             same_meta = (r["size"] == st.st_size and

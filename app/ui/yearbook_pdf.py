@@ -58,6 +58,19 @@ class _Options(QDialog):
         return self.cover.currentData()
 
 
+_ACTIVE_PDF_WORKERS: set = set()
+
+
+def _widget_alive(w) -> bool:
+    try:
+        if w is None:
+            return False
+        w.isVisible()
+        return True
+    except RuntimeError:
+        return False
+
+
 class _PdfWorker(QThread):
     """年鉴 PDF 渲染线程(P3): 先写临时文件; 取消/失败都删掉, 不留半截。"""
 
@@ -190,13 +203,44 @@ def export_yearbook_pdf(lib, win, year: str):
                   f"Yearbook exported ({pages} pages):\n{path}\n\n"
                   "A4 layout, ready to print or share."))
 
-    w.tick.connect(on_tick)
-    w.done.connect(on_done)
+    def on_tick_safe(done_pages: int, total: int):
+        try:
+            on_tick(done_pages, total)
+        except RuntimeError:
+            pass
+
+    def on_done_safe(ok: bool, cancelled: bool, pages: int, err: str):
+        try:
+            on_done(ok, cancelled, pages, err)
+        except RuntimeError:
+            # 进度框/主窗在导出期间被销毁：不弹窗、不访问已删除控件
+            pass
+
+    w.tick.connect(on_tick_safe)
+    w.done.connect(on_done_safe)
     pd.canceled.connect(w.cancel)
+    # P1-20: 主窗口关闭/销毁时也取消导出，不让线程在对象销毁后继续
+    try:
+        win.destroyed.connect(lambda *_a: w.cancel())
+    except Exception:
+        pass
+    _ACTIVE_PDF_WORKERS.add(w)
+    w.finished.connect(lambda _w=w: _ACTIVE_PDF_WORKERS.discard(_w))
     w.start()
     # 等线程结束再返回(与旧同步行为一致, 调用方无需关心线程)
     loop = QEventLoop()
     w.done.connect(loop.quit)
     w.finished.connect(loop.quit)
-    loop.exec()
-    w.wait()   # 等线程真正退出再放手(防"Destroyed while running")
+    try:
+        loop.exec()
+    finally:
+        # 任何异常路径：先请求取消并等线程真正结束；超时则保留强引用，
+        # 绝不带着运行中的 QThread 返回/销毁。
+        if w.isRunning():
+            w.cancel()
+            w.wait(15000)
+        if w.isRunning():
+            _ACTIVE_PDF_WORKERS.add(w)
+        else:
+            w.wait()
+            _ACTIVE_PDF_WORKERS.discard(w)

@@ -114,11 +114,19 @@ class MarkUndo:
             res = self._lib.remove_manual_records(step.get("record_ids"))
             if not res.get("ok"):
                 self._steps.append(step)
-                return None
+                reason = res.get("reason") or "db_error"
+                fail = {"ok": False, "kind": "annotate", "n": 0,
+                        "label": t("撤销失败", "Undo failed"),
+                        "ids": list(step.get("photo_ids") or []),
+                        "error": reason, "restored": 0,
+                        "failed": [{"record_id": rid, "error": reason}
+                                   for rid in (step.get("record_ids") or [])]}
+                self.last_failure = fail
+                return fail
             pids = list(step.get("photo_ids") or [])
-            return {"kind": "annotate", "n": len(pids),
+            return {"ok": True, "kind": "annotate", "n": len(pids),
                     "label": step.get("label") or t("批量标注", "Batch annotate"),
-                    "ids": pids,
+                    "ids": pids, "restored": len(pids),
                     "record_ids": list(step.get("record_ids") or [])}
         ids = step["ids"]
         old = step["old"]
@@ -133,19 +141,63 @@ class MarkUndo:
             else:
                 groups.setdefault((o["pick"], o["note"]), []).append(pid)
         if kind == "rating":
-            from .rating_sync import set_rating
-            for (rating,), pids in groups.items():
-                set_rating(self._lib, pids, rating)
             new = step["new_rating"]
             label = (t("清除星级", "Clear rating") if new == 0
                      else tn(f"{new} 星", f"{new} star", f"{new} stars", new))
         else:
-            for (pick, note), pids in groups.items():
-                self._lib.set_pick(pids, pick, note)
             new = step["new_pick"]
             label = (step.get("label")          # 显式短词(自动预选等)优先
                      or {"keep": t("保留", "Keep"),
                          "pending": t("待定", "Pending"),
                          "reject": t("拒绝", "Reject")}.get(
                              new, t("清除标记", "Clear marks")))
-        return {"kind": kind, "n": len(ids), "label": label, "ids": ids}
+        # P2-02: 整步在单事务内恢复，全有或全无；失败则把步骤放回栈顶，
+        # 返回逐条失败明细（不会出现部分撤销却提示笼统失败/成功）。
+        fail_label = t("撤销失败", "Undo failed")
+        if hasattr(self._lib, "restore_mark_snapshot"):
+            res = self._lib.restore_mark_snapshot(ids, old, kind)
+        else:
+            res = {"ok": True, "restored_ids": ids}
+            try:
+                if kind == "rating":
+                    for (rating,), pids in groups.items():
+                        self._lib.set_rating(pids, rating)
+                else:
+                    for (pick, note), pids in groups.items():
+                        self._lib.set_pick(pids, pick, note)
+            except Exception as exc:
+                res = {"ok": False, "error": str(exc)}
+        if not res.get("ok"):
+            self._steps.append(step)
+            err = res.get("error") or "db_error"
+            fail = {"ok": False, "kind": kind, "n": 0, "label": fail_label,
+                    "ids": ids, "restored": 0, "error": err,
+                    "failed": [{"photo_id": pid, "error": err} for pid in ids]}
+            self.last_failure = fail
+            return fail
+        restored_ids = list(res.get("restored_ids") or [])
+        file_failures = []
+        if kind == "rating" and restored_ids:
+            try:
+                if self._lib.get_setting("rating_writeback", "0") == "1":
+                    from .rating_sync import _photo_path, _after_file_write
+                    from .xmp_write import write_rating_detailed
+                    for pid in restored_ids:
+                        p = _photo_path(self._lib, pid)
+                        if p is None:
+                            continue
+                        o = old.get(pid) or {}
+                        rr = write_rating_detailed(p, int(o.get("rating") or 0))
+                        _after_file_write(self._lib, pid, rr)
+                        if not rr.get("ok"):
+                            file_failures.append({
+                                "photo_id": pid,
+                                "reason": rr.get("reason"),
+                                "detail": rr.get("detail")})
+            except Exception as exc:
+                file_failures.append({"photo_id": None, "reason": "file_sync",
+                                      "detail": str(exc)})
+        return {"ok": True, "kind": kind, "n": len(ids), "label": label,
+                "ids": ids, "restored": len(restored_ids),
+                "restored_ids": restored_ids,
+                "file_write_failures": file_failures}

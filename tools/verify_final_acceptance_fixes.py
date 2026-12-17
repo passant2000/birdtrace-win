@@ -183,41 +183,163 @@ def test_unify_burst_dirty(base: Path):
 
 
 def test_worker_conn_close(base: Path):
-    print("\n[4] 工作线程关闭线程本地 SQLite 连接")
+    print("\n[4] 工作线程真实 QThread 生命周期：SQLite 连接创建/关闭/异常清理")
     from PySide6.QtCore import QCoreApplication
     app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
     from app.db import Library
     from app.core.aesthetic_worker import AestheticWorker, BurstWorker
     from app.core.sharpness_worker import SharpnessWorker
+    import app.media as media
     root = base / "lib_workers"
     root.mkdir(parents=True)
     lib = Library(root)
-    called = []
-    orig = lib.close_thread_conn
+    lib.conn.execute(
+        "INSERT OR IGNORE INTO species(code,cn,en) VALUES('TSP','Test','Test')")
+    batch = int(lib.conn.execute(
+        "INSERT INTO batches(region_id,mode) VALUES('GLOBAL','copy')").lastrowid)
+    img = root / "w.jpg"
+    shutil.copyfile(PROJ / "data/test_images/Alcedo_atthis.jpg", img)
+    pid = lib.add_photo(str(img), media.file_hash(img), img.stat().st_size,
+                        img.stat().st_mtime, 64, 48, batch)
+    lib.conn.execute(
+        "INSERT INTO records(photo_id,species_code,rank,confidence,source,box_json) "
+        "VALUES(?,?,1,0.9,'ai','[0,0,10,10]')", (pid, "TSP"))
+    lib.conn.commit()
+    events = []
+    orig_close = lib.close_thread_conn
 
-    def wrapped():
-        called.append((threading.current_thread().name,
-                       threading.current_thread() is threading.main_thread()))
-        orig()
+    def wrapped_close():
+        th = threading.current_thread()
+        conn = getattr(lib._local, "conn", None)
+        had = conn is not None
+        closed_ok = False
+        if had:
+            try:
+                conn.execute("SELECT 1")
+                closed_ok = True
+            except Exception:
+                closed_ok = False
+        orig_close()
+        after = getattr(lib._local, "conn", None)
+        closed_after = False
+        if had:
+            try:
+                conn.execute("SELECT 1")
+                closed_after = False
+            except Exception:
+                closed_after = True
+        events.append({"thread": th.name, "main": th is threading.main_thread(),
+                       "had_conn": had, "conn_usable_before": closed_ok,
+                       "after_none": after is None,
+                       "conn_closed": closed_after})
 
-    lib.close_thread_conn = wrapped
-    # AestheticWorker: 资产目录无模型 → 走 early return，仍必须 finally close
-    w = AestheticWorker(lib, base / "no_assets")
-    w.run()
-    check(any(name == "MainThread" for name, _ in called),
-          "AestheticWorker 结束调用 close_thread_conn")
-    called.clear()
-    sw = SharpnessWorker(lib, [], base / "no_assets")
-    sw.run()
-    check(any(name == "MainThread" for name, _ in called),
-          "SharpnessWorker 结束调用 close_thread_conn")
-    called.clear()
+    lib.close_thread_conn = wrapped_close
+    # --- AestheticWorker: 真实 QThread 启动（存在模型文件 + 桩评分器） ---
+    assets = base / "worker_assets"
+    (assets / "models").mkdir(parents=True)
+    (assets / "models" / "AestheticTOPIQ_fp16.onnx").write_bytes(b"stub")
+    import app.ai.aesthetic as aest
+    orig_scorer = aest.AestheticScorer
+
+    class _FakeScorer:
+        def __init__(self, model):
+            self.model = model
+
+        def score_file(self, path):
+            return 6.5
+
+    aest.AestheticScorer = _FakeScorer
+    try:
+        events.clear()
+        w = AestheticWorker(lib, assets)
+        w.start()
+        check(w.wait(10000), "AestheticWorker 真实 QThread 正常结束")
+        app.processEvents()
+        ae = [e for e in events if not e["main"]]
+        check(bool(ae) and all(e["had_conn"] and e["conn_usable_before"]
+                               and e["after_none"] and e["conn_closed"]
+                               for e in ae),
+              f"AestheticWorker 在工作线程创建连接并在结束时关闭 ({ae})")
+    finally:
+        aest.AestheticScorer = orig_scorer
+    # AestheticWorker 异常退出也关闭连接
+    events.clear()
+
+    def boom_pending():
+        lib.conn.execute("SELECT 1")
+        raise RuntimeError("injected aesthetic failure")
+
+    orig_pending = lib.pending_aesthetic
+    lib.pending_aesthetic = boom_pending
+    try:
+        w = AestheticWorker(lib, assets)
+        w.start()
+        check(w.wait(10000), "AestheticWorker 异常路径线程结束")
+        app.processEvents()
+        ae = [e for e in events if not e["main"]]
+        check(bool(ae) and all(e["after_none"] and e["conn_closed"]
+                               for e in ae),
+              f"AestheticWorker 异常退出仍关闭线程连接 ({ae})")
+    finally:
+        lib.pending_aesthetic = orig_pending
+    # --- SharpnessWorker: 真实 QThread ---
+    events.clear()
+    sw = SharpnessWorker(lib, [pid], assets)
+    sw.start()
+    check(sw.wait(10000), "SharpnessWorker 真实 QThread 正常结束")
+    app.processEvents()
+    se = [e for e in events if not e["main"]]
+    check(bool(se) and all(e["had_conn"] and e["after_none"] and e["conn_closed"]
+                           for e in se),
+          f"SharpnessWorker 在工作线程创建连接并关闭 ({se})")
+    events.clear()
+    orig_ps = lib.pending_sharpness
+
+    def boom_sharp():
+        lib.conn.execute("SELECT 1")
+        raise RuntimeError("injected sharpness failure")
+
+    lib.pending_sharpness = boom_sharp
+    try:
+        sw = SharpnessWorker(lib, [pid], assets)
+        sw.start()
+        check(sw.wait(10000), "SharpnessWorker 异常路径线程结束")
+        app.processEvents()
+        se = [e for e in events if not e["main"]]
+        check(bool(se) and all(e["after_none"] and e["conn_closed"]
+                               for e in se),
+              f"SharpnessWorker 异常退出仍关闭线程连接 ({se})")
+    finally:
+        lib.pending_sharpness = orig_ps
+    # --- BurstWorker: 真实 QThread ---
+    events.clear()
     bw = BurstWorker(lib, unify=False)
     bw.start()
-    ok = bw.wait(10000)
+    check(bw.wait(10000), "BurstWorker 真实 QThread 正常结束")
     app.processEvents()
-    check(ok and any(not is_main for _, is_main in called),
-          f"BurstWorker 在工作线程调用 close_thread_conn ({called})")
+    be = [e for e in events if not e["main"]]
+    check(bool(be) and all(e["had_conn"] and e["after_none"] and e["conn_closed"]
+                           for e in be),
+          f"BurstWorker 在工作线程创建连接并关闭 ({be})")
+    events.clear()
+    orig_rb = lib.regroup_bursts
+
+    def boom_regroup():
+        lib.conn.execute("SELECT 1")
+        raise RuntimeError("injected burst failure")
+
+    lib.regroup_bursts = boom_regroup
+    try:
+        bw = BurstWorker(lib, unify=False)
+        bw.start()
+        check(bw.wait(10000), "BurstWorker 异常路径线程结束")
+        app.processEvents()
+        be = [e for e in events if not e["main"]]
+        check(bool(be) and all(e["after_none"] and e["conn_closed"]
+                               for e in be),
+              f"BurstWorker 异常退出仍关闭线程连接 ({be})")
+    finally:
+        lib.regroup_bursts = orig_rb
     lib.close()
 
 
