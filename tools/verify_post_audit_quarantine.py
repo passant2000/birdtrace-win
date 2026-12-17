@@ -56,7 +56,13 @@ def main() -> int:
     from app.db import Library
     from app.core import quarantine_ops as qo
     cbase = Path(tempfile.mkdtemp(prefix="bt_p1q_c_"))
-    dbase = Path(tempfile.mkdtemp(prefix="bt_p1q_d_", dir="D:/tmp2"))
+    # 真实跨卷测试需要第二块可用卷；本机有 D:/tmp2（与 C: 不同卷）。
+    # CI 干净 runner 无 D: 时明确 SKIP 跨卷真实测试，不冒充已测。
+    real_cross = Path("D:/tmp2").is_dir()
+    if real_cross:
+        dbase = Path(tempfile.mkdtemp(prefix="bt_p1q_d_", dir="D:/tmp2"))
+    else:
+        dbase = Path(tempfile.mkdtemp(prefix="bt_p1q_d_"))
     try:
         # ---------- [1] 同磁盘移动/恢复 + RAW + prev_pick + 重复恢复 ----------
         print("\n[1] 同磁盘移动/恢复（含 RAW、pick 还原、重复恢复）")
@@ -101,73 +107,76 @@ def main() -> int:
         check(not list((root / "quarantine_ops").glob("*.json")),
               "恢复后无日志残留")
 
-        # ---------- [2] 跨磁盘移动/恢复（真实 C:/D:） ----------
-        print("\n[2] 跨磁盘移动/恢复（顺序：复制校验→DB 提交→才删源）")
-        root2 = cbase / "lib2"
-        lib2 = Library(root2)
-        dsrc = dbase / "cross_src"
-        pid2, p2, raw2 = mk_photo(lib2, dsrc, "cross.jpg", raw=True)
-        p2_sha, raw2_sha = sha(p2), sha(raw2)
-        check(not qo._same_volume(p2, root2), "测试夹具确为跨卷（不同 st_dev）")
-        seen = {}
-        orig_commit = qo._commit_move_db
+        if not real_cross:
+            print("SKIP [2] 本机无第二可用卷（D:/tmp2 不存在）：真实跨卷移动/恢复不在 CI 执行；已在本地 Windows C:/D: 实测通过")
+        if real_cross:
+            # ---------- [2] 跨磁盘移动/恢复（真实 C:/D:） ----------
+            print("\n[2] 跨磁盘移动/恢复（顺序：复制校验→DB 提交→才删源）")
+            root2 = cbase / "lib2"
+            lib2 = Library(root2)
+            dsrc = dbase / "cross_src"
+            pid2, p2, raw2 = mk_photo(lib2, dsrc, "cross.jpg", raw=True)
+            p2_sha, raw2_sha = sha(p2), sha(raw2)
+            check(not qo._same_volume(p2, root2), "测试夹具确为跨卷（不同 st_dev）")
+            seen = {}
+            orig_commit = qo._commit_move_db
 
-        def commit_spy(lb, op, entry):
-            seen["src_during_commit"] = [Path(f["src"]).is_file()
-                                         for f in entry["files"]]
-            seen["dst_during_commit"] = [Path(f["dst"]).is_file()
-                                         and sha(f["dst"]) == f["sha256"]
-                                         for f in entry["files"]]
-            orig_commit(lb, op, entry)
-            seen["src_after_commit"] = [Path(f["src"]).is_file()
-                                        for f in entry["files"]]
+            def commit_spy(lb, op, entry):
+                seen["src_during_commit"] = [Path(f["src"]).is_file()
+                                             for f in entry["files"]]
+                seen["dst_during_commit"] = [Path(f["dst"]).is_file()
+                                             and sha(f["dst"]) == f["sha256"]
+                                             for f in entry["files"]]
+                orig_commit(lb, op, entry)
+                seen["src_after_commit"] = [Path(f["src"]).is_file()
+                                            for f in entry["files"]]
 
-        qo._commit_move_db = commit_spy
-        try:
-            res_c = lib2.quarantine_move([pid2])
-        finally:
-            qo._commit_move_db = orig_commit
-        check(res_c["moved"] == [pid2] and not res_c["failed"],
-              f"跨卷移动成功 ({res_c})")
-        check(all(seen.get("src_during_commit", [])),
-              "DB 提交前源文件仍存在（未提前删除）")
-        check(all(seen.get("dst_during_commit", [])),
-              "DB 提交前目标已复制且 SHA-256 校验一致")
-        check(all(seen.get("src_after_commit", [])),
-              "DB 提交事务完成后才进入源清理阶段")
-        rowc = lib2.conn.execute(
-            "SELECT path, raw_path FROM photos WHERE id=?", (pid2,)).fetchone()
-        check(Path(rowc["path"]).is_file() and sha(rowc["path"]) == p2_sha
-              and not p2.exists(), "跨卷主文件已在隔离区且源已清理")
-        check(Path(rowc["raw_path"]).is_file() and sha(rowc["raw_path"]) == raw2_sha
-              and not raw2.exists(), "跨卷 RAW 已移动且源已清理")
-        # 跨卷恢复
-        q2 = lib2.conn.execute(
-            "SELECT id FROM quarantine WHERE photo_id=? AND restored_at IS NULL",
-            (pid2,)).fetchone()["id"]
-        orig_rcommit = qo._commit_restore_db
-        seen2 = {}
+            qo._commit_move_db = commit_spy
+            try:
+                res_c = lib2.quarantine_move([pid2])
+            finally:
+                qo._commit_move_db = orig_commit
+            check(res_c["moved"] == [pid2] and not res_c["failed"],
+                  f"跨卷移动成功 ({res_c})")
+            check(all(seen.get("src_during_commit", [])),
+                  "DB 提交前源文件仍存在（未提前删除）")
+            check(all(seen.get("dst_during_commit", [])),
+                  "DB 提交前目标已复制且 SHA-256 校验一致")
+            check(all(seen.get("src_after_commit", [])),
+                  "DB 提交事务完成后才进入源清理阶段")
+            rowc = lib2.conn.execute(
+                "SELECT path, raw_path FROM photos WHERE id=?", (pid2,)).fetchone()
+            check(Path(rowc["path"]).is_file() and sha(rowc["path"]) == p2_sha
+                  and not p2.exists(), "跨卷主文件已在隔离区且源已清理")
+            check(Path(rowc["raw_path"]).is_file() and sha(rowc["raw_path"]) == raw2_sha
+                  and not raw2.exists(), "跨卷 RAW 已移动且源已清理")
+            # 跨卷恢复
+            q2 = lib2.conn.execute(
+                "SELECT id FROM quarantine WHERE photo_id=? AND restored_at IS NULL",
+                (pid2,)).fetchone()["id"]
+            orig_rcommit = qo._commit_restore_db
+            seen2 = {}
 
-        def restore_spy(lb, op, entry):
-            seen2["quar_during_commit"] = [Path(f["src"]).is_file()
-                                           for f in entry["files"]]
-            orig_rcommit(lb, op, entry)
+            def restore_spy(lb, op, entry):
+                seen2["quar_during_commit"] = [Path(f["src"]).is_file()
+                                               for f in entry["files"]]
+                orig_rcommit(lb, op, entry)
 
-        qo._commit_restore_db = restore_spy
-        try:
-            res_cr = lib2.quarantine_restore([q2])
-        finally:
-            qo._commit_restore_db = orig_rcommit
-        check(res_cr["restored"] == [q2] and not res_cr["failed"],
-              f"跨卷恢复成功 ({res_cr})")
-        check(all(seen2.get("quar_during_commit", [])),
-              "恢复时 DB 提交前隔离区源文件仍存在")
-        check(p2.is_file() and sha(p2) == p2_sha
-              and raw2.is_file() and sha(raw2) == raw2_sha,
-              "跨卷恢复后原文件内容一致")
-        check(not Path(rowc["path"]).exists()
-              and not Path(rowc["raw_path"]).exists(),
-              "跨卷恢复后隔离区源已清理")
+            qo._commit_restore_db = restore_spy
+            try:
+                res_cr = lib2.quarantine_restore([q2])
+            finally:
+                qo._commit_restore_db = orig_rcommit
+            check(res_cr["restored"] == [q2] and not res_cr["failed"],
+                  f"跨卷恢复成功 ({res_cr})")
+            check(all(seen2.get("quar_during_commit", [])),
+                  "恢复时 DB 提交前隔离区源文件仍存在")
+            check(p2.is_file() and sha(p2) == p2_sha
+                  and raw2.is_file() and sha(raw2) == raw2_sha,
+                  "跨卷恢复后原文件内容一致")
+            check(not Path(rowc["path"]).exists()
+                  and not Path(rowc["raw_path"]).exists(),
+                  "跨卷恢复后隔离区源已清理")
 
         # ---------- [3] 目标冲突/不覆盖、原路径占用 ----------
         print("\n[3] 目标名冲突不覆盖 & 恢复原路径占用拒绝")
@@ -230,23 +239,26 @@ def main() -> int:
             "DB 失败后无隔离记录")
         lib4.conn.execute("DROP TRIGGER fail_q")
         lib4.conn.commit()
-        # 跨卷 DB 失败（源在 D:，库在 C:）回滚清理目标副本、保留源
-        root4b = cbase / "lib4b"
-        lib4b = Library(root4b)
-        pid4b, p4b, _ = mk_photo(lib4b, dbase / "dbfail_cross", "x.jpg", raw=False)
-        p4b_sha = sha(p4b)
-        lib4b.conn.execute(
-            "CREATE TRIGGER fail_q2 BEFORE INSERT ON quarantine "
-            "BEGIN SELECT RAISE(ABORT, 'injected cross db fail'); END")
-        lib4b.conn.commit()
-        res4b = lib4b.quarantine_move([pid4b])
-        check(not res4b["moved"] and res4b["failed"],
-              "跨卷 DB 失败返回失败")
-        check(p4b.is_file() and sha(p4b) == p4b_sha,
-              "跨卷 DB 失败源文件保留")
-        qdir = root4b / "隔离区"
-        leftovers = [x for x in qdir.rglob("*") if x.is_file()] if qdir.exists() else []
-        check(not leftovers, f"跨卷 DB 失败清理复制到隔离区的副本 ({leftovers})")
+        if not real_cross:
+            print("SKIP [4-cross] 本机无第二可用卷：跨卷 DB 失败回滚不在 CI 执行；本地 C:/D: 已实测通过")
+        if real_cross:
+            # 跨卷 DB 失败（源在 D:，库在 C:）回滚清理目标副本、保留源
+            root4b = cbase / "lib4b"
+            lib4b = Library(root4b)
+            pid4b, p4b, _ = mk_photo(lib4b, dbase / "dbfail_cross", "x.jpg", raw=False)
+            p4b_sha = sha(p4b)
+            lib4b.conn.execute(
+                "CREATE TRIGGER fail_q2 BEFORE INSERT ON quarantine "
+                "BEGIN SELECT RAISE(ABORT, 'injected cross db fail'); END")
+            lib4b.conn.commit()
+            res4b = lib4b.quarantine_move([pid4b])
+            check(not res4b["moved"] and res4b["failed"],
+                  "跨卷 DB 失败返回失败")
+            check(p4b.is_file() and sha(p4b) == p4b_sha,
+                  "跨卷 DB 失败源文件保留")
+            qdir = root4b / "隔离区"
+            leftovers = [x for x in qdir.rglob("*") if x.is_file()] if qdir.exists() else []
+            check(not leftovers, f"跨卷 DB 失败清理复制到隔离区的副本 ({leftovers})")
         # 文件移动阶段失败（第二文件模拟权限/占用）
         root4c = cbase / "lib4c"
         lib4c = Library(root4c)
@@ -275,112 +287,115 @@ def main() -> int:
                        if x.is_file()] if (root4c / "隔离区").exists() else []
         check(not leftovers4c, f"文件失败后隔离区无残留文件 ({leftovers4c})")
 
-        # ---------- [5] 进程中断模拟 + 重启恢复 ----------
-        print("\n[5] 进程中断模拟（os._exit）与重启恢复")
-        # 5a: 跨卷移动到 files_ready 后、DB 提交前中断 → 重启回滚原文件
-        root5 = cbase / "lib5"
-        lib5 = Library(root5)
-        pid5, p5, raw5 = mk_photo(lib5, dbase / "crash_move", "crash.jpg", raw=True)
-        p5_sha, raw5_sha = sha(p5), sha(raw5)
-        lib5.close()
-        child = r'''
-import os, sys
-sys.path.insert(0, r"%s")
-from app.db import Library
-import app.core.quarantine_ops as qo
-root, pid = r"%s", int(%d)
-lib = Library(root)
-qo._commit_move_db = lambda *a, **k: os._exit(77)
-res = lib.quarantine_move([pid])
-os._exit(78 if not res.get("moved") else 79)
-''' % (str(PROJ), str(root5), pid5)
-        pr = subprocess.run([sys.executable, "-c", child], capture_output=True,
-                            text=True, timeout=60)
-        check(pr.returncode == 77, f"子进程在 DB 提交前被中断 (rc={pr.returncode})")
-        jfiles = list((root5 / "quarantine_ops").glob("*.json"))
-        check(bool(jfiles), "中断后操作日志保留可识别阶段")
-        # 重启 Library 自动恢复
-        lib5b = Library(root5)
-        check(p5.is_file() and sha(p5) == p5_sha
-              and raw5.is_file() and sha(raw5) == raw5_sha,
-              "重启恢复把跨卷已复制文件回滚并保留源（内容一致）")
-        row5 = lib5b.conn.execute(
-            "SELECT path FROM photos WHERE id=?", (pid5,)).fetchone()
-        check(row5["path"] == str(p5), "重启恢复 DB 路径仍为原路径")
-        check(not lib5b.conn.execute(
-            "SELECT 1 FROM quarantine WHERE photo_id=?", (pid5,)).fetchone(),
-            "重启恢复无残留隔离记录")
-        check(not list((root5 / "quarantine_ops").glob("*.json")),
-              "恢复完成后日志清理")
-        qfiles = [x for x in (root5 / "隔离区").rglob("*")
-                  if x.is_file()] if (root5 / "隔离区").exists() else []
-        check(not qfiles, f"恢复后不残留复制副本 ({qfiles})")
+        if not real_cross:
+            print("SKIP [5] 跨卷中断恢复/源清理断言依赖第二卷；CI 无 D: 时跳过（本地 C:/D: 已实测通过）")
+        if real_cross:
+            # ---------- [5] 进程中断模拟 + 重启恢复 ----------
+            print("\n[5] 进程中断模拟（os._exit）与重启恢复")
+            # 5a: 跨卷移动到 files_ready 后、DB 提交前中断 → 重启回滚原文件
+            root5 = cbase / "lib5"
+            lib5 = Library(root5)
+            pid5, p5, raw5 = mk_photo(lib5, dbase / "crash_move", "crash.jpg", raw=True)
+            p5_sha, raw5_sha = sha(p5), sha(raw5)
+            lib5.close()
+            child = r'''
+    import os, sys
+    sys.path.insert(0, r"%s")
+    from app.db import Library
+    import app.core.quarantine_ops as qo
+    root, pid = r"%s", int(%d)
+    lib = Library(root)
+    qo._commit_move_db = lambda *a, **k: os._exit(77)
+    res = lib.quarantine_move([pid])
+    os._exit(78 if not res.get("moved") else 79)
+    ''' % (str(PROJ), str(root5), pid5)
+            pr = subprocess.run([sys.executable, "-c", child], capture_output=True,
+                                text=True, timeout=60)
+            check(pr.returncode == 77, f"子进程在 DB 提交前被中断 (rc={pr.returncode})")
+            jfiles = list((root5 / "quarantine_ops").glob("*.json"))
+            check(bool(jfiles), "中断后操作日志保留可识别阶段")
+            # 重启 Library 自动恢复
+            lib5b = Library(root5)
+            check(p5.is_file() and sha(p5) == p5_sha
+                  and raw5.is_file() and sha(raw5) == raw5_sha,
+                  "重启恢复把跨卷已复制文件回滚并保留源（内容一致）")
+            row5 = lib5b.conn.execute(
+                "SELECT path FROM photos WHERE id=?", (pid5,)).fetchone()
+            check(row5["path"] == str(p5), "重启恢复 DB 路径仍为原路径")
+            check(not lib5b.conn.execute(
+                "SELECT 1 FROM quarantine WHERE photo_id=?", (pid5,)).fetchone(),
+                "重启恢复无残留隔离记录")
+            check(not list((root5 / "quarantine_ops").glob("*.json")),
+                  "恢复完成后日志清理")
+            qfiles = [x for x in (root5 / "隔离区").rglob("*")
+                      if x.is_file()] if (root5 / "隔离区").exists() else []
+            check(not qfiles, f"恢复后不残留复制副本 ({qfiles})")
 
-        # 5b: 跨卷 DB 已提交后、清理源前中断 → 重启完成清理
-        root6 = cbase / "lib6"
-        lib6 = Library(root6)
-        pid6, p6, _ = mk_photo(lib6, dbase / "crash_commit", "done.jpg", raw=False)
-        p6_sha = sha(p6)
-        lib6.close()
-        child2 = r'''
-import os, sys
-sys.path.insert(0, r"%s")
-from app.db import Library
-import app.core.quarantine_ops as qo
-root, pid = r"%s", int(%d)
-lib = Library(root)
-qo._cleanup_committed_entry = lambda *a, **k: os._exit(77)
-res = lib.quarantine_move([pid])
-os._exit(78)
-''' % (str(PROJ), str(root6), pid6)
-        pr2 = subprocess.run([sys.executable, "-c", child2], capture_output=True,
-                             text=True, timeout=60)
-        check(pr2.returncode == 77, f"子进程在 DB 提交后/清源前被中断 (rc={pr2.returncode})")
-        # 此时 DB 已提交到隔离区、源仍在
-        check(p6.is_file(), "中断现场：源文件尚未删除")
-        lib6b = Library(root6)
-        row6 = lib6b.conn.execute(
-            "SELECT path FROM photos WHERE id=?", (pid6,)).fetchone()
-        check(not p6.exists() and Path(row6["path"]).is_file()
-              and sha(row6["path"]) == p6_sha,
-              "重启恢复识别 DB 已提交：清理源并保留隔离区目标")
-        q6 = lib6b.conn.execute(
-            "SELECT id FROM quarantine WHERE photo_id=? AND restored_at IS NULL",
-            (pid6,)).fetchone()
-        check(q6 is not None, "DB 隔离记录保留")
-        check(not list((root6 / "quarantine_ops").glob("*.json")),
-              "恢复完成后日志清理")
-        # 5c: 恢复操作中断 → 重启回滚到隔离区
-        if q6:
-            orig_q6 = Path(row6["path"])
-            qsha = sha(orig_q6)
-            lib6b.close()
-            child3 = r'''
-import os, sys
-sys.path.insert(0, r"%s")
-from app.db import Library
-import app.core.quarantine_ops as qo
-root, qid = r"%s", int(%d)
-lib = Library(root)
-qo._commit_restore_db = lambda *a, **k: os._exit(77)
-res = lib.quarantine_restore([qid])
-os._exit(78)
-''' % (str(PROJ), str(root6), q6["id"])
-            pr3 = subprocess.run([sys.executable, "-c", child3], capture_output=True,
+            # 5b: 跨卷 DB 已提交后、清理源前中断 → 重启完成清理
+            root6 = cbase / "lib6"
+            lib6 = Library(root6)
+            pid6, p6, _ = mk_photo(lib6, dbase / "crash_commit", "done.jpg", raw=False)
+            p6_sha = sha(p6)
+            lib6.close()
+            child2 = r'''
+    import os, sys
+    sys.path.insert(0, r"%s")
+    from app.db import Library
+    import app.core.quarantine_ops as qo
+    root, pid = r"%s", int(%d)
+    lib = Library(root)
+    qo._cleanup_committed_entry = lambda *a, **k: os._exit(77)
+    res = lib.quarantine_move([pid])
+    os._exit(78)
+    ''' % (str(PROJ), str(root6), pid6)
+            pr2 = subprocess.run([sys.executable, "-c", child2], capture_output=True,
                                  text=True, timeout=60)
-            check(pr3.returncode == 77, f"恢复中断子进程退出 (rc={pr3.returncode})")
-            lib6c = Library(root6)
-            row6c = lib6c.conn.execute(
+            check(pr2.returncode == 77, f"子进程在 DB 提交后/清源前被中断 (rc={pr2.returncode})")
+            # 此时 DB 已提交到隔离区、源仍在
+            check(p6.is_file(), "中断现场：源文件尚未删除")
+            lib6b = Library(root6)
+            row6 = lib6b.conn.execute(
                 "SELECT path FROM photos WHERE id=?", (pid6,)).fetchone()
-            check(Path(row6c["path"]).is_file() and sha(row6c["path"]) == qsha
-                  and not p6.exists(), "恢复中断后重启回滚：文件仍在隔离区、DB 未变")
-            q6c = lib6c.conn.execute(
-                "SELECT id FROM quarantine WHERE id=?", (q6["id"],)).fetchone()
-            check(q6c and lib6c.conn.execute(
-                "SELECT restored_at FROM quarantine WHERE id=?",
-                (q6["id"],)).fetchone()["restored_at"] is None,
-                "恢复中断后隔离记录仍未恢复")
-            lib6c.close()
+            check(not p6.exists() and Path(row6["path"]).is_file()
+                  and sha(row6["path"]) == p6_sha,
+                  "重启恢复识别 DB 已提交：清理源并保留隔离区目标")
+            q6 = lib6b.conn.execute(
+                "SELECT id FROM quarantine WHERE photo_id=? AND restored_at IS NULL",
+                (pid6,)).fetchone()
+            check(q6 is not None, "DB 隔离记录保留")
+            check(not list((root6 / "quarantine_ops").glob("*.json")),
+                  "恢复完成后日志清理")
+            # 5c: 恢复操作中断 → 重启回滚到隔离区
+            if q6:
+                orig_q6 = Path(row6["path"])
+                qsha = sha(orig_q6)
+                lib6b.close()
+                child3 = r'''
+    import os, sys
+    sys.path.insert(0, r"%s")
+    from app.db import Library
+    import app.core.quarantine_ops as qo
+    root, qid = r"%s", int(%d)
+    lib = Library(root)
+    qo._commit_restore_db = lambda *a, **k: os._exit(77)
+    res = lib.quarantine_restore([qid])
+    os._exit(78)
+    ''' % (str(PROJ), str(root6), q6["id"])
+                pr3 = subprocess.run([sys.executable, "-c", child3], capture_output=True,
+                                     text=True, timeout=60)
+                check(pr3.returncode == 77, f"恢复中断子进程退出 (rc={pr3.returncode})")
+                lib6c = Library(root6)
+                row6c = lib6c.conn.execute(
+                    "SELECT path FROM photos WHERE id=?", (pid6,)).fetchone()
+                check(Path(row6c["path"]).is_file() and sha(row6c["path"]) == qsha
+                      and not p6.exists(), "恢复中断后重启回滚：文件仍在隔离区、DB 未变")
+                q6c = lib6c.conn.execute(
+                    "SELECT id FROM quarantine WHERE id=?", (q6["id"],)).fetchone()
+                check(q6c and lib6c.conn.execute(
+                    "SELECT restored_at FROM quarantine WHERE id=?",
+                    (q6["id"],)).fetchone()["restored_at"] is None,
+                    "恢复中断后隔离记录仍未恢复")
+                lib6c.close()
 
         # ---------- [6] 多进程并发操作/跨进程锁 ----------
         print("\n[6] 多进程并发隔离操作与锁保护")
