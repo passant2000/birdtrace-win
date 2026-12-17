@@ -1,3 +1,5 @@
+> **2026-12-17 Post-audit 更正**：XMP 测试统一表述为“第三方 XMP 元数据兼容性测试”；产品范围不含 Lightroom 插件、集成、API、双向同步或所谓“Lightroom 往返流程”。本报告中历史提到的 Lightroom 仅作为第三方 XMP 命名空间/字段示例，原历史待验证项已改列为真实照片样本的第三方 XMP 元数据兼容性测试；最新验收状态以 `docs/FINAL_POST_AUDIT_REMEDIATION_REPORT.md` 为准。
+
 # B6 子代理整改报告（隐私、发布与专项工程，13 项）
 
 - 日期：2026-12-16
@@ -9,7 +11,7 @@
   未修改 `app/db.py`、`ops_journal.py`、`db_reconcile.py`、`db_recovery.py`、`db_safety.py`、
   `importer.py`、`exporter.py`、`controller.py`、`main_window.py` 等禁止文件。
 - 状态说明：本报告只陈述本批实现与**实际执行**的测试结果；未做真实 Cloudflare 真机、完整冻结包、
-  真实模型、真实旧图库副本、真实 Lightroom 往返验收。**不把上述未验证项写成已通过，也不把各问题
+  真实模型、真实旧图库副本、真实照片样本的第三方 XMP 元数据兼容性测试。**不把上述未验证项写成已通过，也不把各问题
   写成"已解决"（仍需 lead 复核/集成/验收）。**
 - 测试环境备注：worktree 预置了 `assets/data` 与 `assets/models` 联接；为运行 `verify_static_site`
   的图标断言，测试时从主工作树只读复制 `assets/brand/{logo.png,logo.ico}` 到本 worktree 的被忽略
@@ -57,7 +59,7 @@
 - 实现：
   1. 不再整段替换：`write_xmp_detailed` 解析既有 XMP DOM（命名空间感知），只更新鸟迹管理字段
      `dc:subject / photoshop:DateCreated / dc:rights / xmp:Rating / MicrosoftPhoto:Rating`；
-     保留现有第三方/Lightroom/未知命名空间字段与结构、保留第三方关键词去重合并。
+     保留现有第三方/未知命名空间字段与结构（含历史第三方 XMP 风格夹具）、保留第三方关键词去重合并。
      为在多次改种时只移除旧鸟迹关键词、不误删第三方关键词，新增私有命名空间字段
      `birdtrace:BirdKeywords`（`https://birdtrace.app/ns/1.0/`）记录鸟迹托管关键词；
      无标记旧鸟迹整段包按保守启发式识别其关键词并迁移；第三方关键词 li 属性/xml:lang 保留。
@@ -76,12 +78,12 @@
   5. 按拍板 5.10：仅显式开关 `xmp_writeback=="1"` 时写；版权设置变更不自动重写（脚本断言开关关不写）。
 - 已执行测试：
   - 新增 `tools/verify_b6_xmp_001.py` → exit 0（59 项 PASS）：无 XMP 新增、已有鸟迹更新、
-    Lightroom/未知命名空间/第三方字段完整保留、多 APP1(EXIF+APP2+未知 APP1)、扩展 XMP 中止、
+    第三方/未知命名空间字段完整保留（含历史第三方 XMP 风格夹具）、多 APP1(EXIF+APP2+未知 APP1)、扩展 XMP 中止、
     多 XMP 中止、损坏/非预期 XMP 中止、超长中止、验证/备份/替换失败中止、幂等、非 JPEG 跳过、
     备份原包字节一致、显式开关/5.10。
   - 回归 `tools/verify_xmp.py` → exit 0（ALL PASS，含最坏 Windows 瞬时占用重试/临时文件清理故障注入）。
   - 回归 `tools/verify_rating_writeback.py` → exit 0（ALL PASS，星级写回/EXIF/真实 JPEG/WIC 等未被破坏）。
-- **未验证**：真实 Lightroom Classic 往返导入/导出；海量真实照片批量写回性能；XMP 包内含特殊 XMP
+- **未验证**：真实照片样本的第三方 XMP 元数据兼容性测试（不含 Lightroom 集成/插件/往返）；海量真实照片批量写回性能；XMP 包内含特殊 XMP
   扩展结构（如 rdf:parseType/嵌套数组等）的非典型真实样本（仅合成样本）；批量界面「成功 N / 跳过 M
   （原因）」文案需在 `app/ui/timeline/select_bar.py` 接入 `maybe_write_for_photo_detail`
   （该文件不在 B6 独占可改清单）——见 §4。
@@ -249,8 +251,7 @@
    未做真实模型识别/美学评分验收（占位模型冒烟已在合成包/后端链路通过，但不代表真实模型通过）。
 3. **真实旧图库/数据库恢复演练**：DB-005 的 UI/导出/只读完整检查在合成库验证；未在真实旧图库副本
    上做启动/损坏/恢复演练（合规约束下不碰真实图库）。
-4. **真实 Lightroom/真实照片样本**：XMP 合并写回用合成 JPEG/Lightroom 风格 XMP 验证；未做真实
-   Lightroom Classic 往返、真实大图批量与性能验证。
+4. **真实照片样本的第三方 XMP 元数据兼容性**：XMP 合并写回用合成 JPEG/第三方 XMP 风格 XML 验证；未做真实照片样本的第三方 XMP 元数据兼容性、真实大图批量与性能验证。
 5. **XMP 批量界面原因展示 / 静态站同步 UI 清理摘要与状态持久化**：相关 UI 入口在非 B6 独占文件
    （`select_bar.py` / `timeline/actions.py`），本批已提供结构化 API 与摘要函数，尚未接线（§4）。
 6. **CI**：未在 GitHub Actions 实跑（不能推送）；本机无 PyYAML，YAML 仅做结构与引用检查；仓库基线

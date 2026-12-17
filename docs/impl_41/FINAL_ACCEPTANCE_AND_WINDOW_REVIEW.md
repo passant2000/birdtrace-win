@@ -11,6 +11,14 @@
 - 原交付报告与证据：`docs/impl_41/FINAL_DELIVERY_REPORT.md`、`docs/impl_41/B6/raw/full_regression/`、`docs/impl_41/B6/raw_rc/`（注：任务书写的 `docs/impl_41/raw_rc/` 实际在 `docs/impl_41/B6/raw_rc/`）
 - 保护声明：原提交与全部原审查证据未改写；未合并 `main`；未发布版本；主工作树 `D:/tmp2/birdtrace-win` 第五轮三个未提交文件未触碰（sha256 与保护快照一致）。
 
+
+> **2026-12-17 Post-audit 更正声明**：本报告是 2026-12-17 首轮最终验收的历史记录；以下项目已按 post-audit 整改更新，最新结论见 `docs/FINAL_POST_AUDIT_REMEDIATION_REPORT.md`：
+> 1. **W11 拆分**：原 W11 将“主窗口正常关闭”与“语言/主题切换整窗重建”混为一项且未调用 `_rebuild_window()`；现拆为 W11a 主窗关闭统一清理（通过）与 W11b 整窗重建（post-audit P1-16 已补统一后台任务关闭状态机与真实测试并通过）。因此窗口检查项为 14 项：通过 13 项、遗留 1 项（W13 人工桌面抽查）。
+> 2. **CI**：本分支最终提交 `1e2cc26` 的 run #38 已全绿（static-checks/security-checks/functional-checks）；post-audit 分支提交的 CI 结果以实际 GitHub Actions 记录为准。CI 通过不等于所有 verify 脚本都在 CI 执行。
+> 3. **脚本统计**：A5.5 中 151 个脚本是当时仓库的真实记录；当前仓库 verify 脚本数量已增加，最新统计与原始输出见新报告 `docs/post_audit_evidence/full_regression/`。
+> 4. **XMP 表述**：产品不包含 Lightroom 插件、集成、API、双向同步或所谓“Lightroom 往返流程”；XMP 测试统一表述为 **“第三方 XMP 元数据兼容性测试”**。本报告中原先涉及 Lightroom 往返的验收/门槛表述已改写为第三方 XMP 元数据兼容性测试（真实照片样本），不再作为 Lightroom 集成验收项。
+> 5. 当前是否允许合并 `main`/发布 RC 以新报告第三部分数字与门槛为准（截至本次整改仍为否，需完成新报告列表）。
+
 ---
 
 ## 入口：A 部分 · 41 轮、59 项整改最终独立验收
@@ -76,7 +84,7 @@
 | BT-MED-002 | 缩略图缓存损坏不保证自愈，长期空图 | B5 | `media.py` 缩略图可解码校验/损坏缓存自愈/原子替换/`ensure_thumbnail_status`，不删原图 | verify_b5_media_exif、verify_b5_cross、verify_video、verify_grid_virtual | **通过** |  |
 | BT-META-001 | XMP 明确无星/拒绝旗标仍回退旧 EXIF 星级 | B5 | `exif.py` `_rating_from_sources` 区分 XMP Rating 缺失与显式 0/拒绝旗标，显式值不回落 EXIF/Percent | verify_file_rating、verify_b5_media_exif、verify_rating_writeback | **通过** |  |
 | BT-PRIV-001 | 静态站重建不清理旧图片，已撤下照片可能继续公开 | B6 | `static_site.py`/`site_sync.py`：独立临时目录完整构建→唯一引用集校验→原子替换/失败恢复；同步清单仅引用集；旧部署保护清理+state_dir+清理摘要（lead 接线） | verify_b6_priv_001、verify_static_site、verify_site_sync（临时桩凭据通过；真机 Cloudflare 未验） | **部分通过** | 真实 Cloudflare Pages 旧生产/预览 URL、删除 API 权限与 CDN/浏览器缓存未真机验证。 本地静态站/同步清单/旧部署保护清理测试 PASS；真实 Cloudflare Pages 旧生产/预览 URL、删除 API 权限、CDN/浏览器缓存未验。 |
-| BT-XMP-001 | 写回 XMP 整体替换，丢失 Lightroom 等第三方元数据 | B6 | `xmp_write.py` DOM 命名空间合并只改管理字段、保留第三方/Lightroom 字段；完整文件验证+备份+原子替换/失败保全；`maybe_write_for_photo_detail`（lead 接线批量原因） | verify_b6_xmp_001（59 断言）、verify_xmp、verify_rating_writeback | **部分通过** | 真实 Lightroom Classic 往返与海量真实照片写回性能未验。 合成 JPEG/第三方 XMP 59 断言 + verify_xmp/rating_writeback PASS；真实 Lightroom Classic 往返未验。 |
+| BT-XMP-001 | 写回 XMP 整体替换，丢失第三方元数据 | B6 | `xmp_write.py` DOM 命名空间合并只改管理字段、保留第三方字段；完整文件验证+备份+原子替换/失败保全；`maybe_write_for_photo_detail`（lead 接线批量原因） | verify_b6_xmp_001（59 断言）、verify_xmp、verify_rating_writeback | **部分通过** | 真实照片样本的第三方 XMP 元数据兼容性测试与海量真实照片写回性能未验（产品范围不含 Lightroom 集成/插件/往返）。合成 JPEG/第三方 XMP 元数据兼容性测试 59 断言 + verify_xmp/rating_writeback PASS。 |
 | BT-DB-005 | 缺完整性检查与用户恢复流程 | B6 | `settings_page.py`/`main.py`：只读完整 integrity_check 分级、需人工项统一读取、recovery_reports 明细、诊断 JSON 导出、非 NTFS 指引、启动 notices；B1 底座 | verify_b6_db_005（含 B1 G/H/K/M/N 复核）、verify_db_startup_gate、verify_db_recovery_* | **通过** | 真实旧图库副本损坏/恢复演练未做（不碰真实图库约束）。 integrity_check/诊断 UI/报告导出测试 + 真实旧库副本损坏恢复（从备份恢复 760 照片，报告写入）通过；真实 UI 手工点击恢复未做。 |
 | BT-PACK-001 | 多次增量数据包后「恢复内置数据」只能恢复最近一次涉及文件，无法回完整出厂状态 | B6 | `data_pack.py` 出厂快照校验（manifest/逐文件 sha/大小）+ `restore_builtin` 按出厂快照恢复全部不一致管理文件 | verify_b6_pack_001_002、verify_data_pack | **通过** |  |
 | BT-PACK-002 | 恢复内置数据不是事务操作，中途失败留半恢复状态 | B6 | `data_pack.py` 恢复前备份现状、逐文件 tmp+fsync+sha+replace，失败全量回滚，幂等，来源缺失不改文件 | verify_b6_pack_001_002（失败回滚/幂等/来源缺失） | **通过** |  |
@@ -141,6 +149,7 @@
 4. **functional 环境依赖**：run #34 暴露 CI 仅装 pillow/blake3，缺少应用模块的 `pypinyin`（拼音迁移）与 `pillow-heif`（exif 导入）；已把 `pillow pillow-heif pypinyin blake3` 加入 functional-checks 安装步骤（均为轻量 wheel，不引入 Qt/模型），不跳过任何测试。
 5. CI 运行结果：**GitHub Actions run #35（run id 49921595834，提交 `db1739a`）已完成且全部成功：static-checks = success，security-checks = success，functional-checks = success**（https://github.com/passant2000/birdtrace-win/actions/runs/49921595834）。**最终验收提交 `4b29424` 的 CI run #36（run id 49932084063）同样 static-checks/security-checks/functional-checks 全部 success**（https://github.com/passant2000/birdtrace-win/actions/runs/49932084063）。
    - 相关提交：`0c5353f`（主要修复，run #34 部分通过后暴露缺失依赖）、`db1739a`（补依赖，run #35）、`4b29424`（最终报告+连接关闭优化，run #36 全绿）、`81a3c0f`（报告补录 run #36 结果，文档改动 CI run #37 三 job 全绿）。
+   - 本分支最终提交 `1e2cc26` 的 CI run #38（run id 49932577135）三 job 全部 success；post-audit 整改分支的最新 run 见新报告。
    - 完整日志与失败步骤证据已核对（run #34 functional step 9 占位冒烟 failed：ModuleNotFoundError pypinyin；step 11 B2/B3/B5 failed：pypinyin/pillow_heif）。
 
 ### A5. 真实环境验证结果（与分类）
@@ -151,12 +160,14 @@
 | 5 万张图库新增备份功能耗时/空间 | 可自动化（合成 50k）/真实库需副本 | **合成 50k 实测**：首次启动含迁移+备份 5.03s（protect 40.7MB + pre-migration 43.3MB + normal 40.7MB = 124.6MB）；稳态 3 次启动 1.93/2.12/3.30s，备份目录保留 8 个 .db 共 344MB；P-8 基线 cold avg 0.785s/hot 0.942s、单备份 40MiB、quick_check 0.192s、steady 7 keep 280.2MiB/peak 320.2MiB、T3+T10 估 1.95s。**用户既有真实 5 万张图库功能实测保留（不否认）**；真实 5 万张库上“新增备份”的耗时/空间**仍需真库副本重测** | `raw/p8_backup_baseline_50k.txt`、`raw/build_50k_and_startup_gate.txt`、`raw/actual_50k_steady_state.txt`。P-8 为合成库；不把合成结果称作真实库实测 |
 | OS 崩溃/异常终止/断电 | 需真机/硬件级验证 | F1 进程崩溃可测并已测：P-3 2000 次 create/replace 崩溃注入 0 failing（系统 Python）、marker_durability 316.5s PASS、marker_fail 44/44 PASS；本轮修复无 forced 标记残留 journal/dirty 对账并新测通过。**F2 操作系统崩溃 / F3 断电无法在本环境安全模拟 → 待验证** | `B6/raw/full_regression/rerun_*`、`raw/verify_final_acceptance_fixes.txt`。F1 结果不外推 F2/F3 |
 | FAT32/exFAT/SMB 等文件系统 | 需真实卷环境 | 本机仅 C:/D: 两个 NTFS 固定卷（`Get-Volume` 实测）；无 FAT32/exFAT/SMB/移动卷。代码对非 NTFS 自动恢复拒绝路径已由 P-6 与单元测试覆盖，但真实非 NTFS 卷未测 → **待验证** | 卷清单与 P-6 raw；不以 NTFS 推断其他文件系统 |
-| Lightroom 真实往返 | 需要真实应用手工/插件验收 | 本机已安装 Adobe Lightroom Classic，但未执行其 GUI/插件自动导入导出（避免改用户 Lightroom 目录/配置）；XMP 合并写回仅合成 JPEG/Lightroom 风格 XML 矩阵 59 断言通过 + verify_xmp/rating_writeback 通过 → **真实 Lightroom 往返待验证** | `raw/verify_window_management.txt` 外链；`B6/raw/verify_b6_xmp_001.txt` 等原有证据 |
+| 第三方 XMP 元数据兼容性（真实照片样本） | 可做真实照片样本的第三方 XMP 元数据兼容性测试（不做 Lightroom 集成/插件/往返） | 合成 JPEG/第三方 XMP 风格 XML 59 断言通过 + verify_xmp/rating_writeback 通过；真实照片样本的第三方 XMP 元数据兼容性测试未执行 → **待验证** | `raw/verify_window_management.txt` 外链；`B6/raw/verify_b6_xmp_001.txt` 等原有证据 |
 | Windows 冻结便携包真实模型推理 | 需 Windows 真实环境 | 对原 RC 公开构建（`2d003f1` 生成，1.2GB，`packaging/dist/birdtrace`）执行 `鸟迹BirdTrace.exe --recognize-worker --assets ... --cpu`：真实 ONNX 识别返回 `comkin1` conf=0.99997（`Alcedo atthis`），exit 0，7.46s；原 RC zip 干净解压首启/建库/quick_check/重开 ALL PASS。**当前 `final-accept-41` 代码(0c5353f/db1739a/4b29424)尚未重新打包 RC**，冻结 exe 内 GUI 导入→缩略图→真实识别→美学评分/备份恢复全链路未自动化 | `raw/frozen_exe_real_model_worker.txt`、`B6/raw_rc/verify_b6_zip_e2e_real_zip.txt` |
 | Cloudflare 生产环境清理 | 需要外部生产环境/授权 | 未向真实 Cloudflare Pages 生产资源发出删除请求（破坏性外部操作，需明确授权）；本地 `verify_b6_priv_001` 覆盖清单/保护规则/清理分类/403 失败/状态持久化 ALL PASS；真实旧生产/预览 URL、删除 API 权限、CDN/浏览器缓存 → **待验证（需授权与真机）** | `raw/verify_b6_priv_001.txt`、SQLite 本地证据；原 B6 报告亦明示未真机 |
 | 后台线程 SQLite 连接关闭 | 可自动化 | 17 个 QThread 类逐一审计：RecognizeWorker/GroupRescueWorker/AestheticWorker/BurstWorker/SharpnessWorker/PreviewThread/ImportThread/_RootsScanThread/UI _CardsWorker/_ExportWorker/_PdfWorker/_DataPackWorker 在 finally 关线程连接；其余线程不访问 lib DB（自有连接或纯网络/解码）；`Library.close_thread_conn()` 已加；新测试验证调用与线程名 | `raw/verify_final_acceptance_fixes.txt`（PASS）；A3 调用链审计 |
 
 ### A5.5 本轮最终全量回归（final-accept-41，2026-12-17）
+
+> 注（2026-12-17 post-audit）：本节 151 个脚本为当时历史结果；当前仓库 verify 脚本数量/结果分类请以 `docs/FINAL_POST_AUDIT_REMEDIATION_REPORT.md` 与 `docs/post_audit_evidence/full_regression/` 为准（新增脚本亦已纳入）。
 
 - 环境：解释器 `D:/tmp2/birdtrace-win/.venv/Scripts/python.exe`（Qt 真实 Windows 平台；回归未全局设 offscreen）；`verify_db_recovery_marker_durability`/`verify_db_recovery_marker_fail` 使用系统 `C:/Python314/python.exe`（与 B1 原始证据一致，避免 venv 子进程 TerminateProcess 句柄延迟）；每个脚本独立临时目录 `D:/tmp2/_final_regression_final_runs/<name>`。原始输出目录：`docs/impl_41/final_acceptance/raw/full_regression_final/`。
 - **151 个 `tools/verify_*.py`（原 149 + 本轮新增 `verify_window_management.py`、`verify_final_acceptance_fixes.py`）实际执行结果**：
@@ -175,7 +186,7 @@
 
 1. F2 OS 崩溃、F3 断电恢复（真实硬件/断电不可模拟）；F1 已测且无 forced 残留 journal 新缺口已修。
 2. FAT32/exFAT/SMB/ReFS 真实卷；本机无相应卷。
-3. Lightroom Classic 真实往返与真实相机大样批量 XMP/性能。
+3. 真实照片样本的第三方 XMP 元数据兼容性测试与真实相机大样批量写回性能（不做 Lightroom 集成/插件/往返）。
 4. Cloudflare 生产环境旧部署清理、旧 URL/CDN/浏览器缓存验证（需授权与外部环境）。
 5. 真实 5 万张用户图库副本上“新增备份功能”的耗时/空间复测（合成 50k 已测；用户既有真实 5 万张功能实测保留），以及真实旧图库副本上的 UI 手工恢复流程抽查。
 6. 当前 `final-accept-41` 代码未重新打 Windows 冻结 RC 包；当前冻结包仅验证了旧 RC 的真实模型 worker 单张推理，未验证当前构建的完整 GUI 全链路（导入/缩略图/真实识别/美学/备份恢复）。
@@ -185,7 +196,7 @@
 
 ### A7. 原 59 项是否达到合并 main 门槛
 
-**当前不允许合并 `main`。** 代码层整改质量与证据链真实，59 项中 39 项通过、17 项部分通过、3 项证据不足、0 项不通过；但按原方案严格门槛，真实库原件/损坏恢复 UI、真实 Lightroom、Cloudflare 生产、F2/F3、非 NTFS、当前构建冻结包 GUI 全链路、跨 50k 真实库备份重测等尚待补齐；且需独立复核与用户签字。合并 `main` 前至少需完成第三部分第 10 条门槛。
+**当前不允许合并 `main`。** 代码层整改质量与证据链真实，59 项中 39 项通过、17 项部分通过、3 项证据不足、0 项不通过；但按原方案严格门槛，真实库原件/损坏恢复 UI、真实照片样本第三方 XMP 兼容性、Cloudflare 生产、F2/F3、非 NTFS、当前构建冻结包 GUI 全链路、跨 50k 真实库备份重测等尚待补齐；且需独立复核与用户签字。合并 `main` 前至少需完成第三部分第 10 条门槛。
 
 ---
 
@@ -347,7 +358,7 @@
 
 - 窗口盘点：33 个自定义顶层/对话框类 + 标准对话框调用点（QMessageBox 133 / QInputDialog 9 / QFileDialog 24 / QProgressDialog 9）+ 3 个 QWidget/Qt.Popup 辅助窗体全部登记分类。
 - **A 类独立工作窗口整改：10/10 完成**（PhotoViewer/Compare/Cull/Dup/SpotDetail/DistributionMap/Help/MigrationMap/YearlyReport/TempId）。
-- **窗口专项整改检查项 13 项：通过 12 项；遗留 1 项**：
+- **窗口专项整改检查项 14 项（W11 已按 post-audit 更正拆分）：通过 13 项；遗留 1 项**：
   - W1 全量窗口盘点（33 自定义窗口类 + 标准对话框调用点）— 通过
   - W2 A/B/C 分类与逐窗决定/理由 — 通过
   - W3 统一窗口注册表/单例/注销/cleanup — 通过
@@ -358,7 +369,8 @@
   - W8 SpotDetailDialog 非模态化 — 通过
   - W9 DistributionMapDialog 非模态化 — 通过
   - W10 YearlyReportDialog / HelpDialog / MigrationMapDialog / TempIdDialog 注册表纳管 — 通过
-  - W11 主窗关闭/整窗重建统一清理 — 通过
+  - W11a 主窗正常关闭统一清理（verify_window_management + verify_b4_exit） — 通过
+  - W11b 语言/主题切换整窗重建（原报告未调用 `_rebuild_window()`；post-audit P1-16 补齐统一后台任务关闭状态机并真实测试通过，见新报告） — 通过
   - W12 Windows 真实 GUI 自动化验收（verify_window_management + 回归） — 通过
   - W13 物理 Alt+Tab 键盘/任务栏点击与多显示器 DPI 人工桌面抽查 — **遗留 1 项**（非阻塞；已自动验证 Win32 顶层资格、SwitchToThisWindow 同路径前台切换与最小化/最大化/还原）
 
@@ -370,16 +382,16 @@
 2. **部分通过数量：17 项**（`BT-DB-001/003/008`、`BT-MAP-001`、`BT-IMP-001/004`、`BT-FS-003`、`BT-EXP-001/002`、`BT-QUEUE-001`、`BT-DB-006`、`BT-LIFE-EXIT-001`、`BT-CULL-002`、`BT-PRIV-001`、`BT-XMP-001`、`BT-PKG-001`、`BT-PKG-VERIFY-002`）。
 3. **不通过数量：0 项**（独立复核未发现虚假实现、伪造测试或未修复的原始风险；A3.5 记录的 7 个缺口已在本轮修复并补测）。
 4. **证据不足待验证数量：3 项**（`BT-LIC-001` 授权法律风险、`BT-CONFIG-001` 凭据明文/可逆保存残余风险、`BT-SEC-001` Token XOR 混淆残余风险——均按原拍板维持现状+披露，代码层无法证明“风险消除”）。
-5. **窗口专项整改通过数量：12 / 13 项检查项通过；A 类独立窗口 10/10 通过；`verify_window_management` 真实 Windows GUI 56 项断言全 PASS。**
+5. **窗口专项整改通过数量：13 / 14 项检查项通过（W11 拆分后）；A 类独立窗口 10/10 通过；`verify_window_management` 真实 Windows GUI 56 项断言全 PASS；`verify_post_audit_windows.py` 补测整窗重建/注册表/复用/年鉴线程全 PASS。**
 6. **窗口专项遗留数量：1 项**（物理 Alt+Tab 键盘/任务栏点击+多显示器/DPI 人工桌面抽样；非阻塞，已用 OS 顶层资格+前台切换自动验证替代路径）。
-7. **未完成的真实环境验证项目：** 见 A6/A5——F2 OS 崩溃/F3 断电；FAT32/exFAT/SMB/ReFS 真实卷；Lightroom Classic 真实往返；Cloudflare 生产旧部署清理与 CDN/浏览器缓存；真实 5 万张用户图库副本上的新增备份耗时/空间复测（用户既有真实 5 万张功能实测保留）；当前代码重打包后的 Windows 冻结包 GUI 全链路（导入/缩略图/真实识别/美学/备份恢复/升级）；窗口人工桌面项（物理 Alt+Tab/任务栏点击/多显示器 DPI）。
+7. **未完成的真实环境验证项目：** 见 A6/A5——F2 OS 崩溃/F3 断电；FAT32/exFAT/SMB/ReFS 真实卷；真实照片样本第三方 XMP 元数据兼容性测试（不做 Lightroom 集成/插件/往返）；Cloudflare 生产旧部署清理与 CDN/浏览器缓存；真实 5 万张用户图库副本上的新增备份耗时/空间复测（用户既有真实 5 万张功能实测保留）；当前代码重打包后的 Windows 冻结包 GUI 全链路（导入/缩略图/真实识别/美学/备份恢复/升级）；窗口人工桌面项（物理 Alt+Tab/任务栏点击/多显示器 DPI）。
 8. **当前是否允许合并 `main`：否。** 原 59 项仍有 17 项部分通过（多数因真实环境未验）、3 项证据不足；真实库原件/外部生产/真机冻结包等门禁未完成；且需独立复核确认与用户签字。
 9. **当前是否允许发布 RC：否。** 当前 `final-accept-41` 代码（含 `0c5353f`/`db1739a`/`4b29424`）尚未重新打正式 RC 包；原 RC（`2d003f1`）的真实冻结包仅验证到启动/建库/重开与 worker 真实识别，不含当前窗口/i18n/连接关闭改动；发布 RC 前需重建包并通过完整真机 E2E。
 10. **尚需满足的具体门槛：**
     - 在独立真实图库副本上完成：启动迁移/损坏恢复（先备份、非破坏）、导入/导出/重命名/清理、Sidecar 回填/离线，并保存 raw 输出；确认恢复报告/人工项 UI。
     - 完成真实 5 万张图库副本的新增备份耗时/空间/恢复可靠性复测（保留用户既有真实 5 万张功能实测事实）。
     - 真机验证 F2/F3 断电/OS 崩溃策略边界（或正式接受 F1-only 保证并披露）；在具备对应卷的环境执行 FAT32/exFAT/SMB 测试（或明确不支持策略并披露）。
-    - 在真实 Lightroom Classic 往返验证 XMP（保留第三方/Lightroom 字段且鸟迹字段正确）；Cloudflare 生产旧部署清理/缓存验证需用户明确授权后执行并留存响应证据。
+    - 使用真实照片样本完成第三方 XMP 元数据兼容性测试（保留第三方字段且鸟迹字段正确；产品范围不含 Lightroom 集成/插件/往返）；Cloudflare 生产旧部署清理/缓存验证需用户明确授权后执行并留存响应证据。
     - 用当前代码重建 Windows 公共便携包/zip，执行干净解压首启→导入→缩略图→真实模型识别/美学评分→备份/恢复→升级→关闭 E2E；重新跑 `assert_pkg_100 --public`。
     - 归档 `ops_journal` 契约独立审查报告原文；补齐非阻塞遗留（极端并发 dirty、v8 F、v7 测试 4、完整 reconcile 成功矩阵、B 类模态对话框内部 worker 退出覆盖）；完成真实 Windows 人工桌面抽查（Alt+Tab/任务栏/多显示器）并签字。
     - 以本报告 59 项逐项验收结论与独立复核签认为准，任何未验证项不得改写为通过。

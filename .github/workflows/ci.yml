@@ -133,6 +133,16 @@ jobs:
           done
           exit $fail
 
+      - name: Post-audit P0/P1/P2 专项回归（无 Qt/无模型）
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          fail=0
+          for f in tools/verify_post_audit_p0.py                    tools/verify_post_audit_quarantine.py                    tools/verify_post_audit_data_pack.py                    tools/verify_post_audit_xmp.py                    tools/verify_post_audit_io_packaging.py                    tools/verify_post_audit_p2.py; do
+            python -X utf8 "$f" || fail=1
+          done
+          exit $fail
+
       - name: 打包/文档/CI 自检
         if: ${{ !cancelled() }}
         shell: bash

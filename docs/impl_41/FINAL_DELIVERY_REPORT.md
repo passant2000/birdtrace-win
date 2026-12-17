@@ -5,10 +5,17 @@
 - 集成分支：`impl-41`（未合并 `main`，未推送远端，未发布任何版本/生产资源）
 - 主工作树 `D:/tmp2/birdtrace-win`（`b1-db-safety`）**未改动**：第五轮三个未提交文件 + 两份规格文档保持原状；三文件 sha256 与保护快照 `D:/tmp2/_b1_round5_protected_20261216/sha256_before.txt`逐字节一致（见 §E）。
 
+
+> **2026-12-17 Post-audit 更正声明**：本报告是 2026-12-16 的历史交付记录，部分状态已过时；最新验收结论、逐项证据与门槛以 `docs/FINAL_POST_AUDIT_REMEDIATION_REPORT.md` 和 `docs/POST_AUDIT_PRODUCT_DECISIONS.md` 为准。更正要点：
+> 1. Git/CI：`impl-41` 已推送到 `origin/impl-41`；基准提交 `1e2cc26` 的 GitHub Actions run #38 已真实全绿（static/security/functional 三 job success），后续 `post-audit-remediation` 分支的 CI 运行见新报告；"CI 未触发/失败"仅适用于历史早期 run #32/#33。
+> 2. 脚本数量：历史报告 149 个 `tools/verify_*.py` 的统计保留为历史证据；当前仓库已有更多 verify 脚本，最新数量、执行/跳过/失败分类及原始输出见新报告与 `docs/post_audit_evidence/`；不得将 CI 绿色扩大解释为所有脚本都在 CI 中运行。
+> 3. XMP：产品范围**不包含 Lightroom 插件、集成、API、双向同步或所谓“Lightroom 往返流程”**；历史报告中出现的 Lightroom 仅指 JPEG 中第三方 XMP 命名空间/字段示例。XMP 测试统一表述为 **“第三方 XMP 元数据兼容性测试”**。
+> 4. 当前仍不允许合并 `main`、不允许发布 RC，需满足新报告列出的真实环境/当前代码重打包等门槛。
+
 ## A. 总体结论与完成计数
 
 - **总问题台账 59 项**：全部完成代码整改，并有对应本批专项测试 + 受影响模块/直接依赖回归 + 关键跨批次联合验证（逐项见 §B）。
-- **已解决计数仍记为 0**：按方案严格验收口径，真实图库副本、真实 Cloudflare 生产资源、GitHub Actions 实跑、真实 Lightroom 往返、OS 崩溃/断电、非 NTFS、真实 5 万张规模、真实冻结 exe 内模型推理等未全部验证前，**不将任何一项标成“最终已解决/验收关闭”**；§B 状态列统一为“已实现·本地测试通过·待最终验收”。
+- **已解决计数仍记为 0**：按方案严格验收口径，真实图库副本、真实 Cloudflare 生产资源、GitHub Actions 实跑、第三方 XMP 元数据兼容性（不含 Lightroom 集成/插件/往返）、OS 崩溃/断电、非 NTFS、真实 5 万张规模、真实冻结 exe 内模型推理等未全部验证前，**不将任何一项标成“最终已解决/验收关闭”**；§B 状态列统一为“已实现·本地测试通过·待最终验收”。
 - **交付形态**：B1–B6 六批全部落地并合并到 `impl-41`；批次报告、原始输出、截图与全量回归记录已入库（`docs/impl_41/`）。
 - **测试**：全套 `tools/verify_*.py` 共 149 个（含 B1–B6 新增脚本）实际执行：2 个截图生成器按用途跳过、147 个自动化脚本全部实际执行；全量基线首轮 123 PASS / 20 FAIL / 4 TIMEOUT；经补齐只读夹具、修复测试等待竞态、延长超时重跑后，**139/147 通过**，其余 **8 项**均为既有基线/环境/人工诊断限制（见 §C/§D，逐条列出真实原因，不冒充通过）。
 - **发布候选（RC）**：已成功构建公开便携包（`packaging/make_release.py --public` exit 0，1.2GB，含真实模型与 IUCN 数据、不含凭据模块）；`assert_pkg_100.py --public` 253 PASS / 0 FAIL；真实 dist 首次启动/建库/quick_check/关闭/重开 E2E ALL PASS；干净解压 zip E2E 见 §F。**真实冻结 exe 内的识别/美学模型推理、Cloudflare 真机、真实图库副本仍未验**（见 §C/§F）。
@@ -64,7 +71,7 @@
 | BT-MED-002 | 缩略图缓存损坏不保证自愈，长期空图 | B5 | `media.py` 缩略图可解码校验/损坏缓存自愈/原子替换/`ensure_thumbnail_status`，不删原图 | verify_b5_media_exif、verify_b5_cross、verify_video、verify_grid_virtual | 已实现·本地测试通过·待最终验收（未标记已解决）。 |
 | BT-META-001 | XMP 明确无星/拒绝旗标仍回退旧 EXIF 星级 | B5 | `exif.py` `_rating_from_sources` 区分 XMP Rating 缺失与显式 0/拒绝旗标，显式值不回落 EXIF/Percent | verify_file_rating、verify_b5_media_exif、verify_rating_writeback | 已实现·本地测试通过·待最终验收（未标记已解决）。 |
 | BT-PRIV-001 | 静态站重建不清理旧图片，已撤下照片可能继续公开 | B6 | `static_site.py`/`site_sync.py`：独立临时目录完整构建→唯一引用集校验→原子替换/失败恢复；同步清单仅引用集；旧部署保护清理+state_dir+清理摘要（lead 接线） | verify_b6_priv_001、verify_static_site、verify_site_sync（临时桩凭据通过；真机 Cloudflare 未验） | 已实现·本地测试通过·待最终验收（未标记已解决）。真实 Cloudflare Pages 旧生产/预览 URL、删除 API 权限与 CDN/浏览器缓存未真机验证。 |
-| BT-XMP-001 | 写回 XMP 整体替换，丢失 Lightroom 等第三方元数据 | B6 | `xmp_write.py` DOM 命名空间合并只改管理字段、保留第三方/Lightroom 字段；完整文件验证+备份+原子替换/失败保全；`maybe_write_for_photo_detail`（lead 接线批量原因） | verify_b6_xmp_001（59 断言）、verify_xmp、verify_rating_writeback | 已实现·本地测试通过·待最终验收（未标记已解决）。真实 Lightroom Classic 往返与海量真实照片写回性能未验。 |
+| BT-XMP-001 | 写回 XMP 整体替换，丢失第三方元数据 | B6 | `xmp_write.py` DOM 命名空间合并只改管理字段、保留第三方字段；完整文件验证+备份+原子替换/失败保全；`maybe_write_for_photo_detail`（lead 接线批量原因） | verify_b6_xmp_001（59 断言）、verify_xmp、verify_rating_writeback | 已实现·本地测试通过·待最终验收（未标记已解决）。真实照片样本的第三方 XMP 元数据兼容性测试与海量真实照片写回性能未验（产品范围不含 Lightroom 集成/插件/往返）。 |
 | BT-DB-005 | 缺完整性检查与用户恢复流程 | B6 | `settings_page.py`/`main.py`：只读完整 integrity_check 分级、需人工项统一读取、recovery_reports 明细、诊断 JSON 导出、非 NTFS 指引、启动 notices；B1 底座 | verify_b6_db_005（含 B1 G/H/K/M/N 复核）、verify_db_startup_gate、verify_db_recovery_* | 已实现·本地测试通过·待最终验收（未标记已解决）。真实旧图库副本损坏/恢复演练未做（不碰真实图库约束）。 |
 | BT-PACK-001 | 多次增量数据包后「恢复内置数据」只能恢复最近一次涉及文件，无法回完整出厂状态 | B6 | `data_pack.py` 出厂快照校验（manifest/逐文件 sha/大小）+ `restore_builtin` 按出厂快照恢复全部不一致管理文件 | verify_b6_pack_001_002、verify_data_pack | 已实现·本地测试通过·待最终验收（未标记已解决）。 |
 | BT-PACK-002 | 恢复内置数据不是事务操作，中途失败留半恢复状态 | B6 | `data_pack.py` 恢复前备份现状、逐文件 tmp+fsync+sha+replace，失败全量回滚，幂等，来源缺失不改文件 | verify_b6_pack_001_002（失败回滚/幂等/来源缺失） | 已实现·本地测试通过·待最终验收（未标记已解决）。 |
@@ -94,7 +101,7 @@
 - **真实图库副本/旧库迁移**：用户真实图库未触碰；旧库 `DB-008`/`FS-001` 迁移仅在合成夹具验证。真实旧图库副本启动/迁移/损坏恢复演练、真实 5 万张备份耗时/空间未做。
 - **文件系统/崩溃**：`F2 OS 崩溃`、`F3 断电`、FAT32/exFAT/SMB/ReFS、Windows 真断电/句柄竞争未验；F1 进程崩溃注入已测（`marker_durability` 316.5s PASS；`marker_fail` 用系统 Python 重跑 44/44 PASS、301.8s，见 D2 解释器差异说明）。
 - **Cloudflare 真机**：真实旧生产/预览 URL、旧部署删除 API 权限、CDN/浏览器缓存残余、自定义域名均未在真实 Cloudflare 资源验证；`BT-PRIV-001` 仅本地合成/桩验证。
-- **真实 Lightroom/XMP**：合成 JPEG/第三方 XMP 矩阵 59 断言通过，未做真实 Lightroom Classic 往返与海量真实照片性能。
+- **第三方 XMP 元数据兼容性测试（真实照片样本另列待验证）**：合成 JPEG/第三方 XMP 矩阵 59 断言通过，未做真实照片样本的第三方 XMP 元数据兼容性测试与海量真实照片性能（不含 Lightroom 集成/插件/往返）。
 - **B4 退出遗留**：Aesthetic/Burst/Sharpness 线程本地 SQLite 连接显式 `close()` 未统一实现；导出/批量分享/年鉴/数据包/更新检查等模态对话框线程未纳入全量退出注册表（由模态对话框自身管理/主窗口关闭超时兜底）；`verify_b4_exit` 已覆盖真实 MainWindow 关闭、扫描/导入/识别线程、强制退出标记与 B1/B3 联合恢复。
 - **UI 截图**：B5 132 张（after 72 张全看 + 12 组 before/after 对比）与 B6 12 张已真图复核（`docs/impl_41/visual_review.md`），无可见裁字/错位；B4 未单独出截图（真平台自动化运行与真实模态按钮点击已执行）；`BT-DB-003`/`BT-QUEUE-001`/`BT-FS-003` 等个别对话框/按钮未单独出图；均为合成夹具，非真实用户大库视觉验收。
 - **真实冻结 exe**：`make_release --public` 成功、`assert_pkg_100 --public` 253/0、dist 启动/建库/quick_check/重开通过；**真实冻结 exe 内导入→真实模型识别/美学评分全链路未自动化验证**（真实模型仅在源码环境由 `verify_concurrent_recog`/`verify_aesthetic`/`verify_auto_cull`/`verify_rerecog_region` 等脚本跑过，占位冒烟不等同真实模型验收）。
@@ -150,6 +157,6 @@
 
 ## F. 发布判断与建议
 
-- **代码整改结论：有条件接受**。B1–B6 59 项全部实现，专项/联合/全量回归与公开 RC 构建、包断言、真实 dist 启动 E2E 均完成到上述证据范围；但仍有 §C 列出的真实图库副本、真实 Cloudflare、真实 Lightroom、真实冻结 exe 内模型推理、GitHub Actions 实跑、断电/非 NTFS、5 万规模、既有 i18n/secrets 基线门禁等未验证/未处理项。
-- **不建议直接对外正式发布或合并 main**：需先（1）在独立真实图库副本上完成迁移/恢复/导入/导出演练（先备份、非破坏）；（2）处理既有 `check_i18n_static`/`check_secrets` 基线；（3）完成 Cloudflare 真机旧部署清理验证与备份/升级 E2E；（4）补充真实冻结 exe 内模型推理/导入全链路与真实 Lightroom 往返验证；（5）由独立复核确认后按方案规则决定合并发布。
+- **代码整改结论：有条件接受**。B1–B6 59 项全部实现，专项/联合/全量回归与公开 RC 构建、包断言、真实 dist 启动 E2E 均完成到上述证据范围；但仍有 §C 列出的真实图库副本、真实 Cloudflare、真实照片样本第三方 XMP 兼容性、真实冻结 exe 内模型推理、GitHub Actions 实跑、断电/非 NTFS、5 万规模、既有 i18n/secrets 基线门禁等未验证/未处理项。
+- **不建议直接对外正式发布或合并 main**：需先（1）在独立真实图库副本上完成迁移/恢复/导入/导出演练（先备份、非破坏）；（2）处理既有 `check_i18n_static`/`check_secrets` 基线；（3）完成 Cloudflare 真机旧部署清理验证与备份/升级 E2E；（4）补充真实冻结 exe 内模型推理/导入全链路与第三方 XMP 元数据兼容性（不含 Lightroom 集成/插件/往返）验证；（5）由独立复核确认后按方案规则决定合并发布。
 - **发布产物**：本地 `packaging/dist/birdtrace` 为公开包候选构建（未上传、未打 tag、未发布）；如用户确认后可另行确认 zip/发布动作。

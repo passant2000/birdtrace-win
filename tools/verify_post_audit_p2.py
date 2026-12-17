@@ -313,9 +313,13 @@ def test_p2_05_frontend(base: Path):
     check("esc(Number(y.photos)" in appjs and "esc(vnum)" in appjs,
           "年度统计/柱状图数值输出使用转义")
     # 6) 语法检查（Node）
+    node_bin = shutil.which("node")
     for js in (PROJ / "assets/templates/site/app.js", dest / "app.js",
                dest / "gallery.js"):
-        r = subprocess.run(["node", "--check", str(js)],
+        if not node_bin:
+            print("SKIP node 不可用，跳过 JS 语法检查: %s" % Path(js).name)
+            break
+        r = subprocess.run([node_bin, "--check", str(js)],
                            capture_output=True, text=True)
         check(r.returncode == 0, f"node --check {Path(js).name} 通过")
     # 7) 正常字段构建仍成功且无 XSS 回归
