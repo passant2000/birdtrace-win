@@ -186,5 +186,39 @@
   "conclusion": "failure",
   "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49993600460",
   "failure_summary": "functional-checks: verify_b2_tag_001.py FAIL (flush 后 sidecar 不再含旧标签 / 其他库读取 sidecar 不再回填旧标签)。根因：C7 未知字段保留误把本库已知但已清空的 tags 字段从旧 Sidecar 回填；已由提交 3efdbeb 修复（仅保留真正未知字段），CI run 49994473395 全绿。"
+ },
+ "evidence_commit_run": {
+  "run_id": 49995864037,
+  "run_number": 47,
+  "head_sha": "c9adc49d5cc3ffbb76539cb191a837fdd30ee570",
+  "head_branch": "post-audit-crosscheck-remediation",
+  "status": "completed",
+  "conclusion": "success",
+  "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49995864037",
+  "created_at": "2026-12-17T06:53:43Z",
+  "updated_at": "2026-12-17T06:54:54Z",
+  "jobs": [
+   {
+    "id": 154110230826,
+    "name": "security-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49995864037/job/154110230826"
+   },
+   {
+    "id": 154110231183,
+    "name": "static-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49995864037/job/154110231183"
+   },
+   {
+    "id": 154110235825,
+    "name": "functional-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49995864037/job/154110235825"
+   }
+  ]
  }
 }

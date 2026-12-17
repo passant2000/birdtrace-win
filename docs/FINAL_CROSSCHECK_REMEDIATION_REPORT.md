@@ -96,7 +96,7 @@
 ### 4.4 CI
 - **代码修复提交 CI**：`3efdbeb7212c40408da2280a20aa6be5e2ca7c52`（分支 `post-audit-crosscheck-remediation`）触发的 **CI run 46（run id `49994473395`）**：`completed success`；三个 job 全部成功——`static-checks`（`154105706337`）、`functional-checks`（`154105706745`）、`security-checks`（`154105706782`）；链接：https://github.com/passant2000/birdtrace-win/actions/runs/49994473395 ；元数据 `raw/ci_runs.json`（含各 step 结果）。
 - **前一次失败与修复记录**：CI run 45（run id `49993600460`，提交 `390dfc568da9df5b999ead7b8b49b63ad627e9d6`）功能 job 在 `verify_b2_tag_001.py` 失败（`FAIL flush 后 sidecar 不再含旧标签`、`FAIL 其他库读取 sidecar 不再回填旧标签`）；原因与修复见第 2 节 C7 和 4.2 节，失败摘录保留在 `raw/ci45_tag_failure_excerpt.txt`，`raw/ci_runs.json` 的 `prior_failed_run` 有记录；修复提交 `3efdbeb` 后 run 46 全绿。
-- **后续报告/证据提交**：本报告与证据将作为 `3efdbeb` 之后的文档/证据提交推送，其 CI 结果与最终 commit SHA 见最终交付回复与 `git rev-parse HEAD`；代码整改的 CI 证据以 run 46 为准。
+- **报告/证据提交 CI**：`c9adc49d5cc3ffbb76539cb191a837fdd30ee570`（`docs(crosscheck): final remediation report, full evidence and refreshed manifest`）触发的 **CI run 47（run id `49995864037`）**：`completed success`；`static-checks`、`functional-checks`、`security-checks` 三个 job 全部 success；链接：https://github.com/passant2000/birdtrace-win/actions/runs/49995864037 ；元数据 `raw/ci_runs.json` 的 `evidence_commit_run`。本报告最后一段 CI 元数据更新为 docs-only 提交，最终 HEAD SHA 见最终交付回复与 `git rev-parse HEAD`。
 
 ## 5. 产品决策清单（未混入已修复问题）
 
@@ -127,7 +127,8 @@
 - **本次提交**：
   - `390dfc568da9df5b999ead7b8b49b63ad627e9d6`：A1–A11/B1–B3/C1–C7/D1 + 文案中性化 + 专项测试/决策分析（31 文件，+4418/-403 初始批次；对应 CI run 45 记录）。
   - `3efdbeb7212c40408da2280a20aa6be5e2ca7c52`：修复 C7 保留未知字段时误回填已清空已知字段（tags）的回归；补强 A11 导入回填未知鸟种测试与 partial 诊断；对应 **CI run 46 全绿**。
-  - 最终报告/证据/刷新 manifest 的提交：在 `3efdbeb` 之后，最终 HEAD SHA 见交付回复与 `git log -1`；仅文档/证据与 `assets/data/data_manifest.json`（构建自动刷新）变更，不修改代码行为。
+  - `c9adc49d5cc3ffbb76539cb191a837fdd30ee570`：最终报告、完整证据与构建自动刷新的 `assets/data/data_manifest.json`（93 文件，+6611/-1；仅文档/证据/manifest，不修改代码行为）；对应 **CI run 47 全绿**。
+  - 最后一段 CI 元数据 docs-only 提交（更新本报告 CI 记录与 `ci_runs.json`）：紧随 `c9adc49` 的最终 HEAD，其 SHA 见交付回复与 `git log -1`。
 - **远端/保护状态**：`origin/main` 仍为 `bd17f1712313f56204c8abc752c7033f7a8744b6`（未改动）；`origin/post-audit-remediation` 仍为 `e59810503375dffdcfbff7773abc452e177c01dd`；保护主工作树 `D:/tmp2/birdtrace-win`（分支 `b1-db-safety`，HEAD `430c192337c7961bd8ba1ad316e6db27b2d3eda9`）三个未提交文件 SHA-256 仍为 `c032d8f7...`（`app/core/db_reconcile.py`）、`f1e35f0e...`（`app/core/importer.py`）、`ed492ab3...`（`app/core/ops_journal.py`）；未触碰真实图库。
 - **约束遵守说明**：SQLite 仍是唯一工作存储/查询源；`.birdtrace.json` 仍是镜像/同步/恢复机制；未新增 `PhotoSpecies`/`Sighting` 表或数据库迁移（本轮无 schema 变更）；未改动识别管线/模型/接口；人工确认优先、非 RAW 管理、无外部编辑器集成/插件、无全生命周期单实例锁、未改静态站置信门与年鉴隐私策略；未操作真实图库；未通过放宽断言/跳过测试/吞异常使 CI 变绿。
 - **发布状态**：**当前不允许合并 `main`、不允许正式发布**；公开 RC 仅作为本次整改验证产物保存在本地 `releases/BirdTrace-1.0.0-post-audit-crosscheck-rc-public-portable-win64.zip`（未上传正式 release），需等待独立源码复核与产品决策。
