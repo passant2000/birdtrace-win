@@ -282,7 +282,16 @@
 - `app/paths.py::proj_root()`：打包态程序资源基于 `sys.executable` 所在目录（exe 旁）；`assets_dir()` 随程序目录变化。
 - `app/db.py::default_library_dir()`（约 138 行）：`Path.home() / "Documents" / "BirdTraceWin"`；`app/main.py`（约 351 行）：`_root = Path(args.library) if args.library else default_library_dir()`，命令行 `--library <照片库目录>` 可指定库；设置保存在各自图库 SQLite `settings` 表。
 - 库内 `catalog.db`、`thumbnails/`、备份等随库目录；程序移动不改变库路径；库移动后需用 `--library` 指向新位置（或把库放回默认 Documents 路径）。
-- 真实 Windows 环境尚未验证的报告组合（原审查第 22 轮 8 项）：程序 D 盘→E 盘而库不动；库移到另一硬盘；`--library` 指向移动后库；更换 Windows 用户账户；Documents 被 OneDrive 重定向；新电脑保留库但无旧程序目录；库位于只读/网络共享目录。当前测试覆盖设置/启动/备份/恢复等局部，但缺完整真实组合验证。
+- 真实 Windows 环境尚未验证的报告组合（原审查第 22 轮 8 项，逐项保留）：
+  1. 程序从 D 盘移动到 E 盘；
+  2. 照片库保持原位置；
+  3. 照片库移动到另一块硬盘；
+  4. 用 `--library` 指向移动后的数据库；
+  5. 更换 Windows 用户账户；
+  6. Documents 被 OneDrive 重定向；
+  7. 新电脑没有原来的程序目录，但保留了照片库；
+  8. 照片库位于只读或网络共享目录。
+  当前测试覆盖设置/启动/备份/恢复等局部，但缺上述完整真实组合验证。
 
 ### 对用户的实际影响
 - 仅移动程序目录通常可直接运行（资源随 exe 旁）；移动库需知道 `--library` 或放回默认路径；更换 Windows 账户后默认库路径变成新用户 Documents，旧库不会自动被发现；OneDrive 重定向时 `Path.home()/"Documents"` 可能是本地占位路径而非用户实际 Documents，可能新建空库让用户以为照片丢失；只读/网络共享目录可能导致启动/备份/写入失败。

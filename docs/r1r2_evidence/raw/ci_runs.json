@@ -1,0 +1,186 @@
+{
+ "run_id": 50002405552,
+ "run_number": 49,
+ "head_sha": "ff1e9028f97e19fe0514340f8cf32693b55185e5",
+ "head_branch": "post-audit-crosscheck-r1r2-fix",
+ "status": "completed",
+ "conclusion": "success",
+ "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/50002405552",
+ "created_at": "2026-12-17T07:37:40Z",
+ "updated_at": "2026-12-17T07:38:38Z",
+ "jobs": [
+  {
+   "id": 154131622754,
+   "name": "static-checks",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/50002405552/job/154131622754",
+   "started_at": "2026-12-17T07:37:42Z",
+   "completed_at": "2026-12-17T07:38:00Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "compileall (语法)",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_undef_names (未定义名字)",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_dead_code (死代码)",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_i18n_static (裸中文)",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 154131622914,
+   "name": "functional-checks",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/50002405552/job/154131622914",
+   "started_at": "2026-12-17T07:37:43Z",
+   "completed_at": "2026-12-17T07:38:37Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Install lightweight test deps",
+     "conclusion": "success"
+    },
+    {
+     "name": "静态站清单/原子重建/旧部署清理保护 (PRIV-001)",
+     "conclusion": "success"
+    },
+    {
+     "name": "XMP 合并写回 10 场景矩阵 (XMP-001)",
+     "conclusion": "success"
+    },
+    {
+     "name": "数据包出厂快照/事务恢复 (PACK-001/002)",
+     "conclusion": "success"
+    },
+    {
+     "name": "缺模型对话框/运行时资源清单/许可严格模式 (PKG-001/PKG-VERIFY-001/LIC)",
+     "conclusion": "success"
+    },
+    {
+     "name": "占位模型干净解压冒烟 (PKG-VERIFY-002 placeholder)",
+     "conclusion": "success"
+    },
+    {
+     "name": "B1 恢复底座独立复核精选 (G/H/K/M/N 中的无模型脚本)",
+     "conclusion": "success"
+    },
+    {
+     "name": "B2/B3/B5 无 Qt 精选回归（人工数据/文件安全/dirty/统计）",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post-audit P0/P1/P2 专项回归（无 Qt/无模型）",
+     "conclusion": "success"
+    },
+    {
+     "name": "Cross-check A1-A11/B3/C5/C7/D1 专项回归（无 Qt/无模型）",
+     "conclusion": "success"
+    },
+    {
+     "name": "R1/R2 补充整改专项回归（无 Qt/无模型）",
+     "conclusion": "success"
+    },
+    {
+     "name": "打包/文档/CI 自检",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 154131623219,
+   "name": "security-checks",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/50002405552/job/154131623219",
+   "started_at": "2026-12-17T07:37:43Z",
+   "completed_at": "2026-12-17T07:37:55Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_secrets (明文密钥，独立 job 必跑)",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  }
+ ]
+}

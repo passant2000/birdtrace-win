@@ -3,6 +3,7 @@
 - 任务：独立源码复核发现的两项补充整改（R1 隔离区日志路径归属；R2 Sidecar partial/failed 导入反馈）
 - 基准提交：`b5aa46f6326f970d3c1e874bd4bc11dc8811b636`（`post-audit-crosscheck-remediation`）
 - 整改分支：`post-audit-crosscheck-r1r2-fix`（从上述 HEAD 新建；未改写历史、未合并 `main`、未正式发布、未操作真实图库）
+- 代码/测试/证据提交：`ff1e9028f97e19fe0514340f8cf32693b55185e5`；本报告与 CI 元数据的 docs-only 更新提交为当前最终 HEAD，SHA 见最终交付回复与 `git rev-parse HEAD`
 - 相关交付：`docs/PRODUCT_DECISIONS_1_0.md`（完整产品决策清单）；`docs/r1r2_evidence/raw/`（原始测试/静态检查/CI 证据）
 - 说明：本报告不自行宣布“全部验收通过”；D2–D5 产品决策未实施，等待 ChatGPT 独立复核与用户决定。
 
@@ -135,7 +136,9 @@ UI 测试（`tools/verify_r1r2_ui.py`，真实 Qt 平台、本地运行、非 of
 - 最终定向重跑（最后代码状态，11/11 PASS）：`verify_r1r2_data.py`、`verify_r1r2_ui.py`、`verify_crosscheck_data.py`、`verify_crosscheck_ui.py`、`verify_post_audit_quarantine.py`、`verify_post_audit_sidecar.py`、`verify_import_enh.py`、`verify_import_confirm.py`、`verify_sidecar.py`、`verify_b2_tag_001.py`、`verify_db_startup_gate.py`；原始输出见 `docs/r1r2_evidence/raw/*.txt`，汇总 `raw/final_targeted_summary.json`。其余相关批脚本（`verify_post_audit_xmp.py`、`verify_post_audit_io_packaging.py`、`verify_offline.py`、`verify_culling.py`、`verify_dup_cull.py`、`verify_batch_share.py`、`verify_rating_writeback.py`、`verify_notify_undo.py`、`verify_window_management.py`、`verify_post_audit_windows.py`、`verify_db_reconcile_convergence.py`、`verify_db_reconcile_journal_integrity.py`、`verify_db_reconcile_audit.py`、`verify_db_reconcile_file_safety.py`、`verify_i18n.py`）均在 `raw/` 有原始输出且 PASS；不称全量回归通过。
 - 静态检查（`raw/static_checks.txt`）：`COMPILEALL_OK`；`UNDEF_CANDIDATES=0 FILES=121 SKIPPED_STAR_IMPORT=0`（rc=0）；`DEAD_BLOCKS=0 FILES=355`（rc=0）；`I18N_STATIC CLEAN`（rc=0）；`SECRET_HITS=0 FILES=1471`（rc=0）。
 - CI 自检：`verify_b6_ci.py`（含新 CI 步骤/脚本引用）、`verify_public_docs.py`、`verify_zip_release.py` 均 `ALL PASS`。
-- CI 远端运行结果与最终提交 SHA：见最终交付回复与 `git rev-parse HEAD`；本报告会在推送后记录实际 CI run 元数据（如需完整链接可查 `docs/r1r2_evidence/raw/ci_runs.json`）。
+- CI 远端运行（代码/测试/证据提交 `ff1e9028f97e19fe0514340f8cf32693b55185e5`，分支 `post-audit-crosscheck-r1r2-fix`）：
+  - **CI run 49（run id `50002405552`）**：`completed success`；`static-checks`（`154131622754`）、`functional-checks`（`154131622914`，含新增 `R1/R2 补充整改专项回归（无 Qt/无模型）` 步骤）、`security-checks`（`154131623219`）三个 job 全部 success；链接：https://github.com/passant2000/birdtrace-win/actions/runs/50002405552 ；元数据 `docs/r1r2_evidence/raw/ci_runs.json`。
+  - 最终 docs-only 提交（本报告/产品决策清单/`ci_runs.json` 更新）的 CI 结果见最终交付回复与 `git rev-parse HEAD`。
 
 ## 4. 完整产品决策清单
 
