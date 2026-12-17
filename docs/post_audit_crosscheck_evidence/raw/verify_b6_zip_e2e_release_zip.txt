@@ -1,0 +1,14 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b6_zip_e2e.py --zip releases/BirdTrace-1.0.0-post-audit-crosscheck-rc-public-portable-win64.zip --json-out docs/post_audit_crosscheck_evidence/raw/verify_b6_zip_e2e_release_zip.json
+CWD: D:\tmp2\_impl_41
+[1] 运行时资源清单校验
+  PASS 运行时资源清单完整（模式=real）
+  PASS 真实模型大小达标
+[2] 冻结包首次启动/建库/关闭/重开
+  PASS 首次启动未提前退出(rc=None)
+  PASS 首次启动创建 catalog.db
+  PASS 首启数据库 quick_check 通过(['ok'])
+  PASS 再次启动(升级/重开)未提前退出(rc=None)
+  PASS 重开后数据库仍可打开且 quick_check 通过
+
+ALL PASS
+EXIT_CODE=0

@@ -1,0 +1,25 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_db_recovery_fk_history.py
+CWD: D:\tmp2\_impl_41
+[PASS] K0 damaged library classified corrupt -- corrupt / database disk image is malformed
+[PASS] K0 backup B has 3 historical FK orphans -- rows=3
+[PASS] K startup ready after C-B recovery -- ready/
+[PASS] K1 candidate B selectable, fk_count=3 (历史外键异常 N 条) -- cand={'kind': 'normal', 'fk_count': 3}
+[PASS] K2 recovery completed (report result=completed, not rollback) -- reports=1
+[PASS] K3 post-recovery quick_check ok
+[PASS] K4 fk_after == baseline (set equal), every orphan row kept -- n=3
+[PASS] K4b orphan records still present (photo orphans=2, species orphans=1) -- p=2 s=1
+[PASS] K5 all tables content == backup B (no rows deleted/overwritten)
+[PASS] K6 report has baseline/after counts & rows detail; 0 new / 0 lost
+[PASS] K7 historical (fk_baseline) and new (added) are separate keys
+[PASS] K11 SQL audit: no DELETE / INSERT OR REPLACE / DROP / ALTER -- bad=[]
+[PASS] K8 added anomaly hook -> needs_user fk_differs_from_baseline, no rollback -- r=blocked stage=needs_user
+[PASS] K8 no records deleted; D/archives intact; no report written
+[PASS] K8 diff details recorded (added 1)
+[PASS] K9 missing-row hook -> needs_user fk_differs_from_baseline -- r=blocked reason=fk_differs_from_baseline
+[PASS] K10 corrupt backup excluded from candidates (invalid listed) -- cands=['catalog-20261216-020202.db'] invalid=['catalog-20261216-030303.db']
+------------------------------------------------------------------------
+K SUMMARY: 17 passed, 0 failed
+K RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=1.02s

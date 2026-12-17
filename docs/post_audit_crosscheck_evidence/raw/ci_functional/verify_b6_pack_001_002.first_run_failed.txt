@@ -1,0 +1,41 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b6_pack_001_002.py
+CWD: D:\tmp2\_impl_41
+[1] 出厂快照校验
+  PASS 缺失清单 → snapshot_missing(snapshot_missing)
+  PASS 损坏 JSON → snapshot_corrupt(snapshot_corrupt)
+  PASS format 不对 → snapshot_corrupt(snapshot_corrupt)
+  PASS 越界路径 → snapshot_corrupt(snapshot_corrupt)
+  PASS 非法 sha256 → snapshot_corrupt(snapshot_corrupt)
+[2] 多次增量更新 → 恢复出厂快照（真实 apply_pending 链路）
+  PASS 暂存 v1 accepted=1
+  PASS 应用 v1 成功 ()
+  PASS 暂存 v2 accepted=1
+  PASS 应用 v2 成功 ()
+  PASS 暂存 v3 accepted=2
+  PASS 应用 v3 成功 ()
+  PASS 增量更新后 data_version_applied=v3
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\app\core\data_pack.py", line 474, in _apply_restore_plan
+    os.replace(tmp, dst)
+    ~~~~~~~~~~^^^^^^^^^^
+PermissionError: [WinError 5] 拒绝访问。: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b6_pack_i68wu9ji\\appcopy\\assets\\data\\.cn_name_overrides.json.restore-20261217-144153-0-9do83asx.tmp' -> 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b6_pack_i68wu9ji\\appcopy\\assets\\data\\cn_name_overrides.json'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\tools\verify_b6_pack_001_002.py", line 301, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "D:\tmp2\_impl_41\tools\verify_b6_pack_001_002.py", line 169, in main
+    out = dp.restore_builtin(appdata, lib, log=lambda *a: None)
+  File "D:\tmp2\_impl_41\app\core\data_pack.py", line 1197, in restore_builtin
+    _apply_restore_plan(plan, pre_backup, ts)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\tmp2\_impl_41\app\core\data_pack.py", line 515, in _apply_restore_plan
+    raise DataPackError("restore_failed", t(
+    ...<2 lines>...
+        ) from exc
+app.core.data_pack.DataPackError: 恢复内置数据失败，已回滚到恢复前状态（[WinError 5] 拒绝访问。: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b6_pack_i68wu9ji\\appcopy\\assets\\data\\.cn_name_overrides.json.restore-20261217-144153-0-9do83asx.tmp' -> 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b6_pack_i68wu9ji\\appcopy\\assets\\data\\cn_name_overrides.json'）
+
+EXIT_CODE=1
+ELAPSED=0.43s

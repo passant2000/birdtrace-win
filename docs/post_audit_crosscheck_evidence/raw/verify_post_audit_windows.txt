@@ -1,0 +1,58 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_post_audit_windows.py D:\tmp2\_crosscheck_final_runs\verify_post_audit_windows
+CWD: D:\tmp2\_impl_41
+
+[1] P1-16 整窗重建统一后台任务关闭状态机
+PASS import 运行中重建：等待任务真正结束后成功 (dt=0.29s)
+PASS recognize 运行中重建：等待任务真正结束后成功 (dt=0.10s)
+PASS aesthetic 运行中重建：等待任务真正结束后成功 (dt=0.10s)
+PASS burst 运行中重建：等待任务真正结束后成功 (dt=0.08s)
+PASS scan 运行中重建：等待任务真正结束后成功 (dt=0.10s)
+PASS 多任务同时运行：全部真正结束才返回成功
+PASS 任务超时返回 timed_out 且未销毁仍在运行的线程 (['识别线程'])
+PASS 用户取消重建返回 cancelled，线程仍保留
+PASS 测试清理等待线程退出
+PASS 新窗创建时后台任务已全部结束
+PASS 真实重建流程：等待任务结束后才隐藏旧窗/构建新窗 (dt=0.13s)
+PASS 重建超时且用户取消：旧窗口保留、不创建新窗口 (status=重建已取消：后台任务仍在运行)
+
+[2] P1-17 WindowRegistry 关闭后释放强引用
+PASS 打开后注册表持有窗口
+PASS 关闭（不销毁仅隐藏）后条目与 key 立即清空
+PASS 关闭后窗口对象可被 GC 回收（无强引用残留）
+PASS 关闭后 owner 对象可被 GC 回收
+PASS 多次打开/关闭后注册表无累积
+PASS close_all 关闭并清空所有条目
+PASS close_all 后窗口弱引用可回收
+
+[3] P1-18 Compare/Cull/Spot 单例复用刷新完整上下文与回调
+PASS Compare 重复打开复用同实例
+PASS Compare 复用后回调更新为新回调（旧回调释放）
+PASS Compare 复用后照片上下文刷新 ([2], a_idx=0)
+PASS Compare 旧回调未被调用
+PASS Cull 重复打开复用同实例
+PASS Cull 复用后照片列表与 handlers 刷新
+PASS Cull 复用后显示状态重置（非小结页/无旧会话改动）
+PASS Cull 复用后回调更新为新回调
+PASS Cull 旧回调未被调用
+PASS SpotDetail 重复打开复用同实例
+PASS SpotDetail 复用后 spot_id 刷新
+PASS SpotDetail 复用后显示内容切换为新鸟点
+PASS SpotDetail 复用后回调更新为新回调
+PASS SpotDetail 旧回调未被调用
+
+[4] P1-20 年鉴导出线程生命周期（取消/异常/窗口关闭）
+PASS 取消导出后工作线程真正退出
+PASS 取消导出发出取消完成信号 ([(False, True, 0, '')])
+PASS 取消导出清理临时文件且不生成目标 PDF
+PASS 导出异常后工作线程真正退出
+PASS 异常导出发出失败信号并含原因 ([(False, False, 0, 'injected pdf failure')])
+PASS 异常导出不残留半截 PDF
+PASS 正常导出生成目标 PDF
+PASS 导出结束后活动线程集合清空
+PASS 窗口销毁时取消导出：不生成目标/不残留临时文件
+PASS 窗口销毁后导出线程已结束并被清理
+
+P1_WINDOWS RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=3.99s

@@ -1,0 +1,177 @@
+[
+ {
+  "name": "verify_crosscheck_data.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.97,
+  "tail": "CROSSCHECK_DATA RESULT: PASS"
+ },
+ {
+  "name": "verify_crosscheck_ui.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.71,
+  "tail": "CROSSCHECK_UI RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_xmp.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.82,
+  "tail": "P1_XMP RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_quarantine.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.68,
+  "tail": "P1_QUARANTINE RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_data_pack.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.97,
+  "tail": "P1_DATA_PACK RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_sidecar.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.11,
+  "tail": "P1_SIDECAR RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_io_packaging.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.81,
+  "tail": "P1_IO_PACKAGING RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_p2.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.71,
+  "tail": "P2_RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_db_007.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.15,
+  "tail": "DB_007 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_002_004.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.4,
+  "tail": "FS_002_004 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_003.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.63,
+  "tail": "FS_003 RESULT: PASS"
+ },
+ {
+  "name": "verify_offline.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.91,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_sidecar.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 22.98,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_culling.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 14.54,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_relink.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 19.3,
+  "tail": "species filled: 11171"
+ },
+ {
+  "name": "verify_import_enh.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 17.98,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_import_confirm.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.11,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_auto_cull.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 41.8,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_dup_cull.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 118.63,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_batch_share.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.22,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_rating_writeback.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 11.3,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_notify_undo.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 14.7,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_window_management.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.38,
+  "tail": "EXIT_CODE= 0"
+ },
+ {
+  "name": "verify_post_audit_windows.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.99,
+  "tail": "P1_WINDOWS RESULT: PASS"
+ },
+ {
+  "name": "verify_final_acceptance_fixes.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.45,
+  "tail": "EXIT_CODE= 0"
+ }
+]

@@ -1,0 +1,36 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_b6_pkg_001.py
+CWD: D:\tmp2\_impl_41
+[1] main.py 缺模型可读对话框/退出码/降级策略
+  PASS 齐全时无缺失必需模型
+  PASS 可选模型缺失仅列入降级提示(['models/AestheticTOPIQ_fp16.onnx', 'models/cub200_keypoint.onnx'])
+  PASS 齐全时 handle_missing_models 返回 0 不弹框
+  PASS 缺主模型被识别(['models/BirdTraceRecognitionModel.onnx'])
+  PASS 缺模型 → 调用可见对话框并返回退出码 2(rc=2)
+  PASS 检测模型全缺被识别(['models/BirdTraceBirdDetector_YOLO11lSeg.onnx (or fallback YOLO11m / FP32)'])
+  PASS 保留 FP32 检测回退模型 → 视为可用（旧包兼容）
+  PASS 对话框标题中英
+  PASS 对话框正文含缺失资产清单/如何修复/资产目录（中英）
+  PASS Qt QMessageBox 可读错误对话框（标题/正文）
+  PASS main.py 不再静默文本退出；模型检查仍在主 QApplication 之前
+[2] packaging/birdtrace.spec 兼容
+  PASS birdtrace.spec Python 语法可编译
+  PASS spec 保持 GUI 模式 console=False
+  PASS spec 公开版凭据排除逻辑保留
+[3] 完整运行时资源清单 + 占位/真实模型区分
+  PASS make_release.COPY_FILES 全部纳入运行时资源清单([])
+  PASS 运行时清单覆盖全部 6 个模型文件
+  PASS 模型清单带真实模型最小大小阈值
+  PASS 占位模型模式假 dist 通过([] [] [] [])
+  PASS 真实模式拒绝占位模型文件/占位标记
+  PASS 真实模型模式（尺寸达标、无占位标记）通过
+  PASS 缺运行时资源 → 明确缺项失败
+  PASS 清单外遗留资源 → 多文件失败
+  PASS 缺 rawpy LICENSE.LibRaw → 许可规则失败
+  PASS assert_pkg_100 已接入完整运行时资源清单断言与占位模式开关
+
+NOTE: 未执行真实冻结包构建/真实模型验收（依赖 lead 打包环境）
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=0.88s

@@ -1,0 +1,12 @@
+DIST_DIR=packaging\dist-public\birdtrace
+DIST_FILES=296
+DIST_BYTES=1219032342
+EXE=packaging\dist-public\birdtrace\鸟迹BirdTrace.exe
+EXE_SHA256=595732e0c87606daa727d24c226b4c6ced12917b2efdfcb495c9eb5b68529e26
+MANIFEST=packaging\dist-public\birdtrace\assets\data\data_manifest.json
+MANIFEST_SHA256=69d9dc7e6724967fbe86beb26fb0328803533bf5b9cc97bade8b0bc2c68a97ac
+ZIP=releases\BirdTrace-1.0.0-post-audit-crosscheck-rc-public-portable-win64.zip
+ZIP_BYTES=759861522
+ZIP_SHA256=9a1a2c29c83c6c52d9af5d02a30a40a45a15200a6fb951ece47b122c43ccfabb
+RC_E2E_OK=True
+RC_E2E_CHECKS=23 (23/23 PASS, elapsed=17.08s, json tests=23)

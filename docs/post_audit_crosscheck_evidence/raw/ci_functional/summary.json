@@ -1,0 +1,256 @@
+[
+ {
+  "name": "verify_b6_priv_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.08,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_xmp_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.81,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_pack_001_002.py",
+  "status": "PASS_ON_RERUN",
+  "rc": 1,
+  "seconds": 0.43,
+  "tail": "app.core.data_pack.DataPackError: 恢复内置数据失败，已回滚到恢复前状态（[WinError 5] 拒绝访问。: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_b6_pack_i68wu9ji\\\\appcopy\\\\assets\\\\data\\\\.cn_name_overrides.json.restore-20261217-144153-0-9do83asx.tmp' -> 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_b6_pack_i68wu9ji\\\\appcopy\\\\assets\\\\data\\\\cn_name_overrides.json'）",
+  "first_run_note": "首次本地运行失败：恢复阶段 os.replace 遇 WinError 5（临时目录被系统扫描器短暂占用），原始失败输出保留在 verify_b6_pack_001_002.first_run_failed.txt；单独复跑 + CI run 46 均 PASS",
+  "rerun_rc": 0
+ },
+ {
+  "name": "verify_b6_pkg_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.88,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_lic_001_002.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.21,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_config_sec.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.41,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_placeholder_smoke.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.26,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_db_recovery_partial_archive.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.93,
+  "tail": "H RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_fk_history.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.02,
+  "tail": "K RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_tmp_ownership.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.07,
+  "tail": "M RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_baseline_rebuild.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.49,
+  "tail": "N RESULT: PASS"
+ },
+ {
+  "name": "verify_atomic_write.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.5,
+  "tail": "ATOMIC_WRITE RESULT: PASS"
+ },
+ {
+  "name": "verify_ops_journal_writer.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.31,
+  "tail": "OPS_JOURNAL_WRITER RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_ai_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.35,
+  "tail": "AI_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_cull_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.16,
+  "tail": "CULL_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_fs_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.47,
+  "tail": "FS_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_share_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.29,
+  "tail": "SHARE_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b2_tag_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.38,
+  "tail": "TAG_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_db_007.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.85,
+  "tail": "DB_007 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_002_004.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.45,
+  "tail": "FS_002_004 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_003.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.48,
+  "tail": "FS_003 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_fs_005.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.36,
+  "tail": "FS_005 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_imp_003.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.38,
+  "tail": "IMP_003 RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_journal_exporter.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.89,
+  "tail": "B3_JOURNAL_EXPORTER RESULT: PASS"
+ },
+ {
+  "name": "verify_b3_journal_raw_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.24,
+  "tail": "B3_JOURNAL_RAW_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_b5_db_stats.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.98,
+  "tail": "B5_DB_STATS RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_p0.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.83,
+  "tail": "P0_SITE_SAFETY RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_quarantine.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.54,
+  "tail": "P1_QUARANTINE RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_data_pack.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.06,
+  "tail": "P1_DATA_PACK RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_xmp.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.73,
+  "tail": "P1_XMP RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_io_packaging.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.79,
+  "tail": "P1_IO_PACKAGING RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_p2.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.61,
+  "tail": "P2_RESULT: PASS"
+ },
+ {
+  "name": "verify_crosscheck_data.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.94,
+  "tail": "CROSSCHECK_DATA RESULT: PASS"
+ },
+ {
+  "name": "verify_zip_release.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.69,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_public_docs.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.16,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b6_ci.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.16,
+  "tail": "ALL PASS"
+ }
+]

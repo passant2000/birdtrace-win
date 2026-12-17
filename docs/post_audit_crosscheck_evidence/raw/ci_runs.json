@@ -1,0 +1,190 @@
+{
+ "run_id": 49994473395,
+ "run_number": 46,
+ "head_sha": "3efdbeb7212c40408da2280a20aa6be5e2ca7c52",
+ "head_branch": "post-audit-crosscheck-remediation",
+ "status": "completed",
+ "conclusion": "success",
+ "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49994473395",
+ "created_at": "2026-12-17T06:43:53Z",
+ "updated_at": "2026-12-17T06:44:54Z",
+ "jobs": [
+  {
+   "id": 154105706337,
+   "name": "static-checks",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49994473395/job/154105706337",
+   "started_at": "2026-12-17T06:43:56Z",
+   "completed_at": "2026-12-17T06:44:16Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "compileall (语法)",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_undef_names (未定义名字)",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_dead_code (死代码)",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_i18n_static (裸中文)",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 154105706745,
+   "name": "functional-checks",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49994473395/job/154105706745",
+   "started_at": "2026-12-17T06:43:56Z",
+   "completed_at": "2026-12-17T06:44:53Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Install lightweight test deps",
+     "conclusion": "success"
+    },
+    {
+     "name": "静态站清单/原子重建/旧部署清理保护 (PRIV-001)",
+     "conclusion": "success"
+    },
+    {
+     "name": "XMP 合并写回 10 场景矩阵 (XMP-001)",
+     "conclusion": "success"
+    },
+    {
+     "name": "数据包出厂快照/事务恢复 (PACK-001/002)",
+     "conclusion": "success"
+    },
+    {
+     "name": "缺模型对话框/运行时资源清单/许可严格模式 (PKG-001/PKG-VERIFY-001/LIC)",
+     "conclusion": "success"
+    },
+    {
+     "name": "占位模型干净解压冒烟 (PKG-VERIFY-002 placeholder)",
+     "conclusion": "success"
+    },
+    {
+     "name": "B1 恢复底座独立复核精选 (G/H/K/M/N 中的无模型脚本)",
+     "conclusion": "success"
+    },
+    {
+     "name": "B2/B3/B5 无 Qt 精选回归（人工数据/文件安全/dirty/统计）",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post-audit P0/P1/P2 专项回归（无 Qt/无模型）",
+     "conclusion": "success"
+    },
+    {
+     "name": "Cross-check A1-A11/B3/C5/C7/D1 专项回归（无 Qt/无模型）",
+     "conclusion": "success"
+    },
+    {
+     "name": "打包/文档/CI 自检",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 154105706782,
+   "name": "security-checks",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49994473395/job/154105706782",
+   "started_at": "2026-12-17T06:43:56Z",
+   "completed_at": "2026-12-17T06:44:13Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "check_secrets (明文密钥，独立 job 必跑)",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Set up Python 3.13",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "conclusion": "success"
+    }
+   ]
+  }
+ ],
+ "prior_failed_run": {
+  "run_id": 49993600460,
+  "head_sha": "390dfc568da9df5b999ead7b8b49b63ad627e9d6",
+  "status": "completed",
+  "conclusion": "failure",
+  "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49993600460",
+  "failure_summary": "functional-checks: verify_b2_tag_001.py FAIL (flush 后 sidecar 不再含旧标签 / 其他库读取 sidecar 不再回填旧标签)。根因：C7 未知字段保留误把本库已知但已清空的 tags 字段从旧 Sidecar 回填；已由提交 3efdbeb 修复（仅保留真正未知字段），CI run 49994473395 全绿。"
+ }
+}

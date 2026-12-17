@@ -1,0 +1,57 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_post_audit_data_pack.py
+CWD: D:\tmp2\_impl_41
+
+[1] 第一份替换成功、第二份读取失败 → 整体回滚
+PASS 读取失败返回 replace_failed ({'applied': False, 'reason': 'replace_failed', 'detail': "读取待安装文件失败（regions.json）：[Errno 13] Permission denied: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_p1_pack_oyv3tqbr\\\\read_fail\\\\lib\\\\data_update\\\\pending\\\\regions.json'，已回滚"})
+PASS 已替换第一份回滚，全部文件恢复原状
+PASS pending 保留待下次
+PASS 回滚成功后状态日志清理
+PASS 无临时文件残留 ([])
+
+[2] 第二份临时文件写入失败 → 回滚
+PASS 临时写入失败返回 replace_failed ({'applied': False, 'reason': 'replace_failed', 'detail': '写入临时文件失败（regions.json）：[Errno 28] injected no space for temp，已回滚'})
+PASS 回滚后逐文件恢复原状
+PASS 状态日志清理
+
+[3] 临时文件清理失败 → 保留文件并写诊断
+PASS 保留诊断场景未应用
+PASS 原有数据文件仍一致回滚（保留的临时文件单独存在）
+PASS 清理失败的临时文件保留（不静默丢失证据）
+PASS 诊断文件已写出 (C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_p1_pack_oyv3tqbr\cleanup_fail\lib\data_update\apply_diagnostics_20261217-144221.json)
+PASS 诊断记录 temp_cleanup_failed
+
+[4] 替换过程中进程中断 → 重启恢复（回滚或完成）
+PASS 替换第二份前进程中断 (rc=77)
+PASS 中断现场：第一份已新、第二份仍旧（混合状态）
+PASS 中断后 apply_state.json 保留
+PASS 下次启动恢复识别中断并回滚 ({'ok': True, 'recovered': True, 'rolled_back': True, 'diagnostics': ''})
+PASS 恢复后所有文件逐字节回到替换前
+PASS 恢复完成后状态日志清理
+PASS 恢复后重试应用成功且一致 ({'applied': True, 'reason': '', 'data_version': 'v-test', 'n': 2})
+
+[4b] committed 之后中断 → 恢复完成收尾
+PASS committed 后中断 (rc=77)
+PASS committed 中断现场：全部新文件完整
+PASS committed 恢复完成收尾 ({'ok': True, 'recovered': True, 'completed_apply': True, 'data_version': 'v-test', 'n': 2})
+PASS committed 恢复写设置并清 pending
+
+[5] 回滚失败 → blocked 状态且重复启动仍阻断
+PASS 回滚失败返回 blocked=True (rollback_failed)
+PASS 返回具体回滚错误
+PASS 失败状态日志保留
+PASS 状态日志标记 rollback_failed
+PASS 文件处于可诊断状态（原/新之一，无半文件）
+PASS 再次启动仍阻断（不会伪装成功继续）
+PASS pending 保留或已诊断
+PASS main 启动在 fill_species 前阻断 blocked 数据包
+
+[6] 正常成功路径
+PASS 正常应用成功 ({'applied': True, 'reason': '', 'data_version': 'v-test', 'n': 2})
+PASS 文件更新为新内容
+PASS pending 清理且 applied.json 留档
+PASS 成功后状态日志清理
+
+P1_DATA_PACK RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=1.06s

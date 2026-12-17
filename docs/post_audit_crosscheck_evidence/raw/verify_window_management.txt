@@ -1,0 +1,75 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_window_management.py D:\tmp2\_crosscheck_final_runs\verify_window_management
+CWD: D:\tmp2\_impl_41
+Qt platform: windows
+  PASS 真实 Windows GUI 平台运行 (platform=windows, 非 offscreen)
+species filled: 11171
+  PASS 主窗口真实显示
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+
+[1] PhotoViewer 非模态独立窗口 + 生命周期
+  PASS 打开的是真实 PhotoViewer
+  PASS PhotoViewer 已显示
+  PASS PhotoViewer 非模态 (isModal=False)
+  PASS PhotoViewer 打开时无 activeModalWidget
+  PASS PhotoViewer 脱离主窗 parent（独立顶层窗口）
+  PASS PhotoViewer 具有 Qt.Window 顶层标志
+  PASS PhotoViewer 具备最小化/最大化/关闭按钮
+  PASS 主窗口保持可见且未禁用
+  PASS Win32: 独立窗口打开时仍可切回主窗口前台（任务栏/Alt+Tab 路径）
+  PASS Win32: 可切换回独立窗口前台
+  PASS PhotoViewer 已登记注册表单例
+  PASS 注册表分类=A/非模态 ({'key': 'photo_viewer', 'class': 'PhotoViewer', 'category': 'A', 'visible': True, 'minimized': False, 'modal': False, 'owner': 'MainWindow'})
+  PASS Win32: PhotoViewer 无 parent、无 owner（任务栏/Alt+Tab 顶层资格）
+  PASS Win32: PhotoViewer 可见且非 ToolWindow (exstyle=0x100)
+  PASS PhotoViewer 打开期间主窗口可切换页面
+  PASS PhotoViewer 打开期间主窗口可激活
+  PASS 局部引用释放后注册表仍持有窗口（无 GC 丢失）
+  PASS PhotoViewer 可最小化
+  PASS 重复打开复用同一 PhotoViewer 实例
+  PASS 重复打开恢复最小化窗口并显示
+  PASS 复用打开切换到新照片 index=1 (got 1)
+  PASS 复用打开后窗口被激活
+  PASS PhotoViewer 可最大化
+  PASS PhotoViewer 可从最大化还原
+  PASS PhotoViewer 关闭后从注册表注销
+  PASS PhotoViewer 关闭后无残留顶层窗口对象
+  PASS 关闭查看器不影响主窗口
+  PASS 关闭后重新打开创建新实例
+  PASS 第二个 PhotoViewer 关闭后注销
+
+[2] 其他独立工作窗口 / 多窗口并行
+  PASS CompareDialog 非模态独立显示
+  PASS CompareDialog 重复打开复用单例
+  PASS CullDialog 非模态独立显示
+  PASS CullDialog 重复打开复用单例
+  PASS YearlyReportDialog 非模态且被注册表持有
+  PASS YearlyReportDialog 重复打开复用单例
+  PASS HelpDialog 非模态并登记注册表
+  PASS HelpDialog 重复打开复用单例
+  PASS SpotDetailDialog 非模态独立显示
+  PASS SpotDetailDialog 关闭后注销
+  PASS DistributionMapDialog 非模态独立显示并注册
+  PASS DistributionMapDialog 重复打开切鸟种复用
+  PASS PhotoViewer/Compare/Cull 可同时打开
+  PASS 关闭 PhotoViewer
+  PASS 关闭一个独立窗口不影响其他窗口
+  PASS Compare/Cull/YearlyReport/Help 关闭后均注销
+
+[3] B 类短暂确认/编辑对话框保持模态
+  PASS CopyrightDialog exec 期间保持应用级模态 ({'active': True, 'is_modal': True}, rc=0)
+  PASS B 类模态对话框不进入 A 类独立窗口注册表
+
+[4] 连续开关无引用残留 / 主窗退出统一清理
+  PASS 连续 5 次打开/关闭 PhotoViewer 全部正确注销
+  PASS 连续开关后注册表无 PhotoViewer 残留
+  PASS 连续开关后顶层窗口无 PhotoViewer 残留
+  PASS 退出前存在多个独立窗口
+  PASS 主窗口关闭完成
+  PASS 主窗口关闭后注册表 owner 窗口清空 ([])
+  PASS 主窗口关闭后独立窗口均不可见
+
+WINDOW_MANAGEMENT RESULT: PASS
+EXIT_CODE= 0
+
+EXIT_CODE=0
+ELAPSED=7.38s

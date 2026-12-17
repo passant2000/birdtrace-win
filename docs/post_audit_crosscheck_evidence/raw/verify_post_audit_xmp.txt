@@ -1,0 +1,42 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_post_audit_xmp.py D:\tmp2\_crosscheck_final_runs\verify_post_audit_xmp
+CWD: D:\tmp2\_impl_41
+
+[1] P1-10 替换重试期间外部修改 → 不覆盖并保留冲突证据
+PASS 预置首次 XMP 写入成功
+PASS 重试中发现外部修改 → external_modified (external_modified)
+PASS 冲突后立即中止，不再继续替换尝试 (calls=1)
+PASS 外部软件的新版本被完整保留（未覆盖）
+PASS 冲突证据文件已保存 (C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_p1_xmp_hu1m_um3\bk_conflict\conflict_b542355438d6_20261217-143621.json)
+PASS 冲突证据记录期望/当前内容指纹
+PASS 冲突中止后临时文件清理
+PASS write_rating 检测外部修改后中止（返回 False）
+PASS write_rating 不覆盖外部新版本
+PASS write_rating 冲突证据另存
+PASS 正常重试（无外部修改）成功 (3)
+
+[2] P1-11 写回后刷新 file_hash/size/mtime、Sidecar 导出与回填
+PASS DB file_hash 已刷新为新指纹 (9f290977→234573e7)
+PASS DB size/mtime 与写回后文件一致
+PASS sidecar 状态正常
+PASS Sidecar 只保留刷新后的照片身份（旧 hash 项已清理）
+PASS 跨机器用新指纹回填成功 ({'restored': 1, 'spots': 0, 'folders': 1, 'failed': []}, rating=4)
+
+[2b] DB 指纹刷新失败 → 记录失败状态并在下次启动恢复
+PASS 注入失败时 DB 仍为旧指纹（未伪装成功）
+PASS DB 刷新失败已记录在 xmp_conflicts（明确状态）
+PASS 待刷新队列文件保留
+PASS 重启后待刷新队列恢复：DB 指纹等于当前文件
+PASS 恢复后队列文件清理
+
+[3] P1-12 连续写回超过 20 份备份上限生效、不误删其他照片
+PASS 照片A备份数量受上限约束 (20 <= 20)
+PASS 保留最近 20 份备份
+PASS 照片B的备份未被误删
+PASS 非 XMP 内容/伪同名前缀文件清理时不被误删
+PASS 无关文件不被删除
+PASS 清理后保留的备份是有效 XMP 包
+
+P1_XMP RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=1.82s

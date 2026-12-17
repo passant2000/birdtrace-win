@@ -1,0 +1,29 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 tools/verify_db_recovery_tmp_ownership.py
+CWD: D:\tmp2\_impl_41
+[PASS] M1a O_CREAT|O_EXCL on existing file -> FileExistsError, bytes unchanged -- [Errno 17] File exists: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_db_recovery_m\\m1_root\\excl.tmp'
+[PASS] M1b existing T (identity unrecorded) -> needs_user, T untouched -- needs_user/tmp_identity_unrecorded
+[PASS] M1b no other file touched
+[PASS] M2(G10) partial T with verified identity -> completed, T replaced by new file -- status=completed old=17732923533904998 new=18014398510615654
+[PASS] M2 only T was removed/replaced (archives kept)
+[PASS] M3 external T replacement -> needs_user tmp_identity_mismatch -- needs_user/tmp_identity_mismatch
+[PASS] M3 external file bytes unchanged, still exists
+[PASS] M3 no other file touched
+[PASS] M3 user removes external file + retry -> completed
+[PASS] M4 identity unreadable -> needs_user, T untouched (not deleted) -- needs_user/tmp_identity_mismatch
+[PASS] M5a crash after identity persisted, copy incomplete -> completed
+[PASS] M5b crash after copy complete (backup_tmp_ready unsaved) -> completed via G11, no recopy -- D identity == T identity? True
+[PASS] M6 created-not-recorded -> needs_user, no guessing, T not deleted -- needs_user/tmp_identity_unrecorded
+[PASS] M6 user removes T + retry -> back to G9, completed
+[PASS] M7 backup_tmp_ready with identity mismatch -> needs_user, no rename, T intact -- needs_user/tmp_identity_mismatch
+[PASS] M8a D+T both exist, identity matches -> T deleted, completed
+[PASS] M8b D+T both exist, identity mismatch -> needs_user, T not deleted -- needs_user/tmp_identity_mismatch
+[PASS] M10a rollback: T identity matches -> renamed to restore-failed tmp, rolled_back
+[PASS] M10b rollback: T identity mismatch -> not renamed, needs_user tmp_identity_unverified -- needs_user/tmp_identity_unverified
+[PASS] M10b marker kept (stage needs_user, resume rollback)
+[PASS] M9 needs_user 分支均已通过快照验证：无删除/覆盖/改名落到 T 或外部文件
+------------------------------------------------------------------------
+M SUMMARY: 21 passed, 0 failed
+M RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.07s
