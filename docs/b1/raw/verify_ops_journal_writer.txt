@@ -18,8 +18,8 @@
 [PASS] W2 rename_file_verified destination exists -> JournalError; both files untouched
 [PASS] W2 verify_and_record_final wrong object -> IdentityError; state/identity not overwritten
 [PASS] W3 create interrupted -> JournalError; no journal file/partial tmp left -- []
-[PASS] W3 update interrupted during write -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261216-130713-f0989703.json']
-[PASS] W3 update interrupted at replace -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261216-130713-f0989703.json']
+[PASS] W3 update interrupted during write -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261217-165646-30a69aad.json']
+[PASS] W3 update interrupted at replace -> JournalError; old journal intact; no tmp residue -- ['import-copy-20261217-165646-30a69aad.json']
 [PASS] W3 retry after interruption succeeds; journal valid JSON
 [PASS] W4 writer rejects invalid contract (missing expected_hash)
 [PASS] W4 writer rejects invalid contract (bad hash format)

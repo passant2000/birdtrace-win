@@ -75,13 +75,14 @@
 | `dst` | 非空路径 str | import_move/import_copy/rename_batch/copy_export 必需（copy_export 旧别名 `final`；import/rename 旧别名 `path`） | 最终目标路径 |
 | `tmp` | 路径 str 或 null | import_move/import_copy 可选（无 tmp 的同卷直接改名可为 null/缺省）；rename_batch 两阶段时必需；copy_export 旧别名同 `part` | 操作创建的临时文件路径 |
 | `part` | 路径 str 或 null | copy_export 必需（一旦创建 part；旧别名 `tmp`） | 导出半成品临时路径 |
-| `expected_hash` | 64 位 hex sha256 str | 非终态 entry 必需（新日志统一名；旧别名 `hash`/`file_hash`，同时存在必须一致） | 预期内容 hash（源文件/复制内容/改名不变） |
+| `expected_hash` | 64 位 hex sha256 str | 非终态 entry 必需（新日志统一名；旧别名 `hash`/`file_hash`，同时存在必须一致） | 预期内容 hash（源文件/复制内容/改名不变；完整 SHA-256） |
+| `db_file_hash` | 非空 str | 可选（B3 运行时接入写入；旧日志/单元测试缺省时回退 `expected_hash`） | 写入/匹配 `photos.file_hash` 的现有应用文件指纹（如 `media.file_hash` 的 40 位 SHA-1）；B1 恢复用它比对 DB 行与受限 INSERT，不改变现有数据库字段语义 |
 | `src_identity` | `{volume_serial:int, file_index:int[, created_ns:int]}` 或 null | `planned` 阶段可为 null/缺省；`verified` 起必需（新写入契约）；旧日志缺失不伪造 | 锁内复验源文件后记录的真实身份 |
 | `tmp_identity` | 同上身份对象或 null | 仅在本次操作**独占创建 tmp 后**记录；tmp 存在时执行删除/改名/落定前必需；copy_export 旧别名兼容 `tmp_identity` | tmp 文件对象身份 |
 | `part_identity` | 同上身份对象或 null | 仅在本次操作**独占创建 part 后**记录；copy_export part 存在时必需 | part 文件对象身份 |
 | `final_identity` | 同上身份对象或 null | 仅在重命名/落定完成并**读取新路径真实身份且与预期对象一致后**记录；copy_export final 归属/rename_batch dst 归属/import dst 归属可依据；旧别名 `dst_identity` | 最终落定文件对象身份 |
 | `size`/`mtime`/`width`/`height` | 数值（size/width/height 非负 int，mtime 数值） | 可选（受限 INSERT 时使用；缺失取 dst 实测 size/mtime） | 照片元信息 |
-| `photo_id` | 正整数 | rename_batch/relink 必需；import 可选 | 关联照片 |
+| `photo_id` | 正整数或 null | relink 必需；rename_batch 照片行必需（同名成对 RAW/JPG 附属文件 entry 可缺省/null，无 DB 行）；import 可选 | 关联照片 |
 | `batch_id` | 正整数 | import_move/import_copy 必需 | 导入 batch（受限 INSERT 条件） |
 | `old_path`/`new_path` | 非空路径 str | relink 必需（兼容旧格式） | relink 路径 |
 | `actual_photo_id` | 正整数 | 仅恢复/写入 DB 后由 `INSERT lastrowid` 产生 | 受限 INSERT 实际 id 回写 |
@@ -94,7 +95,7 @@
 | `import_copy` | `src,dst,tmp?,expected_hash,batch_id` | 落定/注册前需 `src_identity` + `tmp_identity`（有 tmp 时）；dst 已存在时需 `final_identity`/`dst_identity`/`tmp_identity`/`src_identity` 之一匹配 | `src_identity`（verified）→ `tmp_identity`（独占创建后）→ `final_identity`（rename 后） | `planned → verified → tmp_created → tmp_ready → dst_ready → done` |
 | `import_move` | 同上 | 同上；补删 src 前需 `src_identity` 与当前 src 匹配 | 同上 | `planned → verified → (tmp_created → tmp_ready) → dst_ready → src_deleted → db_done → done` |
 | `copy_export` | `src?,dst,part,expected_hash` | part 落定/清理前需 `part_identity`/`tmp_identity` 且 hash 匹配；final 存在时需 `final_identity`/`dst_identity`/`part_identity` 且 hash 匹配 | `src_identity`（writer 记录）→ `part_identity`（独占创建后）→ `final_identity`（rename 后，实际读取 dst） | `planned → verified → part_created → part_ready → dst_ready → done` |
-| `rename_batch` | `src,dst,expected_hash,photo_id[,tmp]` | src→tmp 或 src→dst 前需 `src_identity`；tmp→dst 前需 `tmp_identity`（或崩溃后以当前 tmp 身份==`src_identity` 验证）；dst 存在时需 dst 真实身份==`final_identity`/`dst_identity`/`tmp_identity`/`src_identity` 之一 | `src_identity` → `tmp_identity`（两阶段）→ `final_identity`（dst 实际 stat） | `planned → verified → tmp_renamed? → dst_renamed → files_done → db_done → done` |
+| `rename_batch` | `src,dst,expected_hash[,photo_id,tmp]`（`photo_id` 对成对附属文件可缺省/null） | src→tmp 或 src→dst 前需 `src_identity`；tmp→dst 前需 `tmp_identity`（或崩溃后以当前 tmp 身份==`src_identity` 验证）；dst 存在时需 dst 真实身份==`final_identity`/`dst_identity`/`tmp_identity`/`src_identity` 之一 | `src_identity` → `tmp_identity`（两阶段）→ `final_identity`（dst 实际 stat） | `planned → verified → tmp_renamed? → dst_renamed → files_done → db_done → done` |
 
 ### 2.3 状态集合
 
@@ -249,9 +250,35 @@
 | 写入 helper/身份/原子持久化 | `app/core/ops_journal.py`（`create_operation`, `start_operation`, `record_src_identity`, `exclusive_create_temp`, `create_temp_and_record`, `record_file_identity`, `verify_copy_complete`, `verify_and_record_final`, `rename_file_verified`, `finish_operation`, `delete_completed_journal`） | `tools/verify_ops_journal_writer.py` W1/W2/W3/W5 |
 | B1 读取端四类操作恢复/兼容 | `app/core/db_reconcile.py`（`_reconcile_entry`, `reconcile_ops_journal`） | `tools/verify_ops_journal_recovery.py` R1–R14b；`verify_db_reconcile_file_safety.py`；`verify_db_reconcile_convergence.py`；`verify_db_startup_gate.py` |
 
+## 6.1 第五轮实际接入状态（2026-12-17）
+
+- `app/core/importer.py` 的 `import_files()`（mode copy / move + dest_root）已真实接入：
+  - copy → `import_copy` 日志：planned → running → verified(src_identity) →
+    独占 tmp + tmp_identity → 复制到 tmp → 校验 hash+身份(tmp_ready) →
+    无覆盖落定 dst + 新路径身份校验(final_identity/dst_ready) → DB → done →
+    completed → 删除日志；
+  - move 同卷 → 直接无覆盖 rename（src_identity → dst 新路径身份 final_identity）→ DB；
+  - move 跨盘 → tmp 复制/校验/落定（tmp_identity/final_identity）→
+    `delete_verified_source`（同时确认目标身份/hash + 源 hash/src_identity
+    仍匹配才删源）→ DB；不再使用 `shutil.move` 作为安全恢复方案。
+  - 失败清理只删身份已证明的自有 tmp；目标被外部占用标 needs_user 保留现场；
+    运行中崩溃（SystemExit/进程终止）日志保留由 B1 恢复。
+- `app/core/exporter.py` 的 `execute_plan(ops, action, lib=..., root=...)` +
+  `apply_rename_to_db(lib, done)` 已真实接入（`app/ui/export_dialog.py`
+  `_ExportWorker` 传入 `lib`）：
+  - copy → `copy_export` 日志（每 entry 独立 part + part_identity + final_identity），
+    完成后清理；失败只清自有 part/标 needs_user；崩溃由 B1 恢复；
+  - rename → `rename_batch` 日志（每文件 entry；成对文件无 photo_id；
+    两阶段 tmp_identity；每次改名验证新路径身份；DB 更新在
+    `apply_rename_to_db` 用同一事务两阶段临时 path 更新避免 UNIQUE
+    冲突，带旧值条件，成功后才标 entry done，全部终态后清日志）；
+  - 无 lib/root 的旧 API 调用保留兼容旧路径（不写日志，供旧单测/直接调用）。
+- 详细时序/状态矩阵、测试与 B1 兼容说明见
+  `docs/b1/B1-round5-journal-integration-report-2026-12-17.md`。
+
 ## 7. 尚未解决 / 后续 B3 事项
 
-1. **B3 运行时接入**：现有 `app/core/importer.py`/`exporter.py`/`db.py` 四类文件操作尚未改为调用 `ops_journal` helper（本轮只解决契约、读取端兼容与写入 helper；B3 批次接入时需按本契约改造并补自带测试）。
+1. **其它非四类文件操作**：`app/db.py` 隔离区 `shutil.move`、`data_pack.py` 等尚未接入 ops_journal（本轮范围仅四类：import_copy/import_move/copy_export/rename_batch）。
 2. 旧日志兼容只覆盖读取端能安全处理的范围；无法证明身份/归属的未完成旧日志按契约进入 `needs_user`（不会自动清理）。
 3. B1 读取端 `relink` 仍保持旧字段（`old_path/new_path`）；四类操作之外的其它文件操作（隔离区/数据包等）不在本轮契约。
 4. 未执行项见第四轮测试报告（真实库/GUI/全量回归等）。

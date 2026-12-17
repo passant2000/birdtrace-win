@@ -1,11 +1,11 @@
-[PASS] S1 tags.name missing UNIQUE: backup before rebuild (backup lacks UNIQUE) -- ['catalog-pre-migration-20261216-130723-41840.db']
+[PASS] S1 tags.name missing UNIQUE: backup before rebuild (backup lacks UNIQUE) -- ['catalog-pre-migration-20261217-165710-14468.db']
 [PASS] S1 tags.name missing UNIQUE: tags standard columns/types/NOT NULL/PK/UNIQUE -- [(0, 'id', 'INTEGER', 0, None, 1), (1, 'name', 'TEXT', 1, None, 0)] [['name']] []
-[PASS] S1 tags.name missing UNIQUE: legacy retained with original 2 rows; new table data accessible -- ['tags__legacy_20261216130723']
+[PASS] S1 tags.name missing UNIQUE: legacy retained with original 2 rows; new table data accessible -- ['tags__legacy_20261217165710']
 [PASS] S1 tags.name missing UNIQUE: no attention (all rows copied cleanly)
 [PASS] S1 tags.name missing UNIQUE: reopen idempotent (no new backup)
 [PASS] S2 tags.name missing NOT NULL: backup before rebuild (backup name notnull=0, 2 rows)
 [PASS] S2 tags.name missing NOT NULL: new tags name NOT NULL + UNIQUE; legacy keeps NULL row
-[PASS] S2 tags.name missing NOT NULL: non-null row accessible; NULL conflict row in legacy + attention -- [{'table': 'tags', 'reason': 'rebuilt: copied 1 rows; 1 row(s) conflict with constraints and remain only in legacy table tags__legacy_20261216130723 (data not deleted)', 'time': '2026-12-16T13:07:23'}]
+[PASS] S2 tags.name missing NOT NULL: non-null row accessible; NULL conflict row in legacy + attention -- [{'table': 'tags', 'reason': 'rebuilt: copied 1 rows; 1 row(s) conflict with constraints and remain only in legacy table tags__legacy_20261217165710 (data not deleted)', 'time': '2026-12-17T16:57:10'}]
 [PASS] S3 photo_tags missing NOT NULL: backup before rebuild (old photo_tags notnull=0)
 [PASS] S3 photo_tags missing NOT NULL: photo_tags standard columns/NOT NULL/PK/FK CASCADE -- [(0, 'photo_id', 'INTEGER', 1, None, 1), (1, 'tag_id', 'INTEGER', 1, None, 2)] [] [('photo_id', 'photos', 'id', 'CASCADE', 'NO ACTION'), ('tag_id', 'tags', 'id', 'CASCADE', 'NO ACTION')]
 [PASS] S3 photo_tags missing NOT NULL: valid row preserved/accessible; legacy kept -- []
@@ -17,11 +17,11 @@
 [PASS] S5 photo_tags wrong ON DELETE: rows preserved/accessible; legacy retained
 [PASS] S6 tags extra unknown column -> manual: backup NOT created (no automatic change) -- []
 [PASS] S6 tags extra unknown column -> manual: abnormal tags table untouched (schema + data incl. note)
-[PASS] S6 tags extra unknown column -> manual: NOT misjudged ok; schema_attention manual state recorded -- [{'table': 'tags', 'reason': 'unexpected columns not in standard schema: note', 'time': '2026-12-16T13:07:25'}]
+[PASS] S6 tags extra unknown column -> manual: NOT misjudged ok; schema_attention manual state recorded -- [{'table': 'tags', 'reason': 'unexpected columns not in standard schema: note', 'time': '2026-12-17T16:57:11'}]
 [PASS] S6 tags extra unknown column -> manual: _needs_attention_schema.json written
 [PASS] S7 tags missing UNIQUE with duplicate names: backup before rebuild (no UNIQUE, 3 rows)
 [PASS] S7 tags missing UNIQUE with duplicate names: tags standard columns/types/NOT NULL/PK/UNIQUE -- [(0, 'id', 'INTEGER', 0, None, 1), (1, 'name', 'TEXT', 1, None, 0)] [['name']] []
-[PASS] S7 tags missing UNIQUE with duplicate names: conflict row skipped in new table, kept in legacy + attention -- [{'table': 'tags', 'reason': 'rebuilt: copied 2 rows; 1 row(s) conflict with constraints and remain only in legacy table tags__legacy_20261216130725 (data not deleted)', 'time': '2026-12-16T13:07:25'}]
+[PASS] S7 tags missing UNIQUE with duplicate names: conflict row skipped in new table, kept in legacy + attention -- [{'table': 'tags', 'reason': 'rebuilt: copied 2 rows; 1 row(s) conflict with constraints and remain only in legacy table tags__legacy_20261217165712 (data not deleted)', 'time': '2026-12-17T16:57:12'}]
 ------------------------------------------------------------------------
 DB008_SCHEMA SUMMARY: 24 passed, 0 failed
 DB008_SCHEMA RESULT: PASS

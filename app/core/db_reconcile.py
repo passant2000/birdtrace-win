@@ -15,12 +15,17 @@ import os
 import re
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 from . import db_safety as S
 
 MIN_COLS = ("id", "path", "file_hash", "size", "mtime", "width", "height",
             "batch_id", "raw_path", "missing")
+
+# 受限写 SQL（带旧值条件；常量集中定义，保证静态 SQL 审计只有授权语句）
+_SQL_UPDATE_PATH = "UPDATE photos SET path=?, missing=? WHERE id=? AND path=?"
+_SQL_UPDATE_RAW = "UPDATE photos SET raw_path=? WHERE id=? AND raw_path=?"
 
 
 class RestrictedLayerUnavailable(Exception):
@@ -102,7 +107,7 @@ class RecoveryDB:
         """U：带旧值条件（WHERE id=? AND path=<old>）。返回是否更新到 1 行。"""
         w = self._writer()
         cur = w.execute(
-            "UPDATE photos SET path=?, missing=? WHERE id=? AND path=?",
+            _SQL_UPDATE_PATH,
             (new_path, int(missing), int(pid), old_path))
         w.commit()
         return cur.rowcount
@@ -116,8 +121,7 @@ class RecoveryDB:
 
     def update_raw_path(self, pid, old_raw, new_raw):
         w = self._writer()
-        cur = w.execute("UPDATE photos SET raw_path=? WHERE id=? AND raw_path=?",
-                        (new_raw, int(pid), old_raw))
+        cur = w.execute(_SQL_UPDATE_RAW, (new_raw, int(pid), old_raw))
         w.commit()
         return cur.rowcount
 
@@ -165,6 +169,10 @@ def _sha(p):
 def _ehash(e):
     h, _err = J.entry_hash(e)
     return h
+
+
+def _dbhash(e):
+    return J.entry_db_hash(e)
 
 
 def _norm_path(p):
@@ -248,6 +256,7 @@ def _reconcile_entry(rdb, kind, e, root, needs):
         dst_exists = _exists(dst)
         src_exists = _exists(src)
         tmp_exists = _exists(tmp) if tmp is not None else False
+        dbh = _dbhash(e)
         if dst_exists:
             dh = _sha(dst)
             if dh is None or not _hash_eq(dh, h):
@@ -259,7 +268,7 @@ def _reconcile_entry(rdb, kind, e, root, needs):
                 return "nu", "dst not verifiably ours: %s" % d_why
             row_path = rdb.photo_by_path(dst)
             if row_path is not None:
-                if not _hash_eq(row_path.get("file_hash"), h):
+                if not _hash_eq(row_path.get("file_hash"), dbh):
                     return "nu", "db row at dst has different hash"
                 if kind == "import_move" and src_exists:
                     sh = _sha(src)
@@ -300,7 +309,7 @@ def _reconcile_entry(rdb, kind, e, root, needs):
             if bid is None or not rdb.batch_exists(bid):
                 return "nu", "batch missing for restricted INSERT"
             ok, new_id, reason = rdb.insert_photo(
-                dst, h, sz if sz is not None else os.path.getsize(str(dst)),
+                dst, dbh, sz if sz is not None else os.path.getsize(str(dst)),
                 mt if mt is not None else os.path.getmtime(str(dst)),
                 w, ht, bid)
             if not ok:
@@ -363,6 +372,7 @@ def _reconcile_entry(rdb, kind, e, root, needs):
         tmp = e.get("tmp")
         dst = e.get("dst") if e.get("dst") is not None else e.get("path")
         pid = e.get("photo_id")
+        dbh = _dbhash(e)
         src_exists = _exists(src)
         tmp_exists = _exists(tmp) if tmp is not None else False
         dst_exists = _exists(dst)
@@ -370,21 +380,26 @@ def _reconcile_entry(rdb, kind, e, root, needs):
             dh = _sha(dst)
             if dh is None or not _hash_eq(dh, h):
                 return "nu", "dst hash != record"
-            if src_exists:
-                # src 与 dst 同时存在（内容相同也无从判断哪份是目标）→ 交人工，不删不猜
+            if src_exists and e.get("tmp") is None:
+                # 直接改名：src 与 dst 同时存在（内容相同也无从判断哪份是目标）→ 交人工
+                # 两阶段改名（e["tmp"] 已登记）：dst 落定后旧 src 路径可能已被
+                # 另一条 entry（如 A↔B 换名）占用，不算冲突，按 dst 身份核验继续。
                 return "nu", "src and dst both exist (conflict; do not decide which to keep)"
             d_owned, d_why = _file_owned(
                 dst, e,
                 ("final_identity", "dst_identity", "tmp_identity", "src_identity"), h)
             if not d_owned:
                 return "nu", "rename destination not verifiably ours: %s" % d_why
-            row = rdb.photo_by_id(pid) if pid is not None else None
+            if pid is None:
+                # 同名成对附属文件（配对 RAW 等）不占 photos 行：文件身份已验证即成
+                return "done", "renamed file verified (no DB row)"
+            row = rdb.photo_by_id(pid)
             if row is None:
                 return "nu", "photo_id missing in DB"
             if row.get("path") == dst:
                 return "done", "db already at dst"
             if row.get("path") == src:
-                if not _hash_eq(row.get("file_hash"), h):
+                if not _hash_eq(row.get("file_hash"), dbh):
                     return "nu", "db hash != record at src"
                 n = rdb.update_path(pid, src, dst, missing=0)
                 if n != 1:
@@ -396,8 +411,8 @@ def _reconcile_entry(rdb, kind, e, root, needs):
             return "nu", "db path is neither src nor dst"
         # dst 不存在
         if tmp_exists:
-            if src_exists:
-                return "nu", "src and tmp both exist (conflict; do not guess)"
+            # tmp 已由本操作独占/改名产生并用身份证明时，只移动 tmp→dst；
+            # src 路径可能存在（用户新文件或另一条换名 entry 的落定目标），不删除。
             # 两阶段改名：tmp 身份应有 tmp_identity；若崩溃发生在 src→tmp
             # 改名后、tmp_identity 持久化前且日志留有 src_identity：只在
             # 当前 tmp 真实身份 == src_identity（新路径仍指向预期对象）时接受
@@ -516,7 +531,7 @@ def _reconcile_entry(rdb, kind, e, root, needs):
         if row.get("path") == new:
             return "done", "db already at new path"
         if row.get("path") == old:
-            if not _hash_eq(row.get("file_hash"), h):
+            if not _hash_eq(row.get("file_hash"), _dbhash(e)):
                 return "nu", "db hash != record"
             n = rdb.update_path(pid, old, new, missing=0)
             if n != 1:
@@ -537,6 +552,157 @@ def _safe_remove_src(src, dst, entry, h):
         return True, ""
     except OSError as e:
         return False, "src delete failed: %s" % e
+
+
+def _rename_dst_prepare(rdb, e, h, dst):
+    """rename_batch 目标已存在时的身份/DB 前置校验（不写 DB）。
+
+    返回 (status, detail, upd)：status ∈ done|update|nu。
+    """
+    dh = _sha(dst)
+    if dh is None or not _hash_eq(dh, h):
+        return "nu", "dst hash != record", None
+    if _exists(e.get("src")) and e.get("tmp") is None:
+        return "nu", "src and dst both exist (conflict; do not decide which to keep)", None
+    d_owned, d_why = _file_owned(
+        dst, e, ("final_identity", "dst_identity", "tmp_identity", "src_identity"), h)
+    if not d_owned:
+        return "nu", "rename destination not verifiably ours: %s" % d_why, None
+    pid = e.get("photo_id")
+    if pid is None:
+        return "done", "renamed file verified (no DB row)", None
+    row = rdb.photo_by_id(pid)
+    if row is None:
+        return "nu", "photo_id missing in DB", None
+    if row.get("path") == dst:
+        return "done", "db already at dst", None
+    src = e.get("src")
+    if row.get("path") == src:
+        if not _hash_eq(row.get("file_hash"), _dbhash(e)):
+            return "nu", "db hash != record at src", None
+        return "update", "db path pending batch update", {
+            "pid": int(pid), "src": src, "dst": dst,
+            "raw_sync": row.get("raw_path") == src}
+    return "nu", "db path is neither src nor dst", None
+
+
+def _batch_update_paths(rdb, updates):
+    """同事务批量更新 photos.path（支持 A↔B 换名：先临时名再目标名）。
+
+    每次 UPDATE 都带旧值条件；任一失败整体 rollback，不留下半更新。
+    返回 (ok, error_message)。
+    """
+    if not updates:
+        return True, ""
+    w = rdb._writer()
+    prepared = []
+    try:
+        for i, u in enumerate(updates):
+            pid = int(u["pid"])
+            src = u["src"]
+            dst = u["dst"]
+            tmp = "%s.__bt_rename_%s_%d" % (dst, uuid.uuid4().hex[:8], i)
+            cur = w.execute(_SQL_UPDATE_PATH, (tmp, 0, pid, src))
+            if cur.rowcount != 1:
+                raise RuntimeError(
+                    "update path old-value condition failed (id=%s)" % pid)
+            prepared.append((u, tmp))
+        for u, tmp in prepared:
+            pid = int(u["pid"])
+            cur = w.execute(_SQL_UPDATE_PATH, (u["dst"], 0, pid, tmp))
+            if cur.rowcount != 1:
+                raise RuntimeError(
+                    "update path final condition failed (id=%s)" % pid)
+            if u.get("raw_sync"):
+                w.execute(_SQL_UPDATE_RAW, (u["dst"], pid, u["src"]))
+        w.commit()
+        return True, ""
+    except Exception as e:
+        try:
+            w.rollback()
+        except Exception:
+            pass
+        return False, "reconcile exception: %s" % e
+
+
+def _reconcile_renames(rdb, entries, root, out, jf_name, op_id):
+    """rename_batch 专用：文件阶段逐条 → DB path 更新整批同事务（换名安全）。"""
+    failed = False
+    for _round in range(8):
+        progressed = False
+        pending = []
+        for idx, e in enumerate(entries):
+            if e.get("state") in _SKIP_STATES:
+                continue
+            dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+            h = _ehash(e)
+            if isinstance(h, str):
+                h = h.lower()
+            if _exists(dst):
+                status, detail, upd = _rename_dst_prepare(rdb, e, h, dst)
+                if status == "nu":
+                    e["state"] = "needs_user"
+                    it = {"op": op_id, "idx": e.get("idx", idx), "reason": detail,
+                          "src": e.get("src"), "dst": e.get("dst"),
+                          "photo_id": e.get("photo_id")}
+                    out["needs_user"].append(it)
+                    _append_attention(root, it)
+                    _unconverged(out, "entry 需人工处理（%s #%s）：%s"
+                                 % (jf_name, e.get("idx", idx), detail))
+                    failed = True
+                    break
+                if status == "done":
+                    e["state"] = "done"
+                    out["processed"] += 1
+                    progressed = True
+                else:
+                    pending.append((e, upd))
+            else:
+                try:
+                    st, detail = _reconcile_entry(rdb, "rename_batch", e, root,
+                                                  out["needs_user"])
+                except Exception as ex:
+                    st, detail = "nu", "reconcile exception: %s" % ex
+                out["processed"] += 1
+                if st == "done":
+                    e["state"] = "done"
+                    progressed = True
+                elif st == "pending":
+                    progressed = True
+                else:
+                    e["state"] = "needs_user"
+                    it = {"op": op_id, "idx": e.get("idx", idx), "reason": detail,
+                          "src": e.get("src"), "dst": e.get("dst"),
+                          "photo_id": e.get("photo_id")}
+                    out["needs_user"].append(it)
+                    _append_attention(root, it)
+                    _unconverged(out, "entry 需人工处理（%s #%s）：%s"
+                                 % (jf_name, e.get("idx", idx), detail))
+                    failed = True
+                    break
+        if failed:
+            break
+        if pending:
+            ok, err = _batch_update_paths(rdb, [u for _, u in pending])
+            out["processed"] += len(pending)
+            if not ok:
+                for e, _u in pending:
+                    e["state"] = "needs_user"
+                it = {"op": op_id, "idx": pending[0][0].get("idx", 0),
+                      "reason": err, "src": pending[0][0].get("src"),
+                      "dst": pending[0][0].get("dst"),
+                      "photo_id": pending[0][0].get("photo_id")}
+                out["needs_user"].append(it)
+                _append_attention(root, it)
+                _unconverged(out, "entry 需人工处理（%s）：%s" % (jf_name, err))
+                failed = True
+                break
+            for e, _u in pending:
+                e["state"] = "done"
+            progressed = True
+        if not progressed:
+            break
+    return failed
 
 
 KNOWN_OPS = ("import_move", "import_copy", "rename_batch", "copy_export", "relink")
@@ -646,8 +812,12 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 _unconverged(out, "日志/条目处于 needs_user，不自动继续：%s" % jf.name)
                 continue
             failed = False
-            # 逐 entry 对账；pending 表示已推进事实（如 tmp→dst）→ 再跑一轮直到无进展
-            for _round in range(8):
+            if kind == "rename_batch":
+                failed = _reconcile_renames(
+                    rdb, entries, root, out, jf.name,
+                    op.get("op_id") or jf.stem)
+            # 其余操作逐 entry 对账；pending 表示已推进事实（如 tmp→dst）
+            for _round in ([] if kind == "rename_batch" else range(8)):
                 progressed = False
                 for idx, e in enumerate(entries):
                     if e.get("state") in _SKIP_STATES:

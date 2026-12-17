@@ -1,6 +1,6 @@
 [PASS] S1 import_move tmp replaced: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S1 import_move tmp replaced: Library factory NOT called (no T11/migration)
-[PASS] S1 import_move tmp replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130718-6548.db']
+[PASS] S1 import_move tmp replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165705-46028.db']
 [PASS] S1 import_move tmp replaced: forced_exit.marker retained; no recovery marker
 [PASS] S1 import_move tmp replaced: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S1 import_move tmp replaced: unrelated root files snapshot unchanged
@@ -11,7 +11,7 @@
 [PASS] S1 external tmp still exists with external bytes (not deleted)
 [PASS] S2 import_copy tmp replaced: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S2 import_copy tmp replaced: Library factory NOT called (no T11/migration)
-[PASS] S2 import_copy tmp replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130718-6548.db']
+[PASS] S2 import_copy tmp replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165705-46028.db']
 [PASS] S2 import_copy tmp replaced: forced_exit.marker retained; no recovery marker
 [PASS] S2 import_copy tmp replaced: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S2 import_copy tmp replaced: unrelated root files snapshot unchanged
@@ -22,7 +22,7 @@
 [PASS] S2 external copy tmp preserved
 [PASS] S3 import_move tmp hash mismatch: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S3 import_move tmp hash mismatch: Library factory NOT called (no T11/migration)
-[PASS] S3 import_move tmp hash mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130718-6548.db']
+[PASS] S3 import_move tmp hash mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S3 import_move tmp hash mismatch: forced_exit.marker retained; no recovery marker
 [PASS] S3 import_move tmp hash mismatch: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S3 import_move tmp hash mismatch: unrelated root files snapshot unchanged
@@ -33,7 +33,7 @@
 [PASS] S3 tmp with mismatched hash preserved (same identity, modified bytes)
 [PASS] S4 import_move tmp identity mismatch: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S4 import_move tmp identity mismatch: Library factory NOT called (no T11/migration)
-[PASS] S4 import_move tmp identity mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130718-6548.db']
+[PASS] S4 import_move tmp identity mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S4 import_move tmp identity mismatch: forced_exit.marker retained; no recovery marker
 [PASS] S4 import_move tmp identity mismatch: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S4 import_move tmp identity mismatch: unrelated root files snapshot unchanged
@@ -44,7 +44,7 @@
 [PASS] S4 same-hash external tmp preserved (identity mismatch)
 [PASS] S5 import_move tmp identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S5 import_move tmp identity unknown: Library factory NOT called (no T11/migration)
-[PASS] S5 import_move tmp identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130718-6548.db']
+[PASS] S5 import_move tmp identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S5 import_move tmp identity unknown: forced_exit.marker retained; no recovery marker
 [PASS] S5 import_move tmp identity unknown: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S5 import_move tmp identity unknown: unrelated root files snapshot unchanged
@@ -55,7 +55,7 @@
 [PASS] S5 tmp preserved when identity not recorded (path alone not proof)
 [PASS] S6 copy_export part replaced: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S6 copy_export part replaced: Library factory NOT called (no T11/migration)
-[PASS] S6 copy_export part replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S6 copy_export part replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S6 copy_export part replaced: forced_exit.marker retained; no recovery marker
 [PASS] S6 copy_export part replaced: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S6 copy_export part replaced: unrelated root files snapshot unchanged
@@ -66,7 +66,7 @@
 [PASS] S6 replaced part preserved; final not created
 [PASS] S7 copy_export final exists + external part: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S7 copy_export final exists + external part: Library factory NOT called (no T11/migration)
-[PASS] S7 copy_export final exists + external part: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S7 copy_export final exists + external part: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S7 copy_export final exists + external part: forced_exit.marker retained; no recovery marker
 [PASS] S7 copy_export final exists + external part: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S7 copy_export final exists + external part: unrelated root files snapshot unchanged
@@ -77,7 +77,7 @@
 [PASS] S7 final and external part both preserved
 [PASS] S8 copy_export part hash mismatch: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S8 copy_export part hash mismatch: Library factory NOT called (no T11/migration)
-[PASS] S8 copy_export part hash mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S8 copy_export part hash mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S8 copy_export part hash mismatch: forced_exit.marker retained; no recovery marker
 [PASS] S8 copy_export part hash mismatch: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S8 copy_export part hash mismatch: unrelated root files snapshot unchanged
@@ -88,7 +88,7 @@
 [PASS] S8 part with mismatched hash preserved (not deleted)
 [PASS] S9 copy_export part identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S9 copy_export part identity unknown: Library factory NOT called (no T11/migration)
-[PASS] S9 copy_export part identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S9 copy_export part identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S9 copy_export part identity unknown: forced_exit.marker retained; no recovery marker
 [PASS] S9 copy_export part identity unknown: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S9 copy_export part identity unknown: unrelated root files snapshot unchanged
@@ -99,7 +99,7 @@
 [PASS] S9 part preserved and not renamed to final when identity unknown
 [PASS] S10 copy_export final identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S10 copy_export final identity unknown: Library factory NOT called (no T11/migration)
-[PASS] S10 copy_export final identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S10 copy_export final identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S10 copy_export final identity unknown: forced_exit.marker retained; no recovery marker
 [PASS] S10 copy_export final identity unknown: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S10 copy_export final identity unknown: unrelated root files snapshot unchanged
@@ -110,7 +110,7 @@
 [PASS] S10 final & part preserved when final identity cannot be proven
 [PASS] S11 import_move src delete without src_identity: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S11 import_move src delete without src_identity: Library factory NOT called (no T11/migration)
-[PASS] S11 import_move src delete without src_identity: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S11 import_move src delete without src_identity: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S11 import_move src delete without src_identity: forced_exit.marker retained; no recovery marker
 [PASS] S11 import_move src delete without src_identity: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S11 import_move src delete without src_identity: unrelated root files snapshot unchanged
@@ -121,7 +121,7 @@
 [PASS] S11 src preserved when src_identity missing (no blind delete)
 [PASS] S12 rename_batch tmp identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S12 rename_batch tmp identity unknown: Library factory NOT called (no T11/migration)
-[PASS] S12 rename_batch tmp identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S12 rename_batch tmp identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165706-46028.db']
 [PASS] S12 rename_batch tmp identity unknown: forced_exit.marker retained; no recovery marker
 [PASS] S12 rename_batch tmp identity unknown: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S12 rename_batch tmp identity unknown: unrelated root files snapshot unchanged
@@ -132,7 +132,7 @@
 [PASS] S12 tmp preserved; dst not created without identity proof
 [PASS] S13 rename_batch src identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
 [PASS] S13 rename_batch src identity unknown: Library factory NOT called (no T11/migration)
-[PASS] S13 rename_batch src identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261216-130719-6548.db']
+[PASS] S13 rename_batch src identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-165707-46028.db']
 [PASS] S13 rename_batch src identity unknown: forced_exit.marker retained; no recovery marker
 [PASS] S13 rename_batch src identity unknown: original DB unchanged (identity/size/sha); schema unchanged
 [PASS] S13 rename_batch src identity unknown: unrelated root files snapshot unchanged

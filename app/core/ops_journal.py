@@ -129,6 +129,16 @@ def resolve_op_type(op):
     return vals[0], None
 
 
+def entry_db_hash(e):
+    """DB photos.file_hash 期望值：db_file_hash（现有应用 media.file_hash）优先，
+    缺省时回退 expected_hash（旧日志/测试契约）。"""
+    v = e.get("db_file_hash")
+    if isinstance(v, str) and v.strip():
+        return v
+    h, _err = entry_hash(e)
+    return h
+
+
 def entry_hash(e):
     """返回 (lower_hash|None, error|None)；expected_hash 优先，兼容 hash/file_hash。"""
     vals = []
@@ -212,6 +222,9 @@ def validate_entry(op_type, e, pos, seen_idx):
     h, herr = entry_hash(e)
     if herr:
         return herr
+    if "db_file_hash" in e and e.get("db_file_hash") is not None:
+        if not nonempty_str(e.get("db_file_hash")):
+            return "db_file_hash must be non-empty string"
     if "mtime" in e and e.get("mtime") is not None and not is_num(e["mtime"]):
         return "mtime must be number"
     for f in ("size", "width", "height"):
@@ -249,8 +262,10 @@ def validate_entry(op_type, e, pos, seen_idx):
             return "src and dst are the same path"
         if "tmp" in e and e.get("tmp") is not None and not nonempty_str(e.get("tmp")):
             return "tmp must be non-empty string or null"
-        if not is_int(e.get("photo_id")) or e.get("photo_id") <= 0:
-            return "missing/invalid photo_id"
+        # photo_id: 照片行必填；同名成对附属文件（photo_id=null）允许无 DB 行
+        if "photo_id" in e and e.get("photo_id") is not None:
+            if not is_int(e.get("photo_id")) or e.get("photo_id") <= 0:
+                return "photo_id must be positive int"
     elif op_type == "copy_export":
         part, perr = entry_part(e)
         if perr:
@@ -691,6 +706,42 @@ def rename_file_verified(root, op, idx, src_path, dst_path, *,
     return verify_and_record_final(root, op, idx, dst_path,
                                    expected_identity=expected_identity,
                                    state=state)
+
+
+def delete_verified_source(root, op, idx, src_path, dst_path) -> None:
+    """import_move 跨盘复制落定后删除源文件。
+
+    删除前同时确认：目标已安全落定且真实身份 == final_identity、目标 hash
+    == expected_hash；源文件 hash == expected_hash 且真实身份 == src_identity。
+    任一无法证明 → IdentityError（保留源文件，不删除）。成功后持久化
+    state=src_deleted。
+    """
+    e = _entry(op, idx)
+    h, herr = entry_hash(e)
+    if herr:
+        raise IdentityError(herr)
+    fident = e.get("final_identity")
+    if not identity_rec_ok(fident):
+        raise IdentityError("destination final_identity missing; refuse source delete")
+    if not os.path.isfile(str(dst_path)):
+        raise IdentityError("destination missing; refuse source delete")
+    if not S.identity_matches(dst_path, fident):
+        raise IdentityError("destination identity mismatch; refuse source delete")
+    try:
+        if not hash_eq(S.sha256_file(dst_path), h):
+            raise IdentityError("destination hash mismatch; refuse source delete")
+    except OSError as ex:
+        raise IdentityError("cannot hash destination: %s" % ex) from ex
+    owned, why = file_owned(src_path, e, ("src_identity",), h)
+    if not owned:
+        raise IdentityError("source not verifiably ours; refuse delete: %s" % why)
+    try:
+        os.remove(str(src_path))
+    except OSError as ex:
+        raise JournalError("source delete failed: %s" % ex) from ex
+    e["state"] = "src_deleted"
+    e["updated_at"] = now_iso()
+    save_operation(root, op)
 
 
 def all_entries_terminal(op) -> bool:

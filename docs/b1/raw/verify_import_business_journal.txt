@@ -1,0 +1,33 @@
+[PASS] I1 ref mode: added=2, failed=0, originals untouched, no ops_journal
+[PASS] I1 dedup: same path/hash skipped, no new photo, no journal
+[PASS] I2 copy success: stats added=5 (incl. RAW pair) pairs=1 failed=0; sources preserved
+[PASS] I2 layout/mtime/content: targets under YYYY/MM and content preserved
+[PASS] I2 EXIF/rating/spot: EXIF dt saved; sidecar rating5 > EXIF2; c file rating3; spot set
+[PASS] I2 RAW/JPG pair merged: raw_path on JPG, RAW photo row removed
+[PASS] I2 sidecar source file unchanged; DB file_hash is media.file_hash
+[PASS] I2 journal: 5 import_copy planned logs created with expected_hash/db_file_hash; no identity fabricated at creation
+[PASS] I2 journal: persisted state order running/verified -> tmp_ready -> dst_ready -> done -> completed -- [('completed', 'done'), ('running', 'done'), ('running', 'dst_ready'), ('running', 'planned'), ('running', 'tmp_ready'), ('running', 'verified')]
+[PASS] I2 journal: completed entries done with full identities
+[PASS] I2 journal: final_identity equals actual target identity; expected_hash == sha256(target)
+[PASS] I2 journal: no leftover logs/tmp in ops_journal or dest
+[PASS] I3 copy interruption: failed=1 added=0; source intact; no target; partial tmp cleaned; no journal
+[PASS] I3 copy interruption: DB no photo row
+[PASS] I4 move same-volume: source removed, target exists same bytes, DB row ok, journal cleaned
+[PASS] I4 journal: op_type=import_move, src_identity+final_identity, no tmp_identity for direct rename
+[PASS] I5 cross-vol crash after copy complete: SystemExit; src exists; target absent; tmp_ready log+tmp retained
+[PASS] I5 crash journal contract: import_move state tmp_ready, identities+h(db_file_hash) persisted
+[PASS] I5 B1 recovery: ready, tmp landed to dst, DB inserted with db_file_hash, src deleted, journal cleared -- ready/ rows=[{'path': 'D:\\tmp2\\_b1_fix5\\verify_import_business_journal_base\\i5_move_crossvol_crash\\dest\\2026\\04\\c.jpg', 'file_hash': '16fd016708ea073530564296e43e626256485b2c', 'width': 100, 'height': 80, 'batch_id': 1}]
+[PASS] I5 repeated recovery idempotent (processed 0; ready; DB unchanged)
+[PASS] I6 source replaced: failed=1, source external content preserved, no target, no journal
+[PASS] I6 source replaced: no DB row, no logs/tmp
+[PASS] I7 target occupied: failed=1, external target preserved, source intact, needs_user journal retained
+[PASS] I7 target occupied: log/entry state needs_user (not done), tmp still owned recorded
+[PASS] I7 needs_user blocks B1 recovery (blocked; no T11; files/log/forced preserved)
+[PASS] I8a journal create failure: no file copy/target, failed=1, source intact
+[PASS] I8b journal identity update failure: no target created, tmp cleaned, failed=1
+[PASS] I9 cancel copy: added=2 cancelled=True failed=0; first2 target exist, rest untouched; no logs
+[PASS] I9 cancel: DB has exactly 2 photos
+------------------------------------------------------------------------
+IMPORT_BUSINESS SUMMARY: 29 passed, 0 failed
+IMPORT_BUSINESS RESULT: PASS
+EXIT_CODE=0

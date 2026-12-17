@@ -3,7 +3,7 @@
 [PASS] B: write_replace_atomic given tmp exists -> TempFileConflict
 [PASS] B: target OLD preserved & foreign tmp preserved
 [PASS] C: write_new_atomic lands data; no tmp residue -- []
-[PASS] C: second write_new_atomic -> FileExistsError; target unchanged; own tmp cleaned -- [WinError 183] 当文件已存在时，无法创建该文件。: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r4_run_130712_51088\\verify_atomic_write\\c_new_success\\r_root\\a.txt.c3a380fb379e.tmp' -> 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r4_run_130712_51088\\verify_atomic_write\\c_new_success\\r_root\\a.txt' []
+[PASS] C: second write_new_atomic -> FileExistsError; target unchanged; own tmp cleaned -- [WinError 183] 当文件已存在时，无法创建该文件。: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r5_run_165646_51168\\verify_atomic_write\\c_new_success\\r_root\\a.txt.5c71bdc6b931.tmp' -> 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r5_run_165646_51168\\verify_atomic_write\\c_new_success\\r_root\\a.txt' []
 [PASS] D: write_replace_atomic replaces content; no tmp residue -- []
 [PASS] E: write failure raises; own tmp cleaned; target absent -- [Errno 5] simulated write failure []
 [PASS] E: retry succeeds after failure

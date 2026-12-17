@@ -1,0 +1,26 @@
+[PASS] X1 plan naming/conflict/pair: p.jpg 让位 p (1).jpg + pair p.arw -- ['a.jpg', 'b.jpg', 'p (1).jpg', 'p.arw']
+[PASS] X1 copy success: all done, no failed; files copied, existing target untouched, src intact
+[PASS] X1 journal: one copy_export log with full identities/expected_hash; cleaned after done
+[PASS] X2 copy interruption: failed=1 done=0; no final; own part cleaned; source intact; no logs
+[PASS] X3 copy crash after part complete: SystemExit; part exists; final absent; journal part_ready
+[PASS] X3 crash journal: copy_export entry part_ready with part_identity/expected_hash
+[PASS] X3 B1 recovery: part landed to final (same bytes), journal cleared, ready -- ready/
+[PASS] X3 repeated recovery idempotent
+[PASS] X4 export target occupied: failed=1, external target preserved, needs_user journal retained
+[PASS] X4 target occupied: log/entry needs_user (not done)
+[PASS] X4 needs_user blocks B1 recovery; target/log/forced preserved
+[PASS] X5 export journal write failure: no file copied, all failed, no journal/tmp
+[PASS] X6 plan rename includes pair RAW entry -- 4
+[PASS] X6 rename success: files renamed incl pair; DB paths updated; n=photo rows=3; journal cleaned
+[PASS] X6 journal: rename_batch complete identities incl pair entry (no photo_id), cleaned
+[PASS] X7 two-phase crash: SystemExit after phase1 (both tmp_identity persisted, entries tmp_renamed)
+[PASS] X7 B1 recovery: tmp->dst swap completed, DB paths updated, journal cleared, ready -- ready/ rows={2: 'D:\\tmp2\\_b1_fix5\\verify_export_business_journal_base\\x7_two_phase_crash\\src\\A.jpg', 1: 'D:\\tmp2\\_b1_fix5\\verify_export_business_journal_base\\x7_two_phase_crash\\src\\B.jpg'}
+[PASS] X8 DB old-value mismatch: n=0, DB path not overwritten, journal kept entry NOT done
+[PASS] X9 setup: file renamed, journal retained before DB update
+[PASS] X9 B1 recovery updates DB path from rename_batch journal & clears log
+[PASS] X9 repeated recovery idempotent
+[PASS] X10 worker cancel between batches: first chunk 200 copied, 201st not, cancelled=True, no logs
+------------------------------------------------------------------------
+EXPORT_BUSINESS SUMMARY: 22 passed, 0 failed
+EXPORT_BUSINESS RESULT: PASS
+EXIT_CODE=0

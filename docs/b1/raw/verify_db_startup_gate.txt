@@ -1,5 +1,5 @@
 [PASS] S1 normal startup ready
-[PASS] S1 T3 protect + T10 normal backups both created & quick_check ok -- files=['catalog-20261216-130727.db', 'catalog-protect-20261216-130727-45828.db']
+[PASS] S1 T3 protect + T10 normal backups both created & quick_check ok -- files=['catalog-20261217-165713.db', 'catalog-protect-20261217-165713-4824.db']
 [PASS] S1 T10 normal backup exists BEFORE T11 Library construction
 [PASS] S1 lock released after startup (second acquire ok)
 [PASS] S1 no recovery marker/forced marker left
@@ -9,8 +9,8 @@
 [PASS] S4 D unchanged; forced marker kept; no marker
 [PASS] S4 retry after lock released -> ready; T14 deletes forced marker -- ready/
 [PASS] S5 startup ready with forced_exit reconcile -- ready/
-[PASS] S5 T7 reconcile before T11: DB path updated to dst before Library built -- [('factory', 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r4_run_130712_51088\\verify_db_startup_gate\\s5_root\\media\\IMG_0_renamed.jpg', '["C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_r4_run_130712_51088\\\\verify_db_startup_gate\\\\s5_root\\\\media"]')]
-[PASS] S5 T8 dirty kept until after T11 (still present at factory time) -- dirty=['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r4_run_130712_51088\\verify_db_startup_gate\\s5_root\\media']
+[PASS] S5 T7 reconcile before T11: DB path updated to dst before Library built -- [('factory', 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r5_run_165646_51168\\verify_db_startup_gate\\s5_root\\media\\IMG_0_renamed.jpg', '["C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_r5_run_165646_51168\\\\verify_db_startup_gate\\\\s5_root\\\\media"]')]
+[PASS] S5 T8 dirty kept until after T11 (still present at factory time) -- dirty=['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r5_run_165646_51168\\verify_db_startup_gate\\s5_root\\media']
 [PASS] S5 T12 flush after T11: export_folder called & dirty cleared
 [PASS] S5 op journal removed after done
 [PASS] S5 T14 forced marker deleted last (absent now)

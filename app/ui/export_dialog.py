@@ -56,7 +56,8 @@ class _ExportWorker(QThread):
                     self.done.emit(done_all, failed, True, "")
                     return
                 chunk = self.ops[i:i + BATCH]
-                res = exporter.execute_plan(chunk, action=self.action)
+                res = exporter.execute_plan(chunk, action=self.action,
+                                            lib=self.lib)
                 if self.action == "rename":
                     exporter.apply_rename_to_db(self.lib, res["done"])
                 done_all += res["done"]

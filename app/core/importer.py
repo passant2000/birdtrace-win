@@ -17,6 +17,8 @@ from PIL import Image, ImageOps
 
 from ..db import Library
 from ..exif import SUPPORTED_EXTS, read_exif, read_rating
+from . import db_safety as S
+from . import ops_journal as J
 from .exporter import RAW_EXTS
 
 # 主导入链可收的扩展名=成品图 + RAW/DNG(1.0冲刺⑧成对编目:
@@ -71,6 +73,193 @@ def _copy_dest(dest_root: Path, src: Path, dt_original: str | None) -> Path:
         target = target_dir / f"{stem} ({i}){suffix}"
         i += 1
     return target
+
+
+def _same_volume(src, dst_parent) -> bool:
+    try:
+        return os.stat(str(src)).st_dev == os.stat(str(dst_parent)).st_dev
+    except OSError:
+        return False
+
+
+def _copy_file_to_fd(src, fd):
+    """把源文件字节写入已独占创建并记录身份的 tmp fd；fsync 由调用方/此处完成。"""
+    with open(str(src), "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            mv = memoryview(chunk)
+            while mv:
+                n = os.write(fd, mv)
+                mv = mv[n:]
+    os.fsync(fd)
+
+
+def _copy_stat_metadata(src, dst):
+    """保留 mtime/atime 等元数据（等价 shutil.copy2 的元数据部分）。"""
+    try:
+        shutil.copystat(str(src), str(dst))
+    except OSError:
+        try:
+            st = os.stat(str(src))
+            os.utime(str(dst), ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+
+
+def _journal_import_file(lib, f, target, mode, fh_db, batch_id, ex=None):
+    """import_copy / import_move：按 ops_journal v2 契约完成文件落定。
+
+    返回已落定的 op（文件已到 target，身份/哈希已验证，日志保留到调用方
+    完成 DB/收尾后 finalize；若中途抛错由 _abort_import_journal 清理/留证）。
+    """
+    root = lib.root
+    op_type = "import_move" if mode == "move" else "import_copy"
+    op_id = J.new_op_id(op_type)
+    same_vol = op_type == "import_move" and _same_volume(f, target.parent)
+    tmp = target.with_name(".%s.%s.tmp" % (target.name, op_id))
+    if ex is None:
+        ex = read_exif(str(f))
+    w = ex.get("width") or 0
+    ht = ex.get("height") or 0
+    if not w and not is_video(f):
+        with Image.open(f) as im:
+            w, ht = im.size
+    try:
+        st = os.stat(str(f))
+        size, mtime = int(st.st_size), float(st.st_mtime)
+    except OSError:
+        size, mtime = None, None
+    op = None
+    try:
+        fh_sha = S.sha256_file(f)
+        fh_db = file_hash(f)
+        entry = {"idx": 0, "state": "planned", "src": str(f), "dst": str(target),
+                 "expected_hash": fh_sha,
+                 "db_file_hash": fh_db, "batch_id": int(batch_id),
+                 "width": int(w or 0), "height": int(ht or 0)}
+        if not same_vol:
+            entry["tmp"] = str(tmp)
+        if size is not None:
+            entry["size"] = size
+        if mtime is not None:
+            entry["mtime"] = mtime
+        op = J.create_operation(root, op_type, [entry], op_id=op_id)
+        J.start_operation(root, op)
+        J.record_src_identity(root, op, 0)
+        si = op["entries"][0]["src_identity"]
+        if op_type == "import_copy":
+            fd, ti = J.create_temp_and_record(root, op, 0, tmp, "tmp_identity",
+                                              path_field="tmp")
+            try:
+                _copy_file_to_fd(f, fd)
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            _copy_stat_metadata(f, tmp)
+            J.verify_copy_complete(root, op, 0, tmp, identity_field="tmp_identity",
+                                   state="tmp_ready")
+            J.rename_file_verified(root, op, 0, tmp, target,
+                                   expected_identity=ti, state="dst_ready")
+        else:
+            if same_vol:
+                J.rename_file_verified(root, op, 0, f, target,
+                                       expected_identity=si, state="dst_ready")
+            else:
+                fd, ti = J.create_temp_and_record(root, op, 0, tmp, "tmp_identity",
+                                                  path_field="tmp")
+                try:
+                    _copy_file_to_fd(f, fd)
+                finally:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                _copy_stat_metadata(f, tmp)
+                J.verify_copy_complete(root, op, 0, tmp,
+                                       identity_field="tmp_identity",
+                                       state="tmp_ready")
+                J.rename_file_verified(root, op, 0, tmp, target,
+                                       expected_identity=ti, state="dst_ready")
+                J.delete_verified_source(root, op, 0, f, target)
+        return op
+    except Exception:
+        # 进程内失败（非崩溃）：按身份证明清理自有 tmp / 留证 needs_user；
+        # 真正崩溃（SystemExit/进程终止）不经过这里，日志保留供 B1 恢复。
+        if op is not None:
+            _abort_import_journal(lib, op, target)
+        raise
+
+
+def _abort_import_journal(lib, op, target):
+    """失败回滚/留证：仅清理身份已证明的自有 tmp；无法证明或已落定时保留日志。"""
+    if op is None:
+        return
+    try:
+        root = lib.root
+        entry = op["entries"][0]
+        idx = entry.get("idx", 0)
+        h, _err = J.entry_hash(entry)
+        target = Path(entry.get("dst") or target)
+        if target.exists():
+            # 目标已存在：若身份/哈希证明是我们落定的，保留日志交给 B1 恢复；
+            # 若是外部占用，标记 needs_user 保留现场（绝不覆盖/删除外部文件）。
+            owned_target = False
+            ident = entry.get("final_identity") or entry.get("tmp_identity")                 or entry.get("src_identity")
+            if ident and J.identity_rec_ok(ident) and S.identity_matches(target, ident):
+                try:
+                    owned_target = J.hash_eq(S.sha256_file(target), h)
+                except OSError:
+                    owned_target = False
+            if not owned_target:
+                try:
+                    J.set_entry_state(root, op, idx, "needs_user")
+                    J.set_op_state(root, op, "needs_user")
+                except Exception:
+                    pass
+            return
+        tmp_raw = entry.get("tmp")
+        if tmp_raw:
+            tmp_path = Path(tmp_raw)
+            if tmp_path.exists():
+                ident = entry.get("tmp_identity")
+                if not J.identity_rec_ok(ident) or not S.identity_matches(tmp_path, ident):
+                    try:
+                        J.set_entry_state(root, op, idx, "needs_user")
+                        J.set_op_state(root, op, "needs_user")
+                    except Exception:
+                        pass
+                    return
+                try:
+                    os.remove(str(tmp_path))
+                except OSError:
+                    try:
+                        J.set_entry_state(root, op, idx, "needs_user")
+                        J.set_op_state(root, op, "needs_user")
+                    except Exception:
+                        pass
+                    return
+        # 无文件变化残留：回滚收敛，标记 aborted/终止并删日志
+        J.set_entry_state(root, op, idx, "aborted")
+        J.finish_operation(root, op)
+        J.delete_completed_journal(root, op["op_id"])
+    except Exception:
+        pass
+
+
+def _finish_import_journal(lib, op):
+    """文件已落定且 DB/收尾完成后持久化 done/completed 并清理日志。"""
+    try:
+        root = lib.root
+        J.set_entry_state(root, op, 0, "done")
+        J.finish_operation(root, op)
+        J.delete_completed_journal(root, op["op_id"])
+    except Exception:
+        # 日志最终态写/删失败：保留日志供下次恢复对账（不把成功操作改判失败）
+        pass
 
 
 def import_files(lib: Library, files: list[Path], mode: str = "ref",
@@ -132,6 +321,7 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 stopped = True
                 stats["cancelled"] = True
                 break
+            jop = None
             try:
                 if fh and fh in known:
                     stats["skipped_dup"] += 1
@@ -140,10 +330,11 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 if mode in ("copy", "move") and dest_root:
                     ex = read_exif(str(f))
                     target = _copy_dest(dest_root, f, ex.get("dt_original"))
-                    if mode == "move":
-                        shutil.move(str(f), str(target))
-                    else:
-                        shutil.copy2(f, target)
+                    if not fh:
+                        fh = file_hash(f)
+                    jop = _journal_import_file(lib, f, target, mode, fh,
+                                               batch_id, ex=ex)
+                    fh = jop["entries"][0].get("db_file_hash") or fh
                 fsize = target.stat().st_size
                 fmtime = target.stat().st_mtime
                 fh = fh or file_hash(target)
@@ -173,10 +364,14 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                 known.add(fh)
                 stats["added"] += 1
                 stats["new_ids"].append(pid)   # WP-T T4 导入小结用
+                if jop is not None:
+                    _finish_import_journal(lib, jop)
             except Exception:
                 if os.environ.get("BIRDTRACE_IMPORT_DEBUG"):
                     import traceback
                     traceback.print_exc()
+                if jop is not None:
+                    _abort_import_journal(lib, jop, target)
                 stats["failed"] += 1
             if progress_cb:
                 progress_cb(stats["added"] + stats["skipped_dup"] + stats["failed"],

@@ -16,6 +16,8 @@ import re
 from pathlib import Path
 
 from ..i18n import t
+from . import db_safety as S
+from . import ops_journal as J
 
 RAW_EXTS = {".arw", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2",
             ".dng", ".pef", ".srw", ".kdc", ".dcr"}
@@ -245,19 +247,13 @@ def _conflict_needs_two_phase(ops: list[dict]) -> bool:
     return False
 
 
-def execute_plan(ops: list[dict], action: str = "copy") -> dict:
-    """执行计划。action: "copy"(复制, 原图不动) | "rename"(原地改名)。
-
-    rename 且存在冲突(换名/目标已存在/计划内互撞)→两段式临时名, 保证
-    不覆盖不丢失; copy 模式计划期已编号让位, 执行期冲突按失败计。
-    返回 {"done": [...op], "failed": [{"op", "error"}]}。
-    调用方负责之后按 photo_id 更新库里 path(只对done且photo_id非空)。"""
+def _legacy_execute_plan(ops: list[dict], action: str = "copy") -> dict:
+    """无库上下文（旧 API/单元测试）时的兼容执行路径（行为与接入前一致）。"""
     two = action == "rename" and _conflict_needs_two_phase(ops)
     done: list[dict] = []
     failed: list[dict] = []
     tmps: list[tuple[str, str]] = []
     if two:
-        import shutil
         for i, op in enumerate(ops):
             src = Path(op["src"])
             if src == Path(op["dst"]):
@@ -291,10 +287,351 @@ def execute_plan(ops: list[dict], action: str = "copy") -> dict:
     return {"done": done, "failed": failed}
 
 
+def _copy_file_to_fd(src, fd):
+    with open(str(src), "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            mv = memoryview(chunk)
+            while mv:
+                n = os.write(fd, mv)
+                mv = mv[n:]
+    os.fsync(fd)
+
+
+def _copy_stat_metadata(src, dst):
+    import shutil
+    try:
+        shutil.copystat(str(src), str(dst))
+    except OSError:
+        try:
+            st = os.stat(str(src))
+            os.utime(str(dst), ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+
+
+def _db_hash_for_entry(lib, src, photo_id):
+    """日志 db_file_hash：优先取 photos 行现有 file_hash（现有应用为 media.file_hash）。"""
+    if lib is not None and photo_id:
+        try:
+            r = lib.conn.execute(
+                "SELECT file_hash FROM photos WHERE id=?", (int(photo_id),)).fetchone()
+            if r is not None and r["file_hash"]:
+                return r["file_hash"]
+        except Exception:
+            pass
+    try:
+        from ..media import file_hash
+        return file_hash(src)
+    except Exception:
+        return None
+
+
+def _entry_by_idx(jop, idx):
+    for e in jop.get("entries", []):
+        if e.get("idx") == idx:
+            return e
+    return None
+
+
+def _journal_ctx(op, root, op_id, idx):
+    d = dict(op)
+    d["_journal"] = {"root": str(root), "op_id": op_id, "idx": idx}
+    return d
+
+
+def _export_abort_entry(root, jop, idx, dst, part):
+    """copy_export 单条失败：仅清理身份已证明的自有 part；目标占用/身份不明→needs_user。"""
+    try:
+        e = _entry_by_idx(jop, idx)
+        if e is None:
+            return
+        h, _err = J.entry_hash(e)
+        dst = Path(e.get("dst") or dst)
+        if dst.exists():
+            owned = False
+            ident = e.get("final_identity") or e.get("part_identity") or e.get("tmp_identity")
+            if ident and J.identity_rec_ok(ident) and S.identity_matches(dst, ident):
+                try:
+                    owned = J.hash_eq(S.sha256_file(dst), h)
+                except OSError:
+                    owned = False
+            if not owned:
+                J.set_entry_state(root, jop, idx, "needs_user")
+                J.set_op_state(root, jop, "needs_user")
+            return
+        part_p = Path(e.get("part") or part)
+        if part_p.exists():
+            ident = e.get("part_identity") or e.get("tmp_identity")
+            if not J.identity_rec_ok(ident) or not S.identity_matches(part_p, ident):
+                J.set_entry_state(root, jop, idx, "needs_user")
+                J.set_op_state(root, jop, "needs_user")
+                return
+            try:
+                os.remove(str(part_p))
+            except OSError:
+                J.set_entry_state(root, jop, idx, "needs_user")
+                J.set_op_state(root, jop, "needs_user")
+                return
+        J.set_entry_state(root, jop, idx, "aborted")
+    except Exception:
+        pass
+
+
+def _finalize_journal_soft(root, jop):
+    try:
+        if all(e.get("state") in J.TERMINAL_ENTRY_STATES
+               for e in jop.get("entries", [])):
+            J.finish_operation(root, jop)
+            J.delete_completed_journal(root, jop["op_id"])
+    except Exception:
+        pass
+
+
+def _execute_copy_journaled(ops, root, lib):
+    if not ops:
+        return {"done": [], "failed": []}
+    failed = []
+    op_id = J.new_op_id("copy_export")
+    work = []
+    for op in ops:
+        try:
+            src = Path(op["src"])
+            dst = Path(op["dst"])
+            h = S.sha256_file(src)
+        except Exception as e:
+            failed.append({"op": op, "error": str(e)})
+            continue
+        idx = len(work)
+        part = dst.with_name(".%s.%s.%d.btpart" % (dst.name, op_id, idx))
+        work.append({"op": op, "idx": idx, "h": h, "src": src,
+                     "dst": dst, "part": part})
+    if not work:
+        return {"done": [], "failed": failed}
+    entries = [{"idx": w["idx"], "state": "planned", "src": str(w["src"]),
+                "dst": str(w["dst"]), "part": str(w["part"]),
+                "expected_hash": w["h"]} for w in work]
+    try:
+        jop = J.create_operation(root, "copy_export", entries, op_id=op_id)
+        J.start_operation(root, jop)
+    except Exception as e:
+        for w in work:
+            failed.append({"op": w["op"], "error": "journal: %s" % e})
+        return {"done": [], "failed": failed}
+    done = []
+    for w in work:
+        op = w["op"]
+        idx = w["idx"]
+        src, dst, part = w["src"], w["dst"], w["part"]
+        try:
+            J.record_src_identity(root, jop, idx)
+            os.makedirs(str(dst.parent), exist_ok=True)
+            fd, pi = J.create_temp_and_record(
+                root, jop, idx, part, "part_identity", path_field="part")
+            try:
+                _copy_file_to_fd(src, fd)
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            _copy_stat_metadata(src, part)
+            J.verify_copy_complete(root, jop, idx, part,
+                                   identity_field="part_identity",
+                                   state="part_ready")
+            J.rename_file_verified(root, jop, idx, part, dst,
+                                   expected_identity=pi, state="dst_ready")
+            J.set_entry_state(root, jop, idx, "done")
+            done.append(op)
+        except Exception as e:
+            failed.append({"op": op, "error": str(e)})
+            _export_abort_entry(root, jop, idx, dst, part)
+    _finalize_journal_soft(root, jop)
+    return {"done": done, "failed": failed}
+
+
+def _execute_rename_journaled(ops, root, lib):
+    if not ops:
+        return {"done": [], "failed": []}
+    two = _conflict_needs_two_phase(ops)
+    failed = []
+    op_id = J.new_op_id("rename_batch")
+    work = []
+    for op in ops:
+        try:
+            src = Path(op["src"])
+            dst = Path(op["dst"])
+            h = S.sha256_file(src)
+            dbh = _db_hash_for_entry(lib, src, op.get("photo_id"))
+        except Exception as e:
+            failed.append({"op": op, "error": str(e)})
+            continue
+        idx = len(work)
+        tmp = None
+        if two and src != dst:
+            tmp = src.with_name(
+                f"{src.stem}.__bt{os.getpid()}_{idx}{src.suffix}")
+        work.append({"op": op, "idx": idx, "h": h, "dbh": dbh,
+                     "src": src, "dst": dst, "tmp": tmp})
+    if not work:
+        return {"done": [], "failed": failed}
+    entries = []
+    for w in work:
+        e = {"idx": w["idx"], "state": "planned",
+             "src": str(w["src"]), "dst": str(w["dst"]),
+             "expected_hash": w["h"]}
+        if w["dbh"]:
+            e["db_file_hash"] = w["dbh"]
+        if w["op"].get("photo_id"):
+            e["photo_id"] = int(w["op"]["photo_id"])
+        if w["tmp"] is not None:
+            e["tmp"] = str(w["tmp"])
+        entries.append(e)
+    try:
+        jop = J.create_operation(root, "rename_batch", entries, op_id=op_id)
+        J.start_operation(root, jop)
+    except Exception as e:
+        for w in work:
+            failed.append({"op": w["op"], "error": "journal: %s" % e})
+        return {"done": [], "failed": failed}
+    done = []
+    if not two:
+        for w in work:
+            op = w["op"]
+            idx = w["idx"]
+            src, dst = w["src"], w["dst"]
+            try:
+                J.record_src_identity(root, jop, idx)
+                ent = _entry_by_idx(jop, idx)
+                if src == dst:
+                    J.set_entry_state(root, jop, idx, "done")
+                else:
+                    J.rename_file_verified(
+                        root, jop, idx, src, dst,
+                        expected_identity=ent.get("src_identity"),
+                        state="dst_renamed")
+                done.append(_journal_ctx(op, root, op_id, idx))
+            except Exception as e:
+                failed.append({"op": op, "error": str(e)})
+    else:
+        tmps = []
+        for w in work:
+            op = w["op"]
+            idx = w["idx"]
+            src, dst, tmp = w["src"], w["dst"], w["tmp"]
+            try:
+                J.record_src_identity(root, jop, idx)
+                ent = _entry_by_idx(jop, idx)
+                si = ent.get("src_identity")
+                if src == dst:
+                    J.set_entry_state(root, jop, idx, "done")
+                    done.append(_journal_ctx(op, root, op_id, idx))
+                    continue
+                if tmp.exists():
+                    raise J.JournalError("temp rename target exists (collision)")
+                try:
+                    os.rename(str(src), str(tmp))
+                except FileExistsError as ex:
+                    raise J.JournalError(
+                        "temp rename target exists (collision)") from ex
+                S.restore_created_time(tmp, (si or {}).get("created_ns"))
+                actual = J.require_identity(tmp)
+                if not S.identity_equal(actual, si):
+                    raise J.IdentityError(
+                        "tmp identity != src_identity after rename")
+                if not J.hash_eq(S.sha256_file(tmp), w["h"]):
+                    raise J.IdentityError("tmp hash mismatch after rename")
+                J.record_file_identity(
+                    root, jop, idx, tmp, "tmp_identity",
+                    expected_identity=si, path_field="tmp")
+                J.set_entry_state(root, jop, idx, "tmp_renamed")
+                tmps.append(w)
+            except Exception as e:
+                failed.append({"op": op, "error": str(e)})
+        for w in tmps:
+            op = w["op"]
+            idx = w["idx"]
+            dst, tmp = w["dst"], w["tmp"]
+            try:
+                ent = _entry_by_idx(jop, idx)
+                pident = ent.get("tmp_identity") or ent.get("src_identity")
+                J.rename_file_verified(
+                    root, jop, idx, tmp, dst,
+                    expected_identity=pident, state="dst_renamed")
+                done.append(_journal_ctx(op, root, op_id, idx))
+            except Exception as e:
+                failed.append({"op": op, "error": str(e)})
+    try:
+        states = [e.get("state") for e in jop.get("entries", [])]
+        if states and all(st in ("dst_renamed", "done") for st in states):
+            J.set_op_state(root, jop, "files_done")
+    except Exception:
+        pass
+    return {"done": done, "failed": failed}
+
+
+def execute_plan(ops: list[dict], action: str = "copy", lib=None,
+                 root=None, should_stop=None) -> dict:
+    """执行计划。action: "copy"(复制导出, 原图不动) | "rename"(原地批量改名)。
+
+    传入 lib 或 root 时：按 ops_journal v2 契约记录 planned/身份/复制校验/
+    无覆盖落定/最终身份/完成状态（真实业务入口由 export_dialog 传入 lib；
+    rename 的文件状态保留到 apply_rename_to_db 完成 DB 更新后才清日志）。
+    未传 lib/root 时保留旧兼容路径（不写日志，供旧测试/直接调用兼容）。
+    返回 {"done": [...op], "failed": [{"op", "error"}]}。
+    """
+    root_path = Path(root) if root is not None else (
+        Path(lib.root) if lib is not None else None)
+    if root_path is None:
+        return _legacy_execute_plan(ops, action)
+    if action == "rename":
+        return _execute_rename_journaled(ops, root_path, lib)
+    return _execute_copy_journaled(ops, root_path, lib)
+
+
 def apply_rename_to_db(lib, done: list[dict]) -> int:
-    """原地重命名后按 file_hash 更新 photos.path(只动真实成功的行)。"""
-    n = 0
+    """原地重命名后按 file_hash 更新 photos.path（逐条对应 done，旧值条件）。
+
+    同事务两阶段（先临时 path 再目标 path）以支持 A↔B 换名而不触发
+    photos.path UNIQUE 冲突；任一旧值条件失败整体 rollback（返回 0，不标记
+    done、日志保留）。有 _journal 上下文的 done op 在 DB 成功后持久化
+    entry=done；日志全部 entry 终态后 finish/删除日志。
+    """
+    groups = {}
+
+    def _get_journal(root, op_id):
+        key = (str(root), op_id)
+        if key not in groups:
+            jop = J.load_operation(root, op_id)
+            byidx = {e.get("idx"): e for e in jop.get("entries", [])}
+            groups[key] = (Path(root), jop, byidx)
+        return groups[key]
+
+    items = []
     for op in done:
+        ctx = op.get("_journal")
+        ent = None
+        root = None
+        jop = None
+        op_id = None
+        if ctx:
+            try:
+                root, jop, byidx = _get_journal(ctx["root"], ctx["op_id"])
+                ent = byidx.get(ctx["idx"])
+                op_id = ctx["op_id"]
+            except Exception:
+                ent = None
+                root = None
+                jop = None
+        items.append({"op": op, "ent": ent, "root": root, "jop": jop,
+                      "op_id": op_id})
+
+    # 校验并可更新项（有 photo_id）
+    upd = []
+    for it in items:
+        op = it["op"]
         pid = op.get("photo_id")
         if not pid:
             continue
@@ -302,12 +639,70 @@ def apply_rename_to_db(lib, done: list[dict]) -> int:
             "SELECT file_hash FROM photos WHERE id=?", (pid,)).fetchone()
         if not row:
             continue
-        lib.conn.execute(
-            "UPDATE photos SET path=?, missing=0, size=("
-            "  SELECT size FROM photos WHERE id=?) WHERE id=?",
-            (op["dst"], pid, pid))
-        n += 1
-    lib.conn.commit()
+        if it["ent"] is not None:
+            dbh = J.entry_db_hash(it["ent"])
+            if dbh and not J.hash_eq(row["file_hash"], dbh):
+                continue
+        upd.append(it)
+
+    n = 0
+    if upd:
+        try:
+            for it in upd:
+                op = it["op"]
+                pid = op["photo_id"]
+                tmp = "%s.__bt_db_%d" % (op["dst"], len(upd))
+                cur = lib.conn.execute(
+                    "UPDATE photos SET path=? WHERE id=? AND path=?",
+                    (tmp, pid, op["src"]))
+                if not cur.rowcount:
+                    raise RuntimeError("rename DB old-value mismatch")
+                it["_tmp"] = tmp
+            for it in upd:
+                op = it["op"]
+                pid = op["photo_id"]
+                cur = lib.conn.execute(
+                    "UPDATE photos SET path=?, missing=0, size=("
+                    "  SELECT size FROM photos WHERE id=?) WHERE id=? AND path=?",
+                    (op["dst"], pid, pid, it["_tmp"]))
+                if not cur.rowcount:
+                    raise RuntimeError("rename DB final update failed")
+            lib.conn.commit()
+            n = len(upd)
+        except Exception:
+            try:
+                lib.conn.rollback()
+            except Exception:
+                pass
+            return 0
+
+    # 成功后才标记 entry done
+    dirty = set()
+    for it in items:
+        op = it["op"]
+        ent = it["ent"]
+        if ent is None:
+            continue
+        pid = op.get("photo_id")
+        if pid:
+            if not any(it is u for u in upd):
+                continue
+        ent["state"] = "done"
+        ent["updated_at"] = J.now_iso()
+        dirty.add((str(it["root"]), it["op_id"]))
+    for key in list(dirty):
+        root, jop, _ = groups[key]
+        try:
+            J.save_operation(root, jop)
+        except Exception:
+            continue
+        try:
+            if all(e.get("state") in J.TERMINAL_ENTRY_STATES
+                   for e in jop.get("entries", [])):
+                J.finish_operation(root, jop)
+                J.delete_completed_journal(root, jop["op_id"])
+        except Exception:
+            pass
     if n:
         try:
             old_dirs = {os.path.dirname(o["src"]) for o in done
