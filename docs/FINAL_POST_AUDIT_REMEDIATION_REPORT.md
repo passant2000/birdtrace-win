@@ -3,7 +3,8 @@
 - 审查基准：`1e2cc2693e09b1dfb51d6d80ae253e9673568b6a`（分支 `final-accept-41`，CI run #38 全绿）
 - 整改分支：`post-audit-remediation`（从 `1e2cc26` 新建，未合并 `main`，未正式发布）
 - 整改日期：2026-12-17
-- 最终代码/证据提交：本报告所在提交（SHA 见交付回复/后续 docs-only CI 记录提交）；分支 `post-audit-remediation`；远端 `origin/post-audit-remediation`；后续可能仅追加记录 CI 结果的 docs-only 提交，不改变代码与证据内容
+- 最终代码/证据提交：`70cd1662ecd38870fb265776d3fec4d62bee8241`（本报告及全部证据所在提交；分支 `post-audit-remediation`；远端 `origin/post-audit-remediation`）
+- 报告/CI 记录提交：本提交（仅更新本报告 CI 记录与 `docs/post_audit_evidence/raw/ci_runs.json`，不改变代码/证据内容；其 SHA 见交付回复与当前 git HEAD）
 - 配套产品决策报告：`docs/POST_AUDIT_PRODUCT_DECISIONS.md`
 - 原始证据目录：`docs/post_audit_evidence/`（`raw/`、`full_regression/`）
 - 说明：本报告按任务书要求逐项区分 **已修复并验证 / 已修复但验证不完整 / 尚未修复 / 风险待验证 / 等待用户决策**；不自行宣布最终独立验收通过。
@@ -21,7 +22,8 @@
 | `efd1a2b` | P2 地图 SVG 断言在无本地只读几何夹具的干净检出中安全降级（服务端转义原语仍测） |
 | `0602216` | 隔离区测试在无第二磁盘卷的 CI runner 上明确 SKIP 跨卷真实断言（本地 C:/D: 仍实测） |
 | `3ea172c` | NA-01（全量回归发现）：relink 旧目录已移动/不存在时清理陈旧 dirty，避免退出提示无法清除；补 P2 [1b] 断言；刷新内置数据清单 |
-| 本报告/证据提交（SHA 见交付回复） | 汇总 post-audit 回归/修复证据、最终 RC 构建与端到端验证记录、最终报告（文档与证据提交；后续仅可能追加 CI 记录 docs-only 提交） |
+| `70cd166` | 汇总 post-audit 回归/修复证据、最终 RC 构建与端到端验证记录、最终报告（代码/证据提交；CI run #43 全绿） |
+| 本报告 CI 记录提交（SHA 见交付回复） | 仅更新本报告 CI 记录（补入 run #39/#43 与当前 Git 状态）与 `ci_runs.json`（docs-only，不改变代码/证据） |
 
 > 原始基准提交 `2d003f1` 仍保留在 `impl-41` / `b1-review`；`final-accept-41` 保留在 `1e2cc26`；未重写、覆盖或删除原始 41 轮材料；未强制推送；未合并 `main`；未发布正式版本。
 
@@ -272,10 +274,12 @@
 | Run | Run ID | 分支/head | 结论 | 关键 job/结果 |
 |---|---|---|---|---|
 | #38 | 49932577135 | `final-accept-41` / `1e2cc26`（审查基准） | **success** | static-checks 10 steps success；security-checks 7 steps success；functional-checks 15 steps success（当时 29 个功能脚本，尚无 post-audit 步骤） |
+| #39 | 49971634174 | `post-audit-remediation` / `e3859d6` | failure（如实保留） | static success、security success；functional 16 steps failure：step 12“Post-audit P0/P1/P2 专项回归”在干净 CI 检出缺本地测试夹具/依赖（由后续 `81a369e` 去掉未入库夹具依赖、补 symlink 逻辑分支） |
 | #40 | 49971791642 | `post-audit-remediation` / `81a369e` | failure（如实保留） | static success、security success；functional 16 steps failure：P2-05 地图 SVG 断言在 CI 干净检出缺少未跟踪 `assets/map/china_provinces.json` → 由 `efd1a2b` 修复测试（无夹具时安全降级 + `_e` 原语断言仍在） |
 | #41 | 49972432212 | `post-audit-remediation` / `efd1a2b` | failure（如实保留） | static success、security success；functional 16 steps failure：隔离区测试硬编码 `D:/tmp2` 第二卷在无 D: runner 报错 → 由 `0602216` 修复测试（无第二卷明确 SKIP 跨卷真实断言，本地 C:/D: 仍实测） |
 | #42 | 49972694122 | `post-audit-remediation` / `0602216` | **success** | static-checks（job 154034554572，10 steps success）；security-checks（154034555019，7 steps success）；functional-checks（154034555047，16 steps success；包含 6 个 post-audit 专项） |
-| 最终证据提交 | 见交付回复 / 后续 docs-only CI 记录提交 | `post-audit-remediation` / 本报告所在提交 | 见交付回复 | 推送后核对三 job；若失败则如实记录并修复，不冒充全绿 |
+| #43 | 49980210407 | `post-audit-remediation` / `70cd166`（最终代码/证据提交） | **success** | static-checks（job 154059232208，10 steps success）；security-checks（154059232211，7 steps success）；functional-checks（154059231795，16 steps success） |
+| 本报告 CI 记录提交（docs-only） | 见交付回复 | `post-audit-remediation` / 当前 HEAD | 见交付回复 | 仅更新本报告与 `ci_runs.json`；代码/证据与 #43 完全相同；其三 job 结果见交付回复 |
 
 - 所有 run 详情（job id/step 名称/状态/时间/网页链接）已保存于 `docs/post_audit_evidence/raw/ci_runs.json`；本地专属项（真实 Qt 窗口回归、真实冻结 exe 模型/美学/E2E、完整 159 批、打包/zip、真实图库原件）不在 CI 覆盖范围，其证据见第 6/8 节与 `docs/post_audit_evidence/`，不得用 CI 绿色替代。
 
@@ -350,7 +354,7 @@
 | 编号 | 类别（A/B/C） | 发现/现象与根因（7 项记录） | 影响范围 | 处理决定 | 验证证据 | 状态 |
 |---|---|---|---|---|---|---|
 | NA-01 | A 已确认缺陷 | P1-07 退出提示上线后，全量回归的 `verify_relink` 阻塞在“有未同步的 Sidecar 标注”对话框：`relink_one()`/`relink_photos()` 对已不存在的旧路径目录也写入 dirty；退出 flush 报 `folder missing or unavailable`，重试也无法清除，下次启动仍残留 dirty | 重链（源目录已移动/不存在）后的退出/启动 | 修复：旧路径父目录存在才标旧路径 dirty；不存在时只标新目录 dirty；旧目录存在时保留双向标脏（维持 BT-FS-002 语义）；同事务清理已不存在且无 photos.path/raw_path 引用的旧目录 dirty；新增 P2 [1b] 专项断言 | `docs/post_audit_evidence/post_fix/verify_relink.txt`（16.22s 清洁退出）、`verify_post_audit_p2.txt`（44 PASS）、`verify_b3_fs_002_004.txt` 等 9/9 PASS（`post_fix/summary.json`） | 已修复并验证（`3ea172c` + 受影响 9 项重跑） |
-| NA-02 | A 已确认缺陷（测试/CI 夹具） | CI 干净检出缺少未跟踪的 `data/test_images` 与 `assets/map/china_provinces.json`，导致 P2-05 地图 SVG 断言在 CI run #40 失败；隔离区测试硬编码 `D:/tmp2` 作为第二卷，在无 D: 的 CI run #41 失败 | CI 无夹具/单卷 runner | 测试改合成图像/无夹具安全降级（保留 `_e` 原语与逻辑分支付断）/无第二卷明确 SKIP 跨卷真实断言；不修改产品逻辑，不把 SKIP 冒充已测 | CI run #42 三 job 成功 + `docs/post_audit_evidence/full_regression/` raw；本地仍实测跨 C:/D: 与地图断言 | 已修复并验证 |
+| NA-02 | A 已确认缺陷（测试/CI 夹具） | CI 干净检出缺少未跟踪的 `data/test_images` 与 `assets/map/china_provinces.json`，导致 P2-05 地图 SVG 断言在 CI run #40 失败；隔离区测试硬编码 `D:/tmp2` 作为第二卷，在无 D: 的 CI run #41 失败 | CI 无夹具/单卷 runner | 测试改合成图像/无夹具安全降级（保留 `_e` 原语与逻辑分支付断）/无第二卷明确 SKIP 跨卷真实断言；不修改产品逻辑，不把 SKIP 冒充已测 | CI run #39/#40/#41 失败记录保留；测试修复后 #42 与最终 #43 三 job 全绿 + `docs/post_audit_evidence/full_regression/` raw；本地仍实测跨 C:/D: 与地图断言 | 已修复并验证 |
 | NA-03 | C 产品决策/兼容性 | P0 站点所有权标记要求非空输出目录必须有 `.birdtrace-site.json`；旧版本生成的非空站点目录无标记会被拒绝替换（安全优先，不自动删除） | 旧站点升级 | 不自动删除/不自动迁移；写入 `docs/POST_AUDIT_PRODUCT_DECISIONS.md` 其他说明待用户决定兼容迁移方式 | P0 专项 raw；产品决策报告 | 等待用户决策 |
 | NA-04 | A 已确认缺陷（测试稳定性） | 既有 `tools/verify_b5_ui_core.py` 断言 `str(badp)`（实际为 pid 整数）与预期路径不符，会因临时目录名是否含 `2` 随机失败 | 本地全量回归稳定性 | 修正断言读取实际路径 `str(d/"bad.jpg")`，不放宽业务断言 | `docs/post_audit_evidence/full_regression/verify_b5_ui_core.txt` PASS | 已修复并验证 |
 

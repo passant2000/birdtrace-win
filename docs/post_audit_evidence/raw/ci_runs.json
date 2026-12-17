@@ -235,6 +235,247 @@
   ]
  },
  {
+  "id": 49971634174,
+  "run_number": 39,
+  "head_sha": "e3859d69d094b28d33dfb8ee28a31d56007a01e7",
+  "head_branch": "post-audit-remediation",
+  "status": "completed",
+  "conclusion": "failure",
+  "created_at": "2026-12-17T03:56:15Z",
+  "updated_at": "2026-12-17T03:57:04Z",
+  "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49971634174",
+  "jobs": [
+   {
+    "id": 154031050341,
+    "name": "security-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-17T03:56:18Z",
+    "completed_at": "2026-12-17T03:56:34Z",
+    "steps": [
+     {
+      "number": 1,
+      "name": "Set up job",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 2,
+      "name": "Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 3,
+      "name": "Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 4,
+      "name": "check_secrets (明文密钥，独立 job 必跑)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 7,
+      "name": "Post Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 8,
+      "name": "Post Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 9,
+      "name": "Complete job",
+      "status": "completed",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 154031050665,
+    "name": "functional-checks",
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-12-17T03:56:18Z",
+    "completed_at": "2026-12-17T03:57:03Z",
+    "steps": [
+     {
+      "number": 1,
+      "name": "Set up job",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 2,
+      "name": "Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 3,
+      "name": "Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 4,
+      "name": "Install lightweight test deps",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 5,
+      "name": "静态站清单/原子重建/旧部署清理保护 (PRIV-001)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 6,
+      "name": "XMP 合并写回 10 场景矩阵 (XMP-001)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 7,
+      "name": "数据包出厂快照/事务恢复 (PACK-001/002)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 8,
+      "name": "缺模型对话框/运行时资源清单/许可严格模式 (PKG-001/PKG-VERIFY-001/LIC)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 9,
+      "name": "占位模型干净解压冒烟 (PKG-VERIFY-002 placeholder)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 10,
+      "name": "B1 恢复底座独立复核精选 (G/H/K/M/N 中的无模型脚本)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 11,
+      "name": "B2/B3/B5 无 Qt 精选回归（人工数据/文件安全/dirty/统计）",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 12,
+      "name": "Post-audit P0/P1/P2 专项回归（无 Qt/无模型）",
+      "status": "completed",
+      "conclusion": "failure"
+     },
+     {
+      "number": 13,
+      "name": "打包/文档/CI 自检",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 25,
+      "name": "Post Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "skipped"
+     },
+     {
+      "number": 26,
+      "name": "Post Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 27,
+      "name": "Complete job",
+      "status": "completed",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 154031050729,
+    "name": "static-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-17T03:56:18Z",
+    "completed_at": "2026-12-17T03:56:36Z",
+    "steps": [
+     {
+      "number": 1,
+      "name": "Set up job",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 2,
+      "name": "Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 3,
+      "name": "Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 4,
+      "name": "compileall (语法)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 5,
+      "name": "check_undef_names (未定义名字)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 6,
+      "name": "check_dead_code (死代码)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 7,
+      "name": "check_i18n_static (裸中文)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 13,
+      "name": "Post Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 14,
+      "name": "Post Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 15,
+      "name": "Complete job",
+      "status": "completed",
+      "conclusion": "success"
+     }
+    ]
+   }
+  ]
+ },
+ {
   "id": 49971791642,
   "run_number": 40,
   "head_sha": "81a369e52e755885325c076163e6a41bc80869b6",
@@ -949,6 +1190,247 @@
      },
      {
       "number": 27,
+      "name": "Complete job",
+      "status": "completed",
+      "conclusion": "success"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": 49980210407,
+  "run_number": 43,
+  "head_sha": "70cd1662ecd38870fb265776d3fec4d62bee8241",
+  "head_branch": "post-audit-remediation",
+  "status": "completed",
+  "conclusion": "success",
+  "created_at": "2026-12-17T05:01:07Z",
+  "updated_at": "2026-12-17T05:02:01Z",
+  "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/49980210407",
+  "jobs": [
+   {
+    "id": 154059231795,
+    "name": "functional-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-17T05:01:10Z",
+    "completed_at": "2026-12-17T05:02:00Z",
+    "steps": [
+     {
+      "number": 1,
+      "name": "Set up job",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 2,
+      "name": "Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 3,
+      "name": "Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 4,
+      "name": "Install lightweight test deps",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 5,
+      "name": "静态站清单/原子重建/旧部署清理保护 (PRIV-001)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 6,
+      "name": "XMP 合并写回 10 场景矩阵 (XMP-001)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 7,
+      "name": "数据包出厂快照/事务恢复 (PACK-001/002)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 8,
+      "name": "缺模型对话框/运行时资源清单/许可严格模式 (PKG-001/PKG-VERIFY-001/LIC)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 9,
+      "name": "占位模型干净解压冒烟 (PKG-VERIFY-002 placeholder)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 10,
+      "name": "B1 恢复底座独立复核精选 (G/H/K/M/N 中的无模型脚本)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 11,
+      "name": "B2/B3/B5 无 Qt 精选回归（人工数据/文件安全/dirty/统计）",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 12,
+      "name": "Post-audit P0/P1/P2 专项回归（无 Qt/无模型）",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 13,
+      "name": "打包/文档/CI 自检",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 25,
+      "name": "Post Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 26,
+      "name": "Post Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 27,
+      "name": "Complete job",
+      "status": "completed",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 154059232208,
+    "name": "static-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-17T05:01:10Z",
+    "completed_at": "2026-12-17T05:01:28Z",
+    "steps": [
+     {
+      "number": 1,
+      "name": "Set up job",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 2,
+      "name": "Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 3,
+      "name": "Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 4,
+      "name": "compileall (语法)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 5,
+      "name": "check_undef_names (未定义名字)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 6,
+      "name": "check_dead_code (死代码)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 7,
+      "name": "check_i18n_static (裸中文)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 13,
+      "name": "Post Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 14,
+      "name": "Post Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 15,
+      "name": "Complete job",
+      "status": "completed",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 154059232211,
+    "name": "security-checks",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-17T05:01:10Z",
+    "completed_at": "2026-12-17T05:01:21Z",
+    "steps": [
+     {
+      "number": 1,
+      "name": "Set up job",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 2,
+      "name": "Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 3,
+      "name": "Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 4,
+      "name": "check_secrets (明文密钥，独立 job 必跑)",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 7,
+      "name": "Post Set up Python 3.13",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 8,
+      "name": "Post Checkout",
+      "status": "completed",
+      "conclusion": "success"
+     },
+     {
+      "number": 9,
       "name": "Complete job",
       "status": "completed",
       "conclusion": "success"
