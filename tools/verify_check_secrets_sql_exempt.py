@@ -67,6 +67,11 @@ def main() -> int:
         check("SQL WHERE KEY='...' suppressed (case-insensitive key column)",
               not any(n == generic for _no, n in hits), hits)
 
+        line = "SELECT value FROM settings WHERE k=1 AND KEY='" + val + "'"
+        hits = scan("and_upper_key", line)
+        check("SQL AND KEY='...' suppressed (case-insensitive)",
+              not any(n == generic for _no, n in hits), hits)
+
         for label, line in [
             ("where_secret",
              "SELECT * FROM x WHERE secret='" + val + "'"),
@@ -87,6 +92,23 @@ def main() -> int:
         hits = scan("py_config", line)
         check("ordinary Python config assignment still hits",
               any(n == generic for _no, n in hits), hits)
+
+        # B2: 表前缀只允许 settings；其它表的 .key 比较必须命中通用模式
+        for label, line in [
+            ("where_credentials_key",
+             "SELECT * FROM credentials WHERE credentials.key='" + val + "'"),
+            ("and_credentials_key",
+             "SELECT * FROM accounts WHERE name='x' AND credentials.key='" + val + "'"),
+            ("where_other_table_key",
+             "SELECT * FROM tokens WHERE endpoint.key='" + val + "'"),
+        ]:
+            hits = scan(label, line)
+            check("SQL %s='...' NOT exempted (generic hit)" % label,
+                  any(n == generic for _no, n in hits), hits)
+
+        self_hits = mod.scan_file(Path(__file__))
+        check("this verification script itself stays clean", not self_hits,
+              self_hits)
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

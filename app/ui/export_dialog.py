@@ -549,10 +549,39 @@ class ExportDialog(QDialog):
         plan = self._last_plan or {}
         summary = dict(getattr(self, "_last_export_summary", None) or {})
         failed = list(failed or [])
+        # B1: 使用带结构化报告的刷新并检查结果；失败时不清 dirty，提示必须
+        # 区分「文件导出成功」与「Sidecar 同步失败（已保留待重试）」。
+        sidecar_rep = {}
+        sidecar_errors = []
+        sidecar_ok = True
         try:
-            self.lib.flush_sidecars()
-        except Exception:
-            pass
+            flush_fn = getattr(self.lib, "flush_sidecars_detailed", None)
+            if callable(flush_fn):
+                sidecar_rep = dict(flush_fn() or {})
+            else:
+                self.lib.flush_sidecars()
+                sidecar_rep = {"flushed": [], "remaining": [],
+                               "errors": [], "dirty_left": 0}
+            sidecar_errors = list(sidecar_rep.get("errors") or [])
+            sidecar_remaining = list(sidecar_rep.get("remaining") or [])
+            sidecar_ok = not sidecar_errors and not sidecar_remaining
+        except Exception as exc:
+            sidecar_ok = False
+            sidecar_errors = [{"dir": "", "error": str(exc)}]
+            sidecar_rep = {"flushed": [], "remaining": [],
+                           "errors": sidecar_errors, "dirty_left": None}
+        sidecar_failed = not sidecar_ok
+        sidecar_bad_dirs = []
+        for e in sidecar_rep.get("errors") or []:
+            d = str(e.get("dir") or "")
+            if d and d not in sidecar_bad_dirs:
+                sidecar_bad_dirs.append(d)
+        for d in sidecar_rep.get("remaining") or []:
+            d = str(d)
+            if d and d not in sidecar_bad_dirs:
+                sidecar_bad_dirs.append(d)
+        sidecar_fail_n = len(sidecar_bad_dirs) or len(sidecar_errors) \
+            or (1 if sidecar_failed else 0)
         self.progress.setValue(self._export_total)
         self.progress.setVisible(False)
         self.cancel_btn.setVisible(False)
@@ -629,22 +658,54 @@ class ExportDialog(QDialog):
                         f"{len(failed)} failed:")
         if failed and not (is_rename and incomplete) and not err:
             msg += "\n" + "\n".join(self._failed_lines(failed))
+        if sidecar_failed:
+            if not err and not cancelled and not (is_rename and incomplete) \
+                    and not failed:
+                title = t("导出完成（Sidecar 同步失败）",
+                          "Export finished (Sidecar sync failed)")
+                msg = t(
+                    f"文件导出成功：{mode_txt(self._mode)} {n} 个文件\n"
+                    f"Sidecar 同步失败（已保留待重试）：{sidecar_fail_n} 个目录",
+                    f"Files exported successfully: {n} "
+                    f"{mode_txt(self._mode)} file(s)\n"
+                    f"Sidecar sync failed (kept for retry): "
+                    f"{sidecar_fail_n} folder(s)")
+            else:
+                msg += "\n\n" + t(
+                    f"文件导出结果如上；Sidecar 同步失败（已保留待重试）："
+                    f"{sidecar_fail_n} 个目录",
+                    f"File export result as above; Sidecar sync failed "
+                    f"(kept for retry): {sidecar_fail_n} folder(s)")
+            detail_lines = []
+            for e in (sidecar_rep.get("errors") or [])[:8]:
+                d = str(e.get("dir") or "")
+                nm = Path(d).name if d else ""
+                line = f"  {nm or d}: {e.get('error') or ''}".rstrip()
+                detail_lines.append(line)
+            if not detail_lines:
+                for d in (sidecar_rep.get("remaining") or [])[:8]:
+                    detail_lines.append(
+                        f"  {Path(str(d)).name or str(d)}")
+            if detail_lines:
+                msg += "\n" + "\n".join(detail_lines)
         skipped = plan.get("skipped_offline")
         if skipped and not err:
             msg += "\n\n" + t(
                 f"跳过 {len(skipped)} 张原图离线的照片（插回硬盘后再导出）",
                 f"Skipped {len(skipped)} photos whose originals are offline "
                 "(reconnect the drive and export again)")
-        if err or incomplete or failed:
+        if err or incomplete or failed or sidecar_failed:
             QMessageBox.warning(self, title, msg)
         else:
             QMessageBox.information(self, title, msg)
         self._last_export_result = {
             "summary": summary, "done": list(done_all),
             "failed": list(failed), "cancelled": bool(cancelled),
-            "error": err, "message": msg, "title": title}
-        if not cancelled and not err and not failed and not (
-                is_rename and not summary.get("ok", True)):
+            "error": err, "message": msg, "title": title,
+            "sidecar_sync": sidecar_rep, "sidecar_ok": sidecar_ok,
+            "sidecar_failed": sidecar_failed}
+        if not cancelled and not err and not failed and not sidecar_failed \
+                and not (is_rename and not summary.get("ok", True)):
             # 只在全部成功时打开文件夹；任何失败/待恢复都不自动打开
             try:
                 if self._mode == "copy" and done_all:
