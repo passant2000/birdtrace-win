@@ -13,7 +13,9 @@ startup_timing.log
 # 发布目录与打包产物
 releases/
 packaging/dist/
+packaging/dist-public/
 packaging/build/
+packaging/build-public/
 
 # 资产(从birdtrace.apk提取 + 模型权重, 许可见README)
 assets/*

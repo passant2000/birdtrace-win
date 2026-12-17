@@ -189,7 +189,24 @@ def main() -> int:
             expect_reject(ss, lambda: ss.build_site(lib, sfile),
                           "目标=symlink 指向照片目录")
         except OSError as exc:
-            print("SKIP symlink 创建受权限限制：%s（本机 junction/reparse 已测）" % exc)
+            print("SKIP 真实 symlink 创建受权限限制：%s（本机 junction/reparse 已测；"
+                  "以下为 symlink 分支逻辑注入验证，non-OS symlink）" % exc)
+            # 逻辑注入：以普通目录占位并让 is_reparse_point 把它当 symlink，
+            # 验证“目标为 symlink”分支确实拒绝且不触碰目录（不冒充真实 symlink）。
+            fake_link = td / "logical_symlink_to_lib"
+            fake_link.mkdir()
+            sentinel = fake_link / "keep.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            orig_reparse = ss.is_reparse_point
+            ss.is_reparse_point = lambda p_: (str(Path(p_)) == str(fake_link)
+                                             or orig_reparse(p_))
+            try:
+                expect_reject(ss, lambda: ss.build_site(lib, fake_link),
+                              "目标=逻辑注入 symlink（非 OS 真实 symlink）")
+            finally:
+                ss.is_reparse_point = orig_reparse
+            check(sentinel.is_file() and sentinel.read_text(encoding="utf-8") == "keep",
+                  "逻辑 symlink 目标目录未被改动")
         # 叶子 symlink 指向普通用户目录也必须拒绝（不能借链接替换/删除）
         if sym_ok:
             userdir2 = td / "user_real"

@@ -194,7 +194,7 @@ def main() -> int:
         check(q3 and Path(q3["quar_path"]).name != "conflict.jpg"
               and Path(q3["quar_path"]).is_file(), "使用新文件名避开冲突")
         # 恢复原路径被占用 → 拒绝，不覆盖占用文件，隔离文件保留
-        shutil.copyfile(PROJ / "data/test_images/Alcedo_atthis.jpg", p3)
+        p3.write_bytes(b"occupied-by-other-file")
         occ_before = sha(p3)
         res4 = lib3.quarantine_restore([q3["id"]])
         check(not res4["restored"] and res4["failed"],

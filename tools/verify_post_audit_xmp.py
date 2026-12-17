@@ -27,7 +27,8 @@ def sha_file(p: Path) -> str:
 
 def make_jpg(dst: Path):
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(PROJ / "data/test_images/Alcedo_atthis.jpg", dst)
+    from PIL import Image
+    Image.new("RGB", (96, 64), (100, 150, 120)).save(dst, "JPEG", quality=88)
     return dst
 
 
