@@ -1,0 +1,1 @@
+zip: BirdTrace-1.0.0-rc-public-portable-win64.zip | entries: 297 | bytes: 759877837 | sha256: 317f4da81170914c2a85bf69e711a82c08e85087b64aaadd4eb29d89ce756687 | sec: 56.7

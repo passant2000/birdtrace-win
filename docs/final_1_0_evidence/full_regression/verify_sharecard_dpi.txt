@@ -1,0 +1,43 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_sharecard_dpi.py
+== 分享卡DPI矩阵回归(修复后) ==
+  —— QT_SCALE_FACTOR=1 ——
+  ✓ 1 陷阱·ISO400@1/50s(用户卡1): 宽583≈advance588 尾高31(数字) 完整
+  ✓ 1 陷阱·ISO12800@1/50s: 宽629≈advance634 尾高31(数字) 完整
+  ✓ 1 陷阱·ISO40000@1/50s: 宽629≈advance634 尾高31(数字) 完整
+  ✓ 1 正常·ISO10000@1/200s(用户卡2): 宽652≈advance657 尾高31(数字) 完整
+  ✓ 1 真溢出·超长串(缩字号后仍超): 宽870≤col_w880(advance1619) 正常省略
+  ✓ 1 长镜头ElideMiddle: 宽730≤880 (advance1187)
+ALL_OK
+  —— QT_SCALE_FACTOR=1.25 ——
+  ✓ 1.25 陷阱·ISO400@1/50s(用户卡1): 宽584≈advance588 尾高31(数字) 完整
+  ✓ 1.25 陷阱·ISO12800@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 1.25 陷阱·ISO40000@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 1.25 正常·ISO10000@1/200s(用户卡2): 宽654≈advance659 尾高31(数字) 完整
+  ✓ 1.25 真溢出·超长串(缩字号后仍超): 宽876≤col_w880(advance1623) 正常省略
+  ✓ 1.25 长镜头ElideMiddle: 宽730≤880 (advance1182)
+ALL_OK
+  —— QT_SCALE_FACTOR=1.5 ——
+  ✓ 1.5 陷阱·ISO400@1/50s(用户卡1): 宽584≈advance588 尾高31(数字) 完整
+  ✓ 1.5 陷阱·ISO12800@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 1.5 陷阱·ISO40000@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 1.5 正常·ISO10000@1/200s(用户卡2): 宽654≈advance659 尾高31(数字) 完整
+  ✓ 1.5 真溢出·超长串(缩字号后仍超): 宽876≤col_w880(advance1623) 正常省略
+  ✓ 1.5 长镜头ElideMiddle: 宽730≤880 (advance1182)
+ALL_OK
+  —— QT_SCALE_FACTOR=1.75 ——
+  ✓ 1.75 陷阱·ISO400@1/50s(用户卡1): 宽584≈advance588 尾高31(数字) 完整
+  ✓ 1.75 陷阱·ISO12800@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 1.75 陷阱·ISO40000@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 1.75 正常·ISO10000@1/200s(用户卡2): 宽654≈advance659 尾高31(数字) 完整
+  ✓ 1.75 真溢出·超长串(缩字号后仍超): 宽876≤col_w880(advance1623) 正常省略
+  ✓ 1.75 长镜头ElideMiddle: 宽730≤880 (advance1182)
+ALL_OK
+  —— QT_SCALE_FACTOR=2 ——
+  ✓ 2 陷阱·ISO400@1/50s(用户卡1): 宽584≈advance588 尾高31(数字) 完整
+  ✓ 2 陷阱·ISO12800@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 2 陷阱·ISO40000@1/50s: 宽631≈advance635 尾高31(数字) 完整
+  ✓ 2 正常·ISO10000@1/200s(用户卡2): 宽654≈advance659 尾高31(数字) 完整
+  ✓ 2 真溢出·超长串(缩字号后仍超): 宽876≤col_w880(advance1623) 正常省略
+  ✓ 2 长镜头ElideMiddle: 宽730≤880 (advance1182)
+ALL_OK
+===== 结论: 全过 PASS =====

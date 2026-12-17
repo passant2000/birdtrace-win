@@ -1,0 +1,89 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_auto_cull.py
+[A] sharpness: ISO 折算 / Tenengrad 合成图 / 头部圆 / 真实样片
+  ✓ ISO 800 → 1.0
+  ✓ ISO 1600 → 0.95
+  ✓ ISO 3200 → 0.90
+  ✓ ISO 极大 → 0.5 下限
+  ✓ ISO None/低值 → 1.0
+  ✓ 常数图分数≈0 (got 0.0)
+  ✓ 清晰竖条纹 > 高斯糊化 (got 986.1 vs 213.2)
+  ✓ 分数域 0–1000 (got 986.1)
+  ✓ 头部圆 mask 出分 (got 834.1478034944853)
+  ✓ eye=None → None(调用方回退)
+  ✓ vis<0.3 → None(调用方回退)
+  ✓ 真实样片整框回退出分 0–1000 (got 491.1595739941596)
+  ✓ ISO 折算乘在最终分上
+  ✓ 真实样片带检测器出分 (got 565.4720154803343)
+  ✓ 退化框(负宽高)→ None
+  · 实际分值: 整框回退=491.2 带检测器=565.4720154803343 ISO6400=417.5
+[B] plan_auto_cull: 门档 / 配额 / 同姿态簇 / 确定性
+  ✓ 门档 id=1 → pending/fail
+  ✓ 门档 id=2 → pending/unrecognized
+  ✓ 门档 id=3 → pending/low_conf
+  ✓ 门档 id=4 → pending/no_aesthetic
+  ✓ 门档 id=5 → pending/no_sharp
+  ✓ 门档 id=6 → reject/gate_aes
+  ✓ 门档 id=7 → reject/gate_sharp
+  ✓ 门档 id=8 → reject/nobird
+  ✓ 门档 id=9 → pending/fail
+  ✓ n=10 keep30/reject30 → 3/4/3 (got {'keep': 3, 'pending': 4, 'reject': 3})
+  ✓ keep=排名前 3 (got [7, 8, 9])
+  ✓ n=3 → 各 1 (got {'keep': 1, 'pending': 1, 'reject': 1})
+  ✓ 和>100% 缩到 ≤n (got {'keep': 5, 'pending': 0, 'reject': 5})
+  ✓ 70/70 → 5/0/5 (got {'keep': 5, 'pending': 0, 'reject': 5})
+  ✓ keep 100% 全保留
+  ✓ 全 0 比例 → 全待定
+  ✓ 空输入 → 空结构
+  ✓ 簇内最优保留原 tier
+  ✓ 簇内其余 same_pose 不要
+  ✓ 姿态远 → 不聚簇, 按配额 1 保留 1 待定
+  ✓ Δt>120s → 不聚簇, 按配额 1 保留 1 待定
+  ✓ 不同鸟种 → 不聚簇, 按配额 1 保留 1 待定
+  ✓ 簇代表(排序最优)保留原 tier=待定
+  ✓ 簇内其余 same_pose
+  ✓ 两次计算(输入乱序)结果一致
+[C] MarkUndo: 整批 label=自动预选; 旧调用行为不变
+species filled: 11171
+  ✓ undo label=自动预选 (got '自动预选')
+  ✓ 整批一步还原(2 张)
+  ✓ 撤销还原旧值 p0=pending
+  ✓ 撤销还原旧值 p1=''
+  ✓ 不带 label 时仍按 new_pick 推 (got '保留')
+species filled: 11171
+  ✓ 过片窗口有「自动预选…」按钮
+  ✓ 「自动预选…」打开对话框(模态)
+  ✓ 候选=8 张(已处理的 1 张不进) (got 8)
+  ✓ 预览行有「预计」 (got '预计：保留 0 · 待定 8 · 不要 0')
+  ✓ 清晰度行=待算 6 张(无框的 2 张不算) (got '清晰度：已有 0 张，待算 6 张')
+  ✓ 缺清晰度时「应用」禁用
+  ✓ 待算>0 时「计算清晰度」可点
+  ✓ 预览与 30/30 计划一致 (got '预计：保留 0 · 待定 8 · 不要 0')
+  ✓ worker 完成(用时 1.5s, 含模型推理)
+  ✓ 算完清晰度行=待算 0 (got '清晰度：已有 6 张，待算 0 张')
+  ✓ 算完「应用」可用
+  ✓ 6 张有框的都落了 sharpness (got 6 · [565.4720154803343, 557.4226005544667, 614.2441046616924, 644.8086695107, 696.6078489028642, 578.7395702720781, None, None])
+  ✓ 分数域 0–1000 (样本 [565.5, 557.4, 614.2])
+  ✓ 100%/0% 预览与计划一致 (got '预计：保留 3 · 待定 4 · 不要 1')
+  ✓ 改比例后预览变化 ('预计：保留 1 · 待定 6 · 不要 1' → '预计：保留 3 · 待定 4 · 不要 1')
+  ✓ 和>100% → 红字警告+「应用」禁用
+  ✓ 调回合法 → 警告消失+「应用」可用
+  ✓ 「应用」后对话框已 accept 关闭
+  ✓ 驱动器跑完(应用已点)
+  ✓ 对话框以 Accepted 结束
+  ✓ dlg.plan 与期望一致 (got {'keep': 3, 'pending': 4, 'reject': 1})
+  ✓ 库里 pick 与 plan 逐张一致 (8 张)
+  ✓ 已处理的 4 星+保留照片没被动
+  ✓ 自动预选没改任何星级
+  ✓ 状态行=自动预选已应用 (got '自动预选已应用')
+  ✓ 范围已重建回到第一张 (got '第 1 / 9')
+  ✓ Ctrl+Z 全部还原 (残留 [])
+  ✓ 状态行=已撤销 (got '已撤销')
+  ✓ 计算中关对话框不崩(stop+wait)
+  ✓ 截图子进程 light/1.0 (rc=0 )
+  ✓ 截图子进程 dark/1.0 (rc=0 )
+  ✓ 截图子进程 light/1.5 (rc=0 )
+  ✓ 截图子进程 dark/1.5 (rc=0 )
+  · 截图 9 张: autocull_cull_dark_1.0.png, autocull_cull_dark_1.5.png, autocull_cull_light_1.0.png, autocull_cull_light_1.5.png, autocull_dialog_computed_light_1.0.png, autocull_dialog_dark_1.0.png, autocull_dialog_dark_1.5.png, autocull_dialog_light_1.0.png, autocull_dialog_light_1.5.png
+  ✓ 对话框预览态截图 ≥4 张(100%/150% × 浅/深)
+
+ALL PASS

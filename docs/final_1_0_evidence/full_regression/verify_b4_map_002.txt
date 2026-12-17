@@ -1,0 +1,42 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b4_map_002.py
+Qt platform: windows
+PASS 真平台运行 (platform=windows)
+species filled: 11171
+PASS 基线 sidecar 带坐标 ({'name': '测试鸟点', 'lat': 30.1234, 'lon': 121.5678, 'note': '原备注', 'city': '上海市'})
+
+[1] SpotEditDialog 清空经纬度 → DB NULL + sidecar 同步
+PASS 编辑对话框加载原坐标
+PASS 清空后 DB lat/lon 为 NULL (lat=None, lon=None)
+PASS 同次保存其它字段保持兼容
+PASS 清空坐标后照片目录进入持久 dirty (['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_map2_liuq1mfz\\photos'])
+PASS flush 后 sidecar 坐标清空且名称更新 ({'name': '测试鸟点改名清空', 'lat': None, 'lon': None, 'note': '原备注', 'city': '上海市'})
+PASS sidecar 其它鸟点字段保留
+
+[2] 仅改名称保留坐标 / 更新坐标同步 sidecar
+PASS 只改名称保留坐标 (只改名字, 31.5, 120.25)
+PASS sidecar 名称更新且坐标保留 ({'name': '只改名字', 'lat': 31.5, 'lon': 120.25, 'note': '原备注', 'city': '上海市'})
+PASS 对话框更新坐标落库 (32.0, 118.0)
+PASS 更新坐标后 sidecar 同步 ({'name': '只改名字', 'lat': 32.0, 'lon': 118.0, 'note': '原备注', 'city': '上海市'})
+
+[3] update_spot 显式清空语义与向后兼容
+PASS update_spot(lat=None, lon=None) 兼容=保留坐标
+PASS clear_lat 只清纬度 (None, 118.0)
+PASS 单坐标清空后仅改名称保持语义
+PASS clear_coords=True 同时清空经纬度
+PASS 非空非法坐标文本按旧行为保留原值（不静默清空）
+
+[4] MapPage.refresh 清空坐标后不再给地图发 marker
+PASS 有坐标时刷新后 marker 含该鸟点 ([1])
+PASS 清空坐标后 refresh 不再发该 marker ([])
+PASS 鸟点仍在列表数据中但无坐标
+PASS on_page_hidden 仍保存视角
+
+[5] 删除鸟点不删照片；sidecar 清空 spot
+PASS 删除后 spots 行消失
+PASS 照片行保留且仅解除挂载 ({'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_b4_map2_liuq1mfz\\photos\\spot.jpg', 'spot_id': None})
+PASS 磁盘照片文件与照片数不变（不删照片）
+PASS 删除后 sidecar 该照片 spot=None (None)
+PASS 人工标注未被删除/覆盖
+
+MAP_002 SUMMARY: 0 failed
+MAP_002 RESULT: PASS

@@ -1,0 +1,71 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_release_licenses.py
+[1] 导入 make_release
+[PASS] collect_dependency_licenses 可导入(导入过程无构建副作用)
+[2] 真实 site_packages 收集
+licenses: pyside6-6.12.0: 1 个许可文件
+licenses: onnxruntime-directml-1.24.4: 1 个许可文件
+licenses: numpy-2.5.4: 16 个许可文件
+licenses: pillow-13.0.0: 1 个许可文件
+licenses: pillow_heif-1.8.1: 2 个许可文件
+licenses: pypinyin-0.55.0: 1 个许可文件
+licenses: babel-2.18.0: 1 个许可文件
+licenses: rawpy-0.27.1: 2 个许可文件
+licenses: blake3-1.0.11: 1 个许可文件
+licenses: pyinstaller-6.22.3: 1 个许可文件
+[PASS] numpy 被收集到
+[PASS] rawpy 被收集到
+[PASS] pyinstaller 被收集到
+[PASS] 依赖子目录 >= 8(实际收集 10 个)
+[PASS] requirements 里的 onnxruntime-directml 在依赖清单中(本机无许可文件时只打印跳过, 不失败)
+[3] 目录结构
+[PASS] 子目录名均为 <名小写>-<版本>([])
+[PASS] 每个发行版目录非空([])
+[PASS] rawpy 子目录含 LICENSE.LibRaw([WindowsPath('C:/Users/ZHAOHP~1/AppData/Local/Temp/bt_lic_ov7a3swq/licenses/rawpy-0.27.1/licenses/LICENSE.LibRaw')])
+[PASS] numpy 保持 dist-info 相对结构([WindowsPath('C:/Users/ZHAOHP~1/AppData/Local/Temp/bt_lic_ov7a3swq/licenses/numpy-2.5.4/licenses/LICENSE.txt')])
+[4] 容错
+licenses: PySide6 不在 site_packages(未安装), 跳过
+licenses: onnxruntime-directml 不在 site_packages(未安装), 跳过
+licenses: numpy 不在 site_packages(未安装), 跳过
+licenses: pillow 不在 site_packages(未安装), 跳过
+licenses: pillow-heif 不在 site_packages(未安装), 跳过
+licenses: pypinyin 不在 site_packages(未安装), 跳过
+licenses: babel 不在 site_packages(未安装), 跳过
+licenses: rawpy 不在 site_packages(未安装), 跳过
+licenses: blake3 不在 site_packages(未安装), 跳过
+licenses: PyInstaller 不在 site_packages(未安装), 跳过
+[PASS] 不存在的 site_packages → 返回 [] 不抛异常
+licenses: numpy-2.5.4: 16 个许可文件
+licenses: rawpy-0.27.1: 2 个许可文件
+licenses: pyinstaller-6.22.3: 1 个许可文件
+licenses: not-a-real-package-xyz 不在 site_packages(未安装), 跳过
+[PASS] 未知依赖名被跳过, 其余照常收集
+[5] 幂等
+licenses: pyside6-6.12.0: 1 个许可文件
+licenses: onnxruntime-directml-1.24.4: 1 个许可文件
+licenses: numpy-2.5.4: 16 个许可文件
+licenses: pillow-13.0.0: 1 个许可文件
+licenses: pillow_heif-1.8.1: 2 个许可文件
+licenses: pypinyin-0.55.0: 1 个许可文件
+licenses: babel-2.18.0: 1 个许可文件
+licenses: rawpy-0.27.1: 2 个许可文件
+licenses: blake3-1.0.11: 1 个许可文件
+licenses: pyinstaller-6.22.3: 1 个许可文件
+[PASS] 重复调用返回列表一致
+[PASS] 重复调用目录数不变(10)
+[6] 内部例外清单机制(LIC-001)
+[PASS] packaging/license_exceptions.json 合法([])
+[PASS] note 明确为 internal accepted-risk record; NOT a license grant
+[PASS] 仅收录 2 项已拍板资源(['amap:keyless-tiles', 'assets/map/china_provinces.json'])
+[PASS] 例外资源精确匹配，无通配符
+[PASS] 通配符例外被拒绝
+[7] 严格许可组件核对(LIC-002 fake dist)
+[PASS] fake dist 许可齐全 → ok([])
+[PASS] 组件清单/版本记录(['1.2.3', '2.0', '6.0'])
+[PASS] 例外项被记录(['amap:keyless-tiles', 'assets/map/china_provinces.json'])
+[PASS] 缺 beta 许可 → 失败并列出缺项([{'component': 'beta', 'normalized': 'beta', 'kind': 'license_missing', 'reason': 'no license files under licenses/ and not listed in license_exceptions.json'}])
+[PASS] china_provinces 无例外 → 失败并列缺项([{'component': 'assets/map/china_provinces.json', 'kind': 'exception_missing', 'reason': 'runtime data file has no license and no accepted-risk exception'}])
+[PASS] 精确例外条目允许且记录(['amap:keyless-tiles', 'assets/map/china_provinces.json', 'pip:gamma'])
+[8] 真实依赖严格核对
+[PASS] 真实收集的 licenses/ + 例外清单通过严格核对([] errs=[])
+===== PASS=26 =====
+ALL PASS

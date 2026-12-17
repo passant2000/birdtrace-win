@@ -1,0 +1,32 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_count_logic.py
+species filled: 11171
+[1] ref导入: {'batch_id': 1, 'added': 6, 'skipped_dup': 0, 'failed': 0, 'spots_created': 0, 'new_ids': [1, 2, 3, 4, 5, 6], 'cancelled': False, 'pure_raw_skipped': [], 'failures': [], 'warnings': [], 'symlink_dereferenced': [], 'sidecar': {'restored': 0, 'spots': 0, 'folders': 0, 'failed': [], 'partial': []}, 'file_rated': 0, 'pairs': 0}
+[1] 识别后计数
+  ✓ photo_count=6 (实际6)
+  ✓ 鸟种库n(6)=lifer数(6)
+  ✓ lifer编号连续1..6
+  ✓ 各鸟种照片数之和6 >= 照片数6(一照多鸟按种各计)
+  ✓ 普通翠鸟 n=1 与直查一致
+  ✓ 青山雀 n=1 与直查一致
+  ✓ 苍鹭 n=1 与直查一致
+  ✓ 绿头鸭 n=1 与直查一致
+  ✓ 麻雀 n=1 与直查一致
+  ✓ 戴胜 n=1 与直查一致
+  (测试图EXIF: 0/6 张有拍摄时间, 无EXIF时拍摄时间=导入时间)
+[2] 移除第一张(其鸟种若唯一则退出)
+  ✓ 移除后photo_count=5 (实际5)
+  ✓ 移除后编号仍连续无空洞
+  ✓ comkin1 已退出清单
+[3] 同批照片重新导入(同EXIF -> 编号恢复)
+  ✓ 新导入1张待识别 (实际1)
+  ✓ 重导入后编号连续
+  ✓ 重导入后鸟种集合与最初一致
+  (无EXIF图按重导入时间排位: comkin1 -> 第6位)
+[4] 全部移除 -> 归零
+  ✓ photo_count=0
+  ✓ lifer清单清空
+  ✓ 批次历史清空(编号归零)
+  ✓ 清空后再导入从新库开始
+  ✓ photo id 从#1重新开始
+
+ALL PASS

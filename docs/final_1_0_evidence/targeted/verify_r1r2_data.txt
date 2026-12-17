@@ -1,0 +1,69 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_r1r2_data.py
+
+[R1-1] 结构合法 move 日志 dst 指向图库外同内容文件
+PASS R1: 图库外 dst 被语义校验拒绝 (['invalid quarantine journal QEVIL1.json: entries[0] semantic validation failed: move dst is outside this quarantine operation directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r1_1_out\\q.jpg'])
+PASS R1: 图库外同内容文件/原文件/日志逐字节保留，未移动未删除
+
+[R1-2] move 日志 src/RAW src/dst 与数据库照片路径不一致
+PASS R1: main src 与 DB photos.path 不一致被拒绝 (['invalid quarantine journal QBADSRC.json: entries[0] semantic validation failed: move main src/dst does not match database photo path'])
+PASS R1: src 不一致场景所有受保护文件/日志逐字节不变
+PASS R1: RAW src 与 DB raw_path 不一致被拒绝 (['invalid quarantine journal QBADRAW.json: entries[0] semantic validation failed: move raw src does not match database raw_path'])
+PASS R1: RAW src 不一致场景所有文件/日志不变
+PASS R1: dst 与 op_id 不对应被拒绝 (['invalid quarantine journal QDSTA.json: entries[0] semantic validation failed: move dst is outside this quarantine operation directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r1_2_lib\\隔离区\\QOTHER\\q.jpg'])
+PASS R1: dst op_id 不对应场景所有文件/日志不变
+PASS R1: 已提交 quarantine.orig_path 不匹配被拒绝 (['invalid quarantine journal QCOMMIT.json: entries[0] semantic validation failed: move main src does not match quarantine.orig_path'])
+PASS R1: orig_path 不匹配场景隔离文件/日志不变
+
+[R1-3] restore 日志 qid/photo_id/quar_path/orig_path 不匹配
+PASS R1: restore RQBADQID 不匹配被拒绝 (['invalid quarantine journal RQBADQID.json: entries[0] semantic validation failed: restore qid 99999 not found in quarantine database'])
+PASS R1: restore RQBADQID 场景文件/日志/DB 全部不变
+PASS R1: restore RQBADPID 不匹配被拒绝 (['invalid quarantine journal RQBADPID.json: entries[0] semantic validation failed: restore photo_id 1000 does not match quarantine record'])
+PASS R1: restore RQBADPID 场景文件/日志/DB 全部不变
+PASS R1: restore RQBADSRC 不匹配被拒绝 (['invalid quarantine journal RQBADSRC.json: entries[0] semantic validation failed: restore main src does not match quarantine.quar_path'])
+PASS R1: restore RQBADSRC 场景文件/日志/DB 全部不变
+PASS R1: restore RQBADDST 不匹配被拒绝 (['invalid quarantine journal RQBADDST.json: entries[0] semantic validation failed: restore main dst does not match quarantine.orig_path'])
+PASS R1: restore RQBADDST 场景文件/日志/DB 全部不变
+
+[R1-4] tmp 越界 .qpart 用户文件 / dst 越界目录 qparts 清理
+PASS R1: tmp 指向图库外 .qpart 用户文件被拒绝 (['invalid quarantine journal QTMPBAD.json: entries[0] semantic validation failed: tmp is outside verified operation directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r1_4_out\\.q.jpg.qpart-deadbeef'])
+PASS R1: 图库外 .qpart 用户文件/源文件/日志逐字节不变
+PASS R1: _cleanup_tmp/_cleanup_qparts_for 无验证上下文时不删除外部文件
+PASS R1: dst 指向图库外目录被拒绝 (['invalid quarantine journal QDSTBAD.json: entries[0] semantic validation failed: move dst is outside this quarantine operation directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r1_4_out\\q.jpg'])
+PASS R1: 图库外目录内 .qpart 命名用户文件未被清理/修改
+
+[R1-5] 中文创建隔离日志→英文恢复 / 英文创建→中文恢复
+PASS R1: 语言切换 zh->en 恢复成功 ({'ok': True, 'errors': [], 'warnings': [], 'processed': 1})
+PASS R1: 语言切换 zh->en 原文件回滚完整、日志清理
+PASS R1: 语言切换 en->zh 恢复成功 ({'ok': True, 'errors': [], 'warnings': [], 'processed': 1})
+PASS R1: 语言切换 en->zh 原文件回滚完整、日志清理
+
+[R1-6] 路径规范化逃逸 / junction 越界 fail closed
+PASS R1: 规范化..越界路径被拒绝 (['invalid quarantine journal QESC1.json: entries[0] semantic validation failed: move dst is outside this quarantine operation directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r1_6_lib\\隔离区\\QESC1\\..\\..\\r1_6_out\\q.jpg'])
+PASS R1: 规范化越界场景外部同内容文件逐字节保留
+PASS R1: junction 指向库外时 dst 被拒绝 (['invalid quarantine journal QJUNC1.json: entries[0] semantic validation failed: move path contains symlink/junction/reparse point'])
+PASS R1: junction 场景库外同内容文件逐字节保留
+
+[R1-7] 存在非法日志时整体阻断：合法日志/文件也不处理不清理
+PASS R1: 混合目录存在非法日志时整体阻断恢复 ({'ok': False, 'errors': ['invalid quarantine journal QBADMIX.json: entries[0] semantic validation failed: move dst is outside this quarantine operation directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r1_7_out\\q.jpg'], 'warnings': [], 'processed': 0})
+PASS R1: 整体阻断时合法日志也不回滚/不移动任何文件，日志原件全部保留
+
+[R2-core] Sidecar partial/failed 结果传递到导入统计
+PASS R2: 全未知 Sidecar 不阻止照片导入 (added=1, failed=0)
+PASS R2: 全未知进入 failed 并保留 未识别代码/跳过数/诊断 ([{'photo_id': 1, 'file_hash': '3e03d7f2a54f57e40c93e6450f0581ff695b47fe', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r2_unknown_src', 'error': 'unrecognized sidecar species codes: FUTURE_A, FUTURE_B', 'unrecognized_codes': ['FUTURE_A', 'FUTURE_B'], 'records_skipped': 2, 'diagnostic': 'sidecar records have no species code recognized by the current species library: FUTURE_A, FUTURE_B'}])
+PASS R2: 全未知回填后原 Sidecar 文件保留（字节不变）
+PASS R2: 全未知时其他安全字段（rating）仍正常回填
+PASS R2: 混合 Sidecar 照片正常入库（不整批失败）
+PASS R2: 混合条目进入 partial 并保留诊断 ([{'photo_id': 1, 'file_hash': '3e03d7f2a54f57e40c93e6450f0581ff695b47fe', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r2_mixed_src', 'unrecognized_codes': ['UNKNOWN_X', 'UNKNOWN_Y'], 'records_skipped': 2, 'diagnostic': 'some sidecar records were skipped: 2 record(s), unrecognized species codes: UNKNOWN_X, UNKNOWN_Y'}])
+PASS R2: 混合条目只入库当前物种库可识别记录 (['KNOWN2'])
+PASS R2: 未知 major Sidecar 不阻止照片导入
+PASS R2: 未知 major 明确进入 failed 且错误含 unsupported_version ([{'photo_id': 1, 'file_hash': '3e03d7f2a54f57e40c93e6450f0581ff695b47fe', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r2_major_src', 'error': 'sidecar unsupported_version: unsupported sidecar major version 2 (birdtrace-sidecar/2)'}])
+PASS R2: 未知 major 原始 Sidecar 逐字节保留
+PASS R2: 正常回填无失败/无部分 ({'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []})
+PASS R2: 正常完整回填 partial 为空
+PASS R2: 正常回填记录与星级正确
+PASS R2: 多张混合导入成功计 4、整批失败 0 (added=4, failed=0)
+PASS R2: 多张混合 Sidecar 计数正确 restored=2 partial=1 failed=2 (2/1/2)
+PASS R2: 多张混合 partial 条目精确到照片/代码 ([{'photo_id': 2, 'file_hash': 'cc6ab097cb29ce9c0722a204782091da50b8f3ef', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_r1r2_data_c6k0ol1a\\r2_multi_ok', 'unrecognized_codes': ['UNKNOWN_X'], 'records_skipped': 1, 'diagnostic': 'some sidecar records were skipped: 1 record(s), unrecognized species codes: UNKNOWN_X'}])
+PASS R2: 多张混合中未知 major 原文件保留
+
+R1R2_DATA RESULT: PASS

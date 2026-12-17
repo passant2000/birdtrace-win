@@ -1,0 +1,49 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_recovery_marker_fail.py
+[PASS] I(1) read-only dir: _cb_flow blocked -- blocked
+[PASS] I(1) permission: flow blocked at C-B (stay C-B), explicit error surfaced -- {'kind': 'cb_baseline_write_failed', 'message': "[Errno 13] Permission denied: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Lo
+[PASS] I(1) permission: no planned marker; no official baseline file
+[PASS] I(1) permission: no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] I(1) permission: no catalog.corrupt-* / catalog.restoring-* created
+[PASS] I(1) permission: backup untouched
+[PASS] I(1) permission: next start T0 sees no marker -> normal flow -- no_marker
+[PASS] I(2) disk full ENOSPC: _cb_flow blocked -- blocked
+[PASS] I(2) ENOSPC: flow blocked at C-B (stay C-B), explicit error surfaced -- {'kind': 'cb_baseline_write_failed', 'message': '[Errno 28] No space left on device'}
+[PASS] I(2) ENOSPC: no planned marker; no official baseline file
+[PASS] I(2) ENOSPC: no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] I(2) ENOSPC: no catalog.corrupt-* / catalog.restoring-* created
+[PASS] I(2) ENOSPC: backup untouched
+[PASS] I(2) ENOSPC: next start T0 sees no marker -> normal flow -- no_marker
+[PASS] I(3) write error mid-tmp: _cb_flow blocked -- blocked
+[PASS] I(3) write: flow blocked at C-B (stay C-B), explicit error surfaced -- {'kind': 'cb_baseline_write_failed', 'message': '[Errno 5] Input/output error'}
+[PASS] I(3) write: no planned marker; no official baseline file
+[PASS] I(3) write: no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] I(3) write: no catalog.corrupt-* / catalog.restoring-* created
+[PASS] I(3) write: backup untouched
+[PASS] I(3) write: next start T0 sees no marker -> normal flow -- no_marker
+[PASS] I(3) failed baseline tmp cleaned up -- tmps=[]
+[PASS] I(4) fsync error: _cb_flow blocked -- blocked
+[PASS] I(4) fsync: flow blocked at C-B (stay C-B), explicit error surfaced -- {'kind': 'cb_baseline_write_failed', 'message': '[Errno 5] Input/output error'}
+[PASS] I(4) fsync: no planned marker; no official baseline file
+[PASS] I(4) fsync: no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] I(4) fsync: no catalog.corrupt-* / catalog.restoring-* created
+[PASS] I(4) fsync: backup untouched
+[PASS] I(4) fsync: next start T0 sees no marker -> normal flow -- no_marker
+[PASS] I(5) atomic rename error: _cb_flow blocked -- blocked
+[PASS] I(5) rename: flow blocked at C-B (stay C-B), explicit error surfaced -- {'kind': 'cb_baseline_write_failed', 'message': '[Errno 5] rename failed (mock)'}
+[PASS] I(5) rename: no planned marker; no official baseline file
+[PASS] I(5) rename: no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] I(5) rename: no catalog.corrupt-* / catalog.restoring-* created
+[PASS] I(5) rename: backup untouched
+[PASS] I(5) rename: next start T0 sees no marker -> normal flow -- no_marker
+[PASS] I(6a) state update failure -> immediately stopped (blocked/marker_write_failed) -- blocked/marker_write_failed
+[PASS] I(6a) no advance & no rollback: marker stage still archived; no T; archives intact
+[PASS] I(6a) next start continues (timing-B facts) -> completed -- completed/
+[PASS] I(6b) failure after landing (before persisting new_db_installed) -> blocked -- blocked/marker_write_failed
+[PASS] I(6b) disk facts: D landed == backup; marker still backup_tmp_ready; T gone
+[PASS] I(6b) next start (G13 timing-B) -> completed, no re-copy -- completed/
+[FAIL] I(7) F1 atomic-replace crash injection re-run (P-3 script, 100/pt) -> PASS -- rc=1 ['------------------------------------------------------------------------', 'elapsed: 383.2s', 'P-3 RESULT: FAIL (6 failing cells)']
+[PASS] I(7) scope note: F1 only, NOT F2 OS crash / F3 power loss
+------------------------------------------------------------------------
+I SUMMARY: 43 passed, 1 failed
+  FAILED: I(7) F1 atomic-replace crash injection re-run (P-3 script, 100/pt) -> PASS
+I RESULT: FAIL

@@ -1,0 +1,37 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_ci.py
+  PASS ci.yml 无制表符
+  PASS 触发条件 push/pull_request 保留
+  PASS jobs: static-checks + security-checks + functional-checks 结构存在
+  PASS 静态/功能步骤使用 !cancelled() 保证前序失败时仍执行后续检查
+  PASS secrets 扫描置于独立 security-checks job（不被其他检查失败跳过）
+  PASS 保留/包含: compileall
+  PASS 保留/包含: check_undef_names.py
+  PASS 保留/包含: check_dead_code.py
+  PASS 保留/包含: check_i18n_static.py
+  PASS 保留/包含: check_secrets.py --tracked-only
+  PASS 保留/包含: windows-latest
+  PASS 保留/包含: actions/checkout@v4
+  PASS 保留/包含: actions/setup-python@v5
+  PASS 保留/包含: python-version: "3.13"
+  PASS ci.yml 引用的 tools 脚本均存在（43 个，缺 []）
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_priv_001.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_xmp_001.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_pack_001_002.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_pkg_001.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_lic_001_002.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_config_sec.py
+  PASS 精选 B6 验证脚本纳入 CI: verify_b6_placeholder_smoke.py
+  PASS 精选 B2/B3/B5 无 Qt 脚本纳入 CI: verify_b2_ai_001.py
+  PASS 精选 B2/B3/B5 无 Qt 脚本纳入 CI: verify_b2_fs_001.py
+  PASS 精选 B2/B3/B5 无 Qt 脚本纳入 CI: verify_b2_tag_001.py
+  PASS 精选 B2/B3/B5 无 Qt 脚本纳入 CI: verify_b3_db_007.py
+  PASS 精选 B2/B3/B5 无 Qt 脚本纳入 CI: verify_b3_fs_003.py
+  PASS 精选 B2/B3/B5 无 Qt 脚本纳入 CI: verify_b3_journal_exporter.py
+  PASS 精选 B2/B3/B5 无 Qt 脚本纳入 CI: verify_b5_db_stats.py
+  PASS CI 安装轻量依赖 pillow/pillow-heif/pypinyin/blake3
+  PASS 占位模型冒烟纳入 CI
+  PASS 注释说明真实模型/冻结包单独验收与各批合并后核对脚本清单
+  PASS 无引用不存在脚本的 run 行([])
+
+NOTE: 本机无 PyYAML，未做 YAML 解析器级校验；已做结构/引用检查。 lead 已核对合并后的 CI 精选脚本清单（B4 与 B5 界面类依赖 Qt/模型，不纳入无头 CI）。
+ALL PASS

@@ -1,0 +1,8 @@
+CODE_COMMIT=3b33b3887a7af6a56ef0354304e4a5579923a45c
+BRANCH=release/1.0-final
+ZIP=releases/BirdTrace-1.0.0-rc-public-portable-win64.zip
+317f4da81170914c2a85bf69e711a82c08e85087b64aaadd4eb29d89ce756687 *releases/BirdTrace-1.0.0-rc-public-portable-win64.zip
+31a5758acac9addd8d4a837fe37bc967e07e65d34195fa06852b0d049502e670 *packaging/dist-public/birdtrace/鸟迹BirdTrace.exe
+1ff29abd91ab720f86ccae2a87f37500edfd71ed596e4f182fa48fe5c8af464c *assets/data/data_manifest.json
+DIST_FILES=296
+DIST_BYTES=1219062242

@@ -1,0 +1,32 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_config_sec.py
+[1] 设置页说明行（源码）
+  PASS settings_page 含「credential_hint_map」
+  PASS settings_page 含「credential_hint_cf」
+  PASS settings_page 含「明文保存，不是加密」
+  PASS settings_page 含「不是加密」
+  PASS settings_page 含「公开版不内置任何」
+  PASS settings_page 含「个人包可能内置」
+  PASS settings_page 含「删除部署不等于清除」
+  PASS settings_page 含「CDN/浏览器缓存」
+[2] NOTICE 残余风险披露
+  PASS NOTICE 含「公开构建（`--public`）不含」
+  PASS NOTICE 含「个人构建可把构建机本地凭据打进包内」
+  PASS NOTICE 含「不是加密」
+  PASS NOTICE 含「XOR + Base64」
+  PASS NOTICE 含「不轮换已有 Key」
+  PASS NOTICE 含「不重构」
+  PASS NOTICE 含「已接受风险」
+  PASS NOTICE 含「不构成任何第三方许可」
+[3] site_sync 混淆实现不称为加密/开源树无内置凭据
+  PASS 混淆/反混淆函数保留（维持现状）
+  PASS site_sync 未把混淆宣称为加密(0 处否定语境)
+  PASS 工作树无内置 CF 凭据（开源/公开树默认空）
+[4] 公开构建 spec 排除凭据模块
+  PASS 公开构建通过 BT_PUBLIC_BUILD 排除凭据模块
+[5] 设置页真实窗口说明行可见
+  PASS 凭据说明行在设置页可见
+  PASS 地图卡片说明行文案完整
+  PASS 同步卡片说明行文案完整
+
+NOTE: 按拍板 5.13 维持现状，未轮换 Key/未重构凭据存储/未宣称风险消除
+ALL PASS

@@ -1,0 +1,18 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_b1_misc.py
+[PASS] DB-004 main connection foreign_keys=ON -- fk=1
+[PASS] DB-004 worker-thread connection foreign_keys=ON -- fk=1 thread=42028
+[PASS] DB-004 FK enforced on connection (inserting orphan record fails)
+[PASS] DB-004 startup foreign_key_check reports orphans, does not delete -- rows=1 notices=['启动完整性检查：发现 1 条历史外键孤立记录（只报告，不删除）'] left=1
+backup: catalog-20261217-222540.db
+backup: catalog-20261217-222541.db
+[PASS] DB-002 second-granularity backup names & two backups in same minute do not overwrite -- p1=catalog-20261217-222540.db p2=catalog-20261217-222541.db
+[PASS] DB-002 backups pass quick_check
+backup failed: mock manual backup failure
+[PASS] DB-003 manual backup failure returns None (no silent success)
+[PASS] DB-008 only tags exists -> photo_tags auto-created
+[PASS] DB-008 tags row preserved
+[PASS] DB-008 only collections exists -> collection_photos auto-created
+[PASS] DB-008 idempotent re-open, row counts unchanged -- {'photos': 1, 'tags': 1, 'collections': 1, 'photo_tags': 0, 'collection_photos': 0}
+------------------------------------------------------------------------
+MISC SUMMARY: 11 passed, 0 failed
+MISC RESULT: PASS

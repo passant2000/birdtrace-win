@@ -1,0 +1,1136 @@
+[
+  {
+    "name": "verify_perf.py",
+    "rc": 124,
+    "sec": 900.1,
+    "error": "timeout 900s",
+    "shard": 1
+  },
+  {
+    "name": "verify_distribution_map.py",
+    "rc": 1,
+    "sec": 48.9,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_auto_cull.py",
+    "rc": 0,
+    "sec": 83.4,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_spot_segments.py",
+    "rc": 0,
+    "sec": 71.0,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_db_recovery_crash.py",
+    "rc": 0,
+    "sec": 11.7,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_static_site.py",
+    "rc": 0,
+    "sec": 48.2,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_marks_value.py",
+    "rc": 0,
+    "sec": 39.4,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_day_card.py",
+    "rc": 0,
+    "sec": 30.1,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_temp_id.py",
+    "rc": 0,
+    "sec": 19.5,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_dml_fix.py",
+    "rc": 0,
+    "sec": 22.7,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_b6_db_005.py",
+    "rc": 0,
+    "sec": 20.9,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_check_secrets_sql_exempt.py",
+    "rc": 0,
+    "sec": 0.2,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_r1r2_ui.py",
+    "rc": 0,
+    "sec": 2.9,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_yearbook.py",
+    "rc": 0,
+    "sec": 15.1,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_scroll_restore.py",
+    "rc": 0,
+    "sec": 16.1,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_batch_share.py",
+    "rc": 0,
+    "sec": 16.7,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_culling_fix.py",
+    "rc": 0,
+    "sec": 12.5,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_timeline_reorg.py",
+    "rc": 0,
+    "sec": 13.5,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_b4_async_001.py",
+    "rc": 0,
+    "sec": 10.3,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_xmp.py",
+    "rc": 0,
+    "sec": 11.6,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_app_update.py",
+    "rc": 0,
+    "sec": 8.1,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_window_management.py",
+    "rc": 0,
+    "sec": 7.9,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_sharecard_dpi.py",
+    "rc": 0,
+    "sec": 7.2,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_spot_detail.py",
+    "rc": 0,
+    "sec": 6.2,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_db_reconcile_convergence.py",
+    "rc": 0,
+    "sec": 1.4,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_rarity_score.py",
+    "rc": 0,
+    "sec": 6.2,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_db_recovery_partial_archive.py",
+    "rc": 0,
+    "sec": 1.3,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_share_layout.py",
+    "rc": 0,
+    "sec": 4.9,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_db_startup_backup.py",
+    "rc": 0,
+    "sec": 0.9,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_b2_fs_001.py",
+    "rc": 0,
+    "sec": 0.6,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_b3_queue_001.py",
+    "rc": 0,
+    "sec": 0.7,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_b3_fs_003.py",
+    "rc": 0,
+    "sec": 0.6,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_b2_ai_001.py",
+    "rc": 0,
+    "sec": 0.4,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_post_audit_p0.py",
+    "rc": 0,
+    "sec": 1.8,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_post_audit_data_pack.py",
+    "rc": 0,
+    "sec": 1.1,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_release_licenses.py",
+    "rc": 0,
+    "sec": 1.7,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_rarity_pct.py",
+    "rc": 0,
+    "sec": 0.6,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_public_docs.py",
+    "rc": 0,
+    "sec": 0.2,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_b6_ci.py",
+    "rc": 0,
+    "sec": 0.2,
+    "error": "",
+    "shard": 1
+  },
+  {
+    "name": "verify_db_recovery_marker_fail.py",
+    "rc": 1,
+    "sec": 384.9,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_dup_cull.py",
+    "rc": 4294967295,
+    "sec": 356.7,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b5_ui_core.py",
+    "rc": 0,
+    "sec": 17.7,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_ops_journal_recovery.py",
+    "rc": 1,
+    "sec": 10.0,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b3_journal_exporter.py",
+    "rc": 0,
+    "sec": 6.0,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_aesthetic.py",
+    "rc": 0,
+    "sec": 53.7,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_i18n.py",
+    "rc": 0,
+    "sec": 81.2,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_sidecar.py",
+    "rc": 0,
+    "sec": 39.8,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_db_reconcile_journal_integrity.py",
+    "rc": 0,
+    "sec": 3.6,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_import_enh.py",
+    "rc": 0,
+    "sec": 34.1,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_culling.py",
+    "rc": 0,
+    "sec": 33.2,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_timeline_select.py",
+    "rc": 0,
+    "sec": 28.8,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_timeline_wall.py",
+    "rc": 0,
+    "sec": 31.7,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_r1r2_data.py",
+    "rc": 0,
+    "sec": 3.5,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_count_logic.py",
+    "rc": 0,
+    "sec": 20.8,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_review_perf.py",
+    "rc": 0,
+    "sec": 27.3,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_rating_writeback.py",
+    "rc": 0,
+    "sec": 19.9,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_multibird.py",
+    "rc": 0,
+    "sec": 13.5,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b5_cross.py",
+    "rc": 0,
+    "sec": 4.1,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_db_recovery_baseline_rebuild.py",
+    "rc": 0,
+    "sec": 2.8,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_db_b1_misc.py",
+    "rc": 0,
+    "sec": 1.1,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_share_exif.py",
+    "rc": 0,
+    "sec": 14.0,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_nav_drag.py",
+    "rc": 0,
+    "sec": 12.2,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_post_audit_windows.py",
+    "rc": 0,
+    "sec": 4.6,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_cull_mode.py",
+    "rc": 0,
+    "sec": 13.9,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_review_keys.py",
+    "rc": 0,
+    "sec": 9.4,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_rerecog_region.py",
+    "rc": 0,
+    "sec": 8.2,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_timeline_chips.py",
+    "rc": 0,
+    "sec": 11.7,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_db_recovery_fk_history.py",
+    "rc": 0,
+    "sec": 2.5,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_post_audit_quarantine.py",
+    "rc": 0,
+    "sec": 5.5,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_pinyin.py",
+    "rc": 0,
+    "sec": 6.2,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b4_map_002.py",
+    "rc": 0,
+    "sec": 7.9,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b6_placeholder_smoke.py",
+    "rc": 0,
+    "sec": 4.6,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_scan_import.py",
+    "rc": 0,
+    "sec": 2.7,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b3_fs_005.py",
+    "rc": 0,
+    "sec": 0.6,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_atomic_write.py",
+    "rc": 0,
+    "sec": 0.6,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_site_sync.py",
+    "rc": 1,
+    "sec": 1.4,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_iucn_status.py",
+    "rc": 0,
+    "sec": 1.3,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b2_map_001.py",
+    "rc": 0,
+    "sec": 0.7,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_guide.py",
+    "rc": 0,
+    "sec": 0.2,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_b6_lic_001_002.py",
+    "rc": 0,
+    "sec": 0.2,
+    "error": "",
+    "shard": 2
+  },
+  {
+    "name": "verify_db_recovery_marker_durability.py",
+    "rc": 1,
+    "sec": 302.5,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_yearbook_v2.py",
+    "rc": 0,
+    "sec": 334.0,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_temp_id_page.py",
+    "rc": 0,
+    "sec": 147.0,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_site_offline.py",
+    "rc": 0,
+    "sec": 146.9,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_data_pack.py",
+    "rc": 0,
+    "sec": 64.0,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_year_review_tabs.py",
+    "rc": 0,
+    "sec": 61.3,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_db_startup_gate.py",
+    "rc": 0,
+    "sec": 22.5,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_export.py",
+    "rc": 0,
+    "sec": 41.7,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_concurrent_recog.py",
+    "rc": 0,
+    "sec": 23.8,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_sample_library.py",
+    "rc": 0,
+    "sec": 32.5,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_burst_ops.py",
+    "rc": 0,
+    "sec": 16.6,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_det_recall.py",
+    "rc": 0,
+    "sec": 11.9,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_batch_ops.py",
+    "rc": 0,
+    "sec": 25.6,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_crosscheck_ui.py",
+    "rc": 0,
+    "sec": 9.7,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_round5_rename_fix.py",
+    "rc": 0,
+    "sec": 62.9,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_dex_features.py",
+    "rc": 0,
+    "sec": 8.9,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b3_journal_raw_001.py",
+    "rc": 0,
+    "sec": 1.8,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_db_migration_backup_ownership.py",
+    "rc": 0,
+    "sec": 1.6,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_collections.py",
+    "rc": 0,
+    "sec": 14.0,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_burst.py",
+    "rc": 0,
+    "sec": 15.2,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_feedback_test3.py",
+    "rc": 0,
+    "sec": 10.0,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b5_db_stats.py",
+    "rc": 0,
+    "sec": 1.2,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_life.py",
+    "rc": 0,
+    "sec": 8.3,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_share_dialog.py",
+    "rc": 0,
+    "sec": 8.1,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b4_exit.py",
+    "rc": 0,
+    "sec": 8.2,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_home.py",
+    "rc": 0,
+    "sec": 7.5,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_footprint_layout.py",
+    "rc": 0,
+    "sec": 8.6,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_spot_poi.py",
+    "rc": 1,
+    "sec": 5.6,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b3_db_007.py",
+    "rc": 0,
+    "sec": 1.1,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b5_media_exif.py",
+    "rc": 0,
+    "sec": 4.1,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b3_fs_002_004.py",
+    "rc": 0,
+    "sec": 0.6,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b2_tag_001.py",
+    "rc": 0,
+    "sec": 0.5,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_post_audit_xmp.py",
+    "rc": 0,
+    "sec": 2.3,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_sp_regions.py",
+    "rc": 0,
+    "sec": 1.0,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_post_audit_p2.py",
+    "rc": 1,
+    "sec": 2.2,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_zip_release.py",
+    "rc": 0,
+    "sec": 1.6,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_post_audit_io_packaging.py",
+    "rc": 0,
+    "sec": 1.0,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b6_priv_001.py",
+    "rc": 0,
+    "sec": 0.8,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b6_xmp_001.py",
+    "rc": 0,
+    "sec": 0.8,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_b5_meta_001_wic.py",
+    "rc": 0,
+    "sec": 0.8,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_usb_scenario.py",
+    "rc": 2,
+    "sec": 0.2,
+    "error": "",
+    "shard": 3
+  },
+  {
+    "name": "verify_prefs_memory.py",
+    "rc": 1,
+    "sec": 63.0,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_relink.py",
+    "rc": 0,
+    "sec": 29.5,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_migration.py",
+    "rc": 1,
+    "sec": 166.9,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_grid_virtual.py",
+    "rc": 0,
+    "sec": 119.3,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_species_map_fix.py",
+    "rc": 0,
+    "sec": 126.6,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_rebox.py",
+    "rc": 0,
+    "sec": 160.7,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b3_journal_importer.py|D:/tmp2/_imp_full",
+    "rc": 127,
+    "sec": 0,
+    "error": "missing script",
+    "shard": 4
+  },
+  {
+    "name": "verify_shell_state.py",
+    "rc": 0,
+    "sec": 99.3,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_db_migration_db008.py",
+    "rc": 0,
+    "sec": 2.2,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_db_migration_db008_schema.py",
+    "rc": 0,
+    "sec": 2.0,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_file_rating.py",
+    "rc": 0,
+    "sec": 42.0,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_best18.py",
+    "rc": 0,
+    "sec": 39.8,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_year_review.py",
+    "rc": 0,
+    "sec": 29.3,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_crosscheck_data.py",
+    "rc": 0,
+    "sec": 5.2,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_round5_export_ui.py",
+    "rc": 1,
+    "sec": 28.3,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_notify_undo.py",
+    "rc": 0,
+    "sec": 22.9,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_db_reconcile_file_safety.py",
+    "rc": 0,
+    "sec": 2.9,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_video.py",
+    "rc": 0,
+    "sec": 44.4,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_db_recovery_tmp_ownership.py",
+    "rc": 0,
+    "sec": 3.2,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_timeline_ctxmenu.py",
+    "rc": 0,
+    "sec": 21.0,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_offline.py",
+    "rc": 0,
+    "sec": 15.5,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_timeline_cols.py",
+    "rc": 1,
+    "sec": 9.8,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_yearbook_preview.py",
+    "rc": 0,
+    "sec": 15.0,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_collections_io.py",
+    "rc": 0,
+    "sec": 14.3,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_viewer.py",
+    "rc": 0,
+    "sec": 11.0,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_import_confirm.py",
+    "rc": 0,
+    "sec": 13.9,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_feedback2.py",
+    "rc": 0,
+    "sec": 13.4,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_grid_tiers.py",
+    "rc": 0,
+    "sec": 10.1,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b2_tax_001.py",
+    "rc": 0,
+    "sec": 3.0,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_ops_journal_writer.py",
+    "rc": 0,
+    "sec": 2.3,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_post_audit_sidecar.py",
+    "rc": 0,
+    "sec": 2.7,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_iucn_optional.py",
+    "rc": 0,
+    "sec": 3.7,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b3_imp_003.py",
+    "rc": 0,
+    "sec": 0.5,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b2_share_001.py",
+    "rc": 0,
+    "sec": 0.4,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_final_acceptance_fixes.py",
+    "rc": 0,
+    "sec": 2.6,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_db_reconcile_audit.py",
+    "rc": 0,
+    "sec": 0.5,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b6_config_sec.py",
+    "rc": 0,
+    "sec": 1.7,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b6_pkg_001.py",
+    "rc": 0,
+    "sec": 1.4,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_site_settings.py",
+    "rc": 0,
+    "sec": 0.7,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b6_pack_001_002.py",
+    "rc": 0,
+    "sec": 0.6,
+    "error": "",
+    "shard": 4
+  },
+  {
+    "name": "verify_b2_cull_001.py",
+    "rc": 0,
+    "sec": 0.3,
+    "error": "",
+    "shard": 4
+  }
+]

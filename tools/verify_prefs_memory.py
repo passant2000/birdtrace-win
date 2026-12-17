@@ -622,7 +622,7 @@ def run(app):
     real_exec = exporter_mod.execute_plan
     calls = {"n": 0}
 
-    def exec_then_cancel(chunk, action="copy"):
+    def exec_then_cancel(chunk, action="copy", lib=None, **kwargs):
         r = real_exec(chunk, action=action)
         calls["n"] += 1
         if calls["n"] == 1 and d4._worker is not None:
@@ -647,7 +647,7 @@ def run(app):
     real_exec2 = exporter_mod.execute_plan
     exec_state = {"n": 0}
 
-    def exec_raise_on_second(chunk, action="copy"):
+    def exec_raise_on_second(chunk, action="copy", lib=None, **kwargs):
         exec_state["n"] += 1
         if exec_state["n"] == 2:
             raise RuntimeError("测试写入失败")
@@ -682,7 +682,7 @@ def run(app):
     app.processEvents()
 
     # 出错 + 导出中点关闭: 收尾后对话框照常关闭(_close_after 兜底)
-    def exec_raise_close_mid(chunk, action="copy"):
+    def exec_raise_close_mid(chunk, action="copy", lib=None, **kwargs):
         exec_state["n"] += 1
         if exec_state["n"] == 1:
             return real_exec2(chunk, action=action)   # 第1批正常

@@ -1,0 +1,21 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_site_offline.py
+QFontDatabase: Cannot find font directory D:/tmp2/_impl_41/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+[2440:10676:1217/222054.001:ERROR:../../../qtwebengine/src/3rdparty/chromium/gpu/ipc/service/gpu_channel_manager.cc:920] Failed to create GLES3 context, fallback to GLES2.
+[2440:10676:1217/222054.064:ERROR:../../../qtwebengine/src/3rdparty/chromium/gpu/ipc/service/gpu_channel_manager.cc:931] ContextResult::kFatalFailure: Failed to create shared context for virtualization.
+[2440:10676:1217/222055.120:ERROR:../../../qtwebengine/src/3rdparty/chromium/gpu/ipc/service/gpu_channel_manager.cc:920] Failed to create GLES3 context, fallback to GLES2.
+[2440:10676:1217/222055.120:ERROR:../../../qtwebengine/src/3rdparty/chromium/gpu/ipc/service/gpu_channel_manager.cc:931] ContextResult::kFatalFailure: Failed to create shared context for virtualization.
+[2440:10676:1217/222055.222:ERROR:../../../qtwebengine/src/3rdparty/chromium/gpu/ipc/service/gpu_channel_manager.cc:920] Failed to create GLES3 context, fallback to GLES2.
+[2440:10676:1217/222055.222:ERROR:../../../qtwebengine/src/3rdparty/chromium/gpu/ipc/service/gpu_channel_manager.cc:931] ContextResult::kFatalFailure: Failed to create shared context for virtualization.
+species filled: 11171
+  ✓ 接管者=站点 sw.js (http://127.0.0.1:1253/sw.js)
+  ✓ SW 已 activated (activated)
+  ✓ 断网 reload 后首页标题从缓存渲染 ('离线测试员 · BirdTrace')
+  ✓ 断网 reload 后仍是首页 (index)
+  ✓ 离线导航 life.html loadFinished (True)
+  ✓ 离线生涯清单页标题 ('生涯清单 · BirdTrace')
+  ✓ 离线生涯清单行数 2.0==lifers 2
+  ✓ 离线期间 SW 仍接管页面
+
+ALL PASS
+Release of profile requested but WebEnginePage still not deleted. Expect troubles !

@@ -1,0 +1,157 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_crosscheck_data.py
+
+[A1] XMP 写回后完整身份刷新 + Sidecar 导出/回填强指纹一致
+PASS XMP/EXIF 星级写回成功 ([])
+PASS DB file_hash 与当前文件快速指纹一致
+PASS A1: DB strong_hash 与当前文件完整 SHA-256 一致（不再保留旧强哈希）
+PASS DB size/mtime 与同一份文件一致
+PASS strong_hash 等于整个新文件字节 SHA-256
+PASS Sidecar 条目包含刷新后的 fast hash 与一致 content_sha256
+PASS Sidecar 跨库回填通过强指纹校验并恢复星级 ({'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []}, rating=4)
+PASS 构造快速指纹/大小/mtime不变的文件
+PASS A1: 中间字节变化时即使快速指纹/size/mtime不变也刷新 strong_hash
+
+[A2/A3] 身份刷新失败可靠入队 + 坏条目保留/诊断/不阻塞有效条目
+PASS 文件缺失也可靠入队 ({'ok': False, 'changed': None, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'error': "identity snapshot failed: [WinError 2] 系统找不到指定的文件。: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_rb9v4avl\\\\a2_src\\\\p1.jpg'", 'queued': True, 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_lib\\recovery_reports\\diag_corrupt_p1.jpg_identity_20261217-222614_602a850b.json', 'queue_error': ''})
+PASS 恢复文件后队列处理成功并清理 ({'ok': True, 'updated': [1], 'remaining': 0, 'invalid': 0, 'errors': [], 'diagnostics': ''})
+PASS 队列恢复完整刷新 fast/strong/size/mtime
+PASS DB 更新失败回滚并可靠入队 ({'ok': False, 'changed': True, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'new_hash': 'f9695af141f049da350d97d0f64203919c5ff4f7', 'strong_hash': 'e48b4f0df07a88a9ba4ae47fe31a7ab9e0975e610fb8cde7bd2c16d9f7cd4dde', 'error': 'injected identity', 'queued': True, 'queue_error': '', 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_lib\\recovery_reports\\diag_corrupt_p2.jpg_identity_20261217-222614_42b15c0d.json'})
+PASS DB 触发器移除后队列恢复成功
+PASS dirty 标记失败也回滚并可靠入队 ({'ok': False, 'changed': True, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'new_hash': 'fe7596feb83380d73b80d0b4dfc46f5bb5908d74', 'strong_hash': '265607d1e8ccc4d26dab2b6ae44b79b7b28f6a961d7c2df424b0a165b0378341', 'error': 'sidecar dirty state unknown: invalid json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1) (evidence: C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_lib\\recovery_reports\\diag_corrupt_catalog.db_sidecar_dirty_json_20261217-222614_beda5ce8.json)', 'queued': True, 'queue_error': '', 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_lib\\recovery_reports\\diag_corrupt_p6.jpg_identity_20261217-222614_0aa44877.json'})
+PASS dirty 修复后队列恢复成功
+PASS hash 计算故障也可靠入队 ({'ok': False, 'changed': None, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'error': 'identity snapshot failed: injected hash failure', 'queued': True, 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_lib\\recovery_reports\\diag_corrupt_p7.jpg_identity_20261217-222614_fee78d9f.json', 'queue_error': ''})
+PASS hash 故障排除后队列恢复成功
+PASS 坏条目存在时仍处理有效条目 ({'ok': False, 'updated': [5], 'remaining': 7, 'invalid': 6, 'errors': ['entry #1 invalid: entry is not an object', 'entry #2 invalid: entry is not an object', 'entry #3 invalid: entry is not an object', 'entry #4 invalid: path must be a non-empty string', 'entry #5 invalid: photo_id must be a positive integer', 'entry #6 invalid: photo_id must be a positive integer', 'photo 7: photo file missing: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_src\\p5.jpg'], 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_lib\\recovery_reports\\diag_corrupt_xmp_identity_pending.json_invalid_20261217-222614_5e3b0e9b.json'})
+PASS 混合队列中的有效条目完整刷新身份
+PASS 无效条目计数/保留 ({'ok': False, 'updated': [5], 'remaining': 7, 'invalid': 6, 'errors': ['entry #1 invalid: entry is not an object', 'entry #2 invalid: entry is not an object', 'entry #3 invalid: entry is not an object', 'entry #4 invalid: path must be a non-empty string', 'entry #5 invalid: photo_id must be a positive integer', 'entry #6 invalid: photo_id must be a positive integer', 'photo 7: photo file missing: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_src\\p5.jpg'], 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a2_lib\\recovery_reports\\diag_corrupt_xmp_identity_pending.json_invalid_20261217-222614_5e3b0e9b.json'})
+PASS 无效条目原样保留在队列，不静默丢弃
+PASS 成功/已删除任务被移除；缺文件有效任务保留
+PASS 无效条目另存诊断证据
+PASS 第二次启动仍识别未解决坏条目（不冒充成功）
+PASS A3: 损坏队列文件不被覆盖/当空
+PASS 损坏队列文件另存诊断证据
+PASS 损坏队列文件在 refresh 成功路径下仍原样保留
+
+[A11] Sidecar 未知鸟种不清空原有标注/混合只应用已知/SAVEPOINT回滚/人工保护
+PASS A11: 全部未知返回明确 unsupported/unrecognized + 诊断 ({'records': False, 'no_bird': False, 'rating': True, 'aesthetic': False, 'spot': False, 'pick': False, 'tags': False, 'records_status': 'unrecognized', 'unsupported': True, 'unrecognized': True, 'unrecognized_codes': ['FUTURE_A', 'FUTURE_B'], 'records_skipped': 2, 'diagnostic': 'sidecar records have no species code recognized by the current species library: FUTURE_A, FUTURE_B'})
+PASS A11: 原有非人工标注保持不变（不清空）
+PASS 未知 records 不影响其他可安全回填字段
+PASS A11: 导入回填全未知时不静默成功且保留原标注 ({'restored': 0, 'spots': 0, 'folders': 1, 'failed': [{'photo_id': 2, 'file_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a11_src', 'error': 'unrecognized sidecar species codes: FUTURE_A, FUTURE_B', 'unrecognized_codes': ['FUTURE_A', 'FUTURE_B'], 'records_skipped': 2, 'diagnostic': 'sidecar records have no species code recognized by the current species library: FUTURE_A, FUTURE_B'}], 'partial': []})
+PASS A11: 混合条目返回 partial + 跳过诊断 ({'records': True, 'no_bird': False, 'rating': False, 'aesthetic': False, 'spot': False, 'pick': False, 'tags': False, 'records_status': 'partial', 'unsupported': False, 'unrecognized': True, 'unrecognized_codes': ['UNKNOWN_X'], 'records_skipped': 1, 'diagnostic': 'some sidecar records were skipped: 1 record(s), unrecognized species codes: UNKNOWN_X'})
+PASS A11: 只应用可识别有效记录（未知代码不可入库） ([{'species_code': 'KNOWN2', 'confirmed_code': None, 'rank': 1}, {'species_code': 'KNOWN1', 'confirmed_code': 'KNOWN1', 'rank': 2}])
+PASS A11: 人工确认记录继续受保护，不被 Sidecar 覆盖
+PASS A11: 注入异常正常传播
+PASS A11: 异常时 SAVEPOINT 回滚旧记录与同条 rating/aesthetic 修改
+
+[C5] MarkUndo 弱引用/gc/关闭图库/重新打开同路径
+PASS C5: 缓存/撤销实例不间接强引用 Library（可被 gc）
+PASS C5: 重新打开同路径图库得到新撤销实例（旧栈不串库）
+PASS C5: 旧 MarkUndo 不可继续操作已销毁图库 ({'ok': False, 'kind': 'rating', 'n': 0, 'label': '撤销失败', 'ids': [1], 'restored': 0, 'error': 'library_closed', 'failed': [{'photo_id': 1, 'error': 'library_closed'}]})
+PASS C5: Library.close() 清理撤销缓存
+PASS C5: 已关闭 Library 的 MarkUndo.get 明确拒绝
+PASS C5: 已关闭图库的撤销实例不可被错误使用
+
+[C7] Sidecar 版本解析/未知 major 不降级/未知字段保留
+PASS C7: 明确识别未知 major 版本 (unsupported_version, unsupported sidecar major version 2 (birdtrace-sidecar/2))
+PASS C7: 未知 major 不得按旧格式重写/降级（原件逐字节保留）
+PASS C7: 新版本文件被旧版本回填时明确失败并保留原件 ({'restored': 0, 'spots': 0, 'folders': 0, 'failed': [{'photo_id': 1, 'file_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\c7_folder', 'error': 'sidecar unsupported_version: unsupported sidecar major version 2 (birdtrace-sidecar/2)'}], 'partial': []})
+PASS C7: 未知版本 Sidecar 不被静默应用
+PASS C7: major=1 导出保留未知顶层/照片条目字段
+PASS C7: 本库已清空的已知条目字段（tags）不从旧 Sidecar 回填
+
+[B3] scan_sources 目录遍历错误报告与部分结果
+PASS B3: 单目录读取错误时保留已成功扫描结果 (['top.jpg'])
+PASS B3: 返回结果表达扫描不完整并记录目录错误 ([{'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\b3_src\\blocked', 'stage': 'walk', 'error': "[Errno 13] injected unreadable: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_rb9v4avl\\\\b3_src\\\\blocked'"}])
+PASS B3: 部分路径失败不丢弃其他成功结果 (['ok.jpg'], [{'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\b3_src', 'stage': 'scandir', 'error': "[Errno 13] injected scandir denied: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_rb9v4avl\\\\b3_src'"}])
+PASS B3: 完整扫描 complete=True
+
+[D1] 静态站恢复清理 TOCTOU 竞态注入（身份检查后替换目标）
+PASS D1: 竞态注入已触发（清理改名时替换目录）
+PASS D1: 检查后替换成用户目录 → 清理被身份复核阻止，用户文件未被删除
+PASS D1: 原托管旧目录也未被误删
+PASS D1: 当前站点目录保持不变
+PASS D1: 恢复改名竞态注入已触发
+PASS D1: 恢复改名路径同样复核身份（竞态目标不被移动成站点）
+
+[A4/A5] 隔离区 DB 提交后不反向回滚 + 日志逐项结构校验
+PASS A4: 提交后日志写失败返回明确失败 ([(1, '数据库已提交，但收尾失败（已保留恢复证据，将在下次启动恢复）：injected post-commit journal failure')])
+PASS A4: DB/文件都停在已隔离位置，未执行反向回滚
+PASS A4: 同卷源文件仍已被移走（未回到原路径造成 DB 不一致）
+PASS A4: 恢复日志保留，可被重启恢复
+PASS A4: 重启恢复识别 DB 已提交并安全收尾 ({'ok': True, 'errors': [], 'warnings': [], 'processed': 1})
+PASS A4: 恢复提交后日志失败返回明确失败 ([(1, '数据库已提交，但收尾失败（已保留恢复证据，将在下次启动恢复）：injected post-commit journal failure')])
+PASS A4: 恢复 DB 已提交且文件位于原路径，未反向回滚回隔离区
+PASS A4: 恢复日志保留待重启收尾
+PASS A4: 恢复重启后安全收尾 ({'ok': True, 'errors': [], 'warnings': [], 'processed': 1})
+PASS A4: DB 提交后清理失败不回滚文件，保留在隔离区
+PASS A4: 清理失败后重启恢复完成 ({'ok': True, 'errors': [], 'warnings': [], 'processed': 1})
+PASS A5: 非法日志全部报错进入人工处理 (16 errors)
+PASS A5: 损坏/非法日志原件逐字节保留，不跳过不删除不改名
+PASS A5: 未知 kind/非法 entry 不得落入默认文件移动分支（文件未动）
+
+[A6/A7] 恢复失败启动门禁 + 持久 attention/.corrupt 检查 + 审计解除
+PASS A6: 隔离区恢复失败阻断启动 (blocked/recovery_incomplete)
+PASS A6: 给出明确用户可见说明 ({'kind': 'recovery_incomplete', 'message': "数据恢复未完成或结果未知，已阻断启动（不会进入正常使用状态）：\n- quarantine recovery incomplete: invalid quarantine journal Qbad.json: unknown operation kind: 'weird'", 'detail': "quarantine recovery incomplete: invalid quarantine journal Qbad.json: unknown operation kind: 'weird'"})
+PASS A6: 隔离区损坏日志证据保留
+PASS A6: 身份刷新恢复失败阻断启动 (blocked/recovery_incomplete)
+PASS A6: 身份恢复失败有明确用户可见处理
+PASS A6: 损坏身份队列原件保留
+PASS A6: 损坏身份队列另存诊断证据
+PASS A7: 第一次遇到损坏日志不收敛 (日志 JSON 损坏，需人工处理：bad.json)
+PASS A7: 损坏日志改名留证（.corrupt-*）
+PASS A7: 根目录 _needs_attention.json 已记录
+PASS A7: 第一次启动仍阻断 (blocked/attention_pending)
+PASS A7: 第二次启动仍识别未解决状态并阻断 (blocked/attention_pending)
+PASS A7: .corrupt-* 持续参与启动安全判断 (blocked/attention_pending)
+PASS A7: 明确处理并写审计后端解除 ({'ok': True, 'audit': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a7_root\\recovery_reports\\attention_resolved_20261217-222616_c4ae621b.json', 'resolved_attention': 0, 'resolved_corrupt': 1})
+PASS A7: 解除 attention 后 .corrupt-* 原件仍保留
+PASS A7: 记录审计后再次启动放行 (ready/)
+PASS A7: 损坏 attention 文件阻断启动 (blocked/attention_state_unknown)
+PASS A7: 损坏 attention 原件保留
+PASS A7: 损坏 attention 另存诊断证据
+
+[A8/A9] data_pack apply_state 逐项校验 + committed 写入失败 fail closed
+PASS A8[entry_null]: 非结构/越界状态 fail closed blocked (apply_state_corrupt)
+PASS A8[entry_null]: 未修改任何程序文件
+PASS A8[entry_null]: 原始 apply_state 保留（不当作不存在）
+PASS A8[entry_null]: 第二次启动仍 fail closed
+PASS A8[path_escape]: 非结构/越界状态 fail closed blocked (apply_state_corrupt)
+PASS A8[path_escape]: 未修改任何程序文件
+PASS A8[path_escape]: 原始 apply_state 保留（不当作不存在）
+PASS A8[path_escape]: 第二次启动仍 fail closed
+PASS A8[sha_bad]: 非结构/越界状态 fail closed blocked (apply_state_corrupt)
+PASS A8[sha_bad]: 未修改任何程序文件
+PASS A8[sha_bad]: 原始 apply_state 保留（不当作不存在）
+PASS A8[sha_bad]: 第二次启动仍 fail closed
+PASS A8[state_unknown]: 非结构/越界状态 fail closed blocked (apply_state_corrupt)
+PASS A8[state_unknown]: 未修改任何程序文件
+PASS A8[state_unknown]: 原始 apply_state 保留（不当作不存在）
+PASS A8[state_unknown]: 第二次启动仍 fail closed
+PASS A8[backup_escape]: 非结构/越界状态 fail closed blocked (apply_state_corrupt)
+PASS A8[backup_escape]: 未修改任何程序文件
+PASS A8[backup_escape]: 原始 apply_state 保留（不当作不存在）
+PASS A8[backup_escape]: 第二次启动仍 fail closed
+PASS A8[format_bad]: 非结构/越界状态 fail closed blocked (apply_state_corrupt)
+PASS A8[format_bad]: 未修改任何程序文件
+PASS A8[format_bad]: 原始 apply_state 保留（不当作不存在）
+PASS A8[format_bad]: 第二次启动仍 fail closed
+PASS A8[backup_missing]: 备份缺失 fail closed (rollback_failed)
+PASS A8[backup_missing]: 重复启动仍阻断
+PASS A9: committed 写入失败返回失败不冒充成功 (replace_failed)
+PASS A9: committed 写入失败后全部文件回滚到旧内容
+PASS A9: 未更新已应用版本/未清理 pending
+PASS A9: 回滚成功后状态日志清理
+PASS A9: 故障排除后再次启动正常应用 ({'applied': True, 'reason': '', 'data_version': 'v-test', 'n': 1})
+PASS A9: committed 写入未落盘被回读校验发现并回滚 (replace_failed)
+PASS A9: 子进程在 committed 落盘前中断 (rc=77)
+PASS A9: 中断后磁盘状态仍为 replacing（committed 尚未落盘）
+PASS A9: committed 落盘前中断的下次恢复准确选择回滚 ({'ok': True, 'recovered': True, 'rolled_back': True, 'diagnostics': ''})
+
+[A10] 公开凭据门禁失败关闭
+PASS A10: 干净包通过
+PASS A10: 产物读取失败不得跳过 (['cannot read dist file assets\\x.json (PermissionError)'])
+PASS A10: AST 解析失败 fail closed 且错误信息不泄露密钥内容 (local credential sources could not be verified: cannot read/parse credential source credentials_local.py (SyntaxError))
+PASS A10: 凭据来源读取异常 fail closed (local credential sources could not be verified: pkg secrets reader failed (RuntimeError))
+PASS A10: 扫描范围不完整 fail closed (['cannot scan dist directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_rb9v4avl\\a10_dist'])
+
+CROSSCHECK_DATA RESULT: PASS

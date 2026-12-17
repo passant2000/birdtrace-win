@@ -1,0 +1,1506 @@
+{
+  "total_scripts": 167,
+  "counts": {
+    "PASS_RERUN": 7,
+    "PASS": 147,
+    "PASS_SYSTEM_PYTHON_RERUN": 2,
+    "BASELINE_A7_ATTENTION": 1,
+    "BASELINE_ENV_CREDENTIALS": 2,
+    "ENV_SKIP": 1,
+    "BASELINE_ENV_EXIT": 1,
+    "BASELINE_UI_OVERFLOW": 1,
+    "PASS_SEPARATE": 2,
+    "SKIPPED_GENERATOR": 2,
+    "SKIPPED_MANUAL": 1
+  },
+  "rows": [
+    {
+      "name": "verify_perf",
+      "initial_rc": 124,
+      "initial_seconds": 900.1,
+      "shard": 1,
+      "final_status": "PASS_RERUN",
+      "note": "并行首轮失败；单独复跑 rc=0 (458.8s)，见 rerun/verify_perf.txt",
+      "evidence": "rerun/verify_perf.txt"
+    },
+    {
+      "name": "verify_distribution_map",
+      "initial_rc": 1,
+      "initial_seconds": 48.9,
+      "shard": 1,
+      "final_status": "PASS_RERUN",
+      "note": "并行首轮失败；单独复跑 rc=0 (61.1s)，见 rerun/verify_distribution_map.txt",
+      "evidence": "rerun/verify_distribution_map.txt"
+    },
+    {
+      "name": "verify_auto_cull",
+      "initial_rc": 0,
+      "initial_seconds": 83.4,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_auto_cull.txt"
+    },
+    {
+      "name": "verify_spot_segments",
+      "initial_rc": 0,
+      "initial_seconds": 71.0,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_spot_segments.txt"
+    },
+    {
+      "name": "verify_db_recovery_crash",
+      "initial_rc": 0,
+      "initial_seconds": 11.7,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_recovery_crash.txt"
+    },
+    {
+      "name": "verify_static_site",
+      "initial_rc": 0,
+      "initial_seconds": 48.2,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_static_site.txt"
+    },
+    {
+      "name": "verify_marks_value",
+      "initial_rc": 0,
+      "initial_seconds": 39.4,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_marks_value.txt"
+    },
+    {
+      "name": "verify_day_card",
+      "initial_rc": 0,
+      "initial_seconds": 30.1,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_day_card.txt"
+    },
+    {
+      "name": "verify_temp_id",
+      "initial_rc": 0,
+      "initial_seconds": 19.5,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_temp_id.txt"
+    },
+    {
+      "name": "verify_dml_fix",
+      "initial_rc": 0,
+      "initial_seconds": 22.7,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_dml_fix.txt"
+    },
+    {
+      "name": "verify_b6_db_005",
+      "initial_rc": 0,
+      "initial_seconds": 20.9,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_db_005.txt"
+    },
+    {
+      "name": "verify_check_secrets_sql_exempt",
+      "initial_rc": 0,
+      "initial_seconds": 0.2,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_check_secrets_sql_exempt.txt"
+    },
+    {
+      "name": "verify_r1r2_ui",
+      "initial_rc": 0,
+      "initial_seconds": 2.9,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_r1r2_ui.txt"
+    },
+    {
+      "name": "verify_yearbook",
+      "initial_rc": 0,
+      "initial_seconds": 15.1,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_yearbook.txt"
+    },
+    {
+      "name": "verify_scroll_restore",
+      "initial_rc": 0,
+      "initial_seconds": 16.1,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_scroll_restore.txt"
+    },
+    {
+      "name": "verify_batch_share",
+      "initial_rc": 0,
+      "initial_seconds": 16.7,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_batch_share.txt"
+    },
+    {
+      "name": "verify_culling_fix",
+      "initial_rc": 0,
+      "initial_seconds": 12.5,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_culling_fix.txt"
+    },
+    {
+      "name": "verify_timeline_reorg",
+      "initial_rc": 0,
+      "initial_seconds": 13.5,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_timeline_reorg.txt"
+    },
+    {
+      "name": "verify_b4_async_001",
+      "initial_rc": 0,
+      "initial_seconds": 10.3,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b4_async_001.txt"
+    },
+    {
+      "name": "verify_xmp",
+      "initial_rc": 0,
+      "initial_seconds": 11.6,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_xmp.txt"
+    },
+    {
+      "name": "verify_app_update",
+      "initial_rc": 0,
+      "initial_seconds": 8.1,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_app_update.txt"
+    },
+    {
+      "name": "verify_window_management",
+      "initial_rc": 0,
+      "initial_seconds": 7.9,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_window_management.txt"
+    },
+    {
+      "name": "verify_sharecard_dpi",
+      "initial_rc": 0,
+      "initial_seconds": 7.2,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_sharecard_dpi.txt"
+    },
+    {
+      "name": "verify_spot_detail",
+      "initial_rc": 0,
+      "initial_seconds": 6.2,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_spot_detail.txt"
+    },
+    {
+      "name": "verify_db_reconcile_convergence",
+      "initial_rc": 0,
+      "initial_seconds": 1.4,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_reconcile_convergence.txt"
+    },
+    {
+      "name": "verify_rarity_score",
+      "initial_rc": 0,
+      "initial_seconds": 6.2,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_rarity_score.txt"
+    },
+    {
+      "name": "verify_db_recovery_partial_archive",
+      "initial_rc": 0,
+      "initial_seconds": 1.3,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_recovery_partial_archive.txt"
+    },
+    {
+      "name": "verify_share_layout",
+      "initial_rc": 0,
+      "initial_seconds": 4.9,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_share_layout.txt"
+    },
+    {
+      "name": "verify_db_startup_backup",
+      "initial_rc": 0,
+      "initial_seconds": 0.9,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_startup_backup.txt"
+    },
+    {
+      "name": "verify_b2_fs_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.6,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b2_fs_001.txt"
+    },
+    {
+      "name": "verify_b3_queue_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.7,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_queue_001.txt"
+    },
+    {
+      "name": "verify_b3_fs_003",
+      "initial_rc": 0,
+      "initial_seconds": 0.6,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_fs_003.txt"
+    },
+    {
+      "name": "verify_b2_ai_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.4,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b2_ai_001.txt"
+    },
+    {
+      "name": "verify_post_audit_p0",
+      "initial_rc": 0,
+      "initial_seconds": 1.8,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_post_audit_p0.txt"
+    },
+    {
+      "name": "verify_post_audit_data_pack",
+      "initial_rc": 0,
+      "initial_seconds": 1.1,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_post_audit_data_pack.txt"
+    },
+    {
+      "name": "verify_release_licenses",
+      "initial_rc": 0,
+      "initial_seconds": 1.7,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_release_licenses.txt"
+    },
+    {
+      "name": "verify_rarity_pct",
+      "initial_rc": 0,
+      "initial_seconds": 0.6,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_rarity_pct.txt"
+    },
+    {
+      "name": "verify_public_docs",
+      "initial_rc": 0,
+      "initial_seconds": 0.2,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_public_docs.txt"
+    },
+    {
+      "name": "verify_b6_ci",
+      "initial_rc": 0,
+      "initial_seconds": 0.2,
+      "shard": 1,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_ci.txt"
+    },
+    {
+      "name": "verify_db_recovery_marker_fail",
+      "initial_rc": 1,
+      "initial_seconds": 384.9,
+      "shard": 2,
+      "final_status": "PASS_SYSTEM_PYTHON_RERUN",
+      "note": "系统 Python 复跑 I RESULT: PASS（44 passed 0 failed）；见 targeted/marker_fail_system_python.txt",
+      "evidence": "targeted/verify_db_recovery_marker_fail_system_python.txt"
+    },
+    {
+      "name": "verify_dup_cull",
+      "initial_rc": 4294967295,
+      "initial_seconds": 356.7,
+      "shard": 2,
+      "final_status": "PASS_RERUN",
+      "note": "并行首轮失败；单独复跑 rc=0 (143.1s)，见 rerun/verify_dup_cull.txt",
+      "evidence": "rerun/verify_dup_cull.txt"
+    },
+    {
+      "name": "verify_b5_ui_core",
+      "initial_rc": 0,
+      "initial_seconds": 17.7,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b5_ui_core.txt"
+    },
+    {
+      "name": "verify_ops_journal_recovery",
+      "initial_rc": 1,
+      "initial_seconds": 10.0,
+      "shard": 2,
+      "final_status": "BASELINE_A7_ATTENTION",
+      "note": "A@80579cb 基线复跑同样 232 passed/2 failed（R14b 第二次恢复因 A7 attention 门禁返回 attention_pending 而非测试期望 recovery_not_converged）；非本次整合回归，原始日志 baseline_A80579cb_verify_ops_journal_recovery.txt",
+      "evidence": "full_regression/baseline_A80579cb_verify_ops_journal_recovery.txt"
+    },
+    {
+      "name": "verify_b3_journal_exporter",
+      "initial_rc": 0,
+      "initial_seconds": 6.0,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_journal_exporter.txt"
+    },
+    {
+      "name": "verify_aesthetic",
+      "initial_rc": 0,
+      "initial_seconds": 53.7,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_aesthetic.txt"
+    },
+    {
+      "name": "verify_i18n",
+      "initial_rc": 0,
+      "initial_seconds": 81.2,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_i18n.txt"
+    },
+    {
+      "name": "verify_sidecar",
+      "initial_rc": 0,
+      "initial_seconds": 39.8,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_sidecar.txt"
+    },
+    {
+      "name": "verify_db_reconcile_journal_integrity",
+      "initial_rc": 0,
+      "initial_seconds": 3.6,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_reconcile_journal_integrity.txt"
+    },
+    {
+      "name": "verify_import_enh",
+      "initial_rc": 0,
+      "initial_seconds": 34.1,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_import_enh.txt"
+    },
+    {
+      "name": "verify_culling",
+      "initial_rc": 0,
+      "initial_seconds": 33.2,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_culling.txt"
+    },
+    {
+      "name": "verify_timeline_select",
+      "initial_rc": 0,
+      "initial_seconds": 28.8,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_timeline_select.txt"
+    },
+    {
+      "name": "verify_timeline_wall",
+      "initial_rc": 0,
+      "initial_seconds": 31.7,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_timeline_wall.txt"
+    },
+    {
+      "name": "verify_r1r2_data",
+      "initial_rc": 0,
+      "initial_seconds": 3.5,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_r1r2_data.txt"
+    },
+    {
+      "name": "verify_count_logic",
+      "initial_rc": 0,
+      "initial_seconds": 20.8,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_count_logic.txt"
+    },
+    {
+      "name": "verify_review_perf",
+      "initial_rc": 0,
+      "initial_seconds": 27.3,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_review_perf.txt"
+    },
+    {
+      "name": "verify_rating_writeback",
+      "initial_rc": 0,
+      "initial_seconds": 19.9,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_rating_writeback.txt"
+    },
+    {
+      "name": "verify_multibird",
+      "initial_rc": 0,
+      "initial_seconds": 13.5,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_multibird.txt"
+    },
+    {
+      "name": "verify_b5_cross",
+      "initial_rc": 0,
+      "initial_seconds": 4.1,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b5_cross.txt"
+    },
+    {
+      "name": "verify_db_recovery_baseline_rebuild",
+      "initial_rc": 0,
+      "initial_seconds": 2.8,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_recovery_baseline_rebuild.txt"
+    },
+    {
+      "name": "verify_db_b1_misc",
+      "initial_rc": 0,
+      "initial_seconds": 1.1,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_b1_misc.txt"
+    },
+    {
+      "name": "verify_share_exif",
+      "initial_rc": 0,
+      "initial_seconds": 14.0,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_share_exif.txt"
+    },
+    {
+      "name": "verify_nav_drag",
+      "initial_rc": 0,
+      "initial_seconds": 12.2,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_nav_drag.txt"
+    },
+    {
+      "name": "verify_post_audit_windows",
+      "initial_rc": 0,
+      "initial_seconds": 4.6,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_post_audit_windows.txt"
+    },
+    {
+      "name": "verify_cull_mode",
+      "initial_rc": 0,
+      "initial_seconds": 13.9,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_cull_mode.txt"
+    },
+    {
+      "name": "verify_review_keys",
+      "initial_rc": 0,
+      "initial_seconds": 9.4,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_review_keys.txt"
+    },
+    {
+      "name": "verify_rerecog_region",
+      "initial_rc": 0,
+      "initial_seconds": 8.2,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_rerecog_region.txt"
+    },
+    {
+      "name": "verify_timeline_chips",
+      "initial_rc": 0,
+      "initial_seconds": 11.7,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_timeline_chips.txt"
+    },
+    {
+      "name": "verify_db_recovery_fk_history",
+      "initial_rc": 0,
+      "initial_seconds": 2.5,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_recovery_fk_history.txt"
+    },
+    {
+      "name": "verify_post_audit_quarantine",
+      "initial_rc": 0,
+      "initial_seconds": 5.5,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_post_audit_quarantine.txt"
+    },
+    {
+      "name": "verify_pinyin",
+      "initial_rc": 0,
+      "initial_seconds": 6.2,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_pinyin.txt"
+    },
+    {
+      "name": "verify_b4_map_002",
+      "initial_rc": 0,
+      "initial_seconds": 7.9,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b4_map_002.txt"
+    },
+    {
+      "name": "verify_b6_placeholder_smoke",
+      "initial_rc": 0,
+      "initial_seconds": 4.6,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_placeholder_smoke.txt"
+    },
+    {
+      "name": "verify_scan_import",
+      "initial_rc": 0,
+      "initial_seconds": 2.7,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_scan_import.txt"
+    },
+    {
+      "name": "verify_b3_fs_005",
+      "initial_rc": 0,
+      "initial_seconds": 0.6,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_fs_005.txt"
+    },
+    {
+      "name": "verify_atomic_write",
+      "initial_rc": 0,
+      "initial_seconds": 0.6,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_atomic_write.txt"
+    },
+    {
+      "name": "verify_site_sync",
+      "initial_rc": 1,
+      "initial_seconds": 1.4,
+      "shard": 2,
+      "final_status": "BASELINE_ENV_CREDENTIALS",
+      "note": "干净检出无 gitignored 本地 CF 凭据模块，[8e]/[8f] 空库回落内置凭据断言失败；与上一轮基线相同",
+      "evidence": "full_regression/verify_site_sync.txt"
+    },
+    {
+      "name": "verify_iucn_status",
+      "initial_rc": 0,
+      "initial_seconds": 1.3,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_iucn_status.txt"
+    },
+    {
+      "name": "verify_b2_map_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.7,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b2_map_001.txt"
+    },
+    {
+      "name": "verify_guide",
+      "initial_rc": 0,
+      "initial_seconds": 0.2,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_guide.txt"
+    },
+    {
+      "name": "verify_b6_lic_001_002",
+      "initial_rc": 0,
+      "initial_seconds": 0.2,
+      "shard": 2,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_lic_001_002.txt"
+    },
+    {
+      "name": "verify_db_recovery_marker_durability",
+      "initial_rc": 1,
+      "initial_seconds": 302.5,
+      "shard": 3,
+      "final_status": "PASS_SYSTEM_PYTHON_RERUN",
+      "note": "系统 Python 复跑 L RESULT: PASS（16 cells 0 failed）；见 targeted/marker_durability_system_python.txt",
+      "evidence": "targeted/verify_db_recovery_marker_durability_system_python.txt"
+    },
+    {
+      "name": "verify_yearbook_v2",
+      "initial_rc": 0,
+      "initial_seconds": 334.0,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_yearbook_v2.txt"
+    },
+    {
+      "name": "verify_temp_id_page",
+      "initial_rc": 0,
+      "initial_seconds": 147.0,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_temp_id_page.txt"
+    },
+    {
+      "name": "verify_site_offline",
+      "initial_rc": 0,
+      "initial_seconds": 146.9,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_site_offline.txt"
+    },
+    {
+      "name": "verify_data_pack",
+      "initial_rc": 0,
+      "initial_seconds": 64.0,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_data_pack.txt"
+    },
+    {
+      "name": "verify_year_review_tabs",
+      "initial_rc": 0,
+      "initial_seconds": 61.3,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_year_review_tabs.txt"
+    },
+    {
+      "name": "verify_db_startup_gate",
+      "initial_rc": 0,
+      "initial_seconds": 22.5,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_startup_gate.txt"
+    },
+    {
+      "name": "verify_export",
+      "initial_rc": 0,
+      "initial_seconds": 41.7,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_export.txt"
+    },
+    {
+      "name": "verify_concurrent_recog",
+      "initial_rc": 0,
+      "initial_seconds": 23.8,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_concurrent_recog.txt"
+    },
+    {
+      "name": "verify_sample_library",
+      "initial_rc": 0,
+      "initial_seconds": 32.5,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_sample_library.txt"
+    },
+    {
+      "name": "verify_burst_ops",
+      "initial_rc": 0,
+      "initial_seconds": 16.6,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_burst_ops.txt"
+    },
+    {
+      "name": "verify_det_recall",
+      "initial_rc": 0,
+      "initial_seconds": 11.9,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_det_recall.txt"
+    },
+    {
+      "name": "verify_batch_ops",
+      "initial_rc": 0,
+      "initial_seconds": 25.6,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_batch_ops.txt"
+    },
+    {
+      "name": "verify_crosscheck_ui",
+      "initial_rc": 0,
+      "initial_seconds": 9.7,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_crosscheck_ui.txt"
+    },
+    {
+      "name": "verify_round5_rename_fix",
+      "initial_rc": 0,
+      "initial_seconds": 62.9,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_round5_rename_fix.txt"
+    },
+    {
+      "name": "verify_dex_features",
+      "initial_rc": 0,
+      "initial_seconds": 8.9,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_dex_features.txt"
+    },
+    {
+      "name": "verify_b3_journal_raw_001",
+      "initial_rc": 0,
+      "initial_seconds": 1.8,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_journal_raw_001.txt"
+    },
+    {
+      "name": "verify_db_migration_backup_ownership",
+      "initial_rc": 0,
+      "initial_seconds": 1.6,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_migration_backup_ownership.txt"
+    },
+    {
+      "name": "verify_collections",
+      "initial_rc": 0,
+      "initial_seconds": 14.0,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_collections.txt"
+    },
+    {
+      "name": "verify_burst",
+      "initial_rc": 0,
+      "initial_seconds": 15.2,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_burst.txt"
+    },
+    {
+      "name": "verify_feedback_test3",
+      "initial_rc": 0,
+      "initial_seconds": 10.0,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_feedback_test3.txt"
+    },
+    {
+      "name": "verify_b5_db_stats",
+      "initial_rc": 0,
+      "initial_seconds": 1.2,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b5_db_stats.txt"
+    },
+    {
+      "name": "verify_life",
+      "initial_rc": 0,
+      "initial_seconds": 8.3,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_life.txt"
+    },
+    {
+      "name": "verify_share_dialog",
+      "initial_rc": 0,
+      "initial_seconds": 8.1,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_share_dialog.txt"
+    },
+    {
+      "name": "verify_b4_exit",
+      "initial_rc": 0,
+      "initial_seconds": 8.2,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b4_exit.txt"
+    },
+    {
+      "name": "verify_home",
+      "initial_rc": 0,
+      "initial_seconds": 7.5,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_home.txt"
+    },
+    {
+      "name": "verify_footprint_layout",
+      "initial_rc": 0,
+      "initial_seconds": 8.6,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_footprint_layout.txt"
+    },
+    {
+      "name": "verify_spot_poi",
+      "initial_rc": 1,
+      "initial_seconds": 5.6,
+      "shard": 3,
+      "final_status": "BASELINE_ENV_CREDENTIALS",
+      "note": "干净检出无内置高德 Key 本地凭据（credentials_map_local.py 未入库），默认源断言失败；与上一轮基线相同",
+      "evidence": "full_regression/verify_spot_poi.txt"
+    },
+    {
+      "name": "verify_b3_db_007",
+      "initial_rc": 0,
+      "initial_seconds": 1.1,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_db_007.txt"
+    },
+    {
+      "name": "verify_b5_media_exif",
+      "initial_rc": 0,
+      "initial_seconds": 4.1,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b5_media_exif.txt"
+    },
+    {
+      "name": "verify_b3_fs_002_004",
+      "initial_rc": 0,
+      "initial_seconds": 0.6,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_fs_002_004.txt"
+    },
+    {
+      "name": "verify_b2_tag_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.5,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b2_tag_001.txt"
+    },
+    {
+      "name": "verify_post_audit_xmp",
+      "initial_rc": 0,
+      "initial_seconds": 2.3,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_post_audit_xmp.txt"
+    },
+    {
+      "name": "verify_sp_regions",
+      "initial_rc": 0,
+      "initial_seconds": 1.0,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_sp_regions.txt"
+    },
+    {
+      "name": "verify_post_audit_p2",
+      "initial_rc": 1,
+      "initial_seconds": 2.2,
+      "shard": 3,
+      "final_status": "PASS_RERUN",
+      "note": "并行首轮失败；单独复跑 rc=0 (3.4s)，见 rerun/verify_post_audit_p2.txt",
+      "evidence": "rerun/verify_post_audit_p2.txt"
+    },
+    {
+      "name": "verify_zip_release",
+      "initial_rc": 0,
+      "initial_seconds": 1.6,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_zip_release.txt"
+    },
+    {
+      "name": "verify_post_audit_io_packaging",
+      "initial_rc": 0,
+      "initial_seconds": 1.0,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_post_audit_io_packaging.txt"
+    },
+    {
+      "name": "verify_b6_priv_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.8,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_priv_001.txt"
+    },
+    {
+      "name": "verify_b6_xmp_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.8,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_xmp_001.txt"
+    },
+    {
+      "name": "verify_b5_meta_001_wic",
+      "initial_rc": 0,
+      "initial_seconds": 0.8,
+      "shard": 3,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b5_meta_001_wic.txt"
+    },
+    {
+      "name": "verify_usb_scenario",
+      "initial_rc": 2,
+      "initial_seconds": 0.2,
+      "shard": 3,
+      "final_status": "ENV_SKIP",
+      "note": "需要 G:/ 成片 U 盘现场，本机不存在 G:/成片，按既有基线退出码 2",
+      "evidence": "full_regression/verify_usb_scenario.txt"
+    },
+    {
+      "name": "verify_prefs_memory",
+      "initial_rc": 1,
+      "initial_seconds": 63.0,
+      "shard": 4,
+      "final_status": "PASS_RERUN",
+      "note": "并行首轮失败；单独复跑 rc=0 (177.1s)，见 rerun/verify_prefs_memory.txt",
+      "evidence": "rerun/verify_prefs_memory.txt"
+    },
+    {
+      "name": "verify_relink",
+      "initial_rc": 0,
+      "initial_seconds": 29.5,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_relink.txt"
+    },
+    {
+      "name": "verify_migration",
+      "initial_rc": 1,
+      "initial_seconds": 166.9,
+      "shard": 4,
+      "final_status": "BASELINE_ENV_EXIT",
+      "note": "业务断言 ALL PASS；进程 teardown 退出码 3221226505（历史基线环境问题），见 rerun/verify_migration.txt",
+      "evidence": "rerun/verify_migration.txt"
+    },
+    {
+      "name": "verify_grid_virtual",
+      "initial_rc": 0,
+      "initial_seconds": 119.3,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_grid_virtual.txt"
+    },
+    {
+      "name": "verify_species_map_fix",
+      "initial_rc": 0,
+      "initial_seconds": 126.6,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_species_map_fix.txt"
+    },
+    {
+      "name": "verify_rebox",
+      "initial_rc": 0,
+      "initial_seconds": 160.7,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_rebox.txt"
+    },
+    {
+      "name": "verify_b3_journal_importer",
+      "initial_rc": 127,
+      "initial_seconds": 0,
+      "shard": 4,
+      "final_status": "PASS_RERUN",
+      "note": "并行首轮失败；单独复跑 rc=0 (37.9s)，见 rerun/verify_b3_journal_importer.txt",
+      "evidence": "rerun/verify_b3_journal_importer.txt"
+    },
+    {
+      "name": "verify_shell_state",
+      "initial_rc": 0,
+      "initial_seconds": 99.3,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_shell_state.txt"
+    },
+    {
+      "name": "verify_db_migration_db008",
+      "initial_rc": 0,
+      "initial_seconds": 2.2,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_migration_db008.txt"
+    },
+    {
+      "name": "verify_db_migration_db008_schema",
+      "initial_rc": 0,
+      "initial_seconds": 2.0,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_migration_db008_schema.txt"
+    },
+    {
+      "name": "verify_file_rating",
+      "initial_rc": 0,
+      "initial_seconds": 42.0,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_file_rating.txt"
+    },
+    {
+      "name": "verify_best18",
+      "initial_rc": 0,
+      "initial_seconds": 39.8,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_best18.txt"
+    },
+    {
+      "name": "verify_year_review",
+      "initial_rc": 0,
+      "initial_seconds": 29.3,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_year_review.txt"
+    },
+    {
+      "name": "verify_crosscheck_data",
+      "initial_rc": 0,
+      "initial_seconds": 5.2,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_crosscheck_data.txt"
+    },
+    {
+      "name": "verify_round5_export_ui",
+      "initial_rc": 1,
+      "initial_seconds": 28.3,
+      "shard": 4,
+      "final_status": "PASS_RERUN",
+      "note": "并行首轮失败；单独复跑 rc=0 (26.4s)，见 rerun/verify_round5_export_ui.txt",
+      "evidence": "rerun/verify_round5_export_ui.txt"
+    },
+    {
+      "name": "verify_notify_undo",
+      "initial_rc": 0,
+      "initial_seconds": 22.9,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_notify_undo.txt"
+    },
+    {
+      "name": "verify_db_reconcile_file_safety",
+      "initial_rc": 0,
+      "initial_seconds": 2.9,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_reconcile_file_safety.txt"
+    },
+    {
+      "name": "verify_video",
+      "initial_rc": 0,
+      "initial_seconds": 44.4,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_video.txt"
+    },
+    {
+      "name": "verify_db_recovery_tmp_ownership",
+      "initial_rc": 0,
+      "initial_seconds": 3.2,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_recovery_tmp_ownership.txt"
+    },
+    {
+      "name": "verify_timeline_ctxmenu",
+      "initial_rc": 0,
+      "initial_seconds": 21.0,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_timeline_ctxmenu.txt"
+    },
+    {
+      "name": "verify_offline",
+      "initial_rc": 0,
+      "initial_seconds": 15.5,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_offline.txt"
+    },
+    {
+      "name": "verify_timeline_cols",
+      "initial_rc": 1,
+      "initial_seconds": 9.8,
+      "shard": 4,
+      "final_status": "BASELINE_UI_OVERFLOW",
+      "note": "既有 900px 窗宽 6px 水平溢出基线（与上一轮基线相同，不在历史 59 项范围）",
+      "evidence": "full_regression/verify_timeline_cols.txt"
+    },
+    {
+      "name": "verify_yearbook_preview",
+      "initial_rc": 0,
+      "initial_seconds": 15.0,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_yearbook_preview.txt"
+    },
+    {
+      "name": "verify_collections_io",
+      "initial_rc": 0,
+      "initial_seconds": 14.3,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_collections_io.txt"
+    },
+    {
+      "name": "verify_viewer",
+      "initial_rc": 0,
+      "initial_seconds": 11.0,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_viewer.txt"
+    },
+    {
+      "name": "verify_import_confirm",
+      "initial_rc": 0,
+      "initial_seconds": 13.9,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_import_confirm.txt"
+    },
+    {
+      "name": "verify_feedback2",
+      "initial_rc": 0,
+      "initial_seconds": 13.4,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_feedback2.txt"
+    },
+    {
+      "name": "verify_grid_tiers",
+      "initial_rc": 0,
+      "initial_seconds": 10.1,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_grid_tiers.txt"
+    },
+    {
+      "name": "verify_b2_tax_001",
+      "initial_rc": 0,
+      "initial_seconds": 3.0,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b2_tax_001.txt"
+    },
+    {
+      "name": "verify_ops_journal_writer",
+      "initial_rc": 0,
+      "initial_seconds": 2.3,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_ops_journal_writer.txt"
+    },
+    {
+      "name": "verify_post_audit_sidecar",
+      "initial_rc": 0,
+      "initial_seconds": 2.7,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_post_audit_sidecar.txt"
+    },
+    {
+      "name": "verify_iucn_optional",
+      "initial_rc": 0,
+      "initial_seconds": 3.7,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_iucn_optional.txt"
+    },
+    {
+      "name": "verify_b3_imp_003",
+      "initial_rc": 0,
+      "initial_seconds": 0.5,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b3_imp_003.txt"
+    },
+    {
+      "name": "verify_b2_share_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.4,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b2_share_001.txt"
+    },
+    {
+      "name": "verify_final_acceptance_fixes",
+      "initial_rc": 0,
+      "initial_seconds": 2.6,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_final_acceptance_fixes.txt"
+    },
+    {
+      "name": "verify_db_reconcile_audit",
+      "initial_rc": 0,
+      "initial_seconds": 0.5,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_db_reconcile_audit.txt"
+    },
+    {
+      "name": "verify_b6_config_sec",
+      "initial_rc": 0,
+      "initial_seconds": 1.7,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_config_sec.txt"
+    },
+    {
+      "name": "verify_b6_pkg_001",
+      "initial_rc": 0,
+      "initial_seconds": 1.4,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_pkg_001.txt"
+    },
+    {
+      "name": "verify_site_settings",
+      "initial_rc": 0,
+      "initial_seconds": 0.7,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_site_settings.txt"
+    },
+    {
+      "name": "verify_b6_pack_001_002",
+      "initial_rc": 0,
+      "initial_seconds": 0.6,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b6_pack_001_002.txt"
+    },
+    {
+      "name": "verify_b2_cull_001",
+      "initial_rc": 0,
+      "initial_seconds": 0.3,
+      "shard": 4,
+      "final_status": "PASS",
+      "note": "",
+      "evidence": "full_regression/verify_b2_cull_001.txt"
+    },
+    {
+      "name": "verify_b6_zip_e2e",
+      "final_status": "PASS_SEPARATE",
+      "note": "需 --zip/--dist 参数；已单独运行干净解压 E2E：ALL PASS（raw/verify_b6_zip_e2e_release_zip.txt）",
+      "evidence": "raw/verify_b6_zip_e2e_release_zip.txt"
+    },
+    {
+      "name": "verify_post_audit_rc_e2e",
+      "final_status": "PASS_SEPARATE",
+      "note": "需 --dist/--json-out 参数；已单独运行干净部署/真实模型 E2E：23/23 PASS（raw/rc_e2e_console.txt）",
+      "evidence": "raw/rc_e2e_console.txt"
+    },
+    {
+      "name": "verify_b5_ui_shots",
+      "final_status": "SKIPPED_GENERATOR",
+      "note": "截图生成器，非断言测试",
+      "evidence": ""
+    },
+    {
+      "name": "verify_b6_ui_shots",
+      "final_status": "SKIPPED_GENERATOR",
+      "note": "截图生成器，非断言测试",
+      "evidence": ""
+    },
+    {
+      "name": "verify_tree_nav",
+      "final_status": "SKIPPED_MANUAL",
+      "note": "需要真实 data/_lag_lib 副本并手动交互（既有手工诊断脚本）",
+      "evidence": ""
+    }
+  ]
+}

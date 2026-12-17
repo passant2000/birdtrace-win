@@ -1,0 +1,252 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_temp_id_page.py
+species filled: 11171
+
+[0] 侧栏: tools组 / 1280×820 不滚动
+  ✓ _nav() tools组恰好[临时识别,查重取舍] (['tempid', 'dupcull'])
+  ✓ tools组位于整理组之后、bottom之前
+  ✓ 组标题映射 tools→工具 (工具)
+  ✓ tempid是页面; dupcull不是页面
+  ✓ 1280×820 100%浅色 导航区不滚动 (内容自然高609/可见高657, max=0)
+  ✓ 「首页」到「打开示例库」全部可见
+  ✓ 切到临时识别页, 显示空状态大投放框
+  [shot] 01_empty.png
+  [shot] 08_main_window_1280x820.png
+
+[1] 粘贴路径 / 方向键 / Delete
+  ✓ Ctrl+V粘贴路径→1张卡片 (1)
+  ✓ 卡片入队 (state=recognizing)
+  ✓ 再入队1张(共2张)
+  ✓ →键移动选择 (Anas_platyrhynchos.jpg)
+  ✓ ←键移回
+  ✓ Delete移除当前卡片 (剩1张)
+  ✓ 单张识别完成 (['done'])
+  [shot] 02_single.png
+
+[2] 3张图(含无鸟图)状态与详情面板
+  ✓ 鸟图→done且有检测记录
+  ✓ 点击卡片→选中
+  ✓ 详情面板显示
+  ✓ 详情=选中卡的文件名 (Anas_platyrhynchos.jpg)
+  ✓ 路径可查看(悬停全文)
+  ✓ 识别地区行 (识别地区：中国·云南)
+  ✓ 前5名概率条行数=响应top5 (5)
+  ✓ 首行概率值来自响应 (0.9788997277690883 vs 0.9788997277690883)
+  ✓ 地区先验(CN-YN)下响应top5有5个候选 (5)
+  ✓ 候选列表5行全部显示 (5)
+  ✓ 两行操作按钮完整在面板内 (底边605 ≤ 面板高606)
+  [shot] 09_five_candidates.png
+  ✓ 1280×820下详情面板无滚动条 (max=0)
+  ✓ 5行候选时页面minimumSizeHint高度≤500 (442)
+  ✓ 夹具图就绪 (batch=6)
+  ✓ 加入3张后共4张 (4)
+  ✓ 3张卡片状态正确(2鸟+1无鸟) (['done', 'done', 'nobird'])
+  ✓ 无鸟卡副行 (没有检测到鸟)
+  ✓ photos/records 表零新增(临时识别不落库)
+
+[3] 批量6张(横竖混合)
+  ✓ 队尾追加 (共10张)
+  ✓ 批量识别中(有在途/排队卡片)
+  [shot] 03_batch6_recognizing.png
+  ✓ 批量全部完成 (['done', 'done', 'done', 'nobird', 'done', 'done', 'done', 'nobird', 'done', 'done'])
+  [shot] 04_batch6_done.png
+
+[4] 停止: 清掉未开始的队列, 在途照常
+  ✓ 追加4张(1在途+3排队)
+  ✓ 排队3张被清掉 (剩11)
+  ✓ 无排队状态残留
+  ✓ 在途那张结果照常显示 (done)
+
+[4b] T4编号标签(小图/大图/双框/滚轮) + T5小窗口
+  ✓ 标签视口高度(小图) 17.0px ∈ [12,18]
+  ✓ 框线换算宽度(小图) 2.00px ≈ 2
+  [shot] 10_box_label_small.png
+  ✓ 2400×1600大图识别出检测框 (1个)
+  ✓ 标签视口高度(大图2400×1600) 17.0px ∈ [12,18]
+  [shot] 11_box_label_big.png
+  ✓ 双框记录+2个检测框图形 (2/2)
+  ✓ 双框标签高度 17.0/17.0px ∈ [12,18]
+  ✓ 点击第2框→选中 (sel_box=1)
+  ✓ 标题切到第2框 (识别结果（前 5 名 · 第 2 框）)
+  [shot] 12_multi_box.png
+  ✓ 滚轮放大两档生效 (0.24→0.37)
+  ✓ 滚轮放大后标签高度不变 17.0px ∈ [12,18]
+  ✓ 滚轮放大后框线换算宽度 2.00px ≈ 2
+  ✓ 主窗口仍能resize到860×540 (实际540)
+  ✓ 1024×600下ensureWidgetVisible把底部按钮滚入可视区
+  [shot] 13_small_1024x600.png
+
+[4c] T7识别地区选择
+  ✓ 夹具default_region仍为CN-YN (CN-YN)
+  ✓ 选择器初始值=设置地区 (CN-YN)
+  ✓ 改地区前蓝山雀=无鸟 (bird4=nobird)
+  ✓ 页内改地区不写回default_region设置
+  ✓ 选择器=全球 (GLOBAL)
+  ✓ 重排后全部到终态 (['done', 'done', 'done', 'nobird', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'])
+  ✓ 各item.region=新地区(GLOBAL存'') ([''])
+  ✓ 切地区后蓝山雀=完成 (bird4=done)
+  ✓ 投放条一行放得下 (按钮右缘1024 ≤ 条宽1034)
+  ✓ 选中国后省级下拉恢复显示 (35项)
+  ✓ 全球时省级下拉隐藏(无空灰框)
+  ✓ 投放条提示完整显示 (文字91px ≤ 标签534px, 文本「把照片拖到这里」)
+  [shot] 14_region_picker.png
+
+[4d] B4纯函数: box_request_line / image_box
+  ✓ box_request_line 字节格式 (b'7\tD:/x/a b.jpg\tCN-YN\t\t10,20,300,400\n')
+  ✓ 5段/第4列空/第5列原图坐标 (['7', 'D:/x/a b.jpg', 'CN-YN', '', '10,20,300,400'])
+  ✓ image_box 除以k换算
+  ✓ image_box 元组输入
+  ✓ image_box 越界clamp到图内
+  ✓ image_box 负坐标clamp
+  ✓ image_box 最小宽高≥1
+  ✓ image_box k<=0按1处理
+
+[4e] B1大图框位置(6000×4000, 预览缩小到2200后框仍对准)
+  ✓ sample_01.jpg 存在(只读使用) (D:\tmp2\_impl_41\data\sample_photos\src\sample_01.jpg)
+  ✓ 预览已缩小 (k=0.3667)
+  ✓ 预览框中心/尺寸相对误差<0.5% (中心0.00e+00 尺寸0.00e+00)
+  ✓ 框中心/预览宽 ≈ box中心/原图宽 (0.8000 vs 0.8000)
+  [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_big6000.png
+
+[4f] B2框选识别: 画框→请求行→响应合并→手工框蓝→候选点选
+  ✓ 框选识别是按钮行第一位
+  ✓ 按钮文案 (框选识别)
+  ✓ 点框选识别→画框模式
+  ✓ 画框中按钮禁用
+  ✓ 画框提示文案 (在图上拖拽框出一只鸟 · Esc 取消)
+  ✓ 拖出矩形(避开已有框)
+  ✓ 松手→画框模式结束
+  ✓ 框选请求已写入子进程stub
+  ✓ 请求行5段/第4列空 (['28', 'D:\\tmp2\\_impl_41\\data\\demo_src\\Anas_platyrhynchos.jpg', '', '', '788,484,952,583'])
+  ✓ 第5列=期望原图坐标 (788,484,952,583 vs (788, 484, 952, 583))
+  ✓ pid/state=boxrec/box_pending/_cur (28/boxrec)
+  ✓ 识别中详情仍显示原有候选
+  ✓ records +1 (1→2)
+  ✓ 新记录 manual=True
+  ✓ _sel_box指向新框 (1)
+  ✓ 候选回0/state回done/在途清空
+  ✓ 预览多了一个框图形
+  ✓ 手工框选中=绿 (#12b76a)
+  ✓ 自动框未选中=红 (#e5484d)
+  ✓ 点自动框→选中0 (0)
+  ✓ 手工框未选中=主题蓝 (#007aff/#007aff vs #007aff)
+  ✓ 候选第2行可见
+  ✓ 点第2行→_sel_cand=1 (1)
+  ✓ 第2行选中态/首行未选
+  ✓ 复制鸟名=第2候选名 (青山雀 vs 青山雀)
+  ✓ 复制学名=第2候选sci (Cyanistes caeruleus vs Cyanistes caeruleus)
+  [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_manual_100_light.png
+  ✓ 换框→候选回0 (box=1 cand=0)
+  ✓ 回0后第1行选中态
+  ✓ 第2次画框→发送
+  ✓ state=boxrec
+  ✓ 空记录→records不变 (2)
+  ✓ state回done
+  ✓ 空记录提示 (这个框里没认出鸟，请把框对准鸟身再试一次)
+  ✓ 第3次画框→发送
+  ✓ not ok→records不变
+  ✓ not ok→state回done
+  ✓ 失败提示 (识别失败：boom 测试错误)
+
+[4g] 框选请求排队: _cur在途→入队, 空闲后_pump发出
+  ✓ 画第4个框
+  ✓ 在途时框选请求入队 (1)
+  ✓ 在途期间不发送/state不变
+  ✓ 空闲后_pump发出框选请求
+  ✓ 排队请求响应合并收尾
+
+[4h] Esc取消画框 / 轻拖恢复(F3) / 切卡取消
+  ✓ 再次进入画框模式
+  ✓ Esc→画框模式结束
+  ✓ Esc→按钮恢复可用
+  ✓ Esc→标题恢复 (识别结果（前 5 名 · 第 3 框）)
+  ✓ 画框模式(轻拖前)
+  ✓ 轻拖→画框模式结束
+  ✓ 轻拖→提示清掉 (识别结果（前 5 名 · 第 3 框）)
+  ✓ 轻拖→按钮恢复可用
+  ✓ 画框模式(切卡前)
+  ✓ 切换卡片→取消画框
+
+[4i] 画框提示态截图
+  ✓ 画框提示态
+  [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_hint_100_light.png
+  ✓ Esc收尾
+
+[4j] F1 EXIF方向转正(预览与识别侧同口径) + 预览缓存
+  ✓ 夹具EXIF=6已写入(样片只读)
+  ✓ load_preview宽高=转正后 (ow=2400, oh=3000)
+  ✓ load_preview已转正且长边≤2200 ((1760, 2200))
+  ✓ 同一张渲染3次PIL只解码1次 (解码1次)
+  ✓ 页面_img_wh=转正后 ((2400, 3000))
+  ✓ 预览为转正后方向(竖版) (1760×2200)
+  ✓ 转正坐标系的注入框在预览中相对位置正确
+  ✓ 卡片缩略图方向与预览一致(转正后竖版) (169×212 vs 预览 1760×2200)
+  ✓ EXIF照片画框→请求写入stub
+  ✓ 请求行第5列=转正坐标系期望值 (167,2312,549,2792 vs (167, 2312, 549, 2792))
+  ✓ EXIF照片框选请求 pid/state (32/boxrec)
+  ✓ EXIF照片框选响应合并(manual追加/自动选中新框)
+  ✓ EXIF照片点回自动框(手工框转蓝)
+  [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_exif_100_light.png
+  ✓ 小图EXIF=6转正 (48×64)
+  ✓ load_preview返回后文件可立刻改名(句柄已释放)
+  ✓ 改名后的文件随后可删除
+  ✓ 6000×4000无EXIF宽高不变 (6000×4000)
+  ✓ 6000×4000 draft更快 (163ms < 无draft 513ms)
+  [perf] 6000×4000 load_preview: draft 163ms / 无draft(改前口径) 513ms
+  ✓ 切走后上一张预览缓存已释放(F1单张缓存)
+
+[4k] F2 同一张照片重渲染保持用户缩放
+  ✓ 滚轮放大2.0生效 (0.4150→0.8301)
+  ✓ 重渲染后视图变换不变 (0.8301→0.8301)
+  ✓ 换照片→回到整图适配 (0.8301→0.4150)
+
+[4l] 真实子进程端到端: 真拖一框→等真实响应(事件循环, 不qWait)
+  ✓ 真实识别子进程在位
+  ✓ 进入画框(真实端到端)
+  ✓ 真实框选请求已发出 (state=boxrec)
+  ✓ 真实响应到达且不卡死 (done, _cur=None)
+  ✓ 真实端到端: 框出鸟→records+1且manual
+  [real] 框出了鸟: manrai1 (21%)
+
+[5] 查重取舍=动作项拦截
+  ✓ 点击查重取舍→弹对话框(拦截生效)
+  ✓ DupDialog按(lib, win)构造
+  ✓ 当前页不变(没有switch_to)
+  ✓ last_page未写入dupcull (=tempid)
+  ✓ pages里没有dupcull页面
+
+[6] 清空全部
+  ✓ 清空全部→回到空状态
+
+[6b] 深色主题(整窗重建, 与设置页切主题同路径)
+  ✓ 深色主题导航区也不滚动 (内容609/可见657)
+  [shot] 05_dark.png
+  ✓ 深色: 点第2候选 (1)
+  [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_manual_100_dark.png
+  ✓ 深色: 画框提示态
+  [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_hint_100_dark.png
+  ✓ 深色: Esc取消
+
+[7] 英文界面
+  ✓ EN投放条提示完整显示 (文字109px ≤ 标签640px, 「Drop photos here」)
+  ✓ 英文界面无中文残留 ([])
+  [shot] 07_en.png
+  ✓ 关主窗口后子进程QProcess=NotRunning
+
+[8] 150% DPI(子进程 QT_SCALE_FACTOR=1.5)
+   |   [shot] 06_dpi150_dark.png
+   |   [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_manual_150_dark.png
+   |   [shot] D:\tmp2\_impl_41\data\_accept\shots\tempid_box_hint_150_dark.png
+   | 150% EN drop hint: text=110px label=298px (Drop photos here) | bar h=56 w=1034 visible=True
+   |   [shot] 07_en_dpi150.png
+   | DPI150 PASS
+  ✓ 150% DPI段退出码=0 (rc=0)
+  ✓ 150%截图已存
+  ✓ 150%框选截图已存 (tempid_box_manual_150_light.png)
+  ✓ 150%框选截图已存 (tempid_box_hint_150_light.png)
+  ✓ 150%框选截图已存 (tempid_box_manual_150_dark.png)
+  ✓ 150%框选截图已存 (tempid_box_hint_150_dark.png)
+
+[9] 夹具清理
+  ✓ 临时夹具库/图片已删除(截图保留)
+
+ALL PASS

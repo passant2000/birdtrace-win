@@ -1,0 +1,28 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_rebox.py
+[1] pipeline.recognize_box
+  ✓ 检测到鸟 1框
+  ✓ 返回记录且source=rebox
+  ✓ 同框重认结果一致 comkin1
+[2] 子进程协议box列(向后兼容无box行)
+  ✓ 带box行 -> rebox记录
+  ✓ 无box行 -> 原检测路径(兼容; SP引擎source=sp)
+  ✓ 窗口批量两行全应答
+  ✓ 关stdin后子进程正常退出
+[3] db 写回
+species filled: 11171
+  ✓ update_record_box 落库 [50.0, 60.0, 280.0, 270.0]
+  ✓ replace_record 原位替换(id/rank不变, 复核状态重置)
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+[4] 画框识别工具窗口E2E
+  ✓ 查看器工具栏有「画框识别」按钮
+  ✓ 画框窗口打开即处于框选模式
+  ✓ 松手退出框选(进入识别)
+  ✓ 画框识别返回结果
+  ✓ 结果source=rebox
+  ✓ 加入结果 记录数2->3
+  ✓ 所画矩形落库 [80.56852791878173, 70.1725888324873, 430.1319796954314, 410.6395939086294]
+  ✓ 查看器记录列表同步刷新(3条, 含画框记录)
+  ✓ 鸟种库页与待复核页同步刷新
+  saved rebox_dialog.png
+  ✓ 关窗后识别子进程被杀
+ALL PASS

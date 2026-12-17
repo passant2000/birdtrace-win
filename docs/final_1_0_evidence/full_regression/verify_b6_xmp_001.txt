@@ -1,0 +1,71 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_xmp_001.py
+[1] 无 XMP 新增（插入标准 APP1，其余字节逐字节不变）
+  PASS 写入成功( )
+  PASS 除新建 XMP 段外原文件字节逐字节不变
+  PASS Pillow 完整解码成功
+  PASS 关键词/日期/版权已写入 XMP
+  PASS 星级双字段写入
+  PASS 无临时文件残留
+[2] 已有鸟迹 XMP 更新（旧关键词清理/新字段更新）
+  PASS 更新成功()
+  PASS 旧鸟迹关键词被替换
+  PASS 日期/版权/星级更新
+  PASS 单份 xmpmeta
+  PASS 写前备份原始 XMP 包(1 份)
+  PASS 备份内容含原始 XMP 包（未写入前的旧包）
+[3] 第三方/Lightroom/未知命名空间保留 + 第三方关键词合并
+  PASS 第三方文件写入成功( )
+  PASS dc:title 保留
+  PASS dc:description 保留
+  PASS photoshop:City 保留
+  PASS Lightroom 命名空间字段保留
+  PASS 未知命名空间元素/属性保留
+  PASS 第三方 CreatorTool 保留
+  PASS 第三方关键词保留并去重合并(['ThirdPartyKey', '鸟类', '斑头大翠鸟', 'Crested Kingfisher', 'Megaceryle lugubris'])
+  PASS 受管星级字段更新为 4/75
+  PASS 受管日期/版权更新
+  PASS 写前备份为原始第三方 XMP 包（字节一致）
+  PASS 第三方文件二次写回成功
+  PASS 第三方关键词仍在、旧鸟迹关键词已移除(['ThirdPartyKey', '鸟类', '新种B', 'New Bird B', 'Novus b'])
+  PASS 二次写回仍保留第三方字段
+[4] 多 APP1(未知 APP1 + APP2) 只替换 XMP 段
+  PASS 多 APP1 文件写入成功()
+  PASS 其余 APP1/APP2/SOS 等字节逐字节不变
+  PASS 标准 XMP APP1 仍恰一份
+  PASS 多 APP1 输出 Pillow 仍可完整解码
+[5] 扩展 XMP APP1 → 中止
+  PASS 扩展 XMP → 中止(extended_xmp)
+  PASS 原文件逐字节不变
+  PASS 无临时文件残留
+[6] 多个标准 XMP APP1 → 中止
+  PASS 多 XMP 段 → 中止(multiple_xmp)
+  PASS 原文件逐字节不变
+[7] 损坏/非预期 XMP → 中止
+  PASS 损坏包 → 中止(xmp_corrupt)
+  PASS 原文件逐字节不变
+  PASS 非 xmpmeta/RDF 结构 → 中止(xmp_structure)
+  PASS 原文件逐字节不变
+[8] 合并后超 65533 APP1 上限 → 中止
+  PASS 超长 → 中止(xmp_too_large)
+  PASS 原文件逐字节不变
+[9] 验证/备份/替换失败 → 中止且原件不变
+  PASS 验证失败 → 中止(validate_failed)
+  PASS 验证失败原文件逐字节不变
+  PASS 无临时文件残留
+  PASS 备份失败 → 中止(backup_failed)
+  PASS 备份失败原文件逐字节不变
+  PASS 替换失败 → 中止(replace_failed)
+  PASS 替换失败原文件逐字节不变
+  PASS 无临时文件残留
+[10] 幂等/非JPEG/显式开关(5.10 不自动重写)
+  PASS 相同内容写两次 → 幂等（XMP 文本一致）
+  PASS 关键词无重复(['ThirdPartyKey', '鸟类', '斑头大翠鸟', 'Crested Kingfisher', 'Megaceryle lugubris'])
+  PASS 非 JPEG → 跳过
+  PASS PNG 未被修改
+  PASS xmp_writeback=0 → 不写
+  PASS 开关关闭文件不变（5.10 不自动重写）
+  PASS 显式开启后写回成功()
+  PASS 写回保留第三方字段和关键词
+  PASS 库内 xmp_backup/ 保留原始 XMP 包
+
+ALL PASS

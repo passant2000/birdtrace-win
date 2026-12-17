@@ -1,0 +1,28 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_viewer.py
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+[1] 窗口按钮
+  ✓ windowFlags含WindowMinMaxButtonsHint(标题栏有最小化/最大化)
+  ✓ 保留关闭按钮
+[2] 首次打开即自适应(修复四周空白)
+  ✓ 打开时图片贴合视口 短边覆盖率max=1.00(>0.95)
+  ✓ 不越界 w=1.00 h=0.66
+[3] 拉伸/缩小窗口跟随适配
+  ✓ 缩小到900x700仍贴合 max=0.99
+  ✓ 放大到1500x950仍贴合 max=1.00
+[4] 手动缩放后窗口变化不再抢视角, 双击恢复自适应
+  ✓ 手动缩放2x后resize视角不变
+  ✓ 双击后恢复自适应
+[5] top5候选下拉框(点名字改鸟功能已移除, 2026-11-05用户)
+  ✓ 下拉框=识别top5 (['✓ 普通翠鸟  100%', '斑头大翠鸟  0%', '冠翠鸟  0%', '马来蓝带翠鸟  0%', '马岛翠鸟  0%'])
+  ✓ 当前鸟种带✓标记
+  ✓ photo_detail经视图带回top5_json
+  ✓ 鸟种名标签存在
+  ✓ 鸟种名不可点(无手型光标/无tooltip)
+  ✓ 下拉候选改鸟种仍可用 (blykin1==blykin1)
+[6] v_records老库视图迁移(缺top5_json自动重建)
+  ✓ 老库视图自动重建含top5_json (['box_json', 'confidence', 'confirmed_code', 'eff_code']…)
+[7] 信息表AI美学行数值弱化(16.5补丁②, 2026-12-13)
+  ✓ 信息表存在 AI 美学行
+  ✓ 美学分数值带弱化色 style 且在图标span之外(图标保持橙色)
+
+ALL PASS

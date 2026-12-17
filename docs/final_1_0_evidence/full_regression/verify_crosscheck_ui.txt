@@ -1,0 +1,44 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_crosscheck_ui.py
+
+[B1/B2] 关闭中禁止重建 / rebuilding 状态禁止新任务 / 取消恢复
+PASS B1: stop_for_rebuild 返回 shutdown_in_progress 时立即终止，不构造新 MainWindow
+PASS B1: shutdown_in_progress 状态明确返回 ({'ok': False, 'timed_out': False, 'cancelled': False, 'reason': 'shutdown_in_progress', 'remaining': []})
+PASS B2: 初始自动 timer 处于运行状态
+PASS B2: 等待超时（旧窗口/线程保留） (None)
+PASS B2: 重建等待期间处于 rebuilding 独立状态且 timer 已停 ({'ran': True, 'blocked': True, 'sc': False, 'vid': False, 'rec': True, 'scan': True, 'vid_wake': False, 'import_page': True})
+PASS B2: 事件循环中触发的新后台任务全部被拒绝 ({'ran': True, 'blocked': True, 'sc': False, 'vid': False, 'rec': True, 'scan': True, 'vid_wake': False, 'import_page': True})
+PASS B2: 重建状态独立于正式退出状态（未永久设 _shutting_down）
+PASS B2: 取消重建后解除 rebuilding 并恢复自动 timer
+PASS B2: 取消后新任务入口恢复可用
+PASS B2: 真实 _rebuild_window 取消后旧窗口保留且恢复工作状态
+
+[B3-UI] 导入页显示部分扫描警告
+PASS B3: 导入页明确提示部分扫描不完整 (文件夹 src（含子文件夹） · 扫描到 1 张照片，预览在后台生成，可直接开始导入 · 扫描不完整：1 个路径/目录无法读取（C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_crosscheck_ui_xvnkrqqh\b3ui\src\blocked）)
+
+[C1] 自动预选 keep/pending/reject 原子提交 + 撤销栈一致
+PASS C1: 单组失败整批回滚且不留撤销步 (['', '', ''], 应用自动预选失败：injected autocull（未修改任何照片）)
+PASS C1: 正常路径三组同事务提交 ({1: 'keep', 2: 'pending', 3: 'reject'})
+PASS C1: 成功后仅入栈一步撤销
+PASS C1: 一步撤销还原整批 ({1: '', 2: '', 3: ''})
+
+[C2] 查重批量采用建议/撤销本次全部 原子语义与失败提示
+PASS C2: 全部采用建议失败整批回滚且撤销栈一致 (['全部采用建议失败：injected dup（未修改任何记录）'])
+PASS C2: 全部采用建议成功且整批只入栈一步
+PASS C2: 撤销本次全部失败保持整批未变且不增加虚假撤销步
+PASS C2: 撤销本次全部成功还原会话起点值
+PASS C2: 单组采用建议失败时不部分标记
+
+[C3/C4] 批量分享卡不覆盖已有文件 / save=False 失败准确报告
+PASS C3: 目标目录已有同名文件不被覆盖，自动改用新名 (['2026-01-02_普通翠鸟.png', '2026-01-02_普通翠鸟_2.png', '2026-01-02_普通翠鸟_3.png'])
+PASS C3: 临时文件全部清理
+PASS C4: QPixmap.save 返回 False 视为失败并清理临时文件，保留已成功张 (['2026-01-02_普通翠鸟.png'], err=save failed for 普通翠鸟)
+
+[C6] 单张 XMP 写回失败持久状态 + 查看器/对比弹窗可见
+PASS C6: 写回失败不撤销库内星级（DB=5），结果明确失败 ([{'photo_id': 1, 'ok': False, 'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_ui_xvnkrqqh\\c6_src\\bird.jpg', 'reason': 'disk_full', 'detail': 'injected disk full', 'changed': False}])
+PASS C6: 失败原因持久化到库设置/状态 ({'photo_id': 1, 'reason': 'disk_full', 'detail': 'injected disk full', 'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_ui_xvnkrqqh\\c6_src\\bird.jpg', 'db_rating': 5, 'at': '2026-12-17T22:26:44'})
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+PASS C6: 查看器显示文件写回失败状态 (文件星级写回失败（disk_full）：库内星级已保存为 5 星，照片文件可能仍是旧值。 详情：injected disk full)
+PASS C6: 对比弹窗显示文件写回失败状态 (文件星级写回失败（disk_full）：bird.jpg 的库内星级已保存，照片文件可能仍是旧值 · 按 AI 美学×识别把握 排序；A格 ←→ 换帧，1~5 打星，K/P/X 标记)
+PASS C6: 后续写回成功后清除失败状态
+
+CROSSCHECK_UI RESULT: PASS

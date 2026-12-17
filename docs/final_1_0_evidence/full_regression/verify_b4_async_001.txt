@@ -1,0 +1,65 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b4_async_001.py
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+Qt platform: windows
+PASS 真平台运行 (platform=windows)
+species filled: 11171
+
+[0] 测试替身：FakeReply / FakeAmap
+
+[1] PoiSearcher: 旧响应晚到被丢弃，不覆盖新结果
+PASS 首次搜索发出 1 个请求 (1)
+PASS 连续输入后为最后一次输入发出请求 (2)
+PASS 旧响应晚到（早于新响应）被完全丢弃
+PASS 旧响应对象仍正常 deleteLater
+PASS 新响应生效 ([[{'addr': '测试地址', 'adname': '浦东新区', 'cityname': '上海市', 'location': '121.2,31.2', 'name': '新地点', 'pname': '上海市', 'wgs': False}]])
+PASS 旧响应在新结果之后晚到仍不覆盖新结果
+
+[2] 旧错误/超时响应同令牌处理：不覆盖新状态
+PASS 旧连接错误响应被丢弃（不发 failed、不动结果）
+PASS 当前令牌的超时错误正常提示 (['搜索失败：timeout'])
+PASS 旧错误在重新搜索后不再提示
+PASS 取消/错误后新搜索正常出结果
+
+[3] 连续快速输入只发一次；在飞旧请求丢弃
+PASS first 已发出
+PASS 连续输入防抖后只发最后一次 (2)
+PASS 连续输入下旧在飞响应被丢弃
+PASS 最后一次输入结果生效
+
+[4] 清空输入 / cancel 后在飞响应丢弃
+PASS pending 请求已发出
+PASS 清空输入立即发空结果
+PASS 清空输入后旧在飞响应被丢弃
+PASS pending2 请求已发出
+PASS cancel 后旧响应被丢弃
+
+[5] 真实 MapPage 业务入口（stub AmapView + stub 网络）
+PASS MapPage 首次搜索请求已发出
+PASS MapPage 第二次搜索请求已发出
+PASS MapPage 旧响应晚到未覆盖结果列表
+PASS 旧响应未改写搜索状态文案 (搜索中…)
+PASS MapPage 旧错误响应被丢弃 (搜索中…)
+PASS MapPage 新响应生效
+PASS MapPage 结果列表显示新结果
+PASS MapPage 状态文案匹配新结果 (找到 1 个结果，点选后跳转)
+
+[6] MapPage 离开/关闭页面取消在飞搜索；坐标搜索取消 POI
+PASS hand 请求发出
+PASS 离开页面后旧响应被丢弃
+PASS on_page_hidden 仍保存视角
+PASS 返回页面后新搜索发出
+PASS 返回页面后新结果生效
+PASS poi_inflight 发出
+PASS 坐标搜索清空 POI 结果列表
+PASS 坐标搜索后旧 POI 响应被丢弃 (已定位 31.2304, 121.4737（按GPS/WGS84）)
+PASS MapPage.closeEvent 后旧响应被丢弃
+
+[7] MapPickDialog 搜索/关闭后旧响应丢弃
+PASS 对话框首次搜索发出
+PASS 对话框重新输入后发新请求
+PASS 对话框旧响应晚到被丢弃
+PASS 对话框新响应生效
+PASS 对话框关闭后旧响应被丢弃
+
+ASYNC_001 SUMMARY: 0 failed
+ASYNC_001 RESULT: PASS

@@ -1,0 +1,28 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_journal_exporter.py
+[PASS] E1 plan_ops: 2 rename ops carry _lib_root and photo_id
+[PASS] E1 execute_plan rename: done=2 failed=0; files renamed; journal files_done
+[PASS] E1 journal contract: op_type rename_batch/files_done; entries dst_renamed with hashes/identities
+[PASS] E1 before DB apply: files renamed, DB paths still old
+[PASS] E1 apply_rename_to_db: DB paths updated old-value condition; hash unchanged; journal removed
+[PASS] E2 two-phase swap: plan reverses names; journal uses tmp + dst_renamed for both
+[PASS] E2 two-phase swap applied: contents swapped to match each DB row; unique path safe; journal removed
+[PASS] E3 target occupied: failed=1, external dst untouched, source preserved in owned tmp, journal kept for recovery
+[PASS] E3 recovery on target conflict: needs_user, converged False, journal preserved
+[PASS] E4 source externally modified: failed, no rename, no journal, DB unchanged
+[PASS] E5 rename crash after file rename: dst exists, src gone, journal kept verified, DB old
+[PASS] E5 recovery: dst identity==src_identity+hash verified; DB path updated; journal removed
+[PASS] E6 two-phase phase1 crash: both entries tmp_renamed; src/dst absent; tmp files present; DB old
+[PASS] E6 recovery: tmp->dst for both + cycle DB path swap converges; contents follow ids; journal removed
+[PASS] E7 apply DB old-value mismatch: row not overwritten, n=0, journal retained
+[PASS] E8 copy_export: done=1 failed=0; final complete/no part/journal; src intact; fsync invoked
+[PASS] E9 copy part exclusive conflict: external part untouched, final absent, journal needs_user
+[PASS] E10 copy target occupied: external final untouched, no overwrite, journal needs_user, own part preserved
+[PASS] E11 copy failure: failed=1, no final/part/journal residue, src intact, no half final
+[PASS] E12 copy crash with part ready: journal part_ready + part_identity; part preserved; final absent
+[PASS] E12 recovery: part hash+part_identity verified -> final landed; journal removed; src intact
+[PASS] E13 copy crash partial part: reconcile needs_user, final absent, part/journal preserved
+[PASS] E14 copy crash after final rename: final exists full content, part gone, journal part_ready kept
+[PASS] E14 recovery: final verified via part_identity+hash -> done; journal removed; src intact
+------------------------------------------------------------------------
+B3_JOURNAL_EXPORTER SUMMARY: 24 passed, 0 failed
+B3_JOURNAL_EXPORTER RESULT: PASS

@@ -1,0 +1,161 @@
+{
+ "dist": "packaging\\dist-public\\birdtrace",
+ "tests": [
+  {
+   "name": "dist exists",
+   "ok": true,
+   "detail": "packaging\\dist-public\\birdtrace"
+  },
+  {
+   "name": "frozen exe exists",
+   "ok": true,
+   "detail": "C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_post_audit_rc_e2e_2fas47qs\\clean_deploy\\birdtrace\\鸟迹BirdTrace.exe"
+  },
+  {
+   "name": "public package credential static scan",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "1. frozen exe first launch",
+   "ok": true,
+   "detail": "graceful=True rc=0"
+  },
+  {
+   "name": "main window screenshot captured (first launch)",
+   "ok": true,
+   "detail": "docs\\final_1_0_evidence\\raw\\rc_first_launch.png"
+  },
+  {
+   "name": "2. first launch creates library",
+   "ok": true,
+   "detail": "quick_check=True"
+  },
+  {
+   "name": "graceful exit leaves no forced marker",
+   "ok": true,
+   "detail": "[]"
+  },
+  {
+   "name": "3. frozen exe relaunch on existing library",
+   "ok": true,
+   "detail": "graceful=True rc=0"
+  },
+  {
+   "name": "4. photo import into library",
+   "ok": true,
+   "detail": "added=3 failed=0"
+  },
+  {
+   "name": "5. thumbnail generation & decode",
+   "ok": true,
+   "detail": "3 photos"
+  },
+  {
+   "name": "11. third-party XMP metadata compatibility write/read",
+   "ok": true,
+   "detail": "xmp len=556"
+  },
+  {
+   "name": "XMP write refreshes DB fingerprint (strong-hash workflow)",
+   "ok": true,
+   "detail": "e96432fdc3"
+  },
+  {
+   "name": "10a. Sidecar export in photo folder",
+   "ok": true,
+   "detail": "status=ok keys=3"
+  },
+  {
+   "name": "10b. Sidecar backfill into fresh library",
+   "ok": true,
+   "detail": "added=1 rating=4"
+  },
+  {
+   "name": "8. database backup created & quick_check",
+   "ok": true,
+   "detail": "catalog-20261217-220513.db"
+  },
+  {
+   "name": "9. backup restore through startup_gate on clean copy",
+   "ok": true,
+   "detail": "status=ready/"
+  },
+  {
+   "name": "6/7. frozen exe real model recognition + aesthetic scoring",
+   "ok": true,
+   "detail": "photos=3 rec=3 un=0 aesthetic=3 elapsed=12s"
+  },
+  {
+   "name": "recognition records carry real top5 & confidence",
+   "ok": true,
+   "detail": "[('comkin1', 0.999972651380501, 5), ('mallar3', 0.8509792040380244, 5), ('graher1', 0.9936654259823688, 5)]"
+  },
+  {
+   "name": "main window screenshot captured (recognition)",
+   "ok": true,
+   "detail": "docs\\final_1_0_evidence\\raw\\rc_recognition_window.png"
+  },
+  {
+   "name": "12. graceful exit & background worker shutdown",
+   "ok": true,
+   "detail": "close={'wm_close_sent': 2, 'rc': 0, 'graceful': True} forced=False sidecar_rec=True"
+  },
+  {
+   "name": "12b. relaunch after exit keeps DB intact",
+   "ok": true,
+   "detail": "graceful=True rc=0"
+  },
+  {
+   "name": "13. no leftover recognize-worker processes",
+   "ok": true,
+   "detail": "[]"
+  },
+  {
+   "name": "14. public package contains no personal credential modules",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "first_launch": {
+  "pid": 29272,
+  "rc": 0,
+  "graceful": true,
+  "wm_close_sent": 1,
+  "db_created": true,
+  "quick_check_ok": true,
+  "stdout_tail": "species filled: 11171\nbackup: catalog-20261217-220459.db\n",
+  "screenshot": "docs\\final_1_0_evidence\\raw\\rc_first_launch.png",
+  "screenshot_ok": true
+ },
+ "second_launch": {
+  "pid": 25420,
+  "rc": 0,
+  "graceful": true,
+  "wm_close_sent": 1,
+  "db_created": true,
+  "quick_check_ok": true,
+  "stdout_tail": ""
+ },
+ "recognition_screenshot": {
+  "path": "docs\\final_1_0_evidence\\raw\\rc_recognition_window.png",
+  "ok": true
+ },
+ "recognition_stdout": "",
+ "recognition_close": {
+  "wm_close_sent": 2,
+  "rc": 0,
+  "graceful": true
+ },
+ "relaunch_after_recognition": {
+  "pid": 34244,
+  "rc": 0,
+  "graceful": true,
+  "wm_close_sent": 1,
+  "db_created": true,
+  "quick_check_ok": true,
+  "stdout_tail": ""
+ },
+ "ok": true,
+ "elapsed": 19.2
+}

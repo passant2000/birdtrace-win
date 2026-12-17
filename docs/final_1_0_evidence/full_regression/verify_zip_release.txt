@@ -1,0 +1,23 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_zip_release.py
+[1] 正常压缩与 --prefix 缺省推导
+  ✓ zip_release 退出码 0(实际 0)
+  ✓ 目标 zip 已生成
+  ✓ 条目集合 = 顶层目录 + 4 个文件(实际 5 条)
+  ✓ 顶层目录名 = 缺省推导 BirdTrace-9.9.9-test0/
+  ✓ testzip() 通过
+  ✓ 条目内容与源文件逐字节一致(含子目录与中文名)
+[2] sha256 稳定(同内容压两次)
+  ✓ 第二次压缩成功(输出到另一路径)
+  ✓ 工具打印的 sha256 与本地计算一致(d38a1e52b901…)
+  ✓ 两次压缩的 zip sha256 一致(确定性输出)
+[3] --prefix 显式指定
+  ✓ 顶层目录名 = 指定的 MyPkg-1.0, 条目结构不变
+[4] 目标已存在: 拒绝覆盖 / --force 覆盖
+  ✓ 目标已存在且无 --force → 非零退出(实际 2)
+  ✓ 拒绝覆盖时原 zip 未被改动
+  ✓ --force 覆盖成功且内容一致
+[5] 异常输入
+  ✓ 源目录不存在 → 非零退出
+  ✓ 源目录不存在时不产生目标文件
+
+ALL PASS

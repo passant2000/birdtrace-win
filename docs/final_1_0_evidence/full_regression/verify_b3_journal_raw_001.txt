@@ -1,0 +1,14 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_journal_raw_001.py
+[PASS] R1 import pair: _merge_pairs linked raw_path/raw_hash; one photos row
+[PASS] R1 plan_ops: main photo op + paired RAW op(photo_id=null, main_photo_id=pid)
+[PASS] R1 execute rename: journal rename_batch has photo entry + paired entry(main_photo_id)
+[PASS] R1 files renamed, DB still old before apply
+[PASS] R1 apply: path+raw_path synced to new names, raw_hash unchanged, journal removed
+[PASS] R2 unrelated historical raw_path preserved (not overwritten/deleted)
+[PASS] R3 crash between JPG and RAW rename: JPG new, RAW old, journal dst_renamed/verified, DB old
+[PASS] R3 recovery: RAW renamed, path+raw_path updated by recovery update_path/update_raw_path
+[PASS] R4 both files renamed via journal, DB still old, journal files_done
+[PASS] R4 recovery: both paths synced by recovery; raw_hash unchanged; journal removed
+------------------------------------------------------------------------
+B3_JOURNAL_RAW_001 SUMMARY: 10 passed, 0 failed
+B3_JOURNAL_RAW_001 RESULT: PASS

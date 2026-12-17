@@ -1,0 +1,134 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_prefs_memory.py
+species filled: 11171
+[1] prefs 设施
+  ✓ remember 与已存值合并整存
+  ✓ recall 没有返回 {}
+  ✓ last_dir 没存过→fallback
+  ✓ 上次目录已删(盘没插)→fallback
+  ✓ set_last_dir 目录→原样记住
+  ✓ set_last_dir 文件→取其所在目录
+  ✓ 预设没存过→内置两套 (['小红书竖卡', '微信群横卡'])
+  ✓ 内置项带 builtin 标
+[2] 分享卡 ShareDialog
+  ✓ 预设下拉=默认+内置两项
+  ✓ 新库打开=出厂默认选项
+  ✓ 套用「微信群横卡」→横3:4+浅色+Life#+拍摄参数
+  ✓ 内置预设不可删(删除按钮置灰)
+  ✓ 手动改主题→下拉回「默认」
+  ✓ 圆角开关照旧写 card_rounded(既有行为不回归)
+  ✓ 保存框首次起始=原默认图片目录 (C:\Users\zhaohp2116\Pictures\bird_阿岛麻雀.png)
+  ✓ P5: 保存成功后写 share_card_exported=1
+  ✓ 保存后记 share_card_save=所在目录
+  ✓ 关窗记住样式选项+改过的拍摄者 ({'theme': 1, 'res': 1, 'lay': 1, 'lifer': False, 'exif': False, 'name': '测试者'})
+  ✓ 再打开: 主题/分辨率/版式/Life#/拍摄参数 恢复
+  ✓ 再打开: 拍摄者=上次改过的文字
+  ✓ 保存框起始=上次保存目录 (D:\tmp2\_impl_41\data\_prefs_memory_test\bird_阿岛麻雀.png)
+  ✓ 存为预设追加用户项 (['小红书竖卡', '微信群横卡', '我的卡A'])
+  ✓ 用户预设存的是当前样式快照
+  ✓ 同名再存=覆盖(数量不变, 值更新)
+  ✓ 套用内置预设: 样式变, 拍摄者文字不动
+  ✓ 选中用户预设→删除按钮点亮
+  ✓ 删除用户预设→回到内置两项
+  ✓ 删除后下拉回默认且按钮置灰
+  ✓ 对「默认」点删除=无动作
+  ✓ 与内置同名再存=转为用户项(可删, 不产生重名)
+  ✓ P5: 复制到剪贴板同样写 share_card_exported
+[3] 批量分享卡 BatchShareDialog
+  ✓ 导出目录首次=原写死默认 (C:\Users\zhaohp2116\Pictures\BirdTrace分享卡)
+  ✓ 浏览选目录→写回编辑框+记 lastdir
+  ✓ 再打开: 张数/主题/分辨率/版式/Life#/参数/鸟点/拍摄者/目录 恢复
+  ✓ 日期范围(随上下文)不记, 保持默认今天
+  ✓ 批量样式卡同样有预设下拉(默认+内置)
+QWindowsWindow::setGeometry: Unable to set geometry 560x929+670+67 (frame: 576x968+662+36) on QWidgetWindow/"BatchShareDialogClassWindow" on "\\.\DISPLAY4". Resulting geometry: 560x944+670+67 (frame: 576x983+662+36) margins: 8, 31, 8, 8 minimum size: 560x929 MINMAXINFO(maxSize=POINT(x=0, y=0), maxpos=POINT(x=0, y=0), maxtrack=POINT(x=0, y=0), mintrack=POINT(x=576, y=968)))
+  ✓ 完整导出4张且完成框说明 (files=4, «已导出 4 张分享卡到
+D:\tmp2\_impl_41\data\_prefs»)
+  ✓ 导出后打开文件夹按钮出现, 取消按钮隐藏
+  ✓ 取消结果写「已取消：完成 n / 共 m» («已取消：完成 1 / 共 4»)
+  ✓ 已出的卡保留在目标目录 (实际1张)
+  ✓ 取消后按钮恢复(开始可用, 取消隐藏)
+  ✓ 渲染失败: 「导出失败」框说明错误+已完成的保留 («出卡时出错，已停止：测试渲染失败»)
+  ✓ 失败这张不计入且半截文件清理, 已出的1张保留
+  ✓ 出错后按钮恢复(开始可用, 取消/进度隐藏)
+  ✓ 导出中点关闭: 出错收尾后对话框照常关闭
+  ✓ 关闭+出错: 「导出失败」消息照常弹出且已出的保留
+  ✓ 关闭+出错: 已出的1张保留
+[4] 导出向导 ExportDialog
+  ✓ 导出目录首次=原写死默认 (C:\Users\zhaohp2116\Pictures\鸟迹导出)
+  ✓ 浏览选目录→记 export_dir
+  ✓ 再打开: 方式=原地重命名且复制区隐藏
+  ✓ 再打开: 层级/文件名模板四段/仅评分/选片筛选/目录 恢复
+  ✓ 日期范围(随上下文)不记
+  ✓ 复制导出落盘5个且完成框说明 («完成：复制 5 个文件»)
+  ✓ 成功导出后记 export_dir
+    (造 210 张小图测批间取消…)
+  ✗ 取消结果写完成数 («导出时出错，已停止：run.<locals>.exec_then_cancel() got an unexpected keyword argument 'lib'»)
+  ✗ 第一批200个已复制文件保留 (实际0)
+  ✗ 执行失败: 「导出失败」框说明错误+已完成的保留 («导出时出错，已停止：run.<locals>.exec_raise_on_second() got an unexpected keyword argument 'lib'»)
+  ✗ 失败批不计入, 已复制的200个保留 (实际0)
+  ✓ 出错后按钮恢复(开始可用, 取消/进度隐藏)
+  ✗ 导出中点关闭: 出错收尾后对话框照常关闭
+  ✓ 关闭+出错: 「导出失败」消息照常弹出
+[5] 年鉴 PDF
+  ✓ 导出成功: 目标 PDF 存在(临时文件已改名)
+  ✓ 无 .part 临时文件残留
+  ✓ 主题/封面记住 ({'theme': 'dark', 'cover': 'split'})
+  ✓ 导出成功后记 yearbook_pdf 目录
+  ✓ 再打开选项框: 深色+分栏恢复
+  ✓ 取消的年鉴导出: 工作线程报已取消
+  ✓ 取消不留半截 PDF(目标与临时文件都不存在)
+[6] 年鉴页 YearbookPage
+  ✓ 年份下拉两年 (2)
+  ✓ 切到2025年
+  ✓ 再打开年鉴页: 年份=上次 (2025)
+  ✓ 再打开年鉴页: 缩放档=上次 (3)
+[7] 报告长图 YearlyReportDialog
+  ✓ 改选年份即记(下次打开回到它)
+  ✓ 再打开: 年份=2025
+  ✓ 长图保存框首次起始=主目录回退 (C:\Users\zhaohp2116\鸟迹年度报告_2025.png)
+  ✓ 长图保存后记 report_poster 目录
+  ✓ 长图保存框起始=上次目录
+[8] 记录中心 BirdReportDialog
+  ✓ 生成记录表有行
+  ✓ CSV 保存框首次起始=文档目录 (C:\Users\zhaohp2116\Documents\birdreport.csv)
+  ✓ CSV 导出后记 birdreport_csv 目录
+  ✓ CSV 保存框起始=上次目录
+  ✓ 归集框首次起始=图片目录 (C:\Users\zhaohp2116\Pictures)
+  ✓ 归集后记 birdreport_best 目录
+  ✓ 最美照已复制
+  ✓ 归集框起始=上次目录
+[9] 画册 collection_pdf
+  ✓ 画册保存框首次起始=主目录回退 (C:\Users\zhaohp2116\画册-测试集.pdf)
+  ✓ 画册导出后记 collection_pdf 目录
+  ✓ 画册保存框起始=上次目录
+[10] 挂载鸟点 BatchSpotDialog 间隔
+  ✓ 没记过: 间隔默认60分钟
+  ✓ 再打开: 间隔=上次的「按天」
+  ✓ 程序切换间隔不落库(仍是上次手选的按天)
+[11] 工具菜单分组 / 静态站目录
+  ✓ 六项都在且相对顺序=导出/发布/整理 (['导出…', '记录中心…', '静态站…', '同步到云端…', '查重取舍…', '从照片文件读取星级…'])
+  ✓ QMenu.addSection 组名 (['导出', '发布', '整理'])
+  ✓ 组名位置: 导出组在前/发布组在前/整理组在前
+  ✓ 各项提示文字保持非空(槽与提示不变)
+  ✓ 站点输出框首次起始=图片目录 (C:\Users\zhaohp2116\Pictures)
+  ✓ 选完记 static_site 目录
+  ✓ 站点输出框起始=上次目录
+[11b] 导入页: 导入方式/鸟点选择记忆
+  ✓ 没记过: 导入方式=默认「引用原位置」
+  ✓ 没记过: 鸟点=默认「自动按GPS」
+  ✓ 构造导入页不写记忆(默认值不落库)
+  ✓ 新鸟点出现在下拉里
+  ✓ 手选即记: 方式键=copy + 鸟点id ({'mode': 'copy', 'spot': 1})
+  ✓ 再构造: 方式=「复制」、鸟点=上次手选的鸟点
+  ✓ 程序赋值不落库(仍是上次手选的鸟点)
+  ✓ 记忆的鸟点已删→回落「自动按GPS」且不抛异常
+  ✓ 方式记忆不受鸟点删除影响
+  ✓ 拖拽设源不碰记忆 (mode=copy, spot=1)
+[12] 静态检查
+I18N_STATIC CLEAN
+  ✓ tools/check_i18n_static.py 退出码=0
+UNDEF_CANDIDATES=0 FILES=121 SKIPPED_STAR_IMPORT=0
+  ✓ tools/check_undef_names.py 退出码=0
+DEAD_BLOCKS=0 FILES=358
+  ✓ tools/check_dead_code.py 退出码=0
+
+FAILED

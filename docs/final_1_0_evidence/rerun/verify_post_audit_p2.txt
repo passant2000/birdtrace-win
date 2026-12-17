@@ -1,0 +1,57 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_post_audit_p2.py
+
+[1] P2-01 快速指纹局限与二次强校验
+PASS 构造首尾/大小相同但中间内容不同的文件：快速指纹相同
+PASS 完整 SHA-256 二次强校验能区分
+PASS files_same_content 判定不同
+PASS file_hash 文档明确说明非完整内容哈希
+PASS 快速指纹碰撞文件不被误判重复：两个都导入 (2/0)
+PASS 碰撞文件获得不同存储键（避免 Sidecar 身份冲突）
+PASS 导入时记录完整内容 SHA-256
+PASS 扫描强校验：碰撞文件归为 new 而非误判移动/重复 (new={'b.jpg'}, moved=set())
+PASS relink 二次强校验失败：不把不同内容文件重链到旧记录
+PASS 拒绝后路径/missing 未改变
+PASS 同内容文件可通过强校验重链
+PASS 跨机器 Sidecar 回填强校验不一致被拒绝 ([{'photo_id': 1, 'file_hash': '5ea40d13aec3d4c0da5844893c8e50e149e56053', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p2_lsb7tq0n\\lib_fp3_src', 'error': 'content_sha256 mismatch (strong verification failed)'}])
+PASS 强校验失败时不回填 rating/记录
+
+[1b] 重链 dirty：旧目录不存在不标脏 / 旧目录仍存在仍双向标脏
+PASS 旧目录已移动不存在：relink_photos 不标旧目录 dirty，只标新目录 ({'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p2_lsb7tq0n\\relink_move\\moved'})
+PASS 重链后 flush 清除新目录 dirty，无旧目录不存在残留 ({'flushed': ['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p2_lsb7tq0n\\relink_move\\moved'], 'remaining': [], 'errors': [], 'dirty_left': 0})
+PASS 旧目录仍存在：relink_one 继续双向标脏 ({'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p2_lsb7tq0n\\relink_move\\new_exists', 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p2_lsb7tq0n\\relink_move\\old_exists'})
+
+[2] P2-02 批量撤销全有或全无 + 故障注入
+PASS 批量撤销中途失败返回逐条失败明细 ({'ok': False, 'kind': 'rating', 'n': 0, 'label': '撤销失败', 'ids': [1, 2], 'restored': 0, 'error': 'injected undo rating fail', 'failed': [{'photo_id': 1, 'error': 'injected undo rating fail'}, {'photo_id': 2, 'error': 'injected undo rating fail'}]})
+PASS 失败时整批回滚：第1张也未部分撤销 ([4, 4])
+PASS 失败后步骤放回撤销栈可重试
+PASS 移除故障后重试成功还原旧星级 ([2, 5])
+PASS 标记批量撤销失败返回 ok=False
+PASS 标记撤销失败时第1张也保持原样（无部分撤销）
+PASS 移除故障后标记+备注整批还原
+
+[3] P2-05 静态站前端安全审计与恶意字段测试
+PASS 恶意字段在 HTML 页面中均被转义（无原始标签注入） ([])
+PASS HTML 转义输出包含转义后的恶意字段
+PASS 非法 site_url 协议被拒绝并回落 https
+PASS gallery.js 不含原始 </script
+PASS gallery.js 中 < 使用 JS 安全转义
+PASS JS 转义后解析值仍保留原始文本（功能不丢失）
+PASS sitemap 集合 id 已 URL 编码
+PASS 服务端 HTML 转义原语拒绝原始标签注入
+PASS 地图 SVG 地区名/数量已转义
+PASS app.js 图片/集合/鸟种 URL 上下文使用显式编码
+PASS 内联主题脚本仅接受 dark/light（防 localStorage 属性注入）
+PASS 年度统计/柱状图数值输出使用转义
+PASS node --check app.js 通过
+PASS node --check app.js 通过
+PASS node --check gallery.js 通过
+PASS 恶意字段夹具构建成功
+
+[4] P2-06 诊断文件统一安全写入
+PASS 缺失诊断文件 → missing
+PASS 合法列表原子追加并保留旧记录
+PASS 损坏诊断文件写入抛错
+PASS 损坏原件保持原样
+PASS 损坏原件另存独立诊断证据
+
+P2_RESULT: PASS

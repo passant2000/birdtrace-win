@@ -1,0 +1,56 @@
+[
+  {
+    "name": "verify_perf",
+    "rc": 0,
+    "sec": 458.8,
+    "error": ""
+  },
+  {
+    "name": "verify_distribution_map",
+    "rc": 0,
+    "sec": 61.1,
+    "error": ""
+  },
+  {
+    "name": "verify_dup_cull",
+    "rc": 0,
+    "sec": 143.1,
+    "error": ""
+  },
+  {
+    "name": "verify_post_audit_p2",
+    "rc": 0,
+    "sec": 3.4,
+    "error": ""
+  },
+  {
+    "name": "verify_prefs_memory",
+    "rc": 0,
+    "sec": 177.1,
+    "error": ""
+  },
+  {
+    "name": "verify_migration",
+    "rc": 3221226505,
+    "sec": 109.1,
+    "error": ""
+  },
+  {
+    "name": "verify_round5_export_ui",
+    "rc": 0,
+    "sec": 26.4,
+    "error": ""
+  },
+  {
+    "name": "verify_b3_journal_importer|D:/tmp2/_imp_final_evidence",
+    "rc": 0,
+    "sec": 37.9,
+    "error": ""
+  },
+  {
+    "name": "verify_round5_rename_fix",
+    "rc": 0,
+    "sec": 51.9,
+    "error": ""
+  }
+]

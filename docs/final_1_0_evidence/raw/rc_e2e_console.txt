@@ -1,0 +1,27 @@
+PASS dist exists :: packaging\dist-public\birdtrace
+PASS frozen exe exists :: C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_post_audit_rc_e2e_2fas47qs\clean_deploy\birdtrace\鸟迹BirdTrace.exe
+PASS public package credential static scan
+PASS 1. frozen exe first launch :: graceful=True rc=0
+PASS main window screenshot captured (first launch) :: docs\final_1_0_evidence\raw\rc_first_launch.png
+PASS 2. first launch creates library :: quick_check=True
+PASS graceful exit leaves no forced marker :: []
+PASS 3. frozen exe relaunch on existing library :: graceful=True rc=0
+species filled: 11171
+PASS 4. photo import into library :: added=3 failed=0
+PASS 5. thumbnail generation & decode :: 3 photos
+PASS 11. third-party XMP metadata compatibility write/read :: xmp len=556
+PASS XMP write refreshes DB fingerprint (strong-hash workflow) :: e96432fdc3
+PASS 10a. Sidecar export in photo folder :: status=ok keys=3
+species filled: 11171
+PASS 10b. Sidecar backfill into fresh library :: added=1 rating=4
+PASS 8. database backup created & quick_check :: catalog-20261217-220513.db
+PASS 9. backup restore through startup_gate on clean copy :: status=ready/
+PASS 6/7. frozen exe real model recognition + aesthetic scoring :: photos=3 rec=3 un=0 aesthetic=3 elapsed=12s
+PASS recognition records carry real top5 & confidence :: [('comkin1', 0.999972651380501, 5), ('mallar3', 0.8509792040380244, 5), ('graher1', 0.9936654259823688, 5)]
+PASS main window screenshot captured (recognition) :: docs\final_1_0_evidence\raw\rc_recognition_window.png
+PASS 12. graceful exit & background worker shutdown :: close={'wm_close_sent': 2, 'rc': 0, 'graceful': True} forced=False sidecar_rec=True
+PASS 12b. relaunch after exit keeps DB intact :: graceful=True rc=0
+PASS 13. no leftover recognize-worker processes
+PASS 14. public package contains no personal credential modules
+
+POST_AUDIT_RC_E2E RESULT: PASS

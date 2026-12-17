@@ -1,0 +1,9 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b2_tax_001.py
+species filled: 11171
+species filled: 11171
+PASS 第二次 fill_species 不触发外键错误 (None)
+PASS species 行数不变 (11171 -> 11171)
+PASS 被引用 records 保留
+PASS foreign_key_check 无异常
+TAX_001 SUMMARY: 0 failed
+TAX_001 RESULT: PASS

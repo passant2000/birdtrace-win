@@ -1,0 +1,42 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_spot_poi.py
+species filled: 11171
+
+[1] 单一数据源: 高德POI(内置Key/自填Key优先), 无Key显性报错(离线URL断言)
+  ✗ 默认源=内置高德Key (…)
+  ✓ 自填高德Key后优先走自填Key
+  ✓ 无高德Key时显性报错且不发请求 (['地名搜索不可用：请在 设置 → 地图 填写高德「Web服务」Key（免费申请）。'])
+  ✓ wgs=True标记坐标直过不纠偏 ((30.87, 121.93))
+  ✓ 高德坐标仍走GCJ纠偏
+
+[2] POI直接建鸟点(同名复用)
+  ✓ POI选中即建鸟点
+  ✓ POI坐标GCJ→WGS84落库 (30.8784,121.9289)
+  ✓ 同名POI复用既有鸟点(不重复建)
+  ✓ 鸟点表只有1条(复用)
+QFontDatabase: Cannot find font directory D:/tmp2/_impl_41/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+  ✓ 搜索结果列表出现POI项
+  ✓ 选POI即挂载并关闭
+  ✓ 照片挂到POI鸟点
+
+[2b] UI接线回归: 信号载荷形状建点必须带坐标
+  ✓ POI项已在搜索列表
+  ✓ UI路径选POI建点坐标落库 (lat=30.87, lon=121.93)
+
+[2c] 同名复用补坐标(修复历史无坐标点)
+  ✓ 无坐标旧点选中POI后坐标自动补上 (31.0,121.5)
+  ✓ 已有坐标不被同名POI覆盖
+
+[3] 地图选点创建(零输入: 搜过POI继承其名, 没搜过退回坐标名)
+  ✓ 地图选点后建点并挂载(零输入)
+  ✓ 搜过POI→精确点继承POI名 (南汇东滩)
+  ✓ 同坐标复用+无上下文退回坐标名 (库内5点: ['南汇东滩', '南汇东滩湿地公园', '滴水湖', '补坐标测试点', '鸟点 31.1400, 121.6600'])
+  ✓ 地图选点同名复用补坐标 (31.5,121.5)
+
+[4] 批量挂载(POI)
+  ✓ 批量挂到POI鸟点 (挂载2张)
+
+[5] EN模式文案
+  ✓ EN模式提示无中文残留 ([])
+
+FAILED

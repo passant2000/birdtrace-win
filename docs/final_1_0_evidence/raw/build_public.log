@@ -1,0 +1,423 @@
+
+[1] 资产结构: 顶层键/id_map条数/抽查映射
+  ✓ 顶层键恰为 regions+id_map (['id_map', 'regions'])
+  ✓ id_map 503 条 (336原有+167接线) (503)
+  ✓ regions 498 个键 (343原有+155接线新键) (498)
+  ✓ id_map 键集合 == 可选地区集合 (503)
+  ✓ id_map CN-SH -> CN-31
+  ✓ id_map CN-BJ -> CN-11
+  ✓ id_map CN -> CN
+  ✓ id_map US -> US
+  ✓ id_map AU -> AU
+
+[2] 列表码全部在labels里; 每个列表有序且无重复
+  ✓ 码全部是labels物种码 (坏例0: [])
+  ✓ 全部已排序且无重复 (坏例[])
+
+[3] id_map 的每个值都是 regions 的键
+  ✓ id_map值全部有名录 (缺失0: [])
+
+[4] 真实数据锚点: 保留项/归错删除项/规模
+  ✓ 北京CN-11保留 casgul4/norgos1/eurnut4/strher1/comhom2/refblu2/sibpip1 (缺[])
+  ✓ casgul4 在 CN-31 与 CN
+  ✓ whcfor1 在 CN-33 (白冠燕尾经拆分回溯保留)
+  ✓ houswi1 在 CN-31 (小白腰雨燕经合并跟随保留)
+  ✓ vivnil2 在 CN-51
+  ✓ eurjay1 在 CN-65
+  ✓ eurnut3 在 CN-23 与 CN-63 (豁免保留)
+  ✓ veggul1 在 CN-62 (整码豁免保留)
+  ✓ whimbr5 在 CN-31 且 len(CN-31)>=535 (实际551)
+  ✓ amepip(美洲黄腹鹨) 已从 CN 与 CN-11 删除
+  ✓ CN-15 == 436 (7地区补齐后按eBird规则处理, 实际436)
+  ✓ CN-15 保留 casgul4/blephe1/sibpip1/norgos1/comhom2/tstlar1/eurnut3 (缺[])
+  ✓ CN-15 删除 amepip/strher2 (残留[])
+  ✓ strher2/eurnut3/himblu1/comhom1/eurgol 已从 CN-11 删除 (残留[])
+  ✓ vivnil3(台湾棕腹蓝仙鹟) 已从 CN-51 删除
+  ✓ crbwoo6(红枕啄木鸟) 已从 CN-53 删除
+  ✓ CN-11 == 533 (实际533)
+  ✓ CN-31 == 551 (实际551)
+  ✓ CN == 1430 (实际1430)
+内置清单已生成: D:\tmp2\_impl_41\assets\data\data_manifest.json (10 个文件, 版本 2026-12-17)
+759 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.9
+759 INFO: Python: 3.14.6
+812 INFO: Platform: Windows-11-10.0.26200-SP0
+812 INFO: Python environment: D:\tmp2\_impl_41\.venv
+1481 INFO: Module search paths (PYTHONPATH):
+['D:\\tmp2\\_impl_41',
+ 'C:\\Python314\\python314.zip',
+ 'C:\\Python314\\DLLs',
+ 'C:\\Python314\\Lib',
+ 'C:\\Python314',
+ 'D:\\tmp2\\_impl_41\\.venv',
+ 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages',
+ 'D:\\tmp2\\_impl_41']
+2429 INFO: checking Analysis
+2442 INFO: Building because hookspath changed
+2442 INFO: Looking for Python shared library...
+2442 INFO: Using Python shared library: C:\Python314\python314.dll
+2442 INFO: Running Analysis Analysis-00.toc
+2442 INFO: Target bytecode optimization level: 0
+2442 INFO: Initializing module dependency graph...
+2444 INFO: Initializing module graph hook caches...
+2601 INFO: Analyzing modules for base_library.zip ...
+5269 INFO: Processing standard module hook 'hook-encodings.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+5882 INFO: Processing standard module hook 'hook-pickle.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+6766 INFO: Processing standard module hook 'hook-math.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+7083 INFO: Processing standard module hook 'hook-difflib.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+7116 INFO: Processing standard module hook 'hook-heapq.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+11670 INFO: Caching module dependency graph...
+11702 INFO: Analyzing D:\tmp2\_impl_41\app_main.py
+11775 INFO: Processing standard module hook 'hook-PySide6.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+12231 INFO: Processing standard module hook 'hook-shiboken6.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+12803 INFO: Processing standard module hook 'hook-PySide6.QtNetwork.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+17876 INFO: Processing standard module hook 'hook-PySide6.QtCore.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+24041 INFO: Processing standard module hook 'hook-PySide6.QtGui.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+43451 INFO: Processing standard module hook 'hook-PySide6.QtWidgets.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+47428 INFO: Processing standard module hook 'hook-sysconfig.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+47454 INFO: Processing standard module hook 'hook-_ctypes.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+47553 INFO: Processing standard module hook 'hook-sqlite3.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+48292 INFO: Processing standard module hook 'hook-platform.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+48810 INFO: Processing standard module hook 'hook-PIL.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+49069 INFO: Processing standard module hook 'hook-PIL.Image.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+49677 INFO: Processing standard module hook 'hook-numpy.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+50406 INFO: Processing pre-safe-import-module hook 'hook-typing_extensions.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+50441 INFO: SetuptoolsInfo: initializing cached setuptools info...
+52417 INFO: Processing standard module hook 'hook-multiprocessing.util.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+52631 INFO: Processing standard module hook 'hook-xml.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+55014 INFO: Processing standard module hook 'hook-webbrowser.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+59622 INFO: Processing standard module hook 'hook-xml.etree.cElementTree.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+60231 INFO: Processing standard module hook 'hook-PIL.ImageFilter.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+60907 INFO: Processing standard module hook 'hook-pypinyin.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\pypinyin\\__pyinstaller'
+62358 INFO: Processing standard module hook 'hook-PySide6.QtMultimedia.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+66718 INFO: Processing standard module hook 'hook-onnxruntime.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+67096 INFO: Processing pre-safe-import-module hook 'hook-tensorflow.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\pre_safe_import_module'
+68062 INFO: Processing standard module hook 'hook-PySide6.QtMultimediaWidgets.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+69718 INFO: Processing standard module hook 'hook-PySide6.QtWebChannel.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+71218 INFO: Processing standard module hook 'hook-PySide6.QtWebEngineCore.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+76180 INFO: Processing standard module hook 'hook-PySide6.QtWebEngineWidgets.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+77889 INFO: Processing standard module hook 'hook-PySide6.QtPrintSupport.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+81948 INFO: Processing standard module hook 'hook-rawpy.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+82956 INFO: Analyzing hidden import 'pypinyin.__main__'
+82985 INFO: Analyzing hidden import 'pypinyin.__pyinstaller'
+82988 INFO: Analyzing hidden import 'pypinyin.__pyinstaller.hook-pypinyin'
+83682 INFO: Processing pre-safe-import-module hook 'hook-importlib_metadata.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+83720 INFO: Setuptools: 'importlib_metadata' appears to be a setuptools-vendored copy - creating alias to 'setuptools._vendor.importlib_metadata'!
+83721 INFO: Processing pre-safe-import-module hook 'hook-packaging.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+83832 INFO: Processing standard module hook 'hook-win32ctypes.core.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+86528 INFO: Analyzing hidden import 'pypinyin.contrib.mmseg'
+86529 INFO: Analyzing hidden import 'pypinyin.tools'
+86530 INFO: Analyzing hidden import 'pypinyin.tools.toneconvert'
+86550 INFO: Processing module hooks (post-graph stage)...
+87559 INFO: Processing standard module hook 'hook-PIL.SpiderImagePlugin.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+87772 INFO: Processing standard module hook 'hook-PySide6.QtPositioning.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+89544 INFO: Processing standard module hook 'hook-PySide6.QtQuickWidgets.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+90935 INFO: Performing binary vs. data reclassification (304 entries)
+92738 INFO: Looking for ctypes DLLs
+92935 INFO: Analyzing run-time hooks ...
+92939 INFO: Including run-time hook 'pyi_rth_inspect.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+92984 INFO: Including run-time hook 'pyi_rth_pyside6.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+93006 INFO: Processing pre-find-module-path hook 'hook-_pyi_rth_utils.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_find_module_path'
+93037 INFO: Processing standard module hook 'hook-_pyi_rth_utils.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+93089 INFO: Including run-time hook 'pyi_rth_pkgutil.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+93098 INFO: Including run-time hook 'pyi_rth_multiprocessing.py' from 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+93165 INFO: Creating base_library.zip...
+93225 INFO: Looking for dynamic libraries
+95965 INFO: Extra DLL search directories (AddDllDirectory): ['D:\\tmp2\\birdtrace-win\\.venv\\Lib\\site-packages\\shiboken6', 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages\\numpy.libs', 'D:\\tmp2\\_impl_41\\.venv\\Lib\\site-packages']
+95965 INFO: Extra DLL search directories (PATH): ['D:\\tmp2\\birdtrace-win\\.venv\\Lib\\site-packages\\PySide6']
+102398 INFO: Warnings written to D:\tmp2\_impl_41\packaging\build-public\birdtrace\warn-birdtrace.txt
+102538 INFO: Graph cross-reference written to D:\tmp2\_impl_41\packaging\build-public\birdtrace\xref-birdtrace.html
+102674 INFO: checking PYZ
+102694 INFO: Building because toc changed
+102694 INFO: Building PYZ (ZlibArchive) D:\tmp2\_impl_41\packaging\build-public\birdtrace\PYZ-00.pyz
+103644 INFO: Building PYZ (ZlibArchive) D:\tmp2\_impl_41\packaging\build-public\birdtrace\PYZ-00.pyz completed successfully.
+103676 INFO: checking PKG
+103677 INFO: Building because toc changed
+103677 INFO: Building PKG (CArchive) 鸟迹BirdTrace.pkg
+103725 INFO: Building PKG (CArchive) 鸟迹BirdTrace.pkg completed successfully.
+103726 INFO: Bootloader D:\tmp2\_impl_41\.venv\Lib\site-packages\PyInstaller\bootloader\Windows-64bit-intel\runw.exe
+103727 INFO: checking EXE
+103727 INFO: Building because toc changed
+103727 INFO: Building EXE from EXE-00.toc
+103733 INFO: Copying bootloader EXE to D:\tmp2\_impl_41\packaging\build-public\birdtrace\鸟迹BirdTrace.exe
+103761 INFO: Copying icon to EXE
+103792 INFO: Copying 0 resources to EXE
+103793 INFO: Embedding manifest in EXE
+103797 INFO: Appending PKG archive to EXE
+103805 INFO: Fixing EXE headers
+104018 INFO: Building EXE from EXE-00.toc completed successfully.
+104031 INFO: checking COLLECT
+104042 INFO: Removing dir D:\tmp2\_impl_41\packaging\dist-public\birdtrace
+104597 INFO: Building COLLECT COLLECT-00.toc
+118924 INFO: Building COLLECT COLLECT-00.toc completed successfully.
+118936 INFO: Build complete! The results are available in: D:\tmp2\_impl_41\packaging\dist-public
+D:\tmp2\_impl_41\packaging\make_release.py:105: DeprecationWarning: 'maxsplit' is passed as positional argument
+  name = re.split(r"[<>=!~;\[\s]", line, 1)[0].strip()
+copy BirdTraceBirdDetector_YOLO11lSeg.onnx
+copy BirdTraceBirdDetector_FP32.onnx
+copy BirdTraceRecognitionModel.onnx
+copy AestheticTOPIQ_fp16.onnx
+copy cub200_keypoint.onnx
+copy cub200_keypoint.onnx.data
+copy assets/data/geo_prior.sqlite
+copy assets/data/labels.json
+copy assets/data/species_catalog.json
+copy assets/data/regions.json
+copy assets/data/sp_regions.json
+copy assets/data/country_zh.json
+copy assets/data/iucn_status.json
+copy assets/data/iucn_meta.json
+copy assets/data/cn_name_overrides.json
+copy assets/data/model_manifest.properties
+copy assets/data/details_v2.btd
+copy assets/data/details_index_v2.bin
+copy assets/data/bird_culture.sqlite
+copy assets/data/help_guide.txt
+copy assets/data/help_guide_en.txt
+copy assets/data/data_manifest.json
+copy assets/brand/logo.png
+copy assets/map/maplibre-gl.js
+copy assets/map/maplibre-gl.css
+copy assets/map/china_provinces.json
+copy packaging/使用说明.txt -> 使用说明.txt
+copy packaging/更新记录.txt -> 更新记录.txt
+copy LICENSE -> LICENSE.txt
+copy NOTICE.md -> NOTICE.md
+copy assets\templates\site
+copy packaging/licenses/GPL-3.0.txt -> licenses/GPL-3.0.txt
+copy packaging/licenses/LGPL-3.0.txt -> licenses/LGPL-3.0.txt
+licenses: pyside6-6.12.0: 1 个许可文件
+licenses: onnxruntime-directml-1.24.4: 1 个许可文件
+licenses: numpy-2.5.4: 16 个许可文件
+licenses: pillow-13.0.0: 1 个许可文件
+licenses: pillow_heif-1.8.1: 2 个许可文件
+licenses: pypinyin-0.55.0: 1 个许可文件
+licenses: babel-2.18.0: 1 个许可文件
+licenses: rawpy-0.27.1: 2 个许可文件
+licenses: blake3-1.0.11: 1 个许可文件
+licenses: pyinstaller-6.22.3: 1 个许可文件
+licenses/: 10 个依赖目录, 30 个许可文件
+licenses strict check OK: 10 components, 2 exceptions
+prune _internal\PySide6\resources\qtwebengine_devtools_resources.debug.pak (72MB)
+prune _internal\PySide6\resources\qtwebengine_devtools_resources.pak (11MB)
+prune _internal\PySide6\resources\qtwebengine_resources.debug.pak (2MB)
+prune _internal\PySide6\resources\qtwebengine_resources_100p.debug.pak (0MB)
+prune _internal\PySide6\resources\qtwebengine_resources_200p.debug.pak (0MB)
+prune _internal\PySide6\resources\v8_context_snapshot.debug.bin (2MB)
+prune _internal\PySide6\translations\qtbase_ar.qm (0MB)
+prune _internal\PySide6\translations\qtbase_bg.qm (0MB)
+prune _internal\PySide6\translations\qtbase_ca.qm (0MB)
+prune _internal\PySide6\translations\qtbase_cs.qm (0MB)
+prune _internal\PySide6\translations\qtbase_da.qm (0MB)
+prune _internal\PySide6\translations\qtbase_de.qm (0MB)
+prune _internal\PySide6\translations\qtbase_en.qm (0MB)
+prune _internal\PySide6\translations\qtbase_es.qm (0MB)
+prune _internal\PySide6\translations\qtbase_fa.qm (0MB)
+prune _internal\PySide6\translations\qtbase_fi.qm (0MB)
+prune _internal\PySide6\translations\qtbase_fr.qm (0MB)
+prune _internal\PySide6\translations\qtbase_gd.qm (0MB)
+prune _internal\PySide6\translations\qtbase_he.qm (0MB)
+prune _internal\PySide6\translations\qtbase_hr.qm (0MB)
+prune _internal\PySide6\translations\qtbase_hu.qm (0MB)
+prune _internal\PySide6\translations\qtbase_it.qm (0MB)
+prune _internal\PySide6\translations\qtbase_ja.qm (0MB)
+prune _internal\PySide6\translations\qtbase_ka.qm (0MB)
+prune _internal\PySide6\translations\qtbase_kk.qm (0MB)
+prune _internal\PySide6\translations\qtbase_ko.qm (0MB)
+prune _internal\PySide6\translations\qtbase_lg.qm (0MB)
+prune _internal\PySide6\translations\qtbase_lv.qm (0MB)
+prune _internal\PySide6\translations\qtbase_nl.qm (0MB)
+prune _internal\PySide6\translations\qtbase_nn.qm (0MB)
+prune _internal\PySide6\translations\qtbase_pl.qm (0MB)
+prune _internal\PySide6\translations\qtbase_pt_BR.qm (0MB)
+prune _internal\PySide6\translations\qtbase_ru.qm (0MB)
+prune _internal\PySide6\translations\qtbase_sk.qm (0MB)
+prune _internal\PySide6\translations\qtbase_sv.qm (0MB)
+prune _internal\PySide6\translations\qtbase_tr.qm (0MB)
+prune _internal\PySide6\translations\qtbase_uk.qm (0MB)
+prune _internal\PySide6\translations\qtbase_zh_CN.qm (0MB)
+prune _internal\PySide6\translations\qtbase_zh_TW.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_bg.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_ca.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_da.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_de.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_en.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_es.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_fi.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_fr.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_hr.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_hu.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_ka.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_kk.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_ko.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_nl.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_pl.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_pt_BR.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_ru.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_sv.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_tr.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_uk.qm (0MB)
+prune _internal\PySide6\translations\qtlocation_zh_CN.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_ar.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_bg.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_ca.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_cs.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_da.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_de.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_en.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_es.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_fa.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_fi.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_fr.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_hr.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_hu.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_it.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_ja.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_ka.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_kk.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_ko.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_nl.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_nn.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_pl.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_pt_BR.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_ru.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_sk.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_sv.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_tr.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_uk.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_zh_CN.qm (0MB)
+prune _internal\PySide6\translations\qtmultimedia_zh_TW.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_ca.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_de.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_en.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_es.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_ka.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_kk.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_ko.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_lg.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_pl.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_pt_BR.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_ru.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_sv.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_tr.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_uk.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_zh_CN.qm (0MB)
+prune _internal\PySide6\translations\qt_ar.qm (0MB)
+prune _internal\PySide6\translations\qt_bg.qm (0MB)
+prune _internal\PySide6\translations\qt_ca.qm (0MB)
+prune _internal\PySide6\translations\qt_cs.qm (0MB)
+prune _internal\PySide6\translations\qt_da.qm (0MB)
+prune _internal\PySide6\translations\qt_de.qm (0MB)
+prune _internal\PySide6\translations\qt_es.qm (0MB)
+prune _internal\PySide6\translations\qt_fa.qm (0MB)
+prune _internal\PySide6\translations\qt_fi.qm (0MB)
+prune _internal\PySide6\translations\qt_fr.qm (0MB)
+prune _internal\PySide6\translations\qt_gd.qm (0MB)
+prune _internal\PySide6\translations\qt_gl.qm (0MB)
+prune _internal\PySide6\translations\qt_he.qm (0MB)
+prune _internal\PySide6\translations\qt_help_ar.qm (0MB)
+prune _internal\PySide6\translations\qt_help_bg.qm (0MB)
+prune _internal\PySide6\translations\qt_help_ca.qm (0MB)
+prune _internal\PySide6\translations\qt_help_cs.qm (0MB)
+prune _internal\PySide6\translations\qt_help_da.qm (0MB)
+prune _internal\PySide6\translations\qt_help_de.qm (0MB)
+prune _internal\PySide6\translations\qt_help_en.qm (0MB)
+prune _internal\PySide6\translations\qt_help_es.qm (0MB)
+prune _internal\PySide6\translations\qt_help_fr.qm (0MB)
+prune _internal\PySide6\translations\qt_help_gl.qm (0MB)
+prune _internal\PySide6\translations\qt_help_hr.qm (0MB)
+prune _internal\PySide6\translations\qt_help_hu.qm (0MB)
+prune _internal\PySide6\translations\qt_help_it.qm (0MB)
+prune _internal\PySide6\translations\qt_help_ja.qm (0MB)
+prune _internal\PySide6\translations\qt_help_ka.qm (0MB)
+prune _internal\PySide6\translations\qt_help_kk.qm (0MB)
+prune _internal\PySide6\translations\qt_help_ko.qm (0MB)
+prune _internal\PySide6\translations\qt_help_nl.qm (0MB)
+prune _internal\PySide6\translations\qt_help_nn.qm (0MB)
+prune _internal\PySide6\translations\qt_help_pl.qm (0MB)
+prune _internal\PySide6\translations\qt_help_pt_BR.qm (0MB)
+prune _internal\PySide6\translations\qt_help_ru.qm (0MB)
+prune _internal\PySide6\translations\qt_help_sk.qm (0MB)
+prune _internal\PySide6\translations\qt_help_sl.qm (0MB)
+prune _internal\PySide6\translations\qt_help_sv.qm (0MB)
+prune _internal\PySide6\translations\qt_help_tr.qm (0MB)
+prune _internal\PySide6\translations\qt_help_uk.qm (0MB)
+prune _internal\PySide6\translations\qt_help_zh_CN.qm (0MB)
+prune _internal\PySide6\translations\qt_help_zh_TW.qm (0MB)
+prune _internal\PySide6\translations\qt_hr.qm (0MB)
+prune _internal\PySide6\translations\qt_hu.qm (0MB)
+prune _internal\PySide6\translations\qt_it.qm (0MB)
+prune _internal\PySide6\translations\qt_ja.qm (0MB)
+prune _internal\PySide6\translations\qt_ka.qm (0MB)
+prune _internal\PySide6\translations\qt_kk.qm (0MB)
+prune _internal\PySide6\translations\qt_ko.qm (0MB)
+prune _internal\PySide6\translations\qt_lg.qm (0MB)
+prune _internal\PySide6\translations\qt_lt.qm (0MB)
+prune _internal\PySide6\translations\qt_lv.qm (0MB)
+prune _internal\PySide6\translations\qt_nl.qm (0MB)
+prune _internal\PySide6\translations\qt_nn.qm (0MB)
+prune _internal\PySide6\translations\qt_pl.qm (0MB)
+prune _internal\PySide6\translations\qt_pt_BR.qm (0MB)
+prune _internal\PySide6\translations\qt_pt_PT.qm (0MB)
+prune _internal\PySide6\translations\qt_ru.qm (0MB)
+prune _internal\PySide6\translations\qt_sk.qm (0MB)
+prune _internal\PySide6\translations\qt_sl.qm (0MB)
+prune _internal\PySide6\translations\qt_sv.qm (0MB)
+prune _internal\PySide6\translations\qt_tr.qm (0MB)
+prune _internal\PySide6\translations\qt_uk.qm (0MB)
+prune _internal\PySide6\translations\qt_zh_TW.qm (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\am.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ar.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\bg.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\bn.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ca.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\cs.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\da.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\de.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\el.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\en-GB.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\es-419.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\es.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\et.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\fa.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\fi.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\fil.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\fr.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\gu.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\he.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\hi.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\hr.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\hu.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\id.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\it.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ja.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\kn.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ko.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\lt.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\lv.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ml.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\mr.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ms.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\nb.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\nl.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\pl.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\pt-BR.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\pt-PT.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ro.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ru.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\sk.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\sl.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\sr.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\sv.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\sw.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\ta.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\te.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\th.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\tr.pak (0MB)
+prune _internal\PySide6\translations\qtwebengine_locales\uk.pak (1MB)
+prune _internal\PySide6\translations\qtwebengine_locales\vi.pak (0MB)
+prune freed 138MB
+公开包凭据门禁通过：扫描 0 个本机凭据值，assert_pkg_100 --public 通过
+RELEASE READY: D:\tmp2\_impl_41\packaging\dist-public\birdtrace
+==============================================================
+公开包：不含任何凭据，含 IUCN 保护等级码（Version 2026-2）；发布前必须跑 tools/assert_pkg_100.py --public
+==============================================================

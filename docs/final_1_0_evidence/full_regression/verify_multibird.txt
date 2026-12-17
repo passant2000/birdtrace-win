@@ -1,0 +1,20 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_multibird.py
+species filled: 11171
+[1] db.remove_record 语义
+  ✓ 多记录照片就绪(2条)
+  ✓ 删除后rank连续重排 [1]
+  ✓ 误识记录已删
+  ✓ 鸟种库同步: 3 -> 2
+[2] 删光全部记录 -> 不再被自动重识别
+  ✓ rec_fail=3(视同无鸟)
+  ✓ pending不包含该照片(不会被自动重识别)
+  ✓ 手工标注仍可用
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+[3] 查看器UI(缩略图/框/路径链接)
+  ✓ 信息面板含文件名
+  ✓ 信息面板含完整路径(悬停可见)+可点击的定位链接
+  ✓ 记录行有裁剪缩略图
+  ✓ 大图不再叠加检测框(画框识别改独立窗口)
+  saved multibird_viewer.png
+
+ALL PASS

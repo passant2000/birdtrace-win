@@ -1,0 +1,42 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_post_audit_io_packaging.py
+
+[1] P1-13 符号链接/junction 导入策略
+PASS 创建 junction 夹具
+PASS 普通文件可被扫描
+PASS junction 链接目标目录不被遍历导入
+SKIP 真实文件 symlink 创建受限（Windows 权限）：[WinError 1314] 客户端没有所需的特权。: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_io_pkg_e2kncmfr\\outside_target\\outside.jpg' -> 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_io_pkg_e2kncmfr\\src_sym\\bird_link.jpg'
+PASS move 模式拒绝链接路径（逻辑注入，真实 symlink 受环境限制未测）
+PASS 拒绝移动时不改变文件对象
+PASS ref 模式拒绝链接路径
+PASS copy 模式按目标文件内容复制并记录策略
+PASS 复制目标内容一致
+
+[2] P1-14 增量扫描错误/读取失败报告
+PASS 单文件 hash 失败 → 标记不完整/partial
+PASS 失败文件记录路径与原因
+PASS 单文件失败不中断其余文件扫描
+PASS 错误信息明确非零新增的失败 (扫描不完整：1 项错误/失败（结果不完整）)
+PASS 目录不可达 → partial/ok=False
+PASS 遍历错误记录目录路径
+PASS 目录部分失败时已读取文件候选保留（不静默显示为零新增）
+PASS 文件消失/读取失败被记录且不崩溃
+PASS 扫描失败不自动修改/删除图库记录
+PASS 正常目录扫描 ok=True 且无 partial
+
+[3] P1-15 公开打包自动凭据门禁与产物隔离
+PASS 个人包产物目录=packaging/dist/birdtrace
+PASS 公开包产物目录=packaging/dist-public/birdtrace（目录隔离）
+PASS 个人/公开产物目录不同
+PASS 未知构建参数立即失败（防拼错打成个人包）
+PASS 公开构建设置 BT_PUBLIC_BUILD=1
+PASS 个人构建显式移除 BT_PUBLIC_BUILD
+PASS spec 在公开构建排除两个凭据模块
+PASS make_release 公开构建在 RELEASE READY 前自动执行凭据门禁，失败即中止
+PASS 干净公开包通过凭据扫描
+PASS 检测到凭据模块/Key 值泄露 → 扫描失败
+PASS 门禁失败抛 CredentialGateError 中止构建
+PASS 检测到 credentials_map_local.pyc 也失败
+PASS 普通文件中的本机凭据值被扫描检出
+PASS assert_pkg_100 按 --public 检查隔离后的公开包目录
+
+P1_IO_PACKAGING RESULT: PASS

@@ -1,0 +1,21 @@
+COMMAND: D:\tmp2\_impl_41\.venv\Scripts\python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_round5_export_ui.py
+
+[UI-1] Worker 完整计划单次执行 / 4参 done 兼容 / 取消语义
+PASS UI-1: worker rename 对完整计划只调用一次 execute_plan（201 ops 不拆批）
+PASS UI-1: 四参数 done 信号兼容且完整成功
+PASS UI-1: summary 结构化计数正确
+PASS UI-1: 磁盘内容/DB path 全部一致且无日志残留
+PASS UI-1: 重命名开始前取消→cancelled=True、文件未动、无日志
+PASS UI-1: 文件阶段开始后取消被忽略，计划完成
+
+[UI-2] 真实 ExportDialog 进度/取消按钮状态与失败分类展示
+PASS UI-2A: 文件操作中进度条可见/范围正确、取消按钮禁用
+PASS UI-2A: 完成后进度收起、取消按钮恢复可用状态且无取消
+PASS UI-2A: 全部成功时才自动打开文件夹
+PASS UI-2B: DB 缺行时 UI 警告、非全部成功提示、不打开文件夹
+PASS UI-2B: summary/磁盘/DB/journal 四方一致（部分成功 1、DB 待恢复 1）
+PASS UI-2C: DB 已提交但 journal 保存失败→UI 显示日志待恢复且不打开文件夹
+PASS UI-2D: 文件操作失败时 UI 显示文件失败数量与原因、不打开文件夹
+PASS UI-2D: 文件失败场景 summary/磁盘/DB/journal 四方一致
+
+R5_UI RESULT: PASS
