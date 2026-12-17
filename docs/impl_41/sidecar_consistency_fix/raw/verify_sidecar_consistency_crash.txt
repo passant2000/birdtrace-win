@@ -1,0 +1,52 @@
+
+[A1] dirty 登记失败 → 回滚、failed、journal 保留
+[PASS] A1 setup: 文件已通过 journal 改名为 dst，DB 仍为旧路径 -- {'done': [{'src': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a1_photos\\old.jpg', 'dst': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a1_photos\\new.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a1_lib', 'op_id': 'rename-batch-20261218-000310-7f3bbb98', 'idx': 0}, '_journal_mode': True}], 'failed': [], 'cancelled': False}
+[PASS] A1: detailed ok=False, db_updated=0，failed 含该条 stage=db/needs_recovery=True/注明 sidecar dirty -- [{'op': {'src': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a1_photos\\old.jpg', 'dst': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a1_photos\\new.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a1_lib', 'op_id': 'rename-batch-20261218-000310-7f3bbb98', 'idx': 0}, '_journal_mode': True}, 'error': 'sidecar dirty mark failed: injected dirty mark failure', 'stage': 'db', 'phase': 'db', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 1}]
+[PASS] A1: DB path 回滚仍为旧路径，journal 保留且 entry 未 done
+[PASS] A1: journal entry state 仍为 dst_renamed（待恢复） -- dst_renamed
+[PASS] A1: journal 保留后可恢复（reconcile 更新 DB path 并清日志） -- {'ok': True, 'converged': True, 'processed': 1, 'needs_user': [], 'errors': [], 'message': ''}
+
+[A2] 同目录 rename_batch 恢复：移交点 → flush 后 sidecar file=新名
+[PASS] A2 setup: journal 存在（DB 应用前崩溃） -- {'done': [{'src': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a2_photos\\old.jpg', 'dst': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a2_photos\\renamed.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a2_lib', 'op_id': 'rename-batch-20261218-000310-105983c3', 'idx': 0}, '_journal_mode': True}], 'failed': [], 'cancelled': False}
+[PASS] A2: reconcile 恢复 DB path、清 journal，并在结清前写入移交点 dirs=目录 -- r1={'ok': True, 'converged': True, 'processed': 1, 'needs_user': [], 'errors': [], 'message': ''} h={'exists': True, 'ok': True, 'dirs': ['C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a2_photos'], 'import_pending': [], 'error': ''}
+[PASS] A2: 尚未登记/导出前 sidecar file 仍为旧名
+[PASS] A2: 重复 reconcile 幂等（processed=0, converged=True） -- {'ok': True, 'converged': True, 'processed': 0, 'needs_user': [], 'errors': [], 'message': ''}
+[PASS] A2: 主库消费移交点登记 dirty 并清除移交点 -- hres={'ok': True, 'present': True, 'dirs': 1, 'import_pending': 0} dirty=['C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a2_photos'] notices=[]
+[PASS] A2: flush 后目录 sidecar file 字段为新名，未知字段/评分保留 -- rep={'flushed': ['C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a2_photos'], 'remaining': [], 'errors': [], 'dirty_left': 0} entry={'unknown_keep': 'yes', 'file': 'renamed.jpg', 'content_sha256': None, 'records': [], 'no_bird': False, 'rating': 3, 'aesthetic': None, 'spot': None}
+[PASS] A2: 重复消费/flush/reconcile 幂等（无新 dirty/无错误） -- hres2={'ok': True, 'present': False, 'dirs': 0, 'import_pending': 0} rep2={'flushed': [], 'remaining': [], 'errors': [], 'dirty_left': 0} r3={'ok': True, 'converged': True, 'processed': 0, 'needs_user': [], 'errors': [], 'message': ''}
+
+[A3] 跨目录 relink 恢复：新旧目录移交点 + sidecar 语义 + 再崩溃重启
+[PASS] A3a: relink reconcile 更新 DB path 并登记新旧目录移交点 -- r1={'ok': True, 'converged': True, 'processed': 1, 'needs_user': [], 'errors': [], 'message': ''} dirs=['C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a3a_old', 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a3a_new']
+[PASS] A3a: flush 后新目录 sidecar 有该照片条目（file=新名） -- hres={'ok': True, 'present': True, 'dirs': 2, 'import_pending': 0} rep={'flushed': ['C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a3a_new', 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a3a_old'], 'remaining': [], 'errors': [], 'dirty_left': 0} new={'file': 'relinked.jpg', 'content_sha256': None, 'records': [], 'no_bird': False, 'rating': 0, 'aesthetic': None, 'spot': None}
+[PASS] A3a: 旧目录状态符合既有 export_folder 语义（原有条目保留未被删除） -- old={'file': 'old.jpg', 'rating': 2} expected={'file': 'old.jpg', 'rating': 2}
+[PASS] A3a: dirty 已清空 -- []
+[PASS] A3a: 重复恢复/消费/flush 幂等
+[PASS] A3b: 第一次恢复已完成 DB/journal 并留下移交点（模拟消费前崩溃） -- {'ok': True, 'converged': True, 'processed': 1, 'needs_user': [], 'errors': [], 'message': ''}
+[PASS] A3b: 重启 startup_gate 消费移交点、登记 dirty 并 flush 完成 -- ready/ notices=[]
+[PASS] A3b: 再次启动幂等 ready、sidecar 保持 -- ready/
+
+[A4-a] journal 结清后、回填前崩溃 → 重启补回标注
+[PASS] A4-a: 崩溃时 photo 已提交、journal 已结清、待办已持久、尚未回填 -- rows=[{'id': 1, 'path': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4a_dest\\2026\\12\\a.jpg', 'file_hash': '37c406252540ae8fa7862776fe7ff53083a4ec56'}] pend=[{'photo_id': 1, 'file_hash': '37c406252540ae8fa7862776fe7ff53083a4ec56', 'source_folder': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4a_src'}]
+[PASS] A4-a: 重启后从待办补回记录/评分，待办清空 -- ready/ recs=[{'species_code': 'sp1', 'source': 'sidecar'}] rating=4 pend=[]
+
+[A4-b] 大批量回填中途崩溃 → 重启续做、已完成条目不重复
+[PASS] A4-b setup: 140 条待办已持久 -- 140
+[PASS] A4-b: 崩溃时机正确：前 64 条已批量移除，剩余待办保留（含已提交未移除条目） -- crashed=True records=70 pending=76 calls=71
+[PASS] A4-b: 重启续做全部回填完成，不重复插入记录 -- ready/ photos_with_rec=140 max_rec=1 pending=0
+
+[A4-c] 幂等/人工编辑保护/强校验失败保留待办
+[PASS] A4-c: 首次消费成功清待办；人工确认/已有评分不被覆盖 -- res={'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []} row1={'rating': 3} recs1=[{'species_code': 'sp2', 'confirmed_code': 'sp2', 'source': 'manual'}] recs2=[{'species_code': 'sp1', 'n': 1}]
+[PASS] A4-c: 重复消费幂等（不重复插入记录、不覆盖人工编辑） -- res={'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []} recs2b=[{'species_code': 'sp1', 'n': 1}]
+[PASS] A4-c: 强校验失败/源目录缺失进入 failed，待办保留并记 attempts/last_error -- res={'restored': 0, 'spots': 0, 'folders': 1, 'failed': [{'photo_id': 2, 'file_hash': '2e67e191b0af3eed51591fdcf1ac8af4a12219fc', 'folder': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4c_src', 'error': 'content_sha256 mismatch (strong verification failed)'}, {'photo_id': 1, 'file_hash': '83d54053984557c934d33979f5486860056e7310', 'folder': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4c_missing_dir', 'error': 'source folder missing or unavailable: C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4c_missing_dir'}], 'partial': []} pend=[{'photo_id': 2, 'file_hash': '2e67e191b0af3eed51591fdcf1ac8af4a12219fc', 'source_folder': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4c_src', 'attempts': 1, 'last_error': 'content_sha256 mismatch (strong verification failed)'}, {'photo_id': 1, 'file_hash': '83d54053984557c934d33979f5486860056e7310', 'source_folder': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4c_missing_dir', 'attempts': 1, 'last_error': 'source folder missing or unavailable: C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4c_missing_dir'}]
+
+[A4-d] add_photo 后待办未持久化崩溃 → 恢复端据 journal 补登记
+[PASS] A4-d: 崩溃时 photo 已提交、待办未持久、journal 仍在 -- rows=[{'id': 1, 'path': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_sidecar_consistency_6l6_6l4v\\a4d_dest\\2026\\12\\d.jpg'}] pend=[] j=['import-copy-20261218-000312-b0ad2482.json']
+[PASS] A4-d: 重启恢复：reconcile 据 journal 补登记待办并完成回填 -- ready/ recs=[{'species_code': 'sp1', 'source': 'sidecar'}] pend=[] j=[]
+
+[A4-e] >=2000 条待办规模：耗时/清单大小/批量移除
+[PASS] A4-e: 2000 条待办批量入队成功，清单大小可接受 -- added=2000 bytes=352894 add_s=0.010
+SCALE_METRICS: n=2000 initial_bytes=352894 final_bytes=2 bulk_add_s=0.010 apply_s=1.630 remove_calls=32 records=2000
+[PASS] A4-e: 2000 条全部回填、待办清空，按批移除（<=40 次） -- restored=2000 recs=2000 calls=32 removed=2000 final_bytes=2 failed=0
+------------------------------------------------------------------------
+SIDECAR_CONSISTENCY SUMMARY: 32 passed, 0 failed
+SIDECAR_CONSISTENCY RESULT: PASS

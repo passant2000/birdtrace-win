@@ -1,0 +1,83 @@
+[PASS] S1 corrupt journal: startup_gate blocked (recovery_not_converged) -- blocked/recovery_not_converged
+[PASS] S1 corrupt journal: Library factory NOT called (no migration / no Library)
+[PASS] S1 corrupt journal: normal backup NOT created (only T3 protect allowed) -- normal=[]
+[PASS] S1 corrupt journal: T3 protect backup retained -- ['catalog-protect-20261218-000327-16488.db']
+[PASS] S1 corrupt journal: .forced_exit.marker retained
+[PASS] S1 corrupt journal: no recovery marker created
+[PASS] S1 corrupt journal: original DB unchanged (identity/size/sha)
+[PASS] S1 corrupt journal: schema unchanged (no migration DDL)
+[PASS] S1 corrupt journal: unrelated files unchanged/not deleted
+[PASS] S1 corrupt journal: blocked_action kind t10_restricted raised
+[PASS] S1 corrupt journal renamed for evidence (.corrupt-*) -- ['bad.corrupt-20261218-000327.json']
+[PASS] S2 unknown kind: startup_gate blocked (recovery_not_converged) -- blocked/recovery_not_converged
+[PASS] S2 unknown kind: Library factory NOT called (no migration / no Library)
+[PASS] S2 unknown kind: normal backup NOT created (only T3 protect allowed) -- normal=[]
+[PASS] S2 unknown kind: T3 protect backup retained -- ['catalog-protect-20261218-000327-16488.db']
+[PASS] S2 unknown kind: .forced_exit.marker retained
+[PASS] S2 unknown kind: no recovery marker created
+[PASS] S2 unknown kind: original DB unchanged (identity/size/sha)
+[PASS] S2 unknown kind: schema unchanged (no migration DDL)
+[PASS] S2 unknown kind: unrelated files unchanged/not deleted
+[PASS] S2 unknown kind: blocked_action kind t10_restricted raised
+[PASS] S2 unknown-kind journal kept untouched (not deleted/modified)
+[PASS] S2 needs_attention recorded unknown_kind -- [{'op': 'u1', 'reason': 'unknown_kind', 'kind': 'weird_unknown_op'}]
+[PASS] S3 import_move hash mismatch: startup_gate blocked (recovery_not_converged) -- blocked/recovery_not_converged
+[PASS] S3 import_move hash mismatch: Library factory NOT called (no migration / no Library)
+[PASS] S3 import_move hash mismatch: normal backup NOT created (only T3 protect allowed) -- normal=[]
+[PASS] S3 import_move hash mismatch: T3 protect backup retained -- ['catalog-protect-20261218-000328-16488.db']
+[PASS] S3 import_move hash mismatch: .forced_exit.marker retained
+[PASS] S3 import_move hash mismatch: no recovery marker created
+[PASS] S3 import_move hash mismatch: original DB unchanged (identity/size/sha)
+[PASS] S3 import_move hash mismatch: schema unchanged (no migration DDL)
+[PASS] S3 import_move hash mismatch: unrelated files unchanged/not deleted
+[PASS] S3 import_move hash mismatch: blocked_action kind t10_restricted raised
+[PASS] S3 dst/src unchanged; no photo inserted
+[PASS] S4 rename_batch conflict: startup_gate blocked (recovery_not_converged) -- blocked/recovery_not_converged
+[PASS] S4 rename_batch conflict: Library factory NOT called (no migration / no Library)
+[PASS] S4 rename_batch conflict: normal backup NOT created (only T3 protect allowed) -- normal=[]
+[PASS] S4 rename_batch conflict: T3 protect backup retained -- ['catalog-protect-20261218-000328-16488.db']
+[PASS] S4 rename_batch conflict: .forced_exit.marker retained
+[PASS] S4 rename_batch conflict: no recovery marker created
+[PASS] S4 rename_batch conflict: original DB unchanged (identity/size/sha)
+[PASS] S4 rename_batch conflict: schema unchanged (no migration DDL)
+[PASS] S4 rename_batch conflict: unrelated files unchanged/not deleted
+[PASS] S4 rename_batch conflict: blocked_action kind t10_restricted raised
+[PASS] S4 src & dst both unchanged; DB path still src (no auto decision)
+[PASS] S5 relink unknown state: startup_gate blocked (recovery_not_converged) -- blocked/recovery_not_converged
+[PASS] S5 relink unknown state: Library factory NOT called (no migration / no Library)
+[PASS] S5 relink unknown state: normal backup NOT created (only T3 protect allowed) -- normal=[]
+[PASS] S5 relink unknown state: T3 protect backup retained -- ['catalog-protect-20261218-000328-16488.db']
+[PASS] S5 relink unknown state: .forced_exit.marker retained
+[PASS] S5 relink unknown state: no recovery marker created
+[PASS] S5 relink unknown state: original DB unchanged (identity/size/sha)
+[PASS] S5 relink unknown state: schema unchanged (no migration DDL)
+[PASS] S5 relink unknown state: unrelated files unchanged/not deleted
+[PASS] S5 relink unknown state: blocked_action kind t10_restricted raised
+[PASS] S5 relink: DB path unchanged; new file unchanged
+[PASS] S6 restricted INSERT fail: startup_gate blocked (recovery_not_converged) -- blocked/recovery_not_converged
+[PASS] S6 restricted INSERT fail: Library factory NOT called (no migration / no Library)
+[PASS] S6 restricted INSERT fail: normal backup NOT created (only T3 protect allowed) -- normal=[]
+[PASS] S6 restricted INSERT fail: T3 protect backup retained -- ['catalog-protect-20261218-000328-16488.db']
+[PASS] S6 restricted INSERT fail: .forced_exit.marker retained
+[PASS] S6 restricted INSERT fail: no recovery marker created
+[PASS] S6 restricted INSERT fail: original DB unchanged (identity/size/sha)
+[PASS] S6 restricted INSERT fail: schema unchanged (no migration DDL)
+[PASS] S6 restricted INSERT fail: unrelated files unchanged/not deleted
+[PASS] S6 restricted INSERT fail: blocked_action kind t10_restricted raised
+[PASS] S6 no photo inserted (batch missing); dst unchanged
+[PASS] S6 needs_attention recorded -- [{'op': 'ic1', 'idx': 0, 'reason': 'dst not verifiably ours: file identity not recorded (path alone is not ownership proof)', 'src': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_reconcile_convergence\\s6_insert_fail\\r_root\\media\\src_missing.jpg', 'dst': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_verify_reconcile_convergence\\s6_insert_fail\\r_root\\media\\newfile.jpg', 'photo_id': None}]
+[PASS] S7 journal write-back failure: startup_gate blocked (recovery_not_converged) -- blocked/recovery_not_converged
+[PASS] S7 journal write-back failure: Library factory NOT called (no migration / no Library)
+[PASS] S7 journal write-back failure: normal backup NOT created (only T3 protect allowed) -- normal=[]
+[PASS] S7 journal write-back failure: T3 protect backup retained -- ['catalog-protect-20261218-000328-16488.db']
+[PASS] S7 journal write-back failure: .forced_exit.marker retained
+[PASS] S7 journal write-back failure: no recovery marker created
+[PASS] S7 journal write-back failure: original DB unchanged (identity/size/sha)
+[PASS] S7 journal write-back failure: schema unchanged (no migration DDL)
+[PASS] S7 journal write-back failure: unrelated files unchanged/not deleted
+[PASS] S7 journal write-back failure: blocked_action kind t10_restricted raised
+[PASS] S7 journal kept (not deleted) & unchanged
+[PASS] S7 no leftover temp file in ops_journal
+------------------------------------------------------------------------
+CONVERGENCE SUMMARY: 80 passed, 0 failed
+CONVERGENCE RESULT: PASS

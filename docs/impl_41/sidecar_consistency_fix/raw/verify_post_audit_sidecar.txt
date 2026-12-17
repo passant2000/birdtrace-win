@@ -1,0 +1,79 @@
+
+[1] P1-01 dirty/ops_journal 三态与启动阻断
+PASS 无 dirty 设置 → clean（确认无待处理）
+PASS 有 dirty 目录 → pending (pending)
+PASS 损坏 JSON → unknown（不是空列表）
+PASS 损坏 dirty 读取抛错 (SidecarDirtyStateError)
+PASS 损坏 dirty 时写操作抛错不覆盖
+PASS 原始损坏 dirty 值保持不变
+PASS 损坏 dirty 证据另存 (2)
+PASS startup_gate 无法确认状态 → blocked (blocked/recovery_state_unknown)
+PASS 已向 UI 报告无法确认恢复状态
+PASS 阻断时不构造 Library
+PASS 数据库不可读 → unknown
+PASS ops_journal 不可枚举 → unknown
+PASS _has_pending_ops_journal unknown 抛错
+PASS 无 ops_journal 目录 → clean
+PASS 有效空列表 → clean
+PASS 非法结构 → unknown
+PASS 非字符串目录 → unknown
+
+[2] P1-02 损坏 dirty 不被覆盖 + 有效空列表可重建
+PASS 损坏 dirty 写入抛错
+PASS 损坏 dirty 原值未被覆盖
+PASS 损坏 dirty 原件已另存诊断副本
+PASS 诊断副本包含原始损坏内容
+PASS 有效空列表可正常重建并标记
+
+[3] P1-03 flush 与后台写入并发不丢 dirty
+PASS 并发前 dirty=1
+PASS 后台写入成功 ({'ok': True})
+PASS 导出期间 generation 变化 → dirty 保留，不误清除
+PASS 持久 dirty 仍为 1
+PASS 下一轮 flush 导出最新并清 dirty
+PASS 新修改未丢且下一轮导出最新 (before=[3], after=[4])
+PASS 导出失败保留 dirty
+PASS 无并发成功清除 dirty
+
+[4] P1-04 损坏 .birdtrace.json 不被自动覆盖
+PASS 损坏 sidecar 读取 → corrupt
+PASS 损坏 sidecar 导出返回失败（保留 dirty）
+PASS 损坏原文件内容未被覆盖
+PASS 损坏 sidecar 诊断副本另存
+PASS 诊断副本保留原始内容
+PASS 有效空文件可正常写出
+PASS 有效数据合并保留本库不认识的条目
+PASS 不可读 sidecar → unreadable
+PASS 不可读 sidecar 导出失败且不覆盖
+
+[5] P1-05 attention 记录损坏保护与原子追加
+PASS 合法 attention 追加保留旧条目
+PASS 损坏 attention 追加抛错（不静默覆盖）
+PASS 损坏 attention 原文件未改
+PASS 损坏 attention 诊断副本另存
+PASS 写入失败在 result 中明确报告且标记未收敛
+PASS schema attention 损坏时明确报告失败
+PASS schema attention 原件未被覆盖
+PASS schema attention 诊断副本另存
+
+[6] P1-06 Sidecar 回填先校验再写库 + SAVEPOINT 回滚
+PASS 非法字段类型写库前校验拒绝
+PASS 校验失败时数据库零修改
+PASS 注入异常传播
+PASS 部分写入后异常整条回滚 (records=0, rating=0)
+PASS 合法条目正常回填
+PASS 单条校验失败不影响其他照片回填
+PASS 失败原因与照片标识已记录
+PASS 回填失败未修改原始 Sidecar 文件
+
+[7] P1-07 退出未同步提示/重试/不清 dirty
+PASS 退出报告暴露未同步目录与失败原因 ({'flushed_dirs': 0, 'dirty_left': 1, 'flush_ok': False, 'flush_error': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_sidecar_sguch56h\\shut_photos\\f: sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)', 'flush_errors': [{'dir': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_sidecar_sguch56h\\shut_photos\\f', 'error': 'sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)'}], 'closed': True})
+PASS 报告含失败目录
+PASS 报告含可获得的失败原因 (C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_p1_sidecar_sguch56h\shut_photos\f: sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1))
+PASS 退出失败后 dirty 标记保留
+PASS 重试仍失败且不冒充成功
+PASS 未同步提示文案包含目录数量
+PASS 提示明确说明 Sidecar 未同步
+PASS 退出时调用未同步提示并允许稍后处理退出
+
+P1_SIDECAR RESULT: PASS

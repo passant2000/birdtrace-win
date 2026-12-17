@@ -1,0 +1,8 @@
+PASS b1_export_fail: 文件导出成功（文件/DB 已完成）
+PASS b1_export_fail: UI 显示 Sidecar 同步失败区分提示，不显示无条件成功/不自动打开
+PASS b1_export_fail: 结果标记 sidecar_failed=True 且 dirty 未清理
+PASS b1_flush_exc: 文件导出成功（文件/DB 已完成）
+PASS b1_flush_exc: UI 显示 Sidecar 同步失败区分提示，不显示无条件成功/不自动打开
+PASS b1_flush_exc: 结果标记 sidecar_failed=True 且 dirty 未清理
+
+SIDECAR_EXPORT_UI RESULT: PASS
