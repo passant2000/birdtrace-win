@@ -547,7 +547,10 @@ class AppController(QObject):
         if imp is not None and imp.import_thread is not None \
                 and imp.import_thread.isRunning():
             return
-        self.win.lib.flush_sidecars()
+        try:
+            self.win.lib.flush_sidecars()
+        except Exception as exc:
+            self._last_sidecar_flush_error = str(exc)
 
     # ---------- V12 §3.9 统一退出流程 ----------
     def is_shutting_down(self) -> bool:
@@ -880,16 +883,29 @@ class AppController(QObject):
         self._shutdown_phase = "completed"
         lib = getattr(self.win, "lib", None)
         flushed, dirty_left, flush_ok, flush_error = 0, None, True, ""
+        flush_errors = []
         if lib is not None:
             try:
                 flushed = int(lib.flush_sidecars() or 0)
+                rep = getattr(lib, "last_flush_report", None)
+                if isinstance(rep, dict):
+                    dirty_left = int(rep.get("dirty_left"))
+                    flush_errors = list(rep.get("errors") or [])
+                    flush_ok = len(flush_errors) == 0
+                    if flush_errors:
+                        flush_error = "; ".join(
+                            "%s: %s" % (e.get("dir"), e.get("error"))
+                            for e in flush_errors[:3])
+                else:
+                    dirty_left = int(lib.sidecar_dirty_count())
+                    flush_ok = int(dirty_left) == 0
             except Exception as e:
                 flush_ok = False
                 flush_error = str(e)
-            try:
-                dirty_left = int(lib.sidecar_dirty_count())
-            except Exception:
-                dirty_left = None
+                try:
+                    dirty_left = int(lib.sidecar_dirty_count())
+                except Exception:
+                    dirty_left = None
         self.shutdown_trace.append(
             ("flush_sidecars", time.monotonic(), flushed, dirty_left, flush_ok))
         self._close_library_connections()
@@ -899,10 +915,53 @@ class AppController(QObject):
         self.last_shutdown_report = {
             "flushed_dirs": flushed, "dirty_left": dirty_left,
             "flush_ok": flush_ok, "flush_error": flush_error,
+            "flush_errors": flush_errors,
             "closed": True,
         }
         if notify:
             self.shutdown_finished.emit()
+
+    def retry_sidecar_flush(self) -> dict:
+        """P1-07: 退出时用户选择「重试写回」——重新打开连接重试 flush 并更新报告。
+
+        绝不为了成功退出而清除未写成功的 dirty 标记；返回最新报告。
+        """
+        lib = getattr(self.win, "lib", None)
+        if lib is None:
+            return dict(self.last_shutdown_report or {})
+        prev = dict(self.last_shutdown_report or {})
+        added = 0
+        errors = []
+        dirty_left = prev.get("dirty_left")
+        try:
+            added = int(lib.flush_sidecars() or 0)
+            rep = getattr(lib, "last_flush_report", None)
+            if isinstance(rep, dict):
+                errors = list(rep.get("errors") or [])
+                dirty_left = int(rep.get("dirty_left"))
+            else:
+                dirty_left = int(lib.sidecar_dirty_count())
+        except Exception as exc:
+            errors = [{"dir": "*", "error": str(exc)}]
+            try:
+                dirty_left = int(lib.sidecar_dirty_count())
+            except Exception:
+                dirty_left = None
+        try:
+            self._close_library_connections()
+        except Exception:
+            pass
+        ok = (dirty_left == 0 and not errors)
+        report = {
+            "flushed_dirs": int(prev.get("flushed_dirs") or 0) + added,
+            "dirty_left": dirty_left, "flush_ok": ok,
+            "flush_error": "; ".join("%s: %s" % (e.get("dir"), e.get("error"))
+                                     for e in errors[:3]),
+            "flush_errors": errors, "closed": True,
+            "retried": True,
+        }
+        self.last_shutdown_report = report
+        return report
 
     def force_exit(self, workers=None):
         """V12 §3.9「强制退出」: 仅写独立原子标记后 os._exit(1)。

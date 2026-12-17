@@ -219,6 +219,13 @@ class Library:
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.conn.commit()
+        # P1-08: 恢复上次中断的隔离区操作（跨进程锁，不删除未确认源文件）
+        try:
+            from .core.quarantine_ops import recover_quarantine_ops
+            self._quarantine_recovery = recover_quarantine_ops(self, wait=0.5)
+        except Exception as exc:
+            self._quarantine_recovery = {"ok": False, "errors": [str(exc)],
+                                         "warnings": [], "processed": 0}
 
     def _migrate(self):
         """旧库升级: photos.spot_id (鸟点挂载, B3); photos.aesthetic (美学评分);
@@ -339,6 +346,13 @@ class Library:
                 "ALTER TABLE quarantine ADD COLUMN prev_note TEXT")
         # BT-FS-001: quarantine.photo_id 可空小迁移（旧库为 NOT NULL）
         self._migrate_quarantine_photo_id_nullable()
+        # P1-08: RAW 附属文件随隔离区移动/恢复的路径记录（增量列）
+        _qcols = {r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(quarantine)")}
+        for _col in ("raw_quar_path", "raw_orig_path", "raw_hash"):
+            if _col not in _qcols:
+                self.conn.execute(
+                    "ALTER TABLE quarantine ADD COLUMN %s TEXT" % _col)
         # 自定义标签/作品集(1.0冲刺⑭⑮, 外部总纲吸收项): 照片↔标签/
         # 照片↔作品集双多对多; 标签扁平无层级无颜色(拍板), 作品集名
         # 避开星级"收藏"撞名(拍板)
@@ -580,28 +594,28 @@ class Library:
             raise
 
     def _record_schema_attention(self, table, reason):
-        """DB-008: 登记「人工处理」项（内存 + <库>/_needs_attention_schema.json）。"""
+        """DB-008: 登记「人工处理」项（内存 + <库>/_needs_attention_schema.json）。
+
+        P1-05：损坏/不可读的原文件绝不静默覆盖；保留原件并由
+        diagnostic_store 另存独立诊断副本，新条目只做原子追加；写入失败
+        记录到 schema_attention_write_error 并返回明确结果（不伪装成功）。
+        """
         import time as _t
         item = {"table": table, "reason": reason,
                 "time": _t.strftime("%Y-%m-%dT%H:%M:%S")}
         if not getattr(self, "schema_attention", None):
             self.schema_attention = []
         self.schema_attention.append(item)
+        p = self.root / "_needs_attention_schema.json"
         try:
-            p = self.root / "_needs_attention_schema.json"
-            old = []
-            if p.is_file():
-                try:
-                    old = json.loads(p.read_text(encoding="utf-8"))
-                except Exception:
-                    old = []
-                if not isinstance(old, list):
-                    old = []
-            old.append(item)
-            p.write_text(json.dumps(old, ensure_ascii=False, indent=1),
-                         encoding="utf-8")
-        except OSError:
-            pass
+            from .core.diagnostic_store import append_json_list
+            saved = append_json_list(self.root, p, item,
+                                     source_name="_needs_attention_schema.json")
+            self.schema_attention_write_error = ""
+            return {"ok": True, "path": str(saved)}
+        except Exception as exc:
+            self.schema_attention_write_error = str(exc)
+            return {"ok": False, "error": str(exc)}
 
     def _rebuild_assoc_table(self, spec):
         """DB-008: 异常主键/外键约束的重建（先备份；旧表改名 legacy 留证不删；
@@ -1526,132 +1540,24 @@ class Library:
         return cur.rowcount
 
     def quarantine_move(self, photo_ids: list[int]) -> dict:
-        """拒绝片隔离(⑨③): 文件移入 <库>/隔离区/<操作编号>/, 库path
-        同步更新, 照片记录/识别/评分全保留(sidecar按file_hash键不受
-        影响)。仅处理文件存在且未隔离的照片; 单文件失败不中断整批
-        (计入failed)。绝不覆盖: 隔离目录为新建空目录, 同批同名冲突
-        加序号(文件名无害变化, 实际位置记入quar_path)。
-        隔离即拒绝(收口与长远 WP-M M2): 移入的同时把照片标为
-        pick='reject'(原 pick/pick_note 记进 prev_pick/prev_note,
-        已是拒绝片的只移文件不重复记), 恢复时还原原标记。"""
-        import shutil
-        import time
-        import uuid
-        ids = list(photo_ids)
-        op = "Q" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
-        # 隔离区目录名=用户可见路径, 中文目录名(方案⑨③原文); 不入
-        # 翻译(文件系统路径, 与"鸟迹导出"同类)
-        dest_dir = self.root / t("隔离区", "Quarantine") / op
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        moved, failed = [], []
-        used = set()
-        for pid in ids:
-            r = self.conn.execute(
-                "SELECT path, file_hash, pick, pick_note FROM photos "
-                "WHERE id=?", (pid,)).fetchone()
-            if not r:
-                failed.append((pid, t("无记录", "No record")))
-                continue
-            src = Path(r["path"])
-            if not src.is_file():
-                failed.append((pid, t("源文件不存在", "Source file missing")))
-                continue
-            qrows = self.conn.execute(
-                "SELECT 1 FROM quarantine WHERE photo_id=? AND restored_at "
-                "IS NULL", (pid,)).fetchall()
-            if qrows:
-                failed.append((pid, t("已在隔离区", "Already quarantined")))
-                continue
-            dest = dest_dir / src.name
-            k = 1
-            while str(dest) in used or dest.exists():
-                dest = dest_dir / f"{src.stem}_{k}{src.suffix}"
-                k += 1
-            try:
-                shutil.move(str(src), str(dest))
-            except OSError as e:
-                failed.append((pid, t(f"移动失败: {e}", f"Move failed: {e}")))
-                continue
-            used.add(str(dest))
-            self.conn.execute(
-                "UPDATE photos SET path=? WHERE id=?", (str(dest), pid))
-            prev_pick = None if (r["pick"] or "") == "reject" \
-                else (r["pick"] or "")
-            if prev_pick is None:
-                self.conn.execute(
-                    "INSERT INTO quarantine(photo_id, op_no, quar_path, "
-                    "orig_path, file_hash) VALUES (?,?,?,?,?)",
-                    (pid, op, str(dest), r["path"], r["file_hash"]))
-            else:
-                self.conn.execute(
-                    "UPDATE photos SET pick='reject' WHERE id=?", (pid,))
-                self.conn.execute(
-                    "INSERT INTO quarantine(photo_id, op_no, quar_path, "
-                    "orig_path, file_hash, prev_pick, prev_note) "
-                    "VALUES (?,?,?,?,?,?,?)",
-                    (pid, op, str(dest), r["path"], r["file_hash"],
-                     prev_pick, r["pick_note"] or ""))
-            moved.append(pid)
-        if moved:
-            self._mark_dirty_tx(photo_ids=moved)
-        self.conn.commit()
-        return {"op_no": op, "dest": str(dest_dir), "moved": moved,
-                "failed": failed}
+        """拒绝片隔离(⑨③): 可恢复操作日志 + 跨卷复制校验/DB 确认后清源。
+
+        P1-08：每次移动写 quarantine_ops/<op>.json；同卷先改名后校验，跨卷
+        复制到临时名→校验→落定→DB 事务提交→才删除源文件；任何失败回滚
+        已处理文件；RAW 附属文件纳入同一操作；跨进程锁保护；崩溃由
+        recover_quarantine_ops() 恢复。
+        """
+        from .core.quarantine_ops import quarantine_move as _move
+        return _move(self, list(photo_ids))
 
     def quarantine_restore(self, qids: list[int]) -> dict:
-        """从隔离区恢复到原路径。原路径已存在文件时拒绝(绝不覆盖同名),
-        由用户处理后再试; 原目录已不存在则重建目录。
-        隔离即拒绝的还原侧(WP-M M2): 该行记了 prev_pick 就把照片的
-        pick/pick_note 还原成隔离前的值(prev_pick=''=原来未标); 没记
-        (旧数据/隔离前已是拒绝片)则不动标记。"""
-        import shutil
-        restored, failed = [], []
-        restored_pids: list[int] = []
-        for qid in list(qids):
-            q = self.conn.execute(
-                "SELECT q.photo_id, q.quar_path, q.orig_path, q.prev_pick, "
-                "q.prev_note FROM quarantine q "
-                "WHERE q.id=? AND q.restored_at IS NULL", (qid,)).fetchone()
-            if not q:
-                failed.append((qid, t("无此隔离记录或已恢复",
-                                      "No such quarantine record or restored")))
-                continue
-            if q["photo_id"] is None:
-                failed.append((qid, t("关联照片已移除，无法恢复",
-                                      "Linked photo was removed; cannot restore")))
-                continue
-            orig = Path(q["orig_path"])
-            if orig.exists():
-                failed.append((qid, t(f"原路径已被占用: {orig}",
-                                      f"Original path occupied: {orig}")))
-                continue
-            quar = Path(q["quar_path"])
-            if not quar.is_file():
-                failed.append((qid, t(f"隔离文件缺失: {quar}",
-                                      f"Quarantined file missing: {quar}")))
-                continue
-            try:
-                orig.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(quar), str(orig))
-            except OSError as e:
-                failed.append((qid, t(f"恢复失败: {e}", f"Restore failed: {e}")))
-                continue
-            self.conn.execute(
-                "UPDATE photos SET path=? WHERE id=?",
-                (q["orig_path"], q["photo_id"]))
-            if q["prev_pick"] is not None:
-                self.conn.execute(
-                    "UPDATE photos SET pick=?, pick_note=? WHERE id=?",
-                    (q["prev_pick"], q["prev_note"] or "", q["photo_id"]))
-            self.conn.execute(
-                "UPDATE quarantine SET restored_at=datetime('now','localtime') "
-                "WHERE id=?", (qid,))
-            restored.append(qid)
-            restored_pids.append(q["photo_id"])
-        if restored_pids:
-            self._mark_dirty_tx(photo_ids=restored_pids)
-        self.conn.commit()
-        return {"restored": restored, "failed": failed}
+        """从隔离区恢复到原路径（可恢复日志/跨卷校验/不覆盖原路径）。
+
+        P1-08：与 quarantine_move 相同状态机；RAW 附属文件一并恢复；原路径
+        存在文件绝不覆盖。
+        """
+        from .core.quarantine_ops import quarantine_restore as _restore
+        return _restore(self, list(qids))
 
     def quarantine_list(self) -> list[dict]:
         """隔离区未恢复条目(管理对话框: 缩略图/原路径/哈希/时间)。"""
@@ -2655,30 +2561,74 @@ class Library:
         self._fs_gen = getattr(self, "_fs_gen", 0) + 1
 
     # ---------- 标注随文件夹走(0.8-①): 脏目录标记 + flush ----------
-    def _sidecar_dirty_load(self) -> list[str]:
-        """BT-DB-007: 持久化 dirty 目录集合（settings.sidecar_dirty_json）。"""
+    def _sidecar_dirty_load_state(self) -> dict:
+        """P1-01: dirty 三态（pending/clean/unknown）；unknown 时保留诊断证据。"""
+        from .core.sidecar_state import (parse_dirty_value,
+                                         preserve_dirty_state_evidence)
         try:
             raw = self.get_setting("sidecar_dirty_json", "")
-        except Exception:
-            return []
-        if not raw:
-            return []
-        try:
-            v = json.loads(raw)
-        except ValueError:
-            return []
-        if isinstance(v, list):
-            return [str(x) for x in v]
-        if isinstance(v, dict) and isinstance(v.get("dirs"), list):
-            return [str(x) for x in v["dirs"]]
-        return []
+        except Exception as exc:
+            return {"status": "unknown", "dirs": [],
+                    "error": "read failed: %s" % exc, "raw": None,
+                    "evidence": ""}
+        st = parse_dirty_value(raw)
+        if st["status"] == "unknown":
+            st["evidence"] = preserve_dirty_state_evidence(
+                self.root, raw, st["error"])
+        else:
+            st["evidence"] = ""
+        return st
 
-    def _sidecar_dirty_save(self, dirs):
+    def _sidecar_dirty_load(self) -> list[str]:
+        """BT-DB-007: 持久化 dirty 目录集合（settings.sidecar_dirty_json）。
+
+        P1-01：无法确认（损坏/不可读）时绝不静默返回空列表，抛
+        SidecarDirtyStateError；损坏原值另存诊断证据且原值保持不变。
+        """
+        from .core.sidecar_state import SidecarDirtyStateError
+        st = self._sidecar_dirty_load_state()
+        if st["status"] == "unknown":
+            raise SidecarDirtyStateError(
+                "sidecar dirty state unknown: %s%s" % (
+                    st.get("error") or "unknown",
+                    " (evidence: %s)" % st["evidence"]
+                    if st.get("evidence") else ""))
+        return list(st["dirs"])
+
+    def _sidecar_dirty_gens_load(self) -> dict:
+        """P1-03: 每目录 generation 映射（独立 setting，兼容旧 dirty 列表）。"""
+        from .core.sidecar_state import (SidecarDirtyStateError,
+                                         parse_gens_value)
+        import time as _t
+        raw = self.get_setting("sidecar_dirty_gen_json", "")
+        st = parse_gens_value(raw)
+        if st["error"]:
+            try:
+                from .core.diagnostic_store import preserve_corrupt_evidence
+                preserve_corrupt_evidence(
+                    self.root, self.root / "catalog.db#sidecar_dirty_gen_json",
+                    str(raw).encode("utf-8"), st["error"])
+            except Exception:
+                pass
+            raise SidecarDirtyStateError(
+                "sidecar dirty generation state unknown: %s" % st["error"])
+        return dict(st["gens"])
+
+    def _sidecar_dirty_gens_save(self, gens):
+        """在当前事务内写 generation 映射（不 commit）。"""
+        self.conn.execute(
+            "INSERT INTO settings(key,value) VALUES('sidecar_dirty_gen_json',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (json.dumps(dict(sorted(gens.items())), ensure_ascii=False),))
+
+    def _sidecar_dirty_save(self, dirs, gens=None):
         """写入持久 dirty 列表（不 commit，随调用方事务提交/回滚）。"""
         self.conn.execute(
             "INSERT INTO settings(key,value) VALUES('sidecar_dirty_json',?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (json.dumps(sorted(set(dirs)), ensure_ascii=False),))
+        if gens is not None:
+            self._sidecar_dirty_gens_save(gens)
 
     def _dirty_dirs_for(self, photo_ids=None, record_id=None, spot_id=None,
                         paths=None) -> list[str]:
@@ -2702,17 +2652,26 @@ class Library:
     def _mark_dirty_tx(self, dirs=None, *, photo_ids=None, record_id=None,
                        spot_id=None, paths=None, commit: bool = False):
         """BT-DB-007: 在当前数据库事务内标记 Sidecar dirty（同事务提交/回滚）。
-        业务写入与 dirty 标记必须一起 commit 或一起 rollback；flush 成功才清除。"""
+        P1-03: 同时为每个目录递增 generation（独立 setting，同一事务），
+        flush 只有在 generation 未变时才允许清除 dirty，避免并发写入丢失。
+        P1-02: dirty 状态损坏时抛错并保留原值/诊断证据，绝不按空列表重建覆盖。"""
         ds = list(dirs or [])
         if any(x is not None for x in (photo_ids, record_id, spot_id, paths)):
             ds += self._dirty_dirs_for(photo_ids=photo_ids, record_id=record_id,
                                        spot_id=spot_id, paths=paths)
         if not ds:
             return self.sidecar_dirty_count()
-        old = set(self._sidecar_dirty_load())
-        new = old | set(ds)
-        if new != old:
-            self._sidecar_dirty_save(new)
+        old_dirs = set(self._sidecar_dirty_load())
+        old_gens = self._sidecar_dirty_gens_load()
+        new = old_dirs | set(ds)
+        import time as _t
+        max_gen = max(old_gens.values(), default=0)
+        stamp = max(int(_t.time_ns()), max_gen + 1)
+        new_gens = dict(old_gens)
+        for d in sorted(set(ds)):
+            new_gens[d] = max(stamp, old_gens.get(d, -1) + 1)
+        if new != old_dirs or new_gens != old_gens:
+            self._sidecar_dirty_save(new, new_gens)
         if commit:
             self.conn.commit()
         return len(new)
@@ -2724,31 +2683,112 @@ class Library:
         return self._mark_dirty_tx(photo_ids=photo_ids, record_id=record_id,
                                    spot_id=spot_id, paths=paths, commit=True)
 
-    def flush_sidecars(self) -> int:
-        """把持久 dirty 目录的 sidecar 写出；成功才从持久集合移除。
-        目录不可达或写入失败一律保留 dirty（下次重试）。"""
-        dirs = self._sidecar_dirty_load()
+    def flush_sidecars_detailed(self, export_fn=None) -> dict:
+        """P1-03: 带 generation 校验的 flush，返回 {flushed, remaining, errors, dirty_left}。
+
+        仅当导出期间目录 generation 未变化（且仍处于 dirty）才清除标记；
+        清除使用 BEGIN IMMEDIATE 事务，避免与并发写入者竞态；任何清除异常
+        回滚并保留 dirty 标记。
+        """
+        from .core.sidecar_state import (SidecarDirtyStateError,
+                                         parse_dirty_value,
+                                         parse_gens_value)
+        st = self._sidecar_dirty_load_state()
+        if st["status"] == "unknown":
+            raise SidecarDirtyStateError(
+                "sidecar dirty state unknown: %s" % (st.get("error") or ""))
+        dirs = list(st["dirs"])
         if not dirs:
-            return 0
-        from .core.sidecar import export_folder
-        done = set()
+            return {"flushed": [], "remaining": [], "errors": [],
+                    "dirty_left": 0}
+        gens = self._sidecar_dirty_gens_load()
+        snap = {d: gens.get(d, 0) for d in dirs}
+        if export_fn is None:
+            from .core.sidecar import export_folder as export_fn
+        done: list[str] = []
+        errors: list[dict] = []
         for d in dirs:
             try:
-                ok = export_folder(self, d) is not None
-            except Exception:
+                ok = export_fn(self, d) is not None
+                why = "" if ok else "export failed"
+                if not ok:
+                    try:
+                        from .core.sidecar import read_sidecar_detailed
+                        if not Path(d).is_dir():
+                            why = "folder missing or unavailable"
+                        else:
+                            stt = read_sidecar_detailed(d)
+                            if stt["status"] in ("corrupt", "unreadable"):
+                                why = "sidecar %s: %s" % (
+                                    stt["status"], stt.get("error") or "")
+                            else:
+                                why = "export failed (unwritable or disk error)"
+                    except Exception:
+                        pass
+            except Exception as exc:
                 ok = False
+                why = "export failed: %s" % exc
             if ok:
-                done.add(d)
+                done.append(d)
+            else:
+                errors.append({"dir": d, "error": why})
+        remaining = list(dirs)
+        clear_errors = []
         if done:
-            # 重新读取当前集合，扣除本次成功项，避免覆盖并发新增的 dirty
             try:
-                cur = set(self._sidecar_dirty_load())
-                cur -= done
-                self._sidecar_dirty_save(cur)
+                if self.conn.in_transaction:
+                    self.conn.commit()
+                self.conn.execute("BEGIN IMMEDIATE")
+                row = self.conn.execute(
+                    "SELECT value FROM settings WHERE key='sidecar_dirty_json'"
+                ).fetchone()
+                cur_st = parse_dirty_value(row["value"] if row else "")
+                rowg = self.conn.execute(
+                    "SELECT value FROM settings WHERE key='sidecar_dirty_gen_json'"
+                ).fetchone()
+                gst = parse_gens_value(rowg["value"] if rowg else "")
+                if cur_st["status"] == "unknown" or gst["error"]:
+                    self.conn.rollback()
+                    raise SidecarDirtyStateError(
+                        "dirty state changed to unknown during flush")
+                cur_dirs = list(cur_st["dirs"])
+                cur_gens = dict(gst["gens"])
+                remaining = list(cur_dirs)
+                for d in done:
+                    if d in remaining and cur_gens.get(d, 0) == snap.get(d, 0):
+                        remaining.remove(d)
+                self.conn.execute(
+                    "INSERT INTO settings(key,value) VALUES('sidecar_dirty_json',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(sorted(set(remaining)), ensure_ascii=False),))
                 self.conn.commit()
-            except Exception:
-                pass
-        return len(done)
+            except SidecarDirtyStateError:
+                try:
+                    if self.conn.in_transaction:
+                        self.conn.rollback()
+                except Exception:
+                    pass
+                raise
+            except Exception as exc:
+                try:
+                    if self.conn.in_transaction:
+                        self.conn.rollback()
+                except Exception:
+                    pass
+                clear_errors = [{"dir": d, "error": "clear dirty failed: %s" % exc}
+                                for d in done]
+                remaining = list(dirs)
+        errors.extend(clear_errors)
+        return {"flushed": done, "remaining": remaining, "errors": errors,
+                "dirty_left": len(remaining)}
+
+    def flush_sidecars(self) -> int:
+        """把持久 dirty 目录的 sidecar 写出；成功且 generation 未变才清除。
+        目录不可达、写入失败或并发新修改一律保留 dirty（下次重试）。
+        详细结果保存到 last_flush_report 供退出提示/重试使用。"""
+        rep = self.flush_sidecars_detailed()
+        self.last_flush_report = rep
+        return len(rep.get("flushed") or [])
 
     def sidecar_dirty_count(self) -> int:
         return len(self._sidecar_dirty_load())

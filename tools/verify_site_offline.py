@@ -69,6 +69,7 @@ def main():
     if SITE_OUT.exists():
         shutil.rmtree(SITE_OUT)
     D.mkdir(parents=True)
+    SITE_OUT.mkdir(parents=True)
     srv = None
     page = None
     profile = None

@@ -35,6 +35,7 @@ if D.exists():
 if SITE_OUT.exists():
     shutil.rmtree(SITE_OUT)
 D.mkdir(parents=True)
+SITE_OUT.mkdir(parents=True)
 import app.media as media
 from app.db import Library
 from app.core.importer import import_files

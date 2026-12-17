@@ -24,19 +24,33 @@ def _strip_win_prefix(text: str) -> str:
 
 
 def canonical_path(path: str | os.PathLike) -> Path:
-    """绝对化 + realpath（解析 symlink/junction/短名），保留实际盘符大小写。"""
+    """绝对化 + realpath（解析 symlink/junction/短名），保留实际盘符大小写。
+
+    对不存在的尾部先解析最长存在祖先，再拼回尾部，保证同一目录下
+    存在与不存在路径使用一致的短名/长名与盘符写法。
+    """
     s = os.path.expandvars(os.path.expanduser(str(path)))
-    p = Path(s)
-    if not p.is_absolute():
-        p = Path.cwd() / p
-    # realpath 在 Windows 上会解析 junction/symlink；对不存在尾部也尽力展开
     try:
-        real = os.path.realpath(str(p))
+        p = Path(os.path.abspath(s))
+    except (OSError, ValueError):
+        p = Path(s)
+        if not p.is_absolute():
+            p = Path.cwd() / p
+    cur = p
+    tail = []
+    while not os.path.lexists(str(cur)) and cur != cur.parent:
+        tail.append(cur.name)
+        cur = cur.parent
+    try:
+        real_cur = os.path.realpath(str(cur))
     except OSError:
-        real = str(p)
-    real = _strip_win_prefix(real)
+        real_cur = str(cur)
+    real_cur = _strip_win_prefix(real_cur)
     try:
-        return Path(real)
+        real_p = Path(real_cur)
+        for name in reversed(tail):
+            real_p = real_p / name
+        return real_p
     except (OSError, ValueError):
         return Path(str(p))
 
@@ -114,3 +128,82 @@ def dir_identity(path: str | os.PathLike) -> tuple:
     # 极端平台无 inode：退化为规范路径 + 创建时间/大小
     return (norm_key(p), int(getattr(st, "st_size", 0)),
             int(getattr(st, "st_mtime_ns", 0)))
+
+
+class InterProcessFileLock:
+    """跨进程文件锁（msvcrt/fcntl），进程退出由 OS 自动释放。
+
+    锁文件残留不影响下次获取；不与数据文件混合。
+    """
+
+    def __init__(self, path: str | os.PathLike, wait: float = 10.0,
+                 poll: float = 0.05):
+        self.path = Path(path)
+        self.wait = float(wait)
+        self.poll = float(poll)
+        self._fh = None
+
+    def acquire(self) -> bool:
+        import time
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(self.path, "a+b")
+        try:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(b"0")
+                fh.flush()
+            deadline = time.monotonic() + self.wait
+            while True:
+                try:
+                    fh.seek(0)
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._fh = fh
+                    return True
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        try:
+                            fh.close()
+                        except Exception:
+                            pass
+                        return False
+                    time.sleep(self.poll)
+        except Exception:
+            try:
+                fh.close()
+            except Exception:
+                pass
+            raise
+
+    def release(self):
+        fh = self._fh
+        self._fh = None
+        if fh is None:
+            return
+        try:
+            fh.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except Exception:
+            pass
+        try:
+            fh.close()
+        except Exception:
+            pass
+
+    def __enter__(self):
+        if not self.acquire():
+            raise TimeoutError("file lock busy: %s" % self.path)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.release()
+        return False

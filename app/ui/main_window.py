@@ -696,9 +696,59 @@ class MainWindow(QMainWindow):
         if text:
             self.status_chip.setText(text)
 
+    def _unsynced_exit_message(self, report: dict) -> str:
+        """P1-07: 退出时未同步 Sidecar 的明确提示文案。"""
+        dirty = report.get("dirty_left")
+        err = report.get("flush_error") or ""
+        n = "?" if dirty is None else str(dirty)
+        return t(
+            f"退出时仍有 {n} 个目录的 Sidecar 标注未能写回磁盘。\n\n"
+            f"失败原因：{err or '目录不可写、文件损坏或磁盘离线'}\n\n"
+            "未同步的 dirty 标记已保留，下次启动或再次运行可重试；"
+            "不会把未同步状态当作成功。",
+            f"At exit, Sidecar annotations for {n} folder(s) could not be "
+            f"written.\n\nReason: {err or 'folder unwritable, file corrupt, or disk offline'}\n\n"
+            "Dirty markers are kept so the next start or retry can sync them; "
+            "this is not treated as success.")
+
+    def _ask_unsynced_exit(self, report: dict) -> str:
+        """提示用户选择重试写回或稍后处理并退出（测试可替换）。"""
+        from PySide6.QtWidgets import QMessageBox
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(t("有未同步的 Sidecar 标注", "Unsynced Sidecar annotations"))
+        box.setText(self._unsynced_exit_message(report))
+        b_retry = box.addButton(t("重试写回", "Retry flush"),
+                                QMessageBox.ButtonRole.AcceptRole)
+        b_later = box.addButton(t("稍后处理并退出", "Exit and resolve later"),
+                                QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(b_retry)
+        box.exec()
+        return "retry" if box.clickedButton() is b_retry else "later"
+
     def _on_shutdown_finished(self):
         if self._allow_close:
             return
+        report = dict(getattr(self._ctl, "last_shutdown_report", {}) or {})
+        dirty = report.get("dirty_left")
+        needs_warn = (report.get("flush_ok") is False or dirty is None
+                      or (isinstance(dirty, int) and dirty > 0))
+        if needs_warn:
+            action = self._ask_unsynced_exit(report)
+            if action == "retry":
+                try:
+                    report = self._ctl.retry_sidecar_flush()
+                except Exception as exc:
+                    report = dict(report)
+                    report["flush_ok"] = False
+                    report["flush_error"] = str(exc)
+                    report["flush_errors"] = [{"dir": "*", "error": str(exc)}]
+                self._ctl.last_shutdown_report = report
+                dirty2 = report.get("dirty_left")
+                if report.get("flush_ok") is False or dirty2 is None \
+                        or (isinstance(dirty2, int) and dirty2 > 0):
+                    # 重试仍失败：再次明确提示（仅提供稍后处理路径，不冒充成功）
+                    self._ask_unsynced_exit(report)
         self._allow_close = True
         from PySide6.QtCore import QTimer
         QTimer.singleShot(0, self.close)

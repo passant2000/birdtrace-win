@@ -246,23 +246,24 @@ def _file_owned(path, entry, identity_keys, expected_hash):
     return J.file_owned(path, entry, identity_keys, expected_hash)
 
 
-def _append_attention(root, item):
-    """写 _needs_attention.json（列表；保留既有条目）。"""
+def _append_attention(root, item, result=None):
+    """写 _needs_attention.json（列表；保留既有条目；原子写入）。
+
+    P1-05: 原文件损坏/不可读时绝不覆盖，另存诊断副本并明确报错；写失败
+    必须报告：有 result 时记录 errors 并标记未收敛，否则抛出异常。
+    """
     p = Path(root) / "_needs_attention.json"
-    items = []
     try:
-        if p.is_file():
-            v = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(v, list):
-                items = v
-    except Exception:
-        pass
-    items.append(item)
-    try:
-        from .db_safety import write_replace_atomic
-        write_replace_atomic(p, json.dumps(items, ensure_ascii=False).encode("utf-8"))
-    except Exception:
-        pass
+        from .diagnostic_store import append_json_list
+        append_json_list(root, p, item, source_name="_needs_attention.json")
+        return True
+    except Exception as exc:
+        msg = "attention record write failed: %s" % exc
+        if result is not None:
+            result.setdefault("errors", []).append(msg)
+            _unconverged(result, msg)
+            return False
+        raise
 
 
 # ================================================================ reconcile
@@ -792,14 +793,14 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 it = {"op": jf.stem, "reason": "journal_corrupt", "detail": str(e),
                       "file": str(dst)}
                 out["needs_user"].append(it)
-                _append_attention(root, it)
+                _append_attention(root, it, out)
                 _unconverged(out, t("日志 JSON 损坏，需人工处理：%s", "Journal JSON is corrupt; manual action required: %s") % jf.name)
                 continue
             if not isinstance(op, dict):
                 it = {"op": jf.stem, "reason": "journal_invalid",
                       "detail": "journal root is not an object", "file": str(jf)}
                 out["needs_user"].append(it)
-                _append_attention(root, it)
+                _append_attention(root, it, out)
                 _unconverged(out, t("日志结构/语义非法，需人工处理：%s", "Journal structure/semantics are invalid; manual action required: %s") % jf.name)
                 continue
             kind, kerr = J.resolve_op_type(op)
@@ -807,7 +808,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 it = {"op": op.get("op_id") if isinstance(op.get("op_id"), str) else jf.stem,
                       "reason": "journal_invalid", "detail": kerr, "file": str(jf)}
                 out["needs_user"].append(it)
-                _append_attention(root, it)
+                _append_attention(root, it, out)
                 _unconverged(out, t("日志结构/语义非法，需人工处理：%s（%s）", "Journal structure/semantics are invalid; manual action required: %s (%s)")
                              % (jf.name, kerr))
                 continue
@@ -815,7 +816,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 it = {"op": op.get("op_id") if isinstance(op.get("op_id"), str) else jf.stem,
                       "reason": "unknown_kind", "kind": kind}
                 out["needs_user"].append(it)
-                _append_attention(root, it)
+                _append_attention(root, it, out)
                 _unconverged(out, t("未知操作类型 %r（%s）需人工处理", "Unknown operation type %r (%s); manual action required") % (kind, jf.name))
                 continue
             err = J.validate_journal_op(op)
@@ -823,7 +824,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 it = {"op": op.get("op_id") if isinstance(op.get("op_id"), str) else jf.stem,
                       "reason": "journal_invalid", "detail": err, "file": str(jf)}
                 out["needs_user"].append(it)
-                _append_attention(root, it)
+                _append_attention(root, it, out)
                 _unconverged(out, t("日志结构/语义非法，需人工处理：%s（%s）", "Journal structure/semantics are invalid; manual action required: %s (%s)")
                              % (jf.name, err))
                 continue
@@ -834,7 +835,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 it = {"op": op.get("op_id") or jf.stem, "reason": "needs_user_state",
                       "detail": "journal/entry state is needs_user; no automatic action"}
                 out["needs_user"].append(it)
-                _append_attention(root, it)
+                _append_attention(root, it, out)
                 _unconverged(out, t("日志/条目处于 needs_user，不自动继续：%s", "Journal/entry is in needs_user; not continuing automatically: %s") % jf.name)
                 continue
             failed = False
@@ -863,7 +864,7 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                               "src": e.get("src"), "dst": e.get("dst"),
                               "photo_id": e.get("photo_id")}
                         out["needs_user"].append(it)
-                        _append_attention(root, it)
+                        _append_attention(root, it, out)
                         _unconverged(out, t("entry 需人工处理（%s #%s）：%s", "Entry needs manual action (%s #%s): %s")
                                      % (jf.name, e.get("idx", idx), detail))
                         failed = True
@@ -903,47 +904,58 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
 
 
 # ================================================================ sidecar dirty (T8 / T12)
+def read_sidecar_dirty_state(root) -> dict:
+    """P1-01: T8 dirty 三态读取（pending/clean/unknown），unknown 不转空列表。"""
+    from .sidecar_state import read_sidecar_dirty_state as _read_state
+    return _read_state(root)
+
+
 def read_sidecar_dirty(root) -> list:
-    """T8：从 settings.sidecar_dirty_json 读 dirty 目录列表（只读，不改）。"""
-    try:
-        p = str(Path(root) / "catalog.db").replace("\\", "/")
-        con = sqlite3.connect("file:%s?mode=ro" % p, uri=True, timeout=10.0)
-        try:
-            r = con.execute(
-                "SELECT value FROM settings WHERE key='sidecar_dirty_json'").fetchone()
-        finally:
-            con.close()
-    except Exception:
-        return []
-    if not r or not r[0]:
-        return []
-    try:
-        v = json.loads(r[0])
-        if isinstance(v, list):
-            return [str(x) for x in v]
-        if isinstance(v, dict):
-            return [str(x) for x in v.get("dirs", [])]
-    except Exception:
-        return []
-    return []
+    """T8 兼容入口：仅当状态可确认时返回目录列表；unknown 抛错。"""
+    from .sidecar_state import SidecarDirtyStateError
+    st = read_sidecar_dirty_state(root)
+    if st["status"] == "unknown":
+        raise SidecarDirtyStateError(str(st.get("error") or "unknown"))
+    return list(st["dirs"])
 
 
 def flush_sidecar_dirty(lib, notices=None) -> int:
-    """T12：迁移后对 T8 保留的 dirty 目录逐个 export_folder；成功才清。"""
+    """T12：迁移后对 T8 保留的 dirty 目录逐个 export_folder；成功才清。
+
+    P1-01/03: 状态无法确认时不静默清空；真实 Library 走带 generation 校验的
+    flush_sidecars_detailed；FakeLib 兼容入口保留原值并在失败时报告。
+    """
     notices = notices if notices is not None else []
+    if hasattr(lib, "flush_sidecars_detailed"):
+        try:
+            rep = lib.flush_sidecars_detailed()
+        except Exception as exc:
+            notices.append(t("Sidecar dirty 状态无法确认，保留原值：%s",
+                             "Sidecar dirty state cannot be confirmed; keeping original value: %s") % exc)
+            return 0
+        for e in rep.get("errors") or []:
+            notices.append(t("Sidecar 写出失败（%s）：%s",
+                             "Sidecar export failed (%s): %s")
+                           % (e.get("dir"), e.get("error")))
+        if rep.get("remaining"):
+            notices.append(t("Sidecar dirty flush：%d 个目录成功，%d 个目录保留待下次",
+                             "Sidecar dirty flush: %d folder(s) succeeded, %d folder(s) kept for next run")
+                           % (len(rep.get("flushed") or []), len(rep.get("remaining") or [])))
+        return len(rep.get("flushed") or [])
+    # FakeLib / 兼容路径
+    from .sidecar_state import parse_dirty_value
     try:
         raw = lib.get_setting("sidecar_dirty_json", "")
-    except Exception:
+    except Exception as exc:
+        notices.append(t("Sidecar dirty 状态无法确认，保留原值：%s",
+                         "Sidecar dirty state cannot be confirmed; keeping original value: %s") % exc)
         return 0
-    if not raw:
+    st = parse_dirty_value(raw)
+    if st["status"] == "unknown":
+        notices.append(t("sidecar_dirty_json 解析失败，保留原值",
+                         "Failed to parse sidecar_dirty_json; keeping original value"))
         return 0
-    try:
-        v = json.loads(raw)
-    except Exception:
-        notices.append(t("sidecar_dirty_json 解析失败，保留原值", "Failed to parse sidecar_dirty_json; keeping original value"))
-        return 0
-    dirs = v if isinstance(v, list) else (v.get("dirs", []) if isinstance(v, dict) else [])
-    dirs = [str(x) for x in dirs]
+    dirs = list(st["dirs"])
     if not dirs:
         return 0
     from .sidecar import export_folder
@@ -959,11 +971,15 @@ def flush_sidecar_dirty(lib, notices=None) -> int:
         else:
             remaining.append(d)
     try:
-        lib.set_setting("sidecar_dirty_json", json.dumps(remaining, ensure_ascii=False))
-    except Exception:
-        pass
+        lib.set_setting("sidecar_dirty_json",
+                        json.dumps(remaining, ensure_ascii=False))
+    except Exception as exc:
+        notices.append(t("Sidecar dirty 清除失败，保留原值：%s",
+                         "Failed to clear sidecar dirty; keeping original value: %s") % exc)
+        return 0
     if remaining:
-        notices.append(t("Sidecar dirty flush：%d 个目录成功，%d 个目录保留待下次", "Sidecar dirty flush: %d folder(s) succeeded, %d folder(s) kept for next run")
+        notices.append(t("Sidecar dirty flush：%d 个目录成功，%d 个目录保留待下次",
+                         "Sidecar dirty flush: %d folder(s) succeeded, %d folder(s) kept for next run")
                        % (len(done), len(remaining)))
     return len(done)
 
@@ -1006,9 +1022,12 @@ def compare_post_migration_fk(lib, notices=None):
         msg = (t("迁移后外键检查结果与恢复时不同：恢复时 %s 条，现在 %d 条", "Post-migration foreign-key check differs from recovery baseline: %s row(s) then, %d row(s) now")
                % (before_total, summ["total"]))
         notices.append(msg)
-        _append_attention(root, {"kind": "post_migration_fk_changed",
-                                 "message": msg,
-                                 "fk_before": fa, "fk_now": {
-                                     "total": summ["total"],
-                                     "by_table_parent": summ["by_table_parent"]}})
+        try:
+            _append_attention(root, {"kind": "post_migration_fk_changed",
+                                     "message": msg,
+                                     "fk_before": fa, "fk_now": {
+                                         "total": summ["total"],
+                                         "by_table_parent": summ["by_table_parent"]}})
+        except Exception as exc:
+            notices.append(t("人工处理记录写入失败：%s", "Failed to write manual-attention record: %s") % exc)
     return summ

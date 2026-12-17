@@ -26,18 +26,163 @@ def sidecar_path(folder: str | Path) -> Path:
     return Path(folder) / SIDECAR_NAME
 
 
-def read_sidecar(folder: str | Path) -> dict:
-    """读文件夹的 sidecar → {hash: entry}; 无文件/坏文件 → {}。"""
+def read_sidecar_detailed(folder: str | Path) -> dict:
+    """P1-04: 三态读取 sidecar。
+
+    返回 {status, photos, raw_bytes, error}：
+      - missing: 文件不存在（可新建）；
+      - empty: 文件存在且为空白（有效空文件）；
+      - ok: 合法 JSON 且 format/photos 结构合法；
+      - corrupt: JSON 解析失败 / 顶层格式错误 / photos 结构错误；
+      - unreadable: 权限或 I/O 读取失败。
+    corrupt/unreadable 绝不转换为空 dict 供导出覆盖。
+    """
     p = sidecar_path(folder)
     try:
-        obj = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(obj, dict) or not str(obj.get("format", "")).startswith(
-            "birdtrace-sidecar/"):
-        return {}
+        raw = p.read_bytes()
+    except FileNotFoundError:
+        return {"status": "missing", "photos": {}, "raw_bytes": None,
+                "error": ""}
+    except OSError as exc:
+        return {"status": "unreadable", "photos": {}, "raw_bytes": None,
+                "error": str(exc)}
+    if not raw.strip():
+        return {"status": "empty", "photos": {}, "raw_bytes": raw,
+                "error": ""}
+    try:
+        text = raw.decode("utf-8")
+        obj = json.loads(text)
+    except (UnicodeDecodeError, ValueError) as exc:
+        return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
+                "error": str(exc)}
+    if not isinstance(obj, dict):
+        return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
+                "error": "root is not an object"}
+    fmt = obj.get("format")
+    if not isinstance(fmt, str) or not fmt.startswith("birdtrace-sidecar/"):
+        return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
+                "error": "bad or missing format"}
     photos = obj.get("photos")
-    return photos if isinstance(photos, dict) else {}
+    if not isinstance(photos, dict):
+        return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
+                "error": "photos is not an object"}
+    for k, v in photos.items():
+        if not isinstance(k, str) or not isinstance(v, dict):
+            return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
+                    "error": "photos contains invalid entry"}
+    return {"status": "ok", "photos": photos, "raw_bytes": raw, "error": ""}
+
+
+def read_sidecar(folder: str | Path) -> dict:
+    """读文件夹的 sidecar → {hash: entry}; 无文件/坏文件 → {}（兼容入口）。
+
+    需要区分损坏/不可读时使用 read_sidecar_detailed；导出路径必须使用
+    detailed，损坏文件不得被当作空 Sidecar 覆盖。
+    """
+    st = read_sidecar_detailed(folder)
+    if st["status"] in ("ok", "empty"):
+        return dict(st["photos"])
+    return {}
+
+
+def _preserve_corrupt_sidecar(lib, folder: str | Path, state: dict) -> None:
+    """把损坏/不可读的 .birdtrace.json 诊断副本另存到图库恢复目录；原文件不动。"""
+    try:
+        from .diagnostic_store import preserve_corrupt_evidence
+        root = getattr(lib, "root", None)
+        if root is None:
+            return
+        src = sidecar_path(folder)
+        preserve_corrupt_evidence(
+            root, src, state.get("raw_bytes"), state.get("error") or "corrupt")
+    except Exception:
+        pass
+
+
+class SidecarEntryValidationError(ValueError):
+    """Sidecar 照片条目字段/类型校验失败（写库前整体拒绝）。"""
+
+
+def validate_entry(entry: dict) -> None:
+    """P1-06: 在写数据库前完整校验照片条目字段和类型。"""
+    errs: list[str] = []
+    if not isinstance(entry, dict):
+        raise SidecarEntryValidationError("entry is not an object")
+    records = entry.get("records")
+    if records is not None and not isinstance(records, list):
+        errs.append("records: expected list")
+    else:
+        for i, r in enumerate(records or []):
+            if not isinstance(r, dict):
+                errs.append("records[%d]: expected object" % i)
+                continue
+            for k in ("code", "confirmed", "source"):
+                v = r.get(k)
+                if v is not None and not isinstance(v, str):
+                    errs.append("records[%d].%s: expected string" % (i, k))
+            rk = r.get("rank")
+            if rk is not None and (isinstance(rk, bool)
+                                   or not isinstance(rk, (int, float))
+                                   or (isinstance(rk, float) and not rk.is_integer())):
+                errs.append("records[%d].rank: expected integer" % i)
+            conf = r.get("confidence")
+            if conf is not None and (isinstance(conf, bool)
+                                     or not isinstance(conf, (int, float))):
+                errs.append("records[%d].confidence: expected number" % i)
+            rev = r.get("reviewed")
+            if rev is not None and (isinstance(rev, bool)
+                                    or not isinstance(rev, int)):
+                errs.append("records[%d].reviewed: expected integer" % i)
+            box = r.get("box")
+            if box is not None and not isinstance(box, (dict, list)):
+                errs.append("records[%d].box: expected object/list/null" % i)
+            top5 = r.get("top5")
+            if top5 is not None and not isinstance(top5, (list, dict)):
+                errs.append("records[%d].top5: expected list/object/null" % i)
+            eye = r.get("eye")
+            if eye is not None and not isinstance(eye, (list, dict)):
+                errs.append("records[%d].eye: expected list/object/null" % i)
+    nb = entry.get("no_bird")
+    if nb is not None and not isinstance(nb, bool):
+        errs.append("no_bird: expected boolean")
+    rating = entry.get("rating")
+    if rating is not None and (isinstance(rating, bool)
+                               or not isinstance(rating, int)
+                               or not (0 <= rating <= 5)):
+        errs.append("rating: expected integer 0..5")
+    aesthetic = entry.get("aesthetic")
+    if aesthetic is not None and (isinstance(aesthetic, bool)
+                                  or not isinstance(aesthetic, (int, float))):
+        errs.append("aesthetic: expected number/null")
+    spot = entry.get("spot")
+    if spot is not None:
+        if not isinstance(spot, dict):
+            errs.append("spot: expected object/null")
+        else:
+            if "name" in spot and spot["name"] is not None \
+                    and not isinstance(spot["name"], str):
+                errs.append("spot.name: expected string")
+            for k in ("lat", "lon"):
+                if spot.get(k) is not None and (
+                        isinstance(spot.get(k), bool)
+                        or not isinstance(spot.get(k), (int, float))):
+                    errs.append("spot.%s: expected number/null" % k)
+            for k in ("note", "city"):
+                if spot.get(k) is not None and not isinstance(spot.get(k), str):
+                    errs.append("spot.%s: expected string/null" % k)
+    for k in ("pick", "pick_note"):
+        if entry.get(k) is not None and not isinstance(entry.get(k), str):
+            errs.append("%s: expected string" % k)
+    tags = entry.get("tags")
+    if tags is not None:
+        if not isinstance(tags, list) or not all(
+                isinstance(x, str) for x in tags):
+            errs.append("tags: expected list of strings")
+    cp = entry.get("cp")
+    if cp is not None and not isinstance(cp, (str, dict, list)):
+        errs.append("cp: expected string/object/list/null")
+    if errs:
+        raise SidecarEntryValidationError("; ".join(errs[:20]))
 
 
 def _hide(path: Path):
@@ -144,14 +289,18 @@ def build_entries(lib, folder: str) -> dict[str, dict]:
 
 def export_folder(lib, folder: str | Path) -> Path | None:
     """写出/更新 folder 的 sidecar(合并既有文件中本库不认识的条目)。
-    文件夹不可写/盘离线/写入失败 → None(调用方保留脏标记, 0.8.7起调用方
-    对一切失败保留, 不再区分目录是否存在)。无可写内容 → folder(成功空
-    操作, 0.8.7改: 旧返回None会被flush当失败, 脏标记永不消)。"""
+    文件夹不可写/盘离线/写入失败 → None(调用方保留脏标记)。
+    P1-04: 既有 sidecar 损坏/不可读时保留原件并另存诊断副本，返回 None，
+    绝不把它当空 Sidecar 覆盖。"""
     folder = Path(folder)
     if not folder.is_dir():
         return None
+    state = read_sidecar_detailed(folder)
+    if state["status"] in ("corrupt", "unreadable"):
+        _preserve_corrupt_sidecar(lib, folder, state)
+        return None
     mine = build_entries(lib, str(folder))
-    existing = read_sidecar(folder)
+    existing = state["photos"] if state["status"] in ("ok", "empty") else {}
     merged = {h: e for h, e in existing.items() if h not in mine}
     merged.update(mine)
     if not merged:
@@ -193,115 +342,167 @@ def _resolve_spot(lib, spot: dict) -> int | None:
 
 
 def apply_entry(lib, photo_id: int, entry: dict) -> dict:
-    """把 sidecar 条目回填到本地照片(已有编辑优先)。返回各字段是否应用。"""
+    """把 sidecar 条目回填到本地照片(已有编辑优先)。返回各字段是否应用。
+
+    P1-06: 写库前完整校验字段/类型；整条回填放在独立 SAVEPOINT 中，
+    任一异常回滚该照片的全部 Sidecar 修改（不影响照片导入与其他照片），
+    成功后才提交本条的修改。
+    """
+    validate_entry(entry)
     done = {"records": False, "no_bird": False, "rating": False,
             "aesthetic": False, "spot": False, "pick": False, "tags": False}
-    p = lib.conn.execute(
-        "SELECT rating, rec_fail, aesthetic, spot_id, pick, cp_json "
-        "FROM photos WHERE id=?", (photo_id,)).fetchone()
-    if not p:
+    import uuid as _uuid
+    conn = lib.conn
+    sp = "sidecar_apply_%s" % _uuid.uuid4().hex[:12]
+    conn.execute("SAVEPOINT %s" % sp)
+    try:
+        p = lib.conn.execute(
+            "SELECT rating, rec_fail, aesthetic, spot_id, pick, cp_json "
+            "FROM photos WHERE id=?", (photo_id,)).fetchone()
+        if not p:
+            conn.execute("RELEASE %s" % sp)
+            return done
+        n_local = lib.conn.execute(
+            "SELECT COUNT(*) FROM records WHERE photo_id=?", (photo_id,)).fetchone()[0]
+        recs = entry.get("records") or []
+        if recs and not _has_human_edit(lib, photo_id):
+            if n_local:
+                lib.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
+            valid = {r["code"] for r in lib.conn.execute(
+                "SELECT code FROM species WHERE code IN (%s)" % ",".join(
+                    "?" * len(recs)),
+                [r.get("confirmed") or r.get("code") for r in recs])}
+            # 按rank去重: 旧版json可能含同rank重复条目, 顺序重编号会凭空
+            # 多出"第二只鸟"(2026-11-05双主鸟反馈的连带防护)
+            seen_ranks: set = set()
+            uniq = []
+            for r in sorted(recs, key=lambda x: x.get("rank") or 99):
+                rk = int(r.get("rank") or 0)
+                if rk in seen_ranks:
+                    continue
+                seen_ranks.add(rk)
+                uniq.append(r)
+            for i, r in enumerate(uniq, 1):
+                code = r.get("code")
+                conf = r.get("confirmed")
+                if code not in valid and conf not in valid:
+                    continue
+                if code not in valid:
+                    code = conf
+                lib.conn.execute(
+                    "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
+                    "box_json,top5_json,reviewed,confirmed_code,eye_json) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (photo_id, code, i, float(r.get("confidence") or 0),
+                     r.get("source") or "sidecar", json.dumps(r.get("box")),
+                     json.dumps(r.get("top5")) if r.get("top5") else None,
+                     int(r.get("reviewed") or 0),
+                     conf if conf in valid else None,
+                     json.dumps(r.get("eye")) if r.get("eye") else None))
+                done["records"] = True
+            if done["records"]:
+                lib.conn.execute("UPDATE photos SET rec_fail=0, cand_json=NULL "
+                                 "WHERE id=?", (photo_id,))
+        elif entry.get("no_bird") and not n_local and (p["rec_fail"] or 0) < 3:
+            lib.conn.execute("UPDATE photos SET rec_fail=3 WHERE id=?", (photo_id,))
+            done["no_bird"] = True
+        if entry.get("rating") and not (p["rating"] or 0):
+            lib.conn.execute("UPDATE photos SET rating=? WHERE id=?",
+                             (int(entry["rating"]), photo_id))
+            done["rating"] = True
+        # 选片三态(1.0冲刺⑨): 已有编辑优先——本地已标记不动, 空才补
+        # (与rating同款; note只在pick应用时随行)
+        if entry.get("pick") and not (p["pick"] or ""):
+            lib.conn.execute(
+                "UPDATE photos SET pick=?, pick_note=? WHERE id=?",
+                (entry["pick"], entry.get("pick_note") or "", photo_id))
+            done["pick"] = True
+        # 标签(1.0冲刺⑭): 本地无标签时才回填(已有编辑优先——本地已打标
+        # 的照片不吃机器B的标签集)
+        if entry.get("tags") and not lib.conn.execute(
+                "SELECT 1 FROM photo_tags WHERE photo_id=? LIMIT 1",
+                (photo_id,)).fetchone():
+            for name in entry["tags"]:
+                tid = lib.tag_create(str(name))
+                lib.conn.execute(
+                    "INSERT OR IGNORE INTO photo_tags(photo_id, tag_id) "
+                    "VALUES(?,?)", (photo_id, tid))
+            done["tags"] = True
+        # 照片级版权覆盖(1.0冲刺⑰): 本地未设置过才回填(已有编辑优先)
+        if entry.get("cp") and not (p["cp_json"] if "cp_json" in p.keys()
+                                   else None):
+            lib.conn.execute("UPDATE photos SET cp_json=? WHERE id=?",
+                             (entry["cp"], photo_id))
+            done["cp"] = True
+        if entry.get("aesthetic") is not None and p["aesthetic"] is None:
+            lib.conn.execute("UPDATE photos SET aesthetic=? WHERE id=?",
+                             (float(entry["aesthetic"]), photo_id))
+            done["aesthetic"] = True
+        if entry.get("spot") and p["spot_id"] is None:
+            sid = _resolve_spot(lib, entry["spot"])
+            if sid:
+                lib.conn.execute("UPDATE photos SET spot_id=? WHERE id=?",
+                                 (sid, photo_id))
+                done["spot"] = True
         return done
-    n_local = lib.conn.execute(
-        "SELECT COUNT(*) FROM records WHERE photo_id=?", (photo_id,)).fetchone()[0]
-    recs = entry.get("records") or []
-    if recs and not _has_human_edit(lib, photo_id):
-        if n_local:
-            lib.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
-        valid = {r["code"] for r in lib.conn.execute(
-            "SELECT code FROM species WHERE code IN (%s)" % ",".join(
-                "?" * len(recs)),
-            [r.get("confirmed") or r.get("code") for r in recs])}
-        # 按rank去重: 旧版json可能含同rank重复条目, 顺序重编号会凭空
-        # 多出"第二只鸟"(2026-11-05双主鸟反馈的连带防护)
-        seen_ranks: set = set()
-        uniq = []
-        for r in sorted(recs, key=lambda x: x.get("rank") or 99):
-            rk = int(r.get("rank") or 0)
-            if rk in seen_ranks:
-                continue
-            seen_ranks.add(rk)
-            uniq.append(r)
-        for i, r in enumerate(uniq, 1):
-            code = r.get("code")
-            conf = r.get("confirmed")
-            if code not in valid and conf not in valid:
-                continue
-            if code not in valid:
-                code = conf
-            lib.conn.execute(
-                "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
-                "box_json,top5_json,reviewed,confirmed_code,eye_json) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (photo_id, code, i, float(r.get("confidence") or 0),
-                 r.get("source") or "sidecar", json.dumps(r.get("box")),
-                 json.dumps(r.get("top5")) if r.get("top5") else None,
-                 int(r.get("reviewed") or 0),
-                 conf if conf in valid else None,
-                 json.dumps(r.get("eye")) if r.get("eye") else None))
-            done["records"] = True
-        if done["records"]:
-            lib.conn.execute("UPDATE photos SET rec_fail=0, cand_json=NULL "
-                             "WHERE id=?", (photo_id,))
-    elif entry.get("no_bird") and not n_local and (p["rec_fail"] or 0) < 3:
-        lib.conn.execute("UPDATE photos SET rec_fail=3 WHERE id=?", (photo_id,))
-        done["no_bird"] = True
-    if entry.get("rating") and not (p["rating"] or 0):
-        lib.conn.execute("UPDATE photos SET rating=? WHERE id=?",
-                         (int(entry["rating"]), photo_id))
-        done["rating"] = True
-    # 选片三态(1.0冲刺⑨): 已有编辑优先——本地已标记不动, 空才补
-    # (与rating同款; note只在pick应用时随行)
-    if entry.get("pick") and not (p["pick"] or ""):
-        lib.conn.execute(
-            "UPDATE photos SET pick=?, pick_note=? WHERE id=?",
-            (entry["pick"], entry.get("pick_note") or "", photo_id))
-        done["pick"] = True
-    # 标签(1.0冲刺⑭): 本地无标签时才回填(已有编辑优先——本地已打标
-    # 的照片不吃机器B的标签集)
-    if entry.get("tags") and not lib.conn.execute(
-            "SELECT 1 FROM photo_tags WHERE photo_id=? LIMIT 1",
-            (photo_id,)).fetchone():
-        for name in entry["tags"]:
-            tid = lib.tag_create(str(name))
-            lib.conn.execute(
-                "INSERT OR IGNORE INTO photo_tags(photo_id, tag_id) "
-                "VALUES(?,?)", (photo_id, tid))
-        done["tags"] = True
-    # 照片级版权覆盖(1.0冲刺⑰): 本地未设置过才回填(已有编辑优先)
-    if entry.get("cp") and not (p["cp_json"] if "cp_json" in p.keys()
-                               else None):
-        lib.conn.execute("UPDATE photos SET cp_json=? WHERE id=?",
-                         (entry["cp"], photo_id))
-        done["cp"] = True
-    if entry.get("aesthetic") is not None and p["aesthetic"] is None:
-        lib.conn.execute("UPDATE photos SET aesthetic=? WHERE id=?",
-                         (float(entry["aesthetic"]), photo_id))
-        done["aesthetic"] = True
-    if entry.get("spot") and p["spot_id"] is None:
-        sid = _resolve_spot(lib, entry["spot"])
-        if sid:
-            lib.conn.execute("UPDATE photos SET spot_id=? WHERE id=?",
-                             (sid, photo_id))
-            done["spot"] = True
-    lib.conn.commit()
+
+
+    except BaseException:
+        try:
+            conn.execute("ROLLBACK TO %s" % sp)
+            conn.execute("RELEASE %s" % sp)
+        except Exception:
+            pass
+        raise
+    conn.execute("RELEASE %s" % sp)
+    conn.commit()
     return done
 
 
 def apply_for_imports(lib, items: list[tuple[int, str, str]]) -> dict:
     """导入后回填: items=[(photo_id, file_hash, 源文件夹)]。
-    返回 {"restored": 带回鸟种的张数, "spots": 挂回鸟点数, "folders": 读到sidecar的文件夹数}。"""
+    返回 {"restored", "spots", "folders", "failed"}；单条校验/写入失败
+    只回滚该条并记录 photo_id/原因，不中断其他照片导入。"""
     cache: dict[str, dict] = {}
-    out = {"restored": 0, "spots": 0, "folders": 0}
+    out = {"restored": 0, "spots": 0, "folders": 0, "failed": []}
     for pid, fh, src_dir in items:
         key = os.path.normcase(os.path.normpath(src_dir))
         if key not in cache:
-            cache[key] = read_sidecar(src_dir)
-            if cache[key]:
+            cache[key] = read_sidecar_detailed(src_dir)
+            st = cache[key]
+            if st["status"] in ("corrupt", "unreadable"):
+                out["failed"].append({
+                    "photo_id": int(pid), "file_hash": fh,
+                    "folder": str(src_dir),
+                    "error": "sidecar %s: %s" % (st["status"], st.get("error") or "")})
+            elif st["status"] == "ok" and st["photos"]:
                 out["folders"] += 1
-        entry = cache[key].get(fh)
+        st = cache[key]
+        if st["status"] != "ok":
+            if st["status"] in ("missing", "empty"):
+                continue
+            # already recorded corrupt folder failure per item above? ensure id recorded once
+            err = "sidecar %s: %s" % (st["status"], st.get("error") or "")
+            if not any(x["photo_id"] == pid and x["error"] == err
+                       for x in out["failed"]):
+                out["failed"].append({"photo_id": int(pid), "file_hash": fh,
+                                      "folder": str(src_dir), "error": err})
+            continue
+        entry = st["photos"].get(fh)
         if not entry:
             continue
-        done = apply_entry(lib, pid, entry)
+        try:
+            done = apply_entry(lib, pid, entry)
+        except Exception as exc:
+            try:
+                if lib.conn.in_transaction:
+                    lib.conn.rollback()
+            except Exception:
+                pass
+            out["failed"].append({
+                "photo_id": int(pid), "file_hash": fh,
+                "folder": str(src_dir), "error": str(exc)})
+            continue
         if done["records"]:
             out["restored"] += 1
         if done["spot"]:

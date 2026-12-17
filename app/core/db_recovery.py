@@ -1254,21 +1254,39 @@ def _fk_startup_report(lib_or_root, notices):
         return None
 
 
-def _has_pending_ops_journal(root) -> bool:
-    """是否存在未终态 ops_journal 条目（不含 _needs_attention / corrupt 留证）。"""
+def _ops_journal_state(root) -> dict:
+    """P1-01: ops_journal 三态（pending/clean/unknown）。读取异常不得当 False。"""
     try:
         P = S.lib_paths(Path(root))
         jdir = P["journal"]
+        if not os.path.exists(str(jdir)):
+            return {"status": "clean", "files": [], "error": ""}
         if not jdir.is_dir():
-            return False
-        for f in jdir.glob("*.json"):
-            if f.name == "_needs_attention.json" or ".corrupt-" in f.name:
-                continue
-            if f.is_file():
-                return True
-    except Exception:
-        return False
-    return False
+            return {"status": "unknown", "files": [],
+                    "error": "journal path is not a directory"}
+        files = []
+        with os.scandir(str(jdir)) as it:
+            for ent in it:
+                name = ent.name
+                if not name.endswith(".json"):
+                    continue
+                if name == "_needs_attention.json" or ".corrupt-" in name:
+                    continue
+                if ent.is_file(follow_symlinks=False):
+                    files.append(str(Path(jdir) / name))
+        return {"status": "pending" if files else "clean",
+                "files": sorted(files), "error": ""}
+    except Exception as exc:
+        return {"status": "unknown", "files": [],
+                "error": "cannot enumerate ops_journal: %s" % exc}
+
+
+def _has_pending_ops_journal(root) -> bool:
+    """兼容入口：仅当状态可确认时返回 bool；unknown 抛错（不得静默 False）。"""
+    st = _ops_journal_state(root)
+    if st["status"] == "unknown":
+        raise RuntimeError(st.get("error") or "ops_journal state unknown")
+    return st["status"] == "pending"
 
 
 def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
@@ -1446,12 +1464,37 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             # ---------------- T6–T9：recovery-mode 对账（强制退出或发现未终态日志/dirty） ----------------
             # F2/F3 无强制退出标记时也检查残留 ops_journal 与持久 dirty：
             # 否则进程崩溃后的未完成文件操作/待写 sidecar 会被正常路径直接越过。
-            from .db_reconcile import reconcile_ops_journal, read_sidecar_dirty
-            pending_journal = _has_pending_ops_journal(root)
-            try:
-                dirty_dirs = read_sidecar_dirty(root) if P["db"].exists() else []
-            except Exception:
-                dirty_dirs = []
+            from .db_reconcile import reconcile_ops_journal
+            from .sidecar_state import read_sidecar_dirty_state, preserve_dirty_state_evidence
+            j_state = _ops_journal_state(root)
+            if P["db"].exists():
+                d_state = read_sidecar_dirty_state(root)
+            else:
+                d_state = {"status": "clean", "dirs": [], "error": "",
+                           "raw": None, "evidence": ""}
+            unknown_msgs = []
+            if j_state["status"] == "unknown":
+                unknown_msgs.append("ops_journal: " + (j_state.get("error") or "unknown"))
+            if d_state["status"] == "unknown":
+                ev = d_state.get("evidence") or preserve_dirty_state_evidence(
+                    root, d_state.get("raw"), d_state.get("error") or "unknown")
+                unknown_msgs.append(
+                    "sidecar dirty: %s%s" % (
+                        d_state.get("error") or "unknown",
+                        " (evidence: %s)" % ev if ev else ""))
+            if unknown_msgs:
+                msg = t("无法确认恢复状态（不会自动视为正常，已保留原始状态与诊断证据）：%s",
+                        "Cannot confirm recovery state (not treated as clean; original state and diagnostic evidence preserved): %s") \
+                    % "; ".join(unknown_msgs)
+                ctx = {"kind": "recovery_state_unknown",
+                       "message": msg, "detail": "; ".join(unknown_msgs)}
+                act = ui.blocked_action(ctx)
+                if act == "retry":
+                    continue
+                return StartupResult("blocked", reason="recovery_state_unknown",
+                                     message=msg)
+            pending_journal = j_state["status"] == "pending"
+            dirty_dirs = list(d_state["dirs"])
             need_reconcile = bool(had_forced_exit or pending_journal or dirty_dirs)
             recovery_ok = True
             if need_reconcile:
