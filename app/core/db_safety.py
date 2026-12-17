@@ -21,6 +21,8 @@ import time
 import uuid
 from pathlib import Path
 
+from ..i18n import t
+
 # ---------------------------------------------------------------- names
 MARKER_NAME = ".db_recovery.json"
 MARKER_LOCK_NAME = ".birdtrace.lock"
@@ -824,7 +826,10 @@ def write_recovery_report(root, M, *, result: str = "completed",
         "fk_after": (fk_after or M.get("results", {}).get("fk_after") or {}),
         "added": added if added is not None else [],
         "missing": missing if missing is not None else [],
-        "history_orphan_note": "fk_baseline 为原始备份的历史外键异常，恢复保留、不删除任何记录",
+        "history_orphan_note": t(
+            "fk_baseline 为原始备份的历史外键异常，恢复保留、不删除任何记录",
+            "fk_baseline records historical foreign-key orphans in the original "
+            "backup; recovery keeps them and does not delete any records"),
     }
     if extra:
         doc.update(extra)

@@ -1,0 +1,184 @@
+[
+ {
+  "name": "verify_round5_rename_fix.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 154.69,
+  "tail": "R5_FIX RESULT: PASS"
+ },
+ {
+  "name": "verify_round5_export_ui.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 22.64,
+  "tail": "R5_UI RESULT: PASS"
+ },
+ {
+  "name": "verify_export_business_journal.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 92.18,
+  "tail": "EXPORT_BUSINESS RESULT: PASS"
+ },
+ {
+  "name": "verify_import_business_journal.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 28.47,
+  "tail": "IMPORT_BUSINESS RESULT: PASS"
+ },
+ {
+  "name": "verify_export.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 18.87,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_ops_journal_recovery.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 31.17,
+  "tail": "OPS_JOURNAL_RECOVERY RESULT: PASS"
+ },
+ {
+  "name": "verify_ops_journal_writer.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.42,
+  "tail": "OPS_JOURNAL_WRITER RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_convergence.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.33,
+  "tail": "CONVERGENCE RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_journal_integrity.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 21.68,
+  "tail": "JOURNAL_INTEGRITY RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_audit.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.24,
+  "tail": "RECONCILE_AUDIT RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_file_safety.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.84,
+  "tail": "FILE_SAFETY RESULT: PASS"
+ },
+ {
+  "name": "verify_db_startup_gate.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 28.86,
+  "tail": "STARTUP RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_partial_archive.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.01,
+  "tail": "H RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_fk_history.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 5.16,
+  "tail": "K RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_tmp_ownership.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 12.73,
+  "tail": "M RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_baseline_rebuild.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 12.07,
+  "tail": "N RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_marker_durability.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 325.95,
+  "tail": "L RESULT: PASS"
+ },
+ {
+  "name": "verify_db_recovery_marker_fail.py",
+  "status": "FAIL",
+  "rc": 1,
+  "seconds": 417.69,
+  "tail": "I RESULT: FAIL"
+ },
+ {
+  "name": "verify_db_startup_backup.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 3.76,
+  "tail": "STARTUP_BACKUP RESULT: PASS"
+ },
+ {
+  "name": "verify_atomic_write.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.86,
+  "tail": "ATOMIC_WRITE RESULT: PASS"
+ },
+ {
+  "name": "verify_db_b1_misc.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 9.75,
+  "tail": "MISC RESULT: PASS"
+ },
+ {
+  "name": "verify_db_migration_backup_ownership.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 14.57,
+  "tail": "BACKUP_OWNERSHIP RESULT: PASS"
+ },
+ {
+  "name": "verify_db_migration_db008.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 18.58,
+  "tail": "MIGRATION_DB008 RESULT: PASS"
+ },
+ {
+  "name": "verify_db_migration_db008_schema.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 18.31,
+  "tail": "DB008_SCHEMA RESULT: PASS"
+ },
+ {
+  "name": "verify_import_enh.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 17.96,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_i18n.py",
+  "status": "FAIL",
+  "rc": 1,
+  "seconds": 2.74,
+  "tail": "FileNotFoundError: [Errno 2] No such file or directory: 'D:\\\\tmp2\\\\_r5_fix\\\\data\\\\test_images\\\\Anas_platyrhynchos.jpg'"
+ }
+]

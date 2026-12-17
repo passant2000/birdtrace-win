@@ -1,0 +1,72 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_r5_fix\tools\verify_round5_rename_fix.py D:\tmp2\_r5_fix_evidence_runs\verify_round5_rename_fix
+CWD: D:\tmp2\_r5_fix
+[PASS] R1-cycle: 完整计划只创建 1 份 rename_batch journal（不再按 200 拆批） -- created=1 entries=206 logs=['rename-batch-20261217-184404-fad7ddaa.json']
+[PASS] R1-cycle: 文件阶段后所有 entry 均为 dst_renamed 并带 final_identity
+[PASS] R1-cycle205: 全计划文件阶段 done=206 且无失败 -- []
+[PASS] R1-cycle205: 期望/实际 DB 更新数相等且 detailed ok -- det={'ok': True, 'expected_db_updates': 205, 'db_updated': 205, 'journal_groups_completed': 1, 'failed': []}
+[PASS] R1-cycle205: 文件内容/身份保持（逐字节+identity）
+[PASS] R1-cycle205: DB photos.path 全部指向新路径
+[PASS] R1-cycle205: RAW/JPG 成对条目落定且配对 stem 一致
+[PASS] R1-cycle205: 无临时文件/日志残留，journal 终态清理 -- tmp=[] logs=[]
+[PASS] R1-target-later-source: 全计划文件阶段 done=202 且无失败 -- []
+[PASS] R1-target-later-source: 期望/实际 DB 更新数相等且 detailed ok -- det={'ok': True, 'expected_db_updates': 202, 'db_updated': 202, 'journal_groups_completed': 1, 'failed': []}
+[PASS] R1-target-later-source: 文件内容/身份保持（逐字节+identity）
+[PASS] R1-target-later-source: DB photos.path 全部指向新路径
+[PASS] R1-target-later-source: 无临时文件/日志残留，journal 终态清理 -- tmp=[] logs=[]
+[PASS] R1-phase1-fail: 失败项明确为 phase1 且标记待恢复 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p1fail\\src\\f003.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p1fail\\src\\f004.jpg', 'pair': False, 'photo_id': 4}, 'error': 'injected phase1 failure', 'stage': 'file', 'phase': 'phase1', 'file_renamed': False, 'needs_recovery': True, 'photo_id': 4}]
+[PASS] R1-phase1-fail: 未完成 journal 保留
+[PASS] R1-phase1-fail: 已移入 tmp 的失败条目保留原字节/身份
+[PASS] R1-phase1-fail: DB 未报告完整成功且日志保留
+[PASS] R1-phase1-fail: B1 恢复完成后 DB path 正确
+[PASS] R1-phase1-fail: B1 恢复完整落定且内容一致、日志清理 -- ready/ tmp=[] logs=[]
+[PASS] R1-phase1-fail: 重复恢复幂等
+[PASS] R1-phase1-pre-fail: 阶段一移动前失败明确报告 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p1pre\\src\\f002.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p1pre\\src\\f003.jpg', 'pair': False, 'photo_id': 3}, 'error': 'injected phase1 pre-move rename failure', 'stage': 'file', 'phase': 'phase1', 'file_renamed': False, 'needs_recovery': False, 'photo_id': 3}]
+[PASS] R1-phase1-pre-fail: 阶段二目标仍被失败源占用时无覆盖失败 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p1pre\\src\\f001.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p1pre\\src\\f002.jpg', 'pair': False, 'photo_id': 2}, 'error': 'destination exists (no overwrite): D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p1pre\\src\\f002.jpg', 'stage': 'file', 'phase': 'phase2', 'file_renamed': False, 'needs_recovery': True, 'photo_id': 2}]
+[PASS] R1-phase1-pre-fail: 失败源保留原字节/身份、不覆盖、日志保留
+[PASS] R1-phase1-pre-fail: 故障移除后 B1 恢复完成两阶段+DB -- ready/
+[PASS] R1-phase1-pre-fail: 恢复后循环换名全部内容正确
+[PASS] R1-phase2-fail: 失败项明确为 phase2 且保留 tmp -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p2fail\\src\\f005.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r1_p2fail\\src\\f006.jpg', 'pair': False, 'photo_id': 6}, 'error': 'injected phase2 failure', 'stage': 'file', 'phase': 'phase2', 'file_renamed': False, 'needs_recovery': True, 'photo_id': 6}]
+[PASS] R1-phase2-fail: 未落定条目 tmp 内容/身份保留
+[PASS] R1-phase2-fail: DB 结算不报告完整成功且日志保留
+[PASS] R1-phase2-fail: B1 恢复补齐 tmp→dst + DB 并清理日志 -- ready/ tmp=[] logs=[]
+[PASS] R1-phase2-fail: B1 恢复后文件/RAW 配对/DB 三方一致
+[PASS] R1-phase2-fail: 重复恢复幂等
+[PASS] R1-crash-phase1: 子进程真实中断 (rc=77) -- rc=77 err=
+[PASS] R1-crash-phase1: 中断后保留 journal 与现场 -- ['rename-batch-20261217-184557-16e068e5.json']
+[PASS] R1-crash-phase1: journal 含未完成阶段状态
+[PASS] R1-crash-phase1: B1 启动恢复完成全计划并删除日志 -- ready/ tmp=[] logs=[]
+[PASS] R1-crash-phase1: 文件内容/身份、DB、RAW 配对三方一致
+[PASS] R1-crash-phase1: 重复恢复幂等
+[PASS] R1-crash-phase2: 子进程真实中断 (rc=77) -- rc=77 err=
+[PASS] R1-crash-phase2: 中断后保留 journal 与现场 -- ['rename-batch-20261217-184601-43ad445b.json']
+[PASS] R1-crash-phase2: journal 含未完成阶段状态
+[PASS] R1-crash-phase2: B1 启动恢复完成全计划并删除日志 -- ready/ tmp=[] logs=[]
+[PASS] R1-crash-phase2: 文件内容/身份、DB、RAW 配对三方一致
+[PASS] R1-crash-phase2: 重复恢复幂等
+[PASS] R2-missing-row: detailed 明确失败且不完整成功 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_missing\\src\\old1.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_missing\\src\\new1.jpg', 'pair': False, 'photo_id': 2, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_missing\\lib_root', 'op_id': 'rename-batch-20261217-184606-02ca097e', 'idx': 1}}, 'error': 'photo row missing in DB (photo_id=2)', 'stage': 'db', 'phase': 'db', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 2}]
+[PASS] R2-missing-row: 未完成 journal 保留且失败照片 entry 未标 done
+[PASS] R2-hash-mismatch: 明确 DB 失败、DB path 不变、journal 保留 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_hash\\src\\old0.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_hash\\src\\new0.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_hash\\lib_root', 'op_id': 'rename-batch-20261217-184609-69f753ba', 'idx': 0}}, 'error': 'db file_hash mismatch (photo_id=1)', 'stage': 'db', 'phase': 'db', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 1}]
+[PASS] R2-oldpath-mismatch: 事务回滚 db_updated=0、旧 path 不被覆盖、日志保留 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_oldpath\\src\\old0.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_oldpath\\src\\new0.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_oldpath\\lib_root', 'op_id': 'rename-batch-20261217-184611-50a0db03', 'idx': 0}}, 'error': 'rename DB old-value mismatch (photo_id=2)', 'stage': 'db', 'phase': 'db', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 1}, {'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_oldpath\\src\\old1.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_oldpath\\src\\new1.jpg', 'pair': False, 'photo_id': 2, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_oldpath\\lib_root', 'op_id': 'rename-batch-20261217-184611-50a0db03', 'idx': 1}}, 'error': 'rename DB old-value mismatch (photo_id=2)', 'stage': 'db', 'phase': 'db', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 2}]
+[PASS] R2-tx-rollback: 第二条最终更新失败→全批 rollback、db_updated=0 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_rollback\\src\\old0.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_rollback\\src\\new0.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_rollback\\lib_root', 'op_id': 'rename-batch-20261217-184613-1542bd27', 'idx': 0}}, 'error': 'injected final update', 'stage': 'db', 'phase': 'db', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 1}, {'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_rollback\\src\\old1.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_rollback\\src\\new1.jpg', 'pair': False, 'photo_id': 2, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_rollback\\lib_root', 'op_id': 'rename-batch-20261217-184613-1542bd27', 'idx': 1}}, 'error': 'injected final update', 'stage': 'db', 'phase': 'db', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 2}]
+[PASS] R2-tx-rollback: B1 恢复更新 DB 并清理日志 -- ready/
+[PASS] R2-tx-rollback: B1 恢复后 DB path 指向新名
+[PASS] R2-tx-rollback: 重复恢复幂等
+[PASS] R2-journal-save: DB 已提交但 detailed 不报告完整成功 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_save\\src\\old0.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_save\\src\\new0.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_save\\lib_root', 'op_id': 'rename-batch-20261217-184616-e2f335c9', 'idx': 0}}, 'error': 'journal save failed: injected journal save failure', 'stage': 'journal', 'phase': 'journal', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 1}, {'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_save\\src\\old0.ARW', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_save\\src\\new0.ARW', 'pair': True, 'photo_id': None, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_save\\lib_root', 'op_id': 'rename-batch-20261217-184616-e2f335c9', 'idx': 1}}, 'error': 'journal save failed: injected journal save failure', 'stage': 'journal', 'phase': 'journal', 'file_renamed': True, 'needs_recovery': True, 'photo_id': None}]
+[PASS] R2-journal-save: B1 恢复幂等完成并清理日志 -- ready/ logs=[]
+[PASS] R2-journal-save: 重复恢复 processed=0
+[PASS] R2-journal-finish: DB 已提交但 detailed 不报告完整成功 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_finish\\src\\old0.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_finish\\src\\new0.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_finish\\lib_root', 'op_id': 'rename-batch-20261217-184619-2e93c184', 'idx': 0}}, 'error': 'journal finish failed: injected journal finish failure', 'stage': 'journal', 'phase': 'journal', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 1}, {'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_finish\\src\\old0.ARW', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_finish\\src\\new0.ARW', 'pair': True, 'photo_id': None, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_finish\\lib_root', 'op_id': 'rename-batch-20261217-184619-2e93c184', 'idx': 1}}, 'error': 'journal finish failed: injected journal finish failure', 'stage': 'journal', 'phase': 'journal', 'file_renamed': True, 'needs_recovery': True, 'photo_id': None}]
+[PASS] R2-journal-finish: B1 恢复幂等完成并清理日志 -- ready/ logs=[]
+[PASS] R2-journal-finish: 重复恢复 processed=0
+[PASS] R2-journal-delete: DB 已提交但 detailed 不报告完整成功 -- [{'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_delete\\src\\old0.jpg', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_delete\\src\\new0.jpg', 'pair': False, 'photo_id': 1, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_delete\\lib_root', 'op_id': 'rename-batch-20261217-184622-5ce0507b', 'idx': 0}}, 'error': 'journal delete failed: injected journal delete failure', 'stage': 'journal', 'phase': 'journal', 'file_renamed': True, 'needs_recovery': True, 'photo_id': 1}, {'op': {'src': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_delete\\src\\old0.ARW', 'dst': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_delete\\src\\new0.ARW', 'pair': True, 'photo_id': None, '_journal': {'root': 'D:\\tmp2\\_r5_fix_evidence_runs\\verify_round5_rename_fix\\r2_j_delete\\lib_root', 'op_id': 'rename-batch-20261217-184622-5ce0507b', 'idx': 1}}, 'error': 'journal delete failed: injected journal delete failure', 'stage': 'journal', 'phase': 'journal', 'file_renamed': True, 'needs_recovery': True, 'photo_id': None}]
+[PASS] R2-journal-delete: B1 恢复幂等完成并清理日志 -- ready/ logs=[]
+[PASS] R2-journal-delete: 重复恢复 processed=0
+[PASS] R2-context-missing: fail closed、不更新 DB、不报告成功
+[PASS] R2-context-missing: 原 journal 保留
+[PASS] R2-context-missing: 原 journal 正常结算后整数包装兼容
+[PASS] R2-legacy-int-api: 无 journal 路径整数返回兼容
+------------------------------------------------------------------------
+R5_FIX SUMMARY: 64 passed, 0 failed
+R5_FIX RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=154.69s

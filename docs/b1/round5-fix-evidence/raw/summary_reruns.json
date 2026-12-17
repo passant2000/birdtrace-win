@@ -1,0 +1,45 @@
+{
+ "verify_db_recovery_marker_fail.py": {
+  "first_run": {
+   "raw": "verify_db_recovery_marker_fail.txt",
+   "status": "FAIL",
+   "rc": 1,
+   "seconds": 417.69,
+   "reason": "I(7) P-3 crash injection invoked via venv python.exe launcher; P-3 RESULT: FAIL (6 failing cells). Existing baseline requirement: P-3 crash injection must run with system Python (C:/Python314/python.exe) so TerminateProcess targets the actual child process."
+  },
+  "rerun": {
+   "raw": "verify_db_recovery_marker_fail_system_python.txt",
+   "status": "PASS",
+   "rc": 0,
+   "seconds": 305,
+   "command": "C:/Python314/python.exe -X utf8 tools/verify_db_recovery_marker_fail.py ...",
+   "result": "I SUMMARY: 44 passed, 0 failed; P-3 RESULT: PASS (0 failing cells), elapsed 295.9s"
+  }
+ },
+ "verify_i18n.py": {
+  "first_run": {
+   "raw": "verify_i18n_first_missing_fixture_fail.txt",
+   "status": "FAIL",
+   "rc": 1,
+   "seconds": 2.74,
+   "reason": "gitignored fixture data/test_images/Anas_platyrhynchos.jpg missing in fresh worktree"
+  },
+  "rerun": {
+   "raw": "verify_i18n.txt",
+   "status": "PASS",
+   "rc": 0,
+   "seconds": 34.47,
+   "reason": "after copying gitignored dev fixtures from D:/tmp2/birdtrace-win: data/test_images, assets/models/{BirdTraceBirdDetector_FP32,BirdTraceRecognitionModel}.onnx, assets/map/{china_provinces.json,maplibre-gl.js,maplibre-gl.css} (worktree git status unchanged; all ignored)",
+   "result": "ALL PASS"
+  }
+ },
+ "verify_round5_export_ui.py": {
+  "rerun": {
+   "raw": "verify_round5_export_ui.txt",
+   "status": "PASS",
+   "rc": 0,
+   "seconds": 22.64,
+   "reason": "commit1 amended test adds UI-2D file-operation-failure case (14 checks total); summary.json entry updated"
+  }
+ }
+}

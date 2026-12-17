@@ -22,6 +22,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..i18n import t
 from . import db_safety as S
 
 _O_BIN = getattr(os, "O_BINARY", 0)
@@ -261,13 +262,13 @@ def _advance(root, M):
         if stage == "planned":
             if not _check_originals(root, M):
                 return _needs(root, M, "original_mismatch",
-                              "原始文件组与标记记录不一致")
+                              t("原始文件组与标记记录不一致", "Original file group does not match recovery marker record"))
             if _tmp(root, M).exists():
                 return _needs(root, M, "tmp_exists_unexpected",
-                              "planned 阶段不应存在 T",
+                              t("planned 阶段不应存在 T", "T must not exist during planned stage"),
                               files=[str(_tmp(root, M))])
             if not S.record_matches(M["backup"]["path"], M["backup"]):
-                return _needs(root, M, "backup_mismatch", "选定备份与记录不一致")
+                return _needs(root, M, "backup_mismatch", t("选定备份与记录不一致", "Selected backup does not match record"))
             _persist(root, M, stage="archiving_db")
             continue
 
@@ -278,13 +279,13 @@ def _advance(root, M):
             D = P["db"]
             if not orig.get("existed"):
                 if D.exists() or arch.exists():
-                    return _needs(root, M, "db_state_unexpected", "D 状态与记录不符")
+                    return _needs(root, M, "db_state_unexpected", t("D 状态与记录不符", "D state does not match record"))
                 M.setdefault("results", {})["db_archive"] = "skipped"
                 _persist(root, M, stage="archiving_wal")
                 continue
             if D.exists() and not arch.exists():
                 if not S.record_matches(D, orig):
-                    return _needs(root, M, "db_original_mismatch", "原库与记录不一致")
+                    return _needs(root, M, "db_original_mismatch", t("原库与记录不一致", "Original database does not match record"))
                 try:
                     os.rename(str(D), str(arch))
                 except OSError as e:
@@ -297,14 +298,14 @@ def _advance(root, M):
                 continue
             if (not D.exists()) and arch.exists():
                 if not S.record_matches(arch, orig):
-                    return _needs(root, M, "db_archive_mismatch", "存档与记录不一致")
+                    return _needs(root, M, "db_archive_mismatch", t("存档与记录不一致", "Archive does not match record"))
                 M.setdefault("results", {})["db_archive"] = {
                     "path": str(arch), "size": orig.get("size"),
                     "sha256": orig.get("sha256")}
                 _persist(root, M, stage="archiving_wal")
                 continue
             return _needs(root, M, "db_archive_state",
-                          "D 与存档状态无法判定（D=%s arch=%s）"
+                          t("D 与存档状态无法判定（D=%s arch=%s）", "Cannot determine D/archive state (D=%s arch=%s)")
                           % (D.exists(), arch.exists()))
 
         # ---------------------------------------------------------- archiving_wal (G4/G5)
@@ -314,13 +315,13 @@ def _advance(root, M):
             W = P["wal"]
             if not orig.get("existed"):
                 if W.exists() or arch.exists():
-                    return _needs(root, M, "wal_state_unexpected", "W 状态与记录不符")
+                    return _needs(root, M, "wal_state_unexpected", t("W 状态与记录不符", "W state does not match record"))
                 M.setdefault("results", {})["wal_archive"] = "skipped"
                 _persist(root, M, stage="archiving_shm")
                 continue
             if W.exists() and not arch.exists():
                 if not S.record_matches(W, orig):
-                    return _needs(root, M, "wal_original_mismatch", "原 WAL 与记录不一致")
+                    return _needs(root, M, "wal_original_mismatch", t("原 WAL 与记录不一致", "Original WAL does not match record"))
                 try:
                     os.rename(str(W), str(arch))
                 except OSError as e:
@@ -333,7 +334,7 @@ def _advance(root, M):
                 continue
             if (not W.exists()) and arch.exists():
                 if not S.record_matches(arch, orig):
-                    return _needs(root, M, "wal_archive_mismatch", "WAL 存档与记录不一致")
+                    return _needs(root, M, "wal_archive_mismatch", t("WAL 存档与记录不一致", "WAL archive does not match record"))
                 M.setdefault("results", {})["wal_archive"] = {
                     "path": str(arch), "size": orig.get("size"),
                     "sha256": orig.get("sha256")}
@@ -341,9 +342,9 @@ def _advance(root, M):
                 continue
             if (not W.exists()) and (not arch.exists()):
                 return _needs(root, M, "wal_missing",
-                              "WAL 不在且存档也不在，不猜测")
+                              t("WAL 不在且存档也不在，不猜测", "WAL and its archive are both absent; refusing to guess"))
             return _needs(root, M, "wal_archive_state",
-                          "W 与存档状态无法判定（W=%s arch=%s）"
+                          t("W 与存档状态无法判定（W=%s arch=%s）", "Cannot determine W/archive state (W=%s arch=%s)")
                           % (W.exists(), arch.exists()))
 
         # ---------------------------------------------------------- archiving_shm (G6/G7)
@@ -353,13 +354,13 @@ def _advance(root, M):
             Sf = P["shm"]
             if not orig.get("existed"):
                 if Sf.exists() or arch.exists():
-                    return _needs(root, M, "shm_state_unexpected", "S 状态与记录不符")
+                    return _needs(root, M, "shm_state_unexpected", t("S 状态与记录不符", "S state does not match record"))
                 M.setdefault("results", {})["shm_archive"] = "skipped"
                 _persist(root, M, stage="archived")
                 continue
             if Sf.exists() and not arch.exists():
                 if not S.record_matches(Sf, orig):
-                    return _needs(root, M, "shm_original_mismatch", "原 SHM 与记录不一致")
+                    return _needs(root, M, "shm_original_mismatch", t("原 SHM 与记录不一致", "Original SHM does not match record"))
                 try:
                     os.rename(str(Sf), str(arch))
                 except OSError as e:
@@ -372,7 +373,7 @@ def _advance(root, M):
                 continue
             if (not Sf.exists()) and arch.exists():
                 if not S.record_matches(arch, orig):
-                    return _needs(root, M, "shm_archive_mismatch", "SHM 存档与记录不一致")
+                    return _needs(root, M, "shm_archive_mismatch", t("SHM 存档与记录不一致", "SHM archive does not match record"))
                 M.setdefault("results", {})["shm_archive"] = {
                     "path": str(arch), "size": orig.get("size"),
                     "sha256": orig.get("sha256")}
@@ -384,7 +385,7 @@ def _advance(root, M):
                 _persist(root, M, stage="archived")
                 continue
             return _needs(root, M, "shm_archive_state",
-                          "S 与存档状态无法判定（S=%s arch=%s）"
+                          t("S 与存档状态无法判定（S=%s arch=%s）", "Cannot determine S/archive state (S=%s arch=%s)")
                           % (Sf.exists(), arch.exists()))
 
         # ---------------------------------------------------------- archived (G8)
@@ -394,10 +395,10 @@ def _advance(root, M):
                 return _needs(root, M, "archived_state", why)
             if _tmp(root, M).exists():
                 return _needs(root, M, "tmp_exists_at_archived",
-                              "archived 阶段 T 不应存在",
+                              t("archived 阶段 T 不应存在", "T must not exist during archived stage"),
                               files=[str(_tmp(root, M))])
             if not S.record_matches(M["backup"]["path"], M["backup"]):
-                return _needs(root, M, "backup_mismatch", "选定备份与记录不一致")
+                return _needs(root, M, "backup_mismatch", t("选定备份与记录不一致", "Selected backup does not match record"))
             M["tmp_path"] = str(_tmp(root, M))
             M["tmp_identity"] = None
             _persist(root, M, stage="copying_backup")
@@ -408,19 +409,19 @@ def _advance(root, M):
             B = M["backup"]
             tmp = _tmp(root, M)
             if not S.record_matches(B["path"], B):
-                return _needs(root, M, "backup_mismatch", "选定备份与记录不一致")
+                return _needs(root, M, "backup_mismatch", t("选定备份与记录不一致", "Selected backup does not match record"))
             ti = M.get("tmp_identity")
             if not ti:
                 # milestone #1：tmp_identity == null
                 if tmp.exists():
                     return _needs(root, M, "tmp_identity_unrecorded",
-                                  "T 已存在但身份尚未写入标记（G9a）— 不猜归属、不删除",
+                                  t("T 已存在但身份尚未写入标记（G9a）— 不猜归属、不删除", "T exists but its identity is not in the marker (G9a); refusing to guess ownership or delete"),
                                   files=[str(tmp)])
                 try:
                     fd = os.open(str(tmp), os.O_CREAT | os.O_EXCL | os.O_WRONLY | _O_BIN)
                 except FileExistsError:
                     return _needs(root, M, "tmp_identity_unrecorded",
-                                  "独占创建 T 失败：目标已存在", files=[str(tmp)])
+                                  t("独占创建 T 失败：目标已存在", "Exclusive creation of T failed: target already exists"), files=[str(tmp)])
                 except OSError as e:
                     _enter_rollback(root, M, "copying_backup",
                                     "tmp_create_failed: %s" % e)
@@ -505,7 +506,7 @@ def _advance(root, M):
             # T exists：唯一依据 = 身份 == M.tmp_identity（非空）
             if not S.identity_matches(tmp, ti):
                 return _needs(root, M, "tmp_identity_mismatch",
-                              "T 身份与标记记录不一致 — 不动 T",
+                              t("T 身份与标记记录不一致 — 不动 T", "T identity does not match marker record; leaving T untouched"),
                               files=[str(tmp)])
             try:
                 size = os.stat(str(tmp)).st_size
@@ -564,19 +565,19 @@ def _advance(root, M):
             tmp = _tmp(root, M)
             D = P["db"]
             if not S.record_matches(B["path"], B):
-                return _needs(root, M, "backup_mismatch", "选定备份与记录不一致")
+                return _needs(root, M, "backup_mismatch", t("选定备份与记录不一致", "Selected backup does not match record"))
             t_exists = tmp.exists()
             d_exists = D.exists()
             ti = M.get("tmp_identity")
             if t_exists:
                 if not S.identity_matches(tmp, ti):
                     return _needs(root, M, "tmp_identity_mismatch",
-                                  "T 身份与标记记录不一致 — 不动 T",
+                                  t("T 身份与标记记录不一致 — 不动 T", "T identity does not match marker record; leaving T untouched"),
                                   files=[str(tmp)])
                 if not d_exists:
                     if not _content_matches(tmp, B):
                         return _needs(root, M, "tmp_sha_mismatch",
-                                      "T 内容与备份不一致", files=[str(tmp)])
+                                      t("T 内容与备份不一致", "T content does not match backup"), files=[str(tmp)])
                     try:
                         os.rename(str(tmp), str(D))
                     except OSError as e:
@@ -588,7 +589,7 @@ def _advance(root, M):
                     S.restore_created_time(D, (ti or {}).get("created_ns"))
                     if not _content_matches(D, B):
                         return _needs(root, M, "d_verify_failed",
-                                      "落定后 D 与备份不一致")
+                                      t("落定后 D 与备份不一致", "D does not match backup after landing"))
                     M.setdefault("results", {})["D"] = {
                         "path": str(D), "sha256": B.get("sha256")}
                     _persist(root, M, stage="new_db_installed")
@@ -606,7 +607,7 @@ def _advance(root, M):
                     _persist(root, M, stage="new_db_installed")
                     continue
                 return _needs(root, M, "backup_tmp_ready_both_mismatch",
-                              "D 与 T 同时存在且无法判定",
+                              t("D 与 T 同时存在且无法判定", "D and T both exist; cannot determine state"),
                               files=[str(D), str(tmp)])
             if d_exists and _content_matches(D, B):
                 M.setdefault("results", {})["D"] = {
@@ -614,12 +615,12 @@ def _advance(root, M):
                 _persist(root, M, stage="new_db_installed")
                 continue
             return _needs(root, M, "d_missing_or_mismatch",
-                          "D 缺失或与备份不一致（T 也不存在）")
+                          t("D 缺失或与备份不一致（T 也不存在）", "D missing or does not match backup (and T is absent)"))
 
         # ---------------------------------------------------------- new_db_installed (G14)
         if stage == "new_db_installed":
             if not _content_matches(P["db"], M["backup"]):
-                return _needs(root, M, "d_sha_mismatch", "新库与备份不一致")
+                return _needs(root, M, "d_sha_mismatch", t("新库与备份不一致", "New database does not match backup"))
             _persist(root, M, stage="validating")
             continue
 
@@ -628,7 +629,7 @@ def _advance(root, M):
             D = P["db"]
             B = M["backup"]
             if not _content_matches(D, B):
-                return _needs(root, M, "d_sha_mismatch", "新库与备份不一致")
+                return _needs(root, M, "d_sha_mismatch", t("新库与备份不一致", "New database does not match backup"))
             ok, rows, rebuilt, reason = S.check_or_rebuild_baseline(root, M)
             if not ok:
                 return _needs(root, M, "baseline_unverifiable", reason,
@@ -656,7 +657,7 @@ def _advance(root, M):
                 M.setdefault("results", {})["fk_diff"] = {
                     "added": added, "missing": missing}
                 return _needs(root, M, "fk_differs_from_baseline",
-                              "外键结果与基线不一致（新增% d、消失 %d）"
+                              t("外键结果与基线不一致（新增% d、消失 %d）", "Foreign-key results differ from baseline (%d added, %d missing)")
                               % (len(added), len(missing)),
                               resume_stage="validating")
             M.setdefault("results", {})["quick_check"] = "ok"
@@ -672,7 +673,7 @@ def _advance(root, M):
             D = P["db"]
             B = M["backup"]
             if not _content_matches(D, B):
-                return _needs(root, M, "d_sha_mismatch", "新库与备份不一致")
+                return _needs(root, M, "d_sha_mismatch", t("新库与备份不一致", "New database does not match backup"))
             ok, rows, rebuilt, reason = S.check_or_rebuild_baseline(root, M)
             if not ok:
                 return _needs(root, M, "baseline_unverifiable", reason,
@@ -705,7 +706,7 @@ def _advance(root, M):
             D = P["db"]
             B = M["backup"]
             if not _content_matches(D, B):
-                return _needs(root, M, "d_sha_mismatch", "新库与备份不一致")
+                return _needs(root, M, "d_sha_mismatch", t("新库与备份不一致", "New database does not match backup"))
             rp = S.report_file_path(root, rid)
             if not rp.is_file():
                 ok, rows, rebuilt, reason = S.check_or_rebuild_baseline(root, M)
@@ -757,7 +758,7 @@ def _advance(root, M):
                            files=list(nu.get("files") or []))
 
         # unknown stage
-        return _needs(root, M, "unknown_stage", "未知状态 %r" % stage)
+        return _needs(root, M, "unknown_stage", t("未知状态 %r", "Unknown state %r") % stage)
 
 
 def _rollback(root, M):
@@ -867,12 +868,12 @@ def _rollback(root, M):
         except Exception:
             pass
         res["needs_user"] = {"reason": "tmp_identity_unverified",
-                             "message": "回退完成但 T 身份无法证明，未改名",
+                             "message": t("回退完成但 T 身份无法证明，未改名", "Rollback completed but T identity cannot be verified; not renamed"),
                              "files": [str(tmp)], "resume_stage": "rollback"}
         _persist(root, M, stage="needs_user")
         return Outcome("needs_user", stage="needs_user",
                        reason="tmp_identity_unverified",
-                       message="回退完成但 T 身份无法证明，未改名",
+                       message=t("回退完成但 T 身份无法证明，未改名", "Rollback completed but T identity cannot be verified; not renamed"),
                        files=[str(tmp)])
     try:
         S.write_recovery_report(root, M, result="rolled_back")
@@ -1083,15 +1084,15 @@ def _cb_flow(root, ui, *, lock_wait=10.0, allow_auto_recovery=None):
         }
         cands = scan_backup_candidates(P["backups"])
         if not cands:
-            ui.notify("数据库损坏且无可用备份，请勿继续操作，联系支持或手动恢复")
+            ui.notify(t("数据库损坏且无可用备份，请勿继续操作，联系支持或手动恢复", "Database is corrupt and no usable backup exists; stop and contact support or recover manually"))
             act = ui.blocked_action({"kind": "c_b_no_candidate",
-                                     "message": "数据库损坏且无可用备份",
+                                     "message": t("数据库损坏且无可用备份", "Database is corrupt and no usable backup is available"),
                                      "evidence": evidence})
             return "blocked" if act != "retry" else _cb_flow_retry(root, ui, lock_wait, allow_auto_recovery)
         if not allow_auto_recovery:
-            ui.notify("当前文件系统不支持自动恢复（仅 NTFS 本地盘放行）")
+            ui.notify(t("当前文件系统不支持自动恢复（仅 NTFS 本地盘放行）", "Current filesystem does not support automatic recovery (only local NTFS is allowed)"))
             act = ui.blocked_action({"kind": "c_b_fs_unsupported",
-                                     "message": "当前文件系统不支持自动恢复"})
+                                     "message": t("当前文件系统不支持自动恢复", "Current filesystem does not support automatic recovery")})
             return "blocked" if act != "retry" else _cb_flow_retry(root, ui, lock_wait, allow_auto_recovery)
         chosen = ui.choose_backup({"evidence": evidence, "candidates": cands})
         if not chosen:
@@ -1104,7 +1105,7 @@ def _cb_flow(root, ui, *, lock_wait=10.0, allow_auto_recovery=None):
         lock = S.LibraryLock(root, wait=lock_wait)
         if not lock.acquire():
             act = ui.blocked_action({"kind": "lock_busy",
-                                     "message": "另一个鸟迹窗口正在使用此图库 / 恢复等待"})
+                                     "message": t("另一个鸟迹窗口正在使用此图库 / 恢复等待", "Another BirdTrace window is using this library / recovery waiting")})
             if act == "retry":
                 continue
             return "blocked"
@@ -1153,7 +1154,7 @@ def _cb_flow(root, ui, *, lock_wait=10.0, allow_auto_recovery=None):
             if why:
                 rescan += 1
                 if rescan >= 3:
-                    ui.notify("多次重扫文件组仍有变化，需人工处理：%s" % why)
+                    ui.notify(t("多次重扫文件组仍有变化，需人工处理：%s", "File group still changed after repeated scans; manual handling required: %s") % why)
                     act = ui.blocked_action({"kind": "c_b_rescan_limit",
                                              "message": why})
                     if act == "retry":
@@ -1167,7 +1168,7 @@ def _cb_flow(root, ui, *, lock_wait=10.0, allow_auto_recovery=None):
             try:
                 S.write_baseline_file(root, rid, chosen, cand["file_record"], rows2)
             except Exception as e:
-                ui.notify("基线文件写入失败：%s" % e)
+                ui.notify(t("基线文件写入失败：%s", "Failed to write baseline file: %s") % e)
                 act = ui.blocked_action({"kind": "cb_baseline_write_failed",
                                          "message": str(e)})
                 if act == "retry":
@@ -1203,7 +1204,7 @@ def _cb_flow(root, ui, *, lock_wait=10.0, allow_auto_recovery=None):
             except FileExistsError:
                 continue
             except Exception as e:
-                ui.notify("恢复标记写入失败：%s" % e)
+                ui.notify(t("恢复标记写入失败：%s", "Failed to write recovery marker: %s") % e)
                 act = ui.blocked_action({"kind": "cb_marker_write_failed",
                                          "message": str(e)})
                 if act == "retry":
@@ -1244,12 +1245,12 @@ def _fk_startup_report(lib_or_root, notices):
             else Path(lib_or_root) / "catalog.db"
         rows = S.fk_rows(db_path)
         if rows:
-            msg = ("启动完整性检查：发现 %d 条历史外键孤立记录（只报告，不删除）"
+            msg = (t("启动完整性检查：发现 %d 条历史外键孤立记录（只报告，不删除）", "Startup integrity check: found %d historical foreign-key orphan record(s) (report only, not deleted)")
                    % len(rows))
             notices.append(msg)
         return rows
     except Exception as e:
-        notices.append("启动 foreign_key_check 未完成：%s" % e)
+        notices.append(t("启动 foreign_key_check 未完成：%s", "Startup foreign_key_check did not finish: %s") % e)
         return None
 
 
@@ -1279,7 +1280,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             if st == "lock_busy":
                 act = ui.blocked_action({
                     "kind": "lock_busy",
-                    "message": "另一个鸟迹窗口正在使用此图库 / 上次退出未收尾，正在等待图库锁"})
+                    "message": t("另一个鸟迹窗口正在使用此图库 / 上次退出未收尾，正在等待图库锁", "Another BirdTrace window is using this library / previous exit unfinished; waiting for library lock")})
                 if act == "retry":
                     continue
                 return StartupResult("blocked", reason="lock_busy")
@@ -1319,7 +1320,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             if not lock.acquire():
                 act = ui.blocked_action({
                     "kind": "lock_busy",
-                    "message": "另一个鸟迹窗口正在使用此图库"})
+                    "message": t("另一个鸟迹窗口正在使用此图库", "Another BirdTrace window is using this library")})
                 if act == "retry":
                     continue
                 return StartupResult("blocked", reason="lock_busy")
@@ -1335,7 +1336,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
                     try:
                         os.remove(str(P["forced"]))
                     except OSError as e:
-                        notices.append("退出标记删除失败：%s" % e)
+                        notices.append(t("退出标记删除失败：%s", "Failed to delete exit marker: %s") % e)
                 return StartupResult("ready", library=lib, notices=notices)
             finally:
                 lock.release()
@@ -1352,7 +1353,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             cls, detail = _classify_db_readonly(P["db"])
             if cls == "ok":
                 act = ui.blocked_action({
-                    "kind": "c_a", "message": "数据库备份失败（原库健康）：%s" % e})
+                    "kind": "c_a", "message": t("数据库备份失败（原库健康）：%s", "Database backup failed (original DB healthy): %s") % e})
                 if act == "retry":
                     continue
                 return StartupResult("blocked", reason="c_a_backup_failed",
@@ -1360,7 +1361,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             if cls == "unknown":
                 act = ui.blocked_action({
                     "kind": "c_c",
-                    "message": "无法判定数据库状态（%s），保留原件，不恢复" % detail})
+                    "message": t("无法判定数据库状态（%s），保留原件，不恢复", "Cannot determine database state (%s); preserving original, not restoring") % detail})
                 if act == "retry":
                     continue
                 return StartupResult("blocked", reason="c_c_unknown",
@@ -1373,7 +1374,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             if r in ("rolled_back", "ok"):
                 continue
             act = ui.blocked_action({"kind": "c_b_blocked",
-                                     "message": "数据库损坏恢复未完成"})
+                                     "message": t("数据库损坏恢复未完成", "Database corruption recovery is not complete")})
             if act == "retry":
                 continue
             return StartupResult("blocked", reason="c_b_blocked")
@@ -1388,14 +1389,14 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             if r in ("rolled_back", "ok"):
                 continue
             act = ui.blocked_action({"kind": "c_b_blocked",
-                                     "message": "数据库损坏恢复未完成"})
+                                     "message": t("数据库损坏恢复未完成", "Database corruption recovery is not complete")})
             if act == "retry":
                 continue
             return StartupResult("blocked", reason="c_b_blocked")
         if cls == "unknown":
             act = ui.blocked_action({
                 "kind": "c_c",
-                "message": "无法判定数据库状态（%s），保留原件，不重新检查" % detail})
+                "message": t("无法判定数据库状态（%s），保留原件，不重新检查", "Cannot determine database state (%s); preserving original, not rechecking") % detail})
             if act == "retry":
                 continue
             return StartupResult("blocked", reason="c_c_unknown", message=detail)
@@ -1406,7 +1407,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
         if not lock.acquire():
             act = ui.blocked_action({
                 "kind": "lock_busy",
-                "message": "另一个鸟迹窗口正在使用此图库 / 上次退出未收尾，正在等待图库锁"})
+                "message": t("另一个鸟迹窗口正在使用此图库 / 上次退出未收尾，正在等待图库锁", "Another BirdTrace window is using this library / previous exit unfinished; waiting for library lock")})
             if act == "retry":
                 continue
             return StartupResult("blocked", reason="lock_busy")
@@ -1437,13 +1438,13 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
                                and rinfo.get("ok") is True
                                and not needs)
                 if not recovery_ok:
-                    ui.notify("上次未完成操作对账未收敛：%s"
-                              % (rinfo.get("message") or "存在未完成/待人工项"))
+                    ui.notify(t("上次未完成操作对账未收敛：%s", "Reconciliation of previous unfinished operations did not converge: %s")
+                              % (rinfo.get("message") or t("存在未完成/待人工项", "Unfinished/manual-attention items exist")))
             # T9 → T10' 受限状态：恢复未收敛 → 不做 T10、不迁移，保留 protect 与标记
             if had_forced_exit and not recovery_ok:
                 act = ui.blocked_action({
                     "kind": "t10_restricted",
-                    "message": "恢复未收敛（T7/T8/T9 失败），保留保护备份，不迁移"})
+                    "message": t("恢复未收敛（T7/T8/T9 失败），保留保护备份，不迁移", "Recovery did not converge (T7/T8/T9 failed); keeping protection backup and not migrating")})
                 if act == "retry":
                     continue
                 return StartupResult("blocked", reason="recovery_not_converged")
@@ -1453,7 +1454,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
             except S.BackupError as e:
                 act = ui.blocked_action({
                     "kind": "t10_failed",
-                    "message": "正常安全备份失败：%s" % e})
+                    "message": t("正常安全备份失败：%s", "Normal safety backup failed: %s") % e})
                 if act == "retry":
                     continue
                 return StartupResult("blocked", reason="t10_failed", message=str(e))
@@ -1467,7 +1468,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
                     from .db_reconcile import flush_sidecar_dirty
                     flush_sidecar_dirty(lib, notices=notices)
                 except Exception as e:
-                    notices.append("Sidecar dirty flush 失败：%s" % e)
+                    notices.append(t("Sidecar dirty flush 失败：%s", "Sidecar dirty flush failed: %s") % e)
 
             # ---------------- T13：foreign_key_check 只报告 ----------------
             fk_now = _fk_startup_report(lib, notices)
@@ -1483,7 +1484,7 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
                 try:
                     os.remove(str(P["forced"]))
                 except OSError as e:
-                    notices.append("退出标记删除失败（下次重试）：%s" % e)
+                    notices.append(t("退出标记删除失败（下次重试）：%s", "Failed to delete exit marker (retry next time): %s") % e)
 
             # 成功启动后：protect 备份保留 ≤3 份（受限状态不清理）
             try:

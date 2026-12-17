@@ -81,17 +81,20 @@ class _QtStartupUI:
     def blocked_action(self, ctx: dict) -> str:
         from PySide6.QtWidgets import QMessageBox
         kind = ctx.get("kind", "")
-        msg = ctx.get("message") or ctx.get("reason") or "启动保护"
+        msg = ctx.get("message") or ctx.get("reason") or t("启动保护", "Startup protection")
         box = QMessageBox()
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("鸟迹 BirdTrace")
+        box.setWindowTitle(t("鸟迹 BirdTrace", "BirdTrace"))
         box.setText(str(msg))
         files = ctx.get("files") or []
         if files:
-            box.setInformativeText("涉及文件：\n" + "\n".join(str(x) for x in files[:10]))
-        retry_label = {"needs_user": "重新检查", "rollback_failed": "重试回退"}.get(kind, "重试")
+            box.setInformativeText(t("涉及文件：", "Affected files:") + "\n"
+                                  + "\n".join(str(x) for x in files[:10]))
+        retry_label = {"needs_user": t("重新检查", "Recheck"),
+                       "rollback_failed": t("重试回退", "Retry rollback")}.get(
+                           kind, t("重试", "Retry"))
         b_retry = box.addButton(retry_label, QMessageBox.ButtonRole.AcceptRole)
-        b_exit = box.addButton("退出", QMessageBox.ButtonRole.RejectRole)
+        b_exit = box.addButton(t("退出", "Exit"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(b_retry)
         box.exec()
         return "retry" if box.clickedButton() is b_retry else "exit"
@@ -109,16 +112,22 @@ class _QtStartupUI:
                                    time.localtime(os.path.getmtime(str(c["path"]))))
             except OSError:
                 mt = "?"
-            kind_cn = "日常备份" if c.get("kind") == "normal" else "保护备份(业务状态可能未收敛)"
-            labels.append("%d) %s | %s | %.1f MB | 历史外键异常 %d 条" % (
+            kind_cn = (t("日常备份", "Daily backup") if c.get("kind") == "normal"
+                       else t("保护备份(业务状态可能未收敛)",
+                              "Protection backup (business state may not be reconciled)"))
+            labels.append(t("%d) %s | %s | %.1f MB | 历史外键异常 %d 条",
+                            "%d) %s | %s | %.1f MB | %d historical FK orphan(s)") % (
                 i + 1, kind_cn, mt, (fr.get("size") or 0) / 1048576.0,
                 c.get("fk_count", 0)))
         QMessageBox.information(
-            None, "鸟迹 BirdTrace",
-            "检测到数据库损坏：%s\n\n请选择用于恢复的备份（日常备份优先）："
+            None, t("鸟迹 BirdTrace", "BirdTrace"),
+            t("检测到数据库损坏：%s\n\n请选择用于恢复的备份（日常备份优先）：",
+              "Database corruption detected: %s\n\n"
+              "Choose a backup for recovery (daily backup preferred):")
             % (ctx.get("evidence") or ""))
-        text, ok = QInputDialog.getItem(None, "选择恢复备份", "可用备份：",
-                                        labels, 0, False)
+        text, ok = QInputDialog.getItem(
+            None, t("选择恢复备份", "Choose recovery backup"),
+            t("可用备份：", "Available backups:"), labels, 0, False)
         if not ok or not text:
             return None
         try:
@@ -127,9 +136,11 @@ class _QtStartupUI:
             return None
         chosen = cands[idx]
         ans = QMessageBox.question(
-            None, "确认恢复",
-            "将从所选备份恢复数据库：\n%s\n\n原数据库将改名存档（不会删除）；是否继续？"
-            % chosen["path"])
+            None, t("确认恢复", "Confirm recovery"),
+            t("将从所选备份恢复数据库：\n%s\n\n原数据库将改名存档（不会删除）；是否继续？",
+              "Restore the database from the selected backup:\n%s\n\n"
+              "The original database will be renamed to an archive (not deleted). "
+              "Continue?") % chosen["path"])
         if ans != QMessageBox.StandardButton.Yes:
             return None
         return chosen["path"]
@@ -236,8 +247,10 @@ def main():
         # DB-008: 无法无损自动修复的结构异常 → 明确进入人工处理状态
         from PySide6.QtWidgets import QMessageBox
         QMessageBox.warning(
-            None, "鸟迹 BirdTrace",
-            "数据库结构异常，已进入人工处理状态（原表数据未删除）：\n"
+            None, t("鸟迹 BirdTrace", "BirdTrace"),
+            t("数据库结构异常，已进入人工处理状态（原表数据未删除）：\n",
+              "Database schema error; manual handling required "
+              "(original table data not deleted):\n")
             + "\n".join("- %s: %s" % (x.get("table"), x.get("reason"))
                         for x in _schema_attn))
     # 主题须在创建任何窗口前应用(库先行以读取设置)

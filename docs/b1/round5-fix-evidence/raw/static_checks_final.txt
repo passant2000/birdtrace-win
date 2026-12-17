@@ -1,0 +1,25 @@
+BRANCH: review/b1-db-safety-round5-fix
+BASE_PARENT: 95464c119d0be08e25208275ba819ba8ad97cdf5 (commit1; working tree includes commit2 changes)
+
+$ python -m compileall -q app tools
+EXIT_CODE=0
+
+$ python tools/check_undef_names.py
+UNDEF_CANDIDATES=0 FILES=114 SKIPPED_STAR_IMPORT=0
+EXIT_CODE=0
+
+$ python tools/check_dead_code.py
+DEAD_BLOCKS=0 FILES=294
+EXIT_CODE=0
+
+$ python tools/check_i18n_static.py
+I18N_STATIC CLEAN
+EXIT_CODE=0
+
+$ python tools/check_secrets.py --tracked-only
+SECRET_HITS=0 FILES=394
+EXIT_CODE=0
+
+$ python tools/check_secrets.py
+SECRET_HITS=0 FILES=428
+EXIT_CODE=0

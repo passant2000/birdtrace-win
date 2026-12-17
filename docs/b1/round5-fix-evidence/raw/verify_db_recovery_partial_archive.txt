@@ -1,0 +1,42 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_r5_fix\tools\verify_db_recovery_partial_archive.py D:\tmp2\_r5_fix_evidence_runs\verify_db_recovery_partial_archive
+CWD: D:\tmp2\_r5_fix
+[PASS] a_only_db_archived__G3_G4: outcome completed -- completed/
+[PASS] a_only_db_archived__G3_G4: new library == backup (sha)
+[PASS] a_only_db_archived__G3_G4: quick_check ok
+[PASS] a_only_db_archived__G3_G4: T0 marker honour (new db is backup, not empty new lib)
+[PASS] a_only_db_archived__G3_G4: original db content preserved (archive)
+[PASS] a_only_db_archived__G3_G4: original wal content preserved (archive)
+[PASS] a_only_db_archived__G3_G4: original shm content preserved (archive)
+[PASS] a_only_db_archived__G3_G4: -wal/-shm archived not deleted
+[PASS] a_only_db_archived__G3_G4: no original content lost (no overwrite/delete) -- missing=[]
+[PASS] a_only_db_archived__G3_G4: backup untouched
+[PASS] a_only_db_archived__G3_G4: marker deleted after completion
+[PASS] b_db_wal_archived__G6_G7: outcome completed -- completed/
+[PASS] b_db_wal_archived__G6_G7: new library == backup (sha)
+[PASS] b_db_wal_archived__G6_G7: quick_check ok
+[PASS] b_db_wal_archived__G6_G7: T0 marker honour (new db is backup, not empty new lib)
+[PASS] b_db_wal_archived__G6_G7: original db content preserved (archive)
+[PASS] b_db_wal_archived__G6_G7: original wal content preserved (archive)
+[PASS] b_db_wal_archived__G6_G7: original shm content preserved (archive)
+[PASS] b_db_wal_archived__G6_G7: -wal/-shm archived not deleted
+[PASS] b_db_wal_archived__G6_G7: no original content lost (no overwrite/delete) -- missing=[]
+[PASS] b_db_wal_archived__G6_G7: backup untouched
+[PASS] b_db_wal_archived__G6_G7: marker deleted after completion
+[PASS] c_all_archived_no_copy__G8: outcome completed -- completed/
+[PASS] c_all_archived_no_copy__G8: new library == backup (sha)
+[PASS] c_all_archived_no_copy__G8: quick_check ok
+[PASS] c_all_archived_no_copy__G8: T0 marker honour (new db is backup, not empty new lib)
+[PASS] c_all_archived_no_copy__G8: original db content preserved (archive)
+[PASS] c_all_archived_no_copy__G8: original wal content preserved (archive)
+[PASS] c_all_archived_no_copy__G8: original shm content preserved (archive)
+[PASS] c_all_archived_no_copy__G8: -wal/-shm archived not deleted
+[PASS] c_all_archived_no_copy__G8: no original content lost (no overwrite/delete) -- missing=[]
+[PASS] c_all_archived_no_copy__G8: backup untouched
+[PASS] c_all_archived_no_copy__G8: marker deleted after completion
+[PASS] G3 layout: completed and WAL/SHM both archived
+------------------------------------------------------------------------
+H SUMMARY: 34 passed, 0 failed
+H RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=5.01s
