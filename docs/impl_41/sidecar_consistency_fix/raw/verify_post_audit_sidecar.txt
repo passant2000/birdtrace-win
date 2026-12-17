@@ -67,9 +67,9 @@ PASS 失败原因与照片标识已记录
 PASS 回填失败未修改原始 Sidecar 文件
 
 [7] P1-07 退出未同步提示/重试/不清 dirty
-PASS 退出报告暴露未同步目录与失败原因 ({'flushed_dirs': 0, 'dirty_left': 1, 'flush_ok': False, 'flush_error': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_sidecar_sguch56h\\shut_photos\\f: sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)', 'flush_errors': [{'dir': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_sidecar_sguch56h\\shut_photos\\f', 'error': 'sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)'}], 'closed': True})
+PASS 退出报告暴露未同步目录与失败原因 ({'flushed_dirs': 0, 'dirty_left': 1, 'flush_ok': False, 'flush_error': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_sidecar_ect1gmiv\\shut_photos\\f: sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)', 'flush_errors': [{'dir': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p1_sidecar_ect1gmiv\\shut_photos\\f', 'error': 'sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)'}], 'closed': True})
 PASS 报告含失败目录
-PASS 报告含可获得的失败原因 (C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_p1_sidecar_sguch56h\shut_photos\f: sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1))
+PASS 报告含可获得的失败原因 (C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_p1_sidecar_ect1gmiv\shut_photos\f: sidecar corrupt: Expecting property name enclosed in double quotes: line 1 column 2 (char 1))
 PASS 退出失败后 dirty 标记保留
 PASS 重试仍失败且不冒充成功
 PASS 未同步提示文案包含目录数量

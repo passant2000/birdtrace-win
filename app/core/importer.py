@@ -685,9 +685,32 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                             strong_h = _media.strong_file_hash(target)
                         except OSError:
                             strong_h = None
-                        pid = lib.add_photo(
-                            str(target), fh, fsize, fmtime, w, h, batch_id,
-                            strong_hash=strong_h)
+                        if jop is None:
+                            # ref 路径无 ops_journal 兜底：照片登记与 Sidecar
+                            # 回填待办必须在同一事务内提交/回滚（A4 返修）。
+                            conn = lib.conn
+                            try:
+                                conn.execute("BEGIN IMMEDIATE")
+                                pid = lib.add_photo(
+                                    str(target), fh, fsize, fmtime, w, h,
+                                    batch_id, strong_hash=strong_h,
+                                    commit=False)
+                                lib._sidecar_import_pending_add(
+                                    [{"photo_id": pid, "file_hash": fh,
+                                      "source_folder": str(f.parent)}],
+                                    commit=False)
+                                conn.commit()
+                            except BaseException:
+                                try:
+                                    if conn.in_transaction:
+                                        conn.rollback()
+                                except Exception:
+                                    pass
+                                raise
+                        else:
+                            pid = lib.add_photo(
+                                str(target), fh, fsize, fmtime, w, h, batch_id,
+                                strong_hash=strong_h)
                     except Exception as exc:
                         raise _StageError("db", exc)
                 except _StageError as se:
@@ -710,18 +733,20 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                             "source_link": str(f), "target": str(target),
                             "policy": "copied_target_content_link_unchanged"})
                     imported.append((pid, fh, str(f.parent)))
-                    # A4: add_photo 已提交；在 _finish_import_journal 删除日志前
-                    # 把 Sidecar 回填待办持久化（自身原子写+提交）。失败则保留
-                    # journal 供恢复端据 src/expected_hash 补登记，不静默丢失。
+                    # A4: copy/move 路径在 add_photo 提交后、_finish_import_journal
+                    # 删除日志前持久化 Sidecar 回填待办；失败则保留 journal 供
+                    # 恢复端据 src/expected_hash 补登记，不静默丢失。ref 路径的
+                    # 照片登记+待办已在上面同一事务提交，无需重复写入。
                     pending_ok = True
-                    try:
-                        lib._sidecar_import_pending_add(
-                            [{"photo_id": pid, "file_hash": fh,
-                              "source_folder": str(f.parent)}], commit=True)
-                    except Exception as exc:
-                        pending_ok = False
-                        stats["warnings"].append(
-                            _warning(f, "sidecar_pending", exc))
+                    if jop is not None:
+                        try:
+                            lib._sidecar_import_pending_add(
+                                [{"photo_id": pid, "file_hash": fh,
+                                  "source_folder": str(f.parent)}], commit=True)
+                        except Exception as exc:
+                            pending_ok = False
+                            stats["warnings"].append(
+                                _warning(f, "sidecar_pending", exc))
                     fr_by_pid[pid] = ex.get("rating") or 0
                     known.add(fh)
                     if ex_warn:

@@ -1,0 +1,25 @@
+
+[a] ref 导入正常：照片行与待办同时持久化
+[PASS] a: 回填前（独立连接可见）照片行与待办均已提交持久化 -- captured={'rows': [{'id': 1, 'path': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\a_src\\a.jpg', 'file_hash': 'b0b5ec999e13d047940505587ac8ca38c8d67720'}], 'pending': [{'photo_id': 1, 'file_hash': 'b0b5ec999e13d047940505587ac8ca38c8d67720', 'source_folder': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\a_src'}]}
+[PASS] a: 导入成功、标注回填、待办清空 -- stats={'batch_id': 1, 'added': 1, 'skipped_dup': 0, 'failed': 0, 'spots_created': 0, 'new_ids': [1], 'cancelled': False, 'pure_raw_skipped': [], 'failures': [], 'warnings': [], 'symlink_dereferenced': [], 'sidecar': {'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []}, 'file_rated': 0, 'pairs': 0} rows=[{'id': 1, 'path': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\a_src\\a.jpg'}] pend=[]
+
+[b1] 待办写入异常：无照片行残留、导入记 failed
+[PASS] b1: 导入 failed（stage=db，reason 含注入异常），无照片/待办残留 -- stats={'batch_id': 1, 'added': 0, 'skipped_dup': 0, 'failed': 1, 'spots_created': 0, 'new_ids': [], 'cancelled': False, 'pure_raw_skipped': [], 'failures': [{'path': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\b1_src\\b1.jpg', 'stage': 'db', 'error': 'RuntimeError', 'reason': 'injected pending write failure'}], 'warnings': [], 'symlink_dereferenced': [], 'sidecar': {'restored': 0, 'spots': 0, 'folders': 0, 'failed': [], 'partial': []}, 'file_rated': 0, 'pairs': 0}
+
+[b2] 待办状态 unknown：无照片行残留、导入记 failed
+[PASS] b2: pending unknown 使导入 failed，照片不落库且原值保留 -- stats={'batch_id': 1, 'added': 0, 'skipped_dup': 0, 'failed': 1, 'spots_created': 0, 'new_ids': [], 'cancelled': False, 'pure_raw_skipped': [], 'failures': [{'path': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\b2_src\\b2.jpg', 'stage': 'db', 'error': 'SidecarPendingStateError', 'reason': 'sidecar import pending state unknown: invalid json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1) (evidence: C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\b2_lib\\recovery_reports\\diag_corrupt_catalog.db_sidecar_import_pending_20261218-072153_0e3c48b8'}], 'warnings': [], 'symlink_dereferenced': [], 'sidecar': {'restored': 0, 'spots': 0, 'folders': 0, 'failed': [{'photo_id': None, 'file_hash': '', 'folder': '', 'error': 'pending import sidecar state unknown: sidecar import pending state unknown: invalid json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1) (evidence: C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\b2_lib\\recovery_reports\\diag_corrupt_catalog.db_sidecar_import_pending_20261218-072153_69d2a19f.json)'}], 'partial': []}, 'file_rated': 0, 'pairs': 0} raw='{CORRUPT-PENDING'
+
+[c] 照片 INSERT 后、待办写入前 SimCrash → 回滚无孤立照片/待办
+[PASS] c: 崩溃点位于 INSERT 后（同事务内可见 1 行） -- {'photos_in_tx': 1}
+[PASS] c: 新 Library 重开：无孤立照片、无记录、无待办 -- count=0 pend=[]
+
+[d] 待办已持久化后崩溃 → 新 Library 实例消费补回标注
+[PASS] d: 崩溃时照片行与待办均已持久化、尚未回填 -- pend=[{'photo_id': 1, 'file_hash': 'cbbabd0fe8d7620534fe0a82e405dba3c551b1f5', 'source_folder': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_ref_import_txn_sqp26hpa\\d_src'}]
+[PASS] d: 新 Library 消费待办补回标注并清待办 -- res={'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []} recs=[{'species_code': 'sp1', 'confirmed_code': None, 'source': 'sidecar'}] pend=[]
+
+[e] ref 模式重复回填幂等、不覆盖已有编辑
+[PASS] e: 首次 ref 回填尊重已有编辑（人工记录/评分不被覆盖） -- stats={'batch_id': 1, 'added': 2, 'skipped_dup': 0, 'failed': 0, 'spots_created': 0, 'new_ids': [1, 2], 'cancelled': False, 'pure_raw_skipped': [], 'failures': [], 'warnings': [], 'symlink_dereferenced': [], 'sidecar': {'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []}, 'file_rated': 0, 'pairs': 0} recs1=[{'species_code': 'sp2', 'confirmed_code': 'sp2', 'source': 'manual'}] recs2=[{'species_code': 'sp1', 'confirmed_code': None, 'source': 'sidecar'}]
+[PASS] e: 重复回填幂等（不重复插记录、不覆盖人工编辑），待办清空 -- res={'restored': 1, 'spots': 0, 'folders': 1, 'failed': [], 'partial': []} recs1=[{'species_code': 'sp2', 'confirmed_code': 'sp2', 'source': 'manual'}] recs2=[{'species_code': 'sp1', 'confirmed_code': None, 'source': 'sidecar'}] pend=[]
+------------------------------------------------------------------------
+REF_IMPORT_TXN SUMMARY: 10 passed, 0 failed
+REF_IMPORT_TXN RESULT: PASS

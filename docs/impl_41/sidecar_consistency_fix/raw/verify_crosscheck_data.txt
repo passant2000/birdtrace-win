@@ -11,18 +11,18 @@ PASS 构造快速指纹/大小/mtime不变的文件
 PASS A1: 中间字节变化时即使快速指纹/size/mtime不变也刷新 strong_hash
 
 [A2/A3] 身份刷新失败可靠入队 + 坏条目保留/诊断/不阻塞有效条目
-PASS 文件缺失也可靠入队 ({'ok': False, 'changed': None, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'error': "identity snapshot failed: [WinError 2] 系统找不到指定的文件。: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_azx0njwb\\\\a2_src\\\\p1.jpg'", 'queued': True, 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_lib\\recovery_reports\\diag_corrupt_p1.jpg_identity_20261218-000709_a0a41237.json', 'queue_error': ''})
+PASS 文件缺失也可靠入队 ({'ok': False, 'changed': None, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'error': "identity snapshot failed: [WinError 2] 系统找不到指定的文件。: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_d7xvdmv0\\\\a2_src\\\\p1.jpg'", 'queued': True, 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_lib\\recovery_reports\\diag_corrupt_p1.jpg_identity_20261218-072340_fc7a3886.json', 'queue_error': ''})
 PASS 恢复文件后队列处理成功并清理 ({'ok': True, 'updated': [1], 'remaining': 0, 'invalid': 0, 'errors': [], 'diagnostics': ''})
 PASS 队列恢复完整刷新 fast/strong/size/mtime
-PASS DB 更新失败回滚并可靠入队 ({'ok': False, 'changed': True, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'new_hash': 'f9695af141f049da350d97d0f64203919c5ff4f7', 'strong_hash': 'e48b4f0df07a88a9ba4ae47fe31a7ab9e0975e610fb8cde7bd2c16d9f7cd4dde', 'error': 'injected identity', 'queued': True, 'queue_error': '', 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_lib\\recovery_reports\\diag_corrupt_p2.jpg_identity_20261218-000709_c2a85bf7.json'})
+PASS DB 更新失败回滚并可靠入队 ({'ok': False, 'changed': True, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'new_hash': 'f9695af141f049da350d97d0f64203919c5ff4f7', 'strong_hash': 'e48b4f0df07a88a9ba4ae47fe31a7ab9e0975e610fb8cde7bd2c16d9f7cd4dde', 'error': 'injected identity', 'queued': True, 'queue_error': '', 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_lib\\recovery_reports\\diag_corrupt_p2.jpg_identity_20261218-072340_ed8b1353.json'})
 PASS DB 触发器移除后队列恢复成功
-PASS dirty 标记失败也回滚并可靠入队 ({'ok': False, 'changed': True, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'new_hash': 'fe7596feb83380d73b80d0b4dfc46f5bb5908d74', 'strong_hash': '265607d1e8ccc4d26dab2b6ae44b79b7b28f6a961d7c2df424b0a165b0378341', 'error': 'sidecar dirty state unknown: invalid json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1) (evidence: C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_lib\\recovery_reports\\diag_corrupt_catalog.db_sidecar_dirty_json_20261218-000709_2a95c6de.json)', 'queued': True, 'queue_error': '', 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_lib\\recovery_reports\\diag_corrupt_p6.jpg_identity_20261218-000709_0734e8f0.json'})
+PASS dirty 标记失败也回滚并可靠入队 ({'ok': False, 'changed': True, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'new_hash': 'fe7596feb83380d73b80d0b4dfc46f5bb5908d74', 'strong_hash': '265607d1e8ccc4d26dab2b6ae44b79b7b28f6a961d7c2df424b0a165b0378341', 'error': 'sidecar dirty state unknown: invalid json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1) (evidence: C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_lib\\recovery_reports\\diag_corrupt_catalog.db_sidecar_dirty_json_20261218-072340_d22bc593.json)', 'queued': True, 'queue_error': '', 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_lib\\recovery_reports\\diag_corrupt_p6.jpg_identity_20261218-072340_c8180c27.json'})
 PASS dirty 修复后队列恢复成功
-PASS hash 计算故障也可靠入队 ({'ok': False, 'changed': None, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'error': 'identity snapshot failed: injected hash failure', 'queued': True, 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_lib\\recovery_reports\\diag_corrupt_p7.jpg_identity_20261218-000710_833ffa28.json', 'queue_error': ''})
+PASS hash 计算故障也可靠入队 ({'ok': False, 'changed': None, 'old_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'error': 'identity snapshot failed: injected hash failure', 'queued': True, 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_lib\\recovery_reports\\diag_corrupt_p7.jpg_identity_20261218-072340_5e52535a.json', 'queue_error': ''})
 PASS hash 故障排除后队列恢复成功
-PASS 坏条目存在时仍处理有效条目 ({'ok': False, 'updated': [5], 'remaining': 7, 'invalid': 6, 'errors': ['entry #1 invalid: entry is not an object', 'entry #2 invalid: entry is not an object', 'entry #3 invalid: entry is not an object', 'entry #4 invalid: path must be a non-empty string', 'entry #5 invalid: photo_id must be a positive integer', 'entry #6 invalid: photo_id must be a positive integer', 'photo 7: photo file missing: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_src\\p5.jpg'], 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_lib\\recovery_reports\\diag_corrupt_xmp_identity_pending.json_invalid_20261218-000710_de7269c1.json'})
+PASS 坏条目存在时仍处理有效条目 ({'ok': False, 'updated': [5], 'remaining': 7, 'invalid': 6, 'errors': ['entry #1 invalid: entry is not an object', 'entry #2 invalid: entry is not an object', 'entry #3 invalid: entry is not an object', 'entry #4 invalid: path must be a non-empty string', 'entry #5 invalid: photo_id must be a positive integer', 'entry #6 invalid: photo_id must be a positive integer', 'photo 7: photo file missing: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_src\\p5.jpg'], 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_lib\\recovery_reports\\diag_corrupt_xmp_identity_pending.json_invalid_20261218-072340_10d716e8.json'})
 PASS 混合队列中的有效条目完整刷新身份
-PASS 无效条目计数/保留 ({'ok': False, 'updated': [5], 'remaining': 7, 'invalid': 6, 'errors': ['entry #1 invalid: entry is not an object', 'entry #2 invalid: entry is not an object', 'entry #3 invalid: entry is not an object', 'entry #4 invalid: path must be a non-empty string', 'entry #5 invalid: photo_id must be a positive integer', 'entry #6 invalid: photo_id must be a positive integer', 'photo 7: photo file missing: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_src\\p5.jpg'], 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a2_lib\\recovery_reports\\diag_corrupt_xmp_identity_pending.json_invalid_20261218-000710_de7269c1.json'})
+PASS 无效条目计数/保留 ({'ok': False, 'updated': [5], 'remaining': 7, 'invalid': 6, 'errors': ['entry #1 invalid: entry is not an object', 'entry #2 invalid: entry is not an object', 'entry #3 invalid: entry is not an object', 'entry #4 invalid: path must be a non-empty string', 'entry #5 invalid: photo_id must be a positive integer', 'entry #6 invalid: photo_id must be a positive integer', 'photo 7: photo file missing: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_src\\p5.jpg'], 'diagnostics': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a2_lib\\recovery_reports\\diag_corrupt_xmp_identity_pending.json_invalid_20261218-072340_10d716e8.json'})
 PASS 无效条目原样保留在队列，不静默丢弃
 PASS 成功/已删除任务被移除；缺文件有效任务保留
 PASS 无效条目另存诊断证据
@@ -35,7 +35,7 @@ PASS 损坏队列文件在 refresh 成功路径下仍原样保留
 PASS A11: 全部未知返回明确 unsupported/unrecognized + 诊断 ({'records': False, 'no_bird': False, 'rating': True, 'aesthetic': False, 'spot': False, 'pick': False, 'tags': False, 'records_status': 'unrecognized', 'unsupported': True, 'unrecognized': True, 'unrecognized_codes': ['FUTURE_A', 'FUTURE_B'], 'records_skipped': 2, 'diagnostic': 'sidecar records have no species code recognized by the current species library: FUTURE_A, FUTURE_B'})
 PASS A11: 原有非人工标注保持不变（不清空）
 PASS 未知 records 不影响其他可安全回填字段
-PASS A11: 导入回填全未知时不静默成功且保留原标注 ({'restored': 0, 'spots': 0, 'folders': 1, 'failed': [{'photo_id': 2, 'file_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a11_src', 'error': 'unrecognized sidecar species codes: FUTURE_A, FUTURE_B', 'unrecognized_codes': ['FUTURE_A', 'FUTURE_B'], 'records_skipped': 2, 'diagnostic': 'sidecar records have no species code recognized by the current species library: FUTURE_A, FUTURE_B'}], 'partial': []})
+PASS A11: 导入回填全未知时不静默成功且保留原标注 ({'restored': 0, 'spots': 0, 'folders': 1, 'failed': [{'photo_id': 2, 'file_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a11_src', 'error': 'unrecognized sidecar species codes: FUTURE_A, FUTURE_B', 'unrecognized_codes': ['FUTURE_A', 'FUTURE_B'], 'records_skipped': 2, 'diagnostic': 'sidecar records have no species code recognized by the current species library: FUTURE_A, FUTURE_B'}], 'partial': []})
 PASS A11: 混合条目返回 partial + 跳过诊断 ({'records': True, 'no_bird': False, 'rating': False, 'aesthetic': False, 'spot': False, 'pick': False, 'tags': False, 'records_status': 'partial', 'unsupported': False, 'unrecognized': True, 'unrecognized_codes': ['UNKNOWN_X'], 'records_skipped': 1, 'diagnostic': 'some sidecar records were skipped: 1 record(s), unrecognized species codes: UNKNOWN_X'})
 PASS A11: 只应用可识别有效记录（未知代码不可入库） ([{'species_code': 'KNOWN2', 'confirmed_code': None, 'rank': 1}, {'species_code': 'KNOWN1', 'confirmed_code': 'KNOWN1', 'rank': 2}])
 PASS A11: 人工确认记录继续受保护，不被 Sidecar 覆盖
@@ -53,15 +53,15 @@ PASS C5: 已关闭图库的撤销实例不可被错误使用
 [C7] Sidecar 版本解析/未知 major 不降级/未知字段保留
 PASS C7: 明确识别未知 major 版本 (unsupported_version, unsupported sidecar major version 2 (birdtrace-sidecar/2))
 PASS C7: 未知 major 不得按旧格式重写/降级（原件逐字节保留）
-PASS C7: 新版本文件被旧版本回填时明确失败并保留原件 ({'restored': 0, 'spots': 0, 'folders': 0, 'failed': [{'photo_id': 1, 'file_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\c7_folder', 'error': 'sidecar unsupported_version: unsupported sidecar major version 2 (birdtrace-sidecar/2)'}], 'partial': []})
+PASS C7: 新版本文件被旧版本回填时明确失败并保留原件 ({'restored': 0, 'spots': 0, 'folders': 0, 'failed': [{'photo_id': 1, 'file_hash': 'e6ba1e84a2e508dc7c3e6173ab680483163c76fd', 'folder': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\c7_folder', 'error': 'sidecar unsupported_version: unsupported sidecar major version 2 (birdtrace-sidecar/2)'}], 'partial': []})
 PASS C7: 未知版本 Sidecar 不被静默应用
 PASS C7: major=1 导出保留未知顶层/照片条目字段
 PASS C7: 本库已清空的已知条目字段（tags）不从旧 Sidecar 回填
 
 [B3] scan_sources 目录遍历错误报告与部分结果
 PASS B3: 单目录读取错误时保留已成功扫描结果 (['top.jpg'])
-PASS B3: 返回结果表达扫描不完整并记录目录错误 ([{'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\b3_src\\blocked', 'stage': 'walk', 'error': "[Errno 13] injected unreadable: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_azx0njwb\\\\b3_src\\\\blocked'"}])
-PASS B3: 部分路径失败不丢弃其他成功结果 (['ok.jpg'], [{'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\b3_src', 'stage': 'scandir', 'error': "[Errno 13] injected scandir denied: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_azx0njwb\\\\b3_src'"}])
+PASS B3: 返回结果表达扫描不完整并记录目录错误 ([{'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\b3_src\\blocked', 'stage': 'walk', 'error': "[Errno 13] injected unreadable: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_d7xvdmv0\\\\b3_src\\\\blocked'"}])
+PASS B3: 部分路径失败不丢弃其他成功结果 (['ok.jpg'], [{'path': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\b3_src', 'stage': 'scandir', 'error': "[Errno 13] injected scandir denied: 'C:\\\\Users\\\\ZHAOHP~1\\\\AppData\\\\Local\\\\Temp\\\\bt_crosscheck_data_d7xvdmv0\\\\b3_src'"}])
 PASS B3: 完整扫描 complete=True
 
 [D1] 静态站恢复清理 TOCTOU 竞态注入（身份检查后替换目标）
@@ -102,7 +102,7 @@ PASS A7: 根目录 _needs_attention.json 已记录
 PASS A7: 第一次启动仍阻断 (blocked/attention_pending)
 PASS A7: 第二次启动仍识别未解决状态并阻断 (blocked/attention_pending)
 PASS A7: .corrupt-* 持续参与启动安全判断 (blocked/attention_pending)
-PASS A7: 明确处理并写审计后端解除 ({'ok': True, 'audit': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a7_root\\recovery_reports\\attention_resolved_20261218-000711_b85c177a.json', 'resolved_attention': 0, 'resolved_corrupt': 1})
+PASS A7: 明确处理并写审计后端解除 ({'ok': True, 'audit': 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a7_root\\recovery_reports\\attention_resolved_20261218-072341_187be169.json', 'resolved_attention': 0, 'resolved_corrupt': 1})
 PASS A7: 解除 attention 后 .corrupt-* 原件仍保留
 PASS A7: 记录审计后再次启动放行 (ready/)
 PASS A7: 损坏 attention 文件阻断启动 (blocked/attention_state_unknown)
@@ -151,6 +151,6 @@ PASS A10: 干净包通过
 PASS A10: 产物读取失败不得跳过 (['cannot read dist file assets\\x.json (PermissionError)'])
 PASS A10: AST 解析失败 fail closed 且错误信息不泄露密钥内容 (local credential sources could not be verified: cannot read/parse credential source credentials_local.py (SyntaxError))
 PASS A10: 凭据来源读取异常 fail closed (local credential sources could not be verified: pkg secrets reader failed (RuntimeError))
-PASS A10: 扫描范围不完整 fail closed (['cannot scan dist directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_azx0njwb\\a10_dist'])
+PASS A10: 扫描范围不完整 fail closed (['cannot scan dist directory: C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_crosscheck_data_d7xvdmv0\\a10_dist'])
 
 CROSSCHECK_DATA RESULT: PASS

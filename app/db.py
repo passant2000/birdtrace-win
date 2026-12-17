@@ -982,13 +982,15 @@ class Library:
 
     def add_photo(self, path: str, file_hash: str, size: int, mtime: float,
                   width: int, height: int, batch_id: int,
-                  strong_hash: str | None = None) -> int:
+                  strong_hash: str | None = None, *,
+                  commit: bool = True) -> int:
         cur = self.conn.execute(
             "INSERT INTO photos(path,file_hash,size,mtime,width,height,batch_id,"
             "strong_hash) VALUES(?,?,?,?,?,?,?,?)",
             (path, file_hash, size, mtime, width, height, batch_id,
              strong_hash))
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
         return cur.lastrowid
 
     def photo_count(self) -> int:
