@@ -222,15 +222,15 @@ def main():
     jf = journal_files(root)
     jd = read_journal(root, jf[0]) if jf else {}
     tmp_kept = Path(jd["entries"][0].get("tmp", "")) if jd else None
-    c.check("E3 target occupied: failed=1, external dst untouched, source preserved in owned tmp, journal needs_user",
+    c.check("E3 target occupied: failed=1, external dst untouched, source preserved in owned tmp, journal kept for recovery",
             res["done"] == [] and len(res["failed"]) == 1
             and "destination exists" in res["failed"][0]["error"]
             and dst.read_bytes() == b"EXTERNAL-DST-CONTENT"
             and not p.exists()
             and tmp_kept is not None and tmp_kept.exists()
             and len(jf) == 1
-            and jd.get("state") == "needs_user"
-            and jd["entries"][0]["state"] == "needs_user"
+            and jd.get("state") not in ("done", "finished")
+            and jd["entries"][0]["state"] == "tmp_renamed"
             and "tmp_identity" in jd["entries"][0]
             and db_rows(root, "SELECT path FROM photos WHERE id=?", (pid,))[0]["path"] == str(p.resolve()))
     rinfo = db_reconcile.reconcile_ops_journal(root)

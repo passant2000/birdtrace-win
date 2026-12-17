@@ -28,13 +28,17 @@ from ..theme.widgets import (SegmentedControl, ThemedDateEdit,
 
 
 class _ExportWorker(QThread):
-    """导出执行线程(P3): 复制/改名按批在此线程跑, 界面只收进度与结果;
-    cancel() 停在下一批之前(已复制的文件保留); 执行抛异常也照常回 done
-    (带错误文本), 界面线程照常收尾——绝不让线程"无声死亡"。"""
+    """导出执行线程(P3): copy 按 200 批执行；rename 以完整计划为协调单位执行。
+
+    cancel() 仅在文件操作阶段开始前允许取消重命名；copy 仍保留批间取消。
+    执行抛异常也照常回 done(带错误文本)，界面线程照常收尾，绝不无声死亡。
+    """
 
     tick = Signal(int)
-    done = Signal(list, list, bool, str)   # (完成op列表, 失败列表, 是否取消,
-                                           #  错误文本: ""=成功/取消)
+    done = Signal(list, list, bool, str)   # (完整成功op列表, 失败/待恢复列表,
+                                           #  是否取消, 错误文本)
+    summary = Signal(dict)                 # 结构化结果（文件/DB/journal 分类计数）
+    file_ops_started = Signal()            # rename 文件操作阶段开始（之后取消失效）
 
     def __init__(self, lib, ops: list[dict], action: str):
         super().__init__()
@@ -42,29 +46,92 @@ class _ExportWorker(QThread):
         self.ops = ops
         self.action = action
         self._cancel = False
+        self._file_phase_started = False
+        self.result = {}
 
     def cancel(self):
+        if self.action == "rename" and self._file_phase_started:
+            return
         self._cancel = True
+
+    def _emit_summary(self, summary: dict):
+        self.result = dict(summary)
+        self.summary.emit(self.result)
 
     def run(self):
         done_all: list[dict] = []
         failed: list[dict] = []
         BATCH = 200
         try:
+            if self.action == "rename":
+                if self._cancel:
+                    self._emit_summary({
+                        "action": "rename", "total": len(self.ops),
+                        "file_done": 0, "file_failed": 0,
+                        "expected_db_updates": 0, "db_updated": 0,
+                        "db_failed": 0, "journal_failed": 0,
+                        "full_success": 0, "failed": 0,
+                        "pending_recovery": 0, "ok": False,
+                        "cancelled": True})
+                    self.done.emit([], [], True, "")
+                    return
+                # 完整重命名计划一次协调执行；进入文件阶段后忽略普通取消
+                self._file_phase_started = True
+                self.file_ops_started.emit()
+                res = exporter.execute_plan(self.ops, action="rename",
+                                            lib=self.lib)
+                file_done = list(res.get("done", []))
+                file_failed = list(res.get("failed", []))
+                det = exporter.apply_rename_to_db_detailed(
+                    self.lib, file_done, journal_mode=True)
+                done_all = list(det.get("done", []))
+                failed = file_failed + list(det.get("failed", []))
+                self.tick.emit(len(self.ops))
+                summary = {
+                    "action": "rename", "total": len(self.ops),
+                    "file_done": len(file_done),
+                    "file_failed": len(file_failed),
+                    "expected_db_updates": int(det.get("expected_db_updates", 0)),
+                    "db_updated": int(det.get("db_updated", 0)),
+                    "db_failed": sum(1 for f in failed
+                                     if f.get("stage") == "db"),
+                    "journal_failed": sum(1 for f in failed
+                                          if f.get("stage") in ("journal", "context")),
+                    "full_success": len(done_all),
+                    "failed": len(failed),
+                    "pending_recovery": sum(1 for f in failed
+                                            if f.get("needs_recovery")),
+                    "ok": bool(det.get("ok")) and not failed,
+                    "cancelled": False,
+                }
+                self._emit_summary(summary)
+                self.done.emit(done_all, failed, False, "")
+                return
             for i in range(0, len(self.ops), BATCH):
                 if self._cancel:
+                    self._emit_summary({
+                        "action": "copy", "total": len(self.ops),
+                        "full_success": len(done_all), "failed": len(failed),
+                        "ok": False, "cancelled": True})
                     self.done.emit(done_all, failed, True, "")
                     return
                 chunk = self.ops[i:i + BATCH]
-                res = exporter.execute_plan(chunk, action=self.action)
-                if self.action == "rename":
-                    exporter.apply_rename_to_db(self.lib, res["done"])
+                res = exporter.execute_plan(chunk, action=self.action,
+                                            lib=self.lib)
                 done_all += res["done"]
                 failed += res["failed"]
                 self.tick.emit(min(i + BATCH, len(self.ops)))
+            self._emit_summary({
+                "action": "copy", "total": len(self.ops),
+                "full_success": len(done_all), "failed": len(failed),
+                "ok": not failed, "cancelled": False})
             self.done.emit(done_all, failed, False, "")
         except Exception as e:
-            # 出错收尾: 已复制的文件保留, 报告错误文本给界面收尾
+            self._emit_summary({
+                "action": self.action, "total": len(self.ops),
+                "full_success": len(done_all), "failed": len(failed),
+                "ok": False, "cancelled": False, "error": str(e)})
+            # 出错收尾: 已完成的保留, 报告错误文本给界面收尾
             self.done.emit(done_all, failed, False, str(e))
         finally:
             try:
@@ -86,6 +153,8 @@ class ExportDialog(QDialog):
         self._close_after = False    # 导出中点关闭: 先取消, 收尾后再关
         self._export_total = 0
         self._last_plan: dict | None = None
+        self._last_export_summary: dict | None = None
+        self._last_export_result: dict | None = None
         self.setWindowTitle(t("导出照片", "Export photos"))
         self.setModal(True)
         self.resize(860, 760)
@@ -449,10 +518,37 @@ class ExportDialog(QDialog):
         if self._worker is not None:
             self._worker.cancel()
 
+    def _on_export_summary(self, data: dict):
+        self._last_export_summary = dict(data or {})
+
+    def _on_file_ops_started(self):
+        # 重命名文件操作阶段开始后不再响应普通取消，避免破坏两阶段操作
+        if self._mode == "rename":
+            self.cancel_btn.setEnabled(False)
+            self.cancel_btn.setText(t("重命名执行中…", "Renaming…"))
+
+    def _failed_lines(self, items: list[dict]) -> list[str]:
+        lines = []
+        for f in items[:8]:
+            op = f.get("op") or {}
+            src = op.get("src") or ""
+            nm = Path(src).name if src else f"#{f.get('photo_id', '?')}"
+            stage = f.get("stage") or "file"
+            phase = f.get("phase") or ""
+            reason = f.get("error") or ""
+            tag = f"{stage}/{phase}" if phase else stage
+            lines.append(f"  {nm} [{tag}]: {reason}")
+        if len(items) > 8:
+            lines.append(t(f"  …另有 {len(items) - 8} 个",
+                           f"  ...and {len(items) - 8} more"))
+        return lines
+
     def _on_export_done(self, done_all: list, failed: list, cancelled: bool,
                         err: str = ""):
         self._worker = None
         plan = self._last_plan or {}
+        summary = dict(getattr(self, "_last_export_summary", None) or {})
+        failed = list(failed or [])
         try:
             self.lib.flush_sidecars()
         except Exception:
@@ -460,10 +556,20 @@ class ExportDialog(QDialog):
         self.progress.setValue(self._export_total)
         self.progress.setVisible(False)
         self.cancel_btn.setVisible(False)
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setText(t("取消", "Cancel"))
         self.go_btn.setEnabled(True)
         n = len(done_all)
+        is_rename = self._mode == "rename"
+        file_fail = [f for f in failed
+                     if (f.get("stage") or "file") == "file"]
+        db_fail = [f for f in failed if f.get("stage") == "db"]
+        journal_fail = [f for f in failed
+                        if f.get("stage") in ("journal", "context")]
+        incomplete = bool(err or failed or (is_rename and not cancelled
+                                            and not summary.get("ok", True)))
         if err:
-            # P3 收尾兜底: 执行线程异常也照常恢复界面并说明(已复制的保留)
+            # P3 收尾兜底: 执行线程异常也照常恢复界面并说明(已完成的保留)
             title = t("导出失败", "Export failed")
             msg = t(f"导出时出错，已停止：{err}",
                     f"Something went wrong while exporting; stopped: {err}")
@@ -473,33 +579,73 @@ class ExportDialog(QDialog):
                                 f"{n} files finished and kept in\n"
                                 f"{self.dir_edit.text().strip()}")
         elif cancelled:
-            # P3: 已复制的文件保留, 结果写完成数; 不做打开文件夹这类收尾
+            # P3: 已完成的保留, 结果写完成数; 不做打开文件夹这类收尾
             title = t("导出", "Export")
             msg = t(f"已取消：完成 {n} / 共 {self._export_total}",
                     f"Cancelled: {n} of {self._export_total} done")
+        elif is_rename and incomplete:
+            title = t("重命名未完成", "Rename incomplete")
+            file_ok = int(summary.get("file_done",
+                                      n + len(db_fail) + len(journal_fail)))
+            expected = int(summary.get("expected_db_updates", 0))
+            db_ok = int(summary.get("db_updated", 0))
+            msg = t(
+                f"重命名结果：完整成功 {n} 个；文件改名成功 {file_ok} 个"
+                f"（期望更新 DB {expected} 个，实际 {db_ok} 个）",
+                f"Rename result: {n} fully successful; {file_ok} files renamed "
+                f"(expected DB updates {expected}, actual {db_ok})")
+            if file_fail:
+                msg += "\n" + t(
+                    f"文件操作失败 {len(file_fail)} 个：",
+                    f"{len(file_fail)} file operation failure(s):")
+                msg += "\n" + "\n".join(self._failed_lines(file_fail))
+            if db_fail:
+                msg += "\n" + t(
+                    f"DB 待恢复 {len(db_fail)} 个（文件已改名，DB 未完整更新）：",
+                    f"{len(db_fail)} DB pending recovery "
+                    "(file renamed, DB update incomplete):")
+                msg += "\n" + "\n".join(self._failed_lines(db_fail))
+            if journal_fail:
+                msg += "\n" + t(
+                    f"日志待恢复 {len(journal_fail)} 个（DB/文件完成但日志未终态）：",
+                    f"{len(journal_fail)} journal pending recovery "
+                    "(DB/file done but journal not finalized):")
+                msg += "\n" + "\n".join(self._failed_lines(journal_fail))
+            other = [f for f in failed
+                     if f not in file_fail and f not in db_fail
+                     and f not in journal_fail]
+            if other:
+                msg += "\n" + t(f"其他待恢复 {len(other)} 个：",
+                                f"{len(other)} other pending item(s):")
+                msg += "\n" + "\n".join(self._failed_lines(other))
         else:
             title = t("导出", "Export")
-            msg = t(f"完成：{mode_txt(self._mode)} {n} 个文件",
-                    f"Done: {n} files")
-        if failed:
-            msg += "\n" + t(f"失败 {len(failed)} 个（文件被占用/无权限）：",
-                            f"{len(failed)} failed (in use / no permission):")
-            msg += "\n".join("  " + Path(f["op"]["src"]).name
-                             for f in failed[:8])
+            if not failed:
+                msg = t(f"完成：{mode_txt(self._mode)} {n} 个文件",
+                        f"Done: {n} files")
+            else:
+                msg = t(f"导出结果：完整成功 {n} 个；失败 {len(failed)} 个：",
+                        f"Export result: {n} fully successful; "
+                        f"{len(failed)} failed:")
+        if failed and not (is_rename and incomplete) and not err:
+            msg += "\n" + "\n".join(self._failed_lines(failed))
         skipped = plan.get("skipped_offline")
         if skipped and not err:
             msg += "\n\n" + t(
                 f"跳过 {len(skipped)} 张原图离线的照片（插回硬盘后再导出）",
                 f"Skipped {len(skipped)} photos whose originals are offline "
                 "(reconnect the drive and export again)")
-        if err:
+        if err or incomplete or failed:
             QMessageBox.warning(self, title, msg)
         else:
             QMessageBox.information(self, title, msg)
-        if not cancelled and not err:
-            # 导出后直接打开新位置文件夹(2026-11-04用户); 取消/出错时不开
-            # copy打开所选目标根目录(第一个文件的dst可能深埋在鸟种/年月子
-            # 目录里, 打开它用户摸不着头绪); rename原地改名→打开照片原文件夹
+        self._last_export_result = {
+            "summary": summary, "done": list(done_all),
+            "failed": list(failed), "cancelled": bool(cancelled),
+            "error": err, "message": msg, "title": title}
+        if not cancelled and not err and not failed and not (
+                is_rename and not summary.get("ok", True)):
+            # 只在全部成功时打开文件夹；任何失败/待恢复都不自动打开
             try:
                 if self._mode == "copy" and done_all:
                     root = self.dir_edit.text().strip()
@@ -534,15 +680,21 @@ class ExportDialog(QDialog):
                 return
         self.go_btn.setEnabled(False)
         self.cancel_btn.setVisible(True)
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setText(t("取消", "Cancel"))
         self.progress.setVisible(True)
         self.progress.setRange(0, len(ops))
         self.progress.setValue(0)
         self._export_total = len(ops)
         self._last_plan = plan
+        self._last_export_summary = None
+        self._last_export_result = None
         # P3: 执行放工作线程, 界面线程跑事件循环保持响应
         self._worker = w = _ExportWorker(
             self.lib, ops, "rename" if self._mode == "rename" else "copy")
         w.tick.connect(self.progress.setValue)
+        w.summary.connect(self._on_export_summary)
+        w.file_ops_started.connect(self._on_file_ops_started)
         w.done.connect(self._on_export_done)
         loop = QEventLoop()
         w.done.connect(loop.quit)

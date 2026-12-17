@@ -128,6 +128,8 @@ jobs:
                    tools/verify_b3_fs_005.py tools/verify_b3_imp_003.py \
                    tools/verify_b3_journal_exporter.py \
                    tools/verify_b3_journal_raw_001.py \
+                   tools/verify_round5_rename_fix.py \
+                   tools/verify_check_secrets_sql_exempt.py \
                    tools/verify_b5_db_stats.py; do
             python -X utf8 "$f" || fail=1
           done

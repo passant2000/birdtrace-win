@@ -24,6 +24,7 @@ from ..i18n import t
 MIN_COLS = ("id", "path", "file_hash", "size", "mtime", "width", "height",
             "batch_id", "raw_path", "missing")
 _SQL_UPDATE_PATH = "UPDATE photos SET path=?, missing=? WHERE id=? AND path=?"
+_SQL_UPDATE_RAW = "UPDATE photos SET raw_path=? WHERE id=? AND raw_path=?"
 
 
 class RestrictedLayerUnavailable(Exception):
@@ -153,8 +154,7 @@ class RecoveryDB:
 
     def update_raw_path(self, pid, old_raw, new_raw):
         w = self._writer()
-        cur = w.execute("UPDATE photos SET raw_path=? WHERE id=? AND raw_path=?",
-                        (new_raw, int(pid), old_raw))
+        cur = w.execute(_SQL_UPDATE_RAW, (new_raw, int(pid), old_raw))
         w.commit()
         return cur.rowcount
 
@@ -732,6 +732,349 @@ def _safe_remove_src(src, dst, entry, h):
         return False, "src delete failed: %s" % e
 
 
+def _rename_dst_prepare(rdb, e, h, dst, rename_map=None):
+    """rename_batch 目标已存在时的身份/DB 前置校验（不写 DB）。
+
+    返回 (status, detail, upd)：status ∈ done|update|nu。
+    保留 A 的 RAW-001 能力：photo_id=null 的成对附属文件校验主照片行并
+    通过批次事务同步 raw_path；主照片行 raw_path 若在本次 rename_map 内
+    也一并在批次事务中旧值条件同步（历史无关 raw_path 不覆盖）。
+    """
+    dh = _sha(dst)
+    if dh is None or not _hash_eq(dh, h):
+        return "nu", "dst hash != record", None
+    if _exists(e.get("src")) and e.get("tmp") is None:
+        return "nu", ("src and dst both exist (conflict; do not decide which "
+                      "to keep)"), None
+    d_owned, d_why = _file_owned(
+        dst, e, ("final_identity", "dst_identity", "tmp_identity",
+                 "src_identity"), h)
+    if not d_owned:
+        return "nu", "rename destination not verifiably ours: %s" % d_why, None
+    src = e.get("src")
+    pid = e.get("photo_id")
+    if pid is None:
+        why = _paired_rename_db_check(rdb, e, src, dst, apply_raw=False)
+        if why:
+            return "nu", why, None
+        mid = e.get("main_photo_id")
+        if mid is not None:
+            row = rdb.photo_by_id(mid)
+            if row is None:
+                return "nu", "main photo row missing for paired file entry", None
+            rp = row.get("raw_path")
+            if rp and _norm_path(rp) == _norm_path(src) \
+                    and _norm_path(rp) != _norm_path(dst):
+                return "update", "raw_path pending batch update", {
+                    "raw_only": int(mid), "old": rp, "new": dst}
+        return "done", "renamed paired file verified (no DB row)", None
+    row = rdb.photo_by_id(pid)
+    if row is None:
+        return "nu", "photo_id missing in DB", None
+    if row.get("path") == dst:
+        return "done", "db already at dst", None
+    if row.get("path") == src:
+        if not _hash_eq(row.get("file_hash"), _dbhash(e)):
+            return "nu", "db hash != record at src", None
+        upd = {"pid": int(pid), "src": src, "dst": dst, "raw_sync": None}
+        rp = row.get("raw_path")
+        if rp and rename_map:
+            mapped = rename_map.get(_norm_path(rp))
+            if mapped and _norm_path(mapped) != _norm_path(rp):
+                upd["raw_sync"] = {"old": rp, "new": mapped}
+        return "update", "db path pending batch update", upd
+    return "nu", "db path is neither src nor dst", None
+
+
+def _batch_update_paths(rdb, updates):
+    """同事务批量更新 photos.path（支持 A↔B 换名：先临时名再目标名）。
+
+    每次 UPDATE 都带旧值条件；任一失败整体 rollback，不留下半更新。
+    raw_only 更新为成对 RAW 的 raw_path 同步；若同一事务内主照片行已由
+    raw_sync 更新到新值，则按当前值确认后跳过重复更新。
+    返回 (ok, error_message)。
+    """
+    if not updates:
+        return True, ""
+    w = rdb._writer()
+    prepared = []
+    try:
+        for i, u in enumerate(updates):
+            if "raw_only" in u:
+                prepared.append((u, None))
+                continue
+            pid = int(u["pid"])
+            src = u["src"]
+            dst = u["dst"]
+            tmp = "%s.__bt_rename_%s_%d" % (dst, uuid.uuid4().hex[:8], i)
+            cur = w.execute(_SQL_UPDATE_PATH, (tmp, 0, pid, src))
+            if cur.rowcount != 1:
+                raise RuntimeError(
+                    "update path old-value condition failed (id=%s)" % pid)
+            prepared.append((u, tmp))
+        for u, tmp in prepared:
+            if "raw_only" in u:
+                pid = int(u["raw_only"])
+                old = u["old"]
+                new = u["new"]
+                cur = w.execute(_SQL_UPDATE_RAW, (new, pid, old))
+                if cur.rowcount != 1:
+                    r = w.execute(
+                        "SELECT raw_path FROM photos WHERE id=?", (pid,)).fetchone()
+                    if r and r["raw_path"] and _norm_path(
+                            r["raw_path"]) == _norm_path(new):
+                        continue
+                    raise RuntimeError(
+                        "update raw_path old-value condition failed (id=%s)"
+                        % pid)
+                continue
+            pid = int(u["pid"])
+            cur = w.execute(_SQL_UPDATE_PATH, (u["dst"], 0, pid, tmp))
+            if cur.rowcount != 1:
+                raise RuntimeError(
+                    "update path final condition failed (id=%s)" % pid)
+            rs = u.get("raw_sync")
+            if rs:
+                cur = w.execute(_SQL_UPDATE_RAW, (rs["new"], pid, rs["old"]))
+                if cur.rowcount != 1:
+                    r = w.execute(
+                        "SELECT raw_path FROM photos WHERE id=?", (pid,)).fetchone()
+                    if not (r and r["raw_path"] and _norm_path(
+                            r["raw_path"]) == _norm_path(rs["new"])):
+                        raise RuntimeError(
+                            "update raw_path old-value condition failed (id=%s)"
+                            % pid)
+        w.commit()
+        return True, ""
+    except Exception as e:
+        try:
+            w.rollback()
+        except Exception:
+            pass
+        return False, "reconcile exception: %s" % e
+
+
+def _rename_reconcile_nu(out, root, op_id, jf_name, e, idx, detail):
+    e["state"] = "needs_user"
+    it = {"op": op_id, "idx": e.get("idx", idx), "reason": detail,
+          "src": e.get("src"), "dst": e.get("dst"),
+          "photo_id": e.get("photo_id")}
+    out["needs_user"].append(it)
+    _append_attention(root, it, out)
+    _unconverged(
+        out, t("entry 需人工处理（%s #%s）：%s",
+               "Entry requires manual handling (%s #%s): %s")
+        % (jf_name, e.get("idx", idx), detail))
+
+
+def _reconcile_rename_phase1(entries, root, out, jf_name, op_id):
+    """两阶段 rename_batch 恢复：先完成完整计划阶段一 src→tmp。
+
+    在全部阶段一未解决条目完成前不进入阶段二。任何身份/路径无法证明 →
+    needs_user、保留现场与 journal；不覆盖、不猜测。返回 (failed, progressed)。
+    """
+    failed = False
+    progressed = False
+    for idx, e in enumerate(entries):
+        if e.get("state") in _SKIP_STATES:
+            continue
+        tmp = e.get("tmp")
+        if not tmp:
+            continue
+        src = e.get("src")
+        dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+        h = _ehash(e)
+        if isinstance(h, str):
+            h = h.lower()
+        src_exists = _exists(src)
+        tmp_exists = _exists(tmp)
+        dst_exists = _exists(dst)
+        if e.get("state") in ("dst_renamed", "done"):
+            continue
+        if dst_exists:
+            owned, _why = _file_owned(
+                dst, e, ("final_identity", "dst_identity",
+                         "tmp_identity", "src_identity"), h)
+            if owned:
+                continue
+        if tmp_exists:
+            owned, why = _file_owned(
+                tmp, e, ("tmp_identity", "src_identity"), h)
+            if not owned:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "phase1 tmp not verifiably ours: %s" % why)
+                failed = True
+                break
+            if e.get("state") != "tmp_renamed":
+                e["state"] = "tmp_renamed"
+                progressed = True
+            if not e.get("tmp_identity"):
+                try:
+                    actual = S.current_identity(tmp)
+                    if _identity_rec_ok(actual):
+                        e["tmp_identity"] = actual
+                except Exception:
+                    pass
+            continue
+        if src_exists:
+            owned, why = _file_owned(src, e, ("src_identity",), h)
+            if not owned:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "phase1 src not verifiably ours: %s" % why)
+                failed = True
+                break
+            try:
+                os.rename(str(src), str(tmp))
+            except FileExistsError:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "tmp exists during phase1 recovery")
+                failed = True
+                break
+            except OSError as ex:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "phase1 src->tmp failed: %s" % ex)
+                failed = True
+                break
+            si = e.get("src_identity")
+            S.restore_created_time(tmp, (si or {}).get("created_ns"))
+            actual = S.current_identity(tmp)
+            if not _identity_rec_ok(actual) \
+                    or not S.identity_equal(actual, si):
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "tmp identity after phase1 rename != src_identity")
+                failed = True
+                break
+            th = _sha(tmp)
+            if th is None or not _hash_eq(th, h):
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx,
+                    "tmp hash after phase1 rename mismatch")
+                failed = True
+                break
+            e["tmp_identity"] = actual
+            e["state"] = "tmp_renamed"
+            out["processed"] += 1
+            progressed = True
+            continue
+        if dst_exists:
+            continue
+        _rename_reconcile_nu(
+            out, root, op_id, jf_name, e, idx,
+            "rename_batch unknown state (src/tmp/dst missing)")
+        failed = True
+        break
+    return failed, progressed
+
+
+def _reconcile_renames(rdb, entries, root, out, jf_name, op_id):
+    """rename_batch 专用：先完成全计划阶段一，再阶段二落定，最后 DB 批量更新。"""
+    failed = False
+    if any(e.get("tmp") for e in entries):
+        failed, _p1 = _reconcile_rename_phase1(
+            entries, root, out, jf_name, op_id)
+        if failed:
+            return True
+    rename_map = {}
+    for e in entries:
+        if e.get("state") in ("aborted", "rolled_back", "needs_user"):
+            continue
+        src = e.get("src")
+        dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+        if src and dst:
+            rename_map[_norm_path(src)] = dst
+    for _round in range(8):
+        progressed = False
+        for idx, e in enumerate(entries):
+            if e.get("state") in _SKIP_STATES:
+                continue
+            dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+            if _exists(dst):
+                continue
+            try:
+                st, detail = _reconcile_entry(
+                    rdb, "rename_batch", e, root, out["needs_user"],
+                    entries=entries)
+            except Exception as ex:
+                st, detail = "nu", "reconcile exception: %s" % ex
+            out["processed"] += 1
+            if st == "done":
+                e["state"] = "done"
+                progressed = True
+            elif st == "pending":
+                progressed = True
+            else:
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx, detail)
+                failed = True
+                break
+        if failed:
+            break
+        unresolved = [e for e in entries
+                      if e.get("state") not in _SKIP_STATES
+                      and not _exists(e.get("dst") if e.get("dst") is not None
+                                      else e.get("path"))]
+        if unresolved:
+            e = unresolved[0]
+            idx = entries.index(e)
+            _rename_reconcile_nu(
+                out, root, op_id, jf_name, e, idx,
+                "rename file landing incomplete: dst missing")
+            failed = True
+            break
+        pending = []
+        for idx, e in enumerate(entries):
+            if e.get("state") in _SKIP_STATES:
+                continue
+            dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+            h = _ehash(e)
+            if isinstance(h, str):
+                h = h.lower()
+            status, detail, upd = _rename_dst_prepare(
+                rdb, e, h, dst, rename_map=rename_map)
+            if status == "nu":
+                _rename_reconcile_nu(
+                    out, root, op_id, jf_name, e, idx, detail)
+                failed = True
+                break
+            if status == "done":
+                e["state"] = "done"
+                out["processed"] += 1
+                progressed = True
+            else:
+                pending.append((e, upd))
+        if failed:
+            break
+        if pending:
+            ok, err = _batch_update_paths(rdb, [u for _, u in pending])
+            out["processed"] += len(pending)
+            if not ok:
+                for e, _u in pending:
+                    e["state"] = "needs_user"
+                it = {"op": op_id, "idx": pending[0][0].get("idx", 0),
+                      "reason": err, "src": pending[0][0].get("src"),
+                      "dst": pending[0][0].get("dst"),
+                      "photo_id": pending[0][0].get("photo_id")}
+                out["needs_user"].append(it)
+                _append_attention(root, it, out)
+                _unconverged(
+                    out, t("entry 需人工处理（%s）：%s",
+                           "Entry requires manual handling (%s): %s")
+                    % (jf_name, err))
+                failed = True
+                break
+            for e, _u in pending:
+                e["state"] = "done"
+            progressed = True
+        if not progressed:
+            break
+    return failed
+
+
 KNOWN_OPS = ("import_move", "import_copy", "rename_batch", "copy_export", "relink")
 
 
@@ -839,8 +1182,12 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 _unconverged(out, t("日志/条目处于 needs_user，不自动继续：%s", "Journal/entry is in needs_user; not continuing automatically: %s") % jf.name)
                 continue
             failed = False
-            # 逐 entry 对账；pending 表示已推进事实（如 tmp→dst）→ 再跑一轮直到无进展
-            for _round in range(8):
+            if kind == "rename_batch":
+                failed = _reconcile_renames(
+                    rdb, entries, root, out, jf.name,
+                    op.get("op_id") or jf.stem)
+            # 其余操作逐 entry 对账；pending 表示已推进事实（如 tmp→dst）→ 再跑一轮直到无进展
+            for _round in ([] if kind == "rename_batch" else range(8)):
                 progressed = False
                 for idx, e in enumerate(entries):
                     if e.get("state") in _SKIP_STATES:
