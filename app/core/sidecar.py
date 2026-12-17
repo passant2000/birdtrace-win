@@ -22,6 +22,12 @@ SIDECAR_NAME = ".birdtrace.json"
 FORMAT = "birdtrace-sidecar/1"
 SUPPORTED_MAJOR = 1
 HUMAN_SOURCES = ("manual", "rebox")
+# 本程序管理的条目字段：这些字段以本库 build_entries 当前值为准（包括被清空
+# 的 tags/pick/spot/cp 等），不得从旧 sidecar 回填；其余未知字段才保留。
+_KNOWN_ENTRY_KEYS = {
+    "file", "content_sha256", "records", "no_bird", "rating",
+    "aesthetic", "spot", "pick", "pick_note", "tags", "cp",
+}
 
 
 class SidecarFormatError(ValueError):
@@ -341,7 +347,8 @@ def export_folder(lib, folder: str | Path) -> Path | None:
     for h, entry in list(mine.items()):
         old = existing.get(h)
         if isinstance(old, dict):
-            comb = {k: v for k, v in old.items() if k not in entry}
+            comb = {k: v for k, v in old.items()
+                    if k not in entry and k not in _KNOWN_ENTRY_KEYS}
             comb.update(entry)
             mine[h] = comb
     # P1-11: 同一文件名若因 XMP/元数据写回导致 hash 变化，移除旧的同文件 hash 项，
@@ -531,6 +538,11 @@ def apply_entry(lib, photo_id: int, entry: dict) -> dict:
                 done["records_status"] = "partial" if skipped else "applied"
                 done["unrecognized"] = bool(skipped)
                 done["unsupported"] = False
+                if skipped:
+                    done["diagnostic"] = (
+                        "some sidecar records were skipped: %d record(s), "
+                        "unrecognized species codes: %s"
+                        % (skipped, ", ".join(unrec) if unrec else "(none)"))
                 lib.conn.execute("UPDATE photos SET rec_fail=0, cand_json=NULL "
                                  "WHERE id=?", (photo_id,))
         elif recs:

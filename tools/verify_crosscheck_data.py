@@ -392,14 +392,34 @@ def test_a11_sidecar_unknown_species(base: Path):
           "A11: 原有非人工标注保持不变（不清空）")
     check(done.get("rating") is True,
           "未知 records 不影响其他可安全回填字段")
-    # apply_for_imports 对未知记录明确列入 failed
+    # apply_for_imports 对未知记录明确列入 failed，不得静默当作成功
     pid1b, p1b = new_photo("u1b.jpg")
     lib.conn.execute(
         "INSERT INTO records(photo_id,species_code,rank,confidence,source) "
         "VALUES(?, 'OLD1', 1, 0.9, 'detect')", (pid1b,))
     lib.conn.commit()
-    imp = apply_for_imports(lib, [(pid1b, media.file_hash(p1b), str(p1b.parent))])
-    # 该文件夹没有 sidecar；只验证 apply_entry 路径即可
+    fh1b = media.file_hash(p1b)
+    sc_path = Path(p1b.parent) / ".birdtrace.json"
+    sc_path.write_text(json.dumps({
+        "format": "birdtrace-sidecar/1",
+        "photos": {fh1b: {
+            "file": p1b.name,
+            "records": [
+                {"code": "FUTURE_A", "rank": 1, "confidence": 0.9,
+                 "source": "sidecar"},
+                {"code": "FUTURE_B", "rank": 2, "confidence": 0.8,
+                 "source": "sidecar"},
+            ]}},
+    }), encoding="utf-8")
+    imp = apply_for_imports(lib, [(pid1b, fh1b, str(p1b.parent))])
+    imp_err = str((imp.get("failed") or [{}])[0].get("error", ""))
+    old1b = lib.conn.execute(
+        "SELECT species_code, source FROM records WHERE photo_id=?",
+        (pid1b,)).fetchall()
+    check("unrecognized" in imp_err and len(old1b) == 1
+          and old1b[0]["species_code"] == "OLD1",
+          f"A11: 导入回填全未知时不静默成功且保留原标注 ({imp})")
+    sc_path.unlink()
 
     # 2) 已知 + 未知混合：只应用可识别记录
     pid2, p2 = new_photo("mix.jpg")
@@ -577,6 +597,7 @@ def test_c7_sidecar_version(base: Path):
     h = media.file_hash(p)
     f1 = {"format": "birdtrace-sidecar/1", "unknown_top": "keep-top",
           "photos": {h: {"file": "bird.jpg", "unknown_photo": "keep-photo",
+                         "tags": ["stale-tag"],
                          "rating": 3, "content_sha256": media.strong_file_hash(p)}}}
     sp.write_text(json.dumps(f1), encoding="utf-8")
     exp1 = sc.export_folder(lib, folder)
@@ -584,6 +605,8 @@ def test_c7_sidecar_version(base: Path):
     check(exp1 == sp and doc.get("unknown_top") == "keep-top"
           and doc["photos"].get(h, {}).get("unknown_photo") == "keep-photo",
           "C7: major=1 导出保留未知顶层/照片条目字段")
+    check("tags" not in doc["photos"].get(h, {}),
+          "C7: 本库已清空的已知条目字段（tags）不从旧 Sidecar 回填")
     lib.close()
     lib2.close()
 
