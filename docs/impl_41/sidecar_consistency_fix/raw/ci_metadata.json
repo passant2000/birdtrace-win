@@ -1,0 +1,17 @@
+{
+  "branch": "review/sidecar-consistency-fix",
+  "head_sha": "452cd3aafde0a3d5b274eacefe673a27ebdde478",
+  "run_id": 50097593833,
+  "event": "push",
+  "status": "completed",
+  "conclusion": "success",
+  "html_url": "https://github.com/passant2000/birdtrace-win/actions/runs/50097593833",
+  "jobs": {
+    "static-checks": "success",
+    "functional-checks": "success",
+    "security-checks": "success"
+  },
+  "queried_at": "2026-12-18T00:20:00+08:00",
+  "query_method": "GitHub REST actions/runs + actions/jobs (bearer token, via local proxy)",
+  "note": "该 run 由最终代码提交 452cd3a 的 push 触发；独立复核可打开 html_url 核对 job/step 结果。"
+}

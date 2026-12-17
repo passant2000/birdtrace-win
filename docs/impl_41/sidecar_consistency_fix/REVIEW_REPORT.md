@@ -1,0 +1,48 @@
+# Sidecar 持久化一致性整改 —— 主代理复核报告
+
+- 基准提交：`522df24dec7e86799a25462aaff927a8daa8ec2a`（`post-audit-crosscheck-r1r2-fix`）
+- 整改分支：`review/sidecar-consistency-fix`
+- 实施提交：`9fa6341`（A1–A4）、`b098bab`（B1/B2）、`452cd3a`（证据日志）
+- 复核人：主代理（DeepSeek v4-pro）；复核日期：2026-12-18
+- 结论：**六项整改全部按规格落地，逐项对过 diff；独立复跑关键测试与 CI 与实施报告一致。未发现需要返修的问题。**
+
+## 一、逐项复核结论
+
+| 项 | 改动核对 | 复核结果 |
+|---|---|---|
+| A1 重命名 dirty fail-closed | `exporter.py`：内层 `except: pass` 改为 `raise RuntimeError("sidecar dirty mark failed")`，落外层 rollback+failed(journal 保留) | 通过；`verify_round5_rename_fix` 76/0、新专项 A1 场景 PASS |
+| A2 重命名恢复 sidecar `file` 字段 | 先证实现象为真（sidecar 条目含 `file` 文件名），`reconcile_ops_journal` 在 `all_done` 结清前把 src/dst 目录写入移交点 | 通过；新专项 A2 验证 flush 后 `file`=新名、重复幂等 |
+| A3 relink 恢复 dirty | 同样走移交点登记新旧目录；**RecoveryDB 未动**，`verify_db_reconcile_audit` 仍 16/0、4 条写 SQL 断言保持 | 通过 |
+| A4 导入回填持久待办 | `sidecar_import_pending` settings JSON 待办；`db.py` 四个方法均为 BEGIN IMMEDIATE 读改写/去重/失败保留；`importer.py` 在删日志前持久化且失败不结清 journal；`apply_for_imports(items=None)` 消费待办、先提交后移除（64 条/批）；startup_gate T11 后 `consume_sidecar_handoff`+`process_pending_imports` | 通过；新专项 A4(a–e) 含 2000 条规模全 PASS；关键既有回归（sidecar/import_enh/import_confirm/crosscheck/post_audit_sidecar/r1r2）全绿 |
+| B1 导出刷新失败提示 | `export_dialog.py` 改用 `flush_sidecars_detailed()` 并检查 errors/remaining，失败时区分提示、不自动开目录、不清 dirty | 通过；`verify_sidecar_export_ui` 6/6 PASS |
+| B2 扫描豁免收窄 | `check_secrets.py` 前缀收窄为 `(?:settings\.)?`；`credentials.key`/其它表 `.key` 必命中 | 通过；原 10 项 + 新正反例全 PASS，脚本自身零命中 |
+
+## 二、主代理独立复跑（不采信实施报告）
+
+- `tools/verify_sidecar_consistency_crash.py` → 32/0 PASS（含 SCALE_METRICS：2000 条入队 0.018s、消费 1.68s、移除 32 批）
+- `tools/verify_sidecar_export_ui.py` → PASS
+- `tools/verify_round5_rename_fix.py` → 76/0 PASS
+- `tools/verify_db_reconcile_audit.py` → 16/0 PASS（4 条写 SQL 断言保持）
+- `tools/verify_check_secrets_sql_exempt.py` → PASS
+- `tools/verify_ops_journal_recovery.py` → 232/2（**恰好** R14b 已知基线两项，与 A@80579cb 基线复现一致）
+
+## 三、CI
+
+- 最终代码提交 `452cd3a` 触发 run `50097593833`：`static-checks` / `functional-checks` / `security-checks` 三 job 全部 success。
+- 链接：https://github.com/passant2000/birdtrace-win/actions/runs/50097593833
+- 元数据：`raw/ci_metadata.json`。
+
+## 四、已知限制与风险（如实记录，不冒充通过）
+
+1. `verify_ops_journal_recovery.py` 保持历史基线 232/2（R14b attention_pending），未改测试/门禁。
+2. 新专项的"崩溃"用 `SimCrash(BaseException)` 进程内模拟（与本仓 `verify_b3_journal_exporter.py` 同手法），**非真实进程 kill**；重启侧为真实磁盘状态 + 新 Library/startup_gate 重放。真实断电/杀进程未覆盖（延续既有边界）。
+3. 失败待办会长期保留并在每次启动重试、累积 `attempts/last_error` 并产生提示；尚无"忽略/删除失败待办"的 UI 入口（按规格保留+标记，未扩展 UI）。
+4. ref 模式（无 ops_journal）下若待办写入发生普通异常，仅记 warning，该张回填可能跳过；copy/move 模式由 journal 闭环兜底。真实崩溃窗口在 copy/move 已覆盖。
+5. 导入期逐张入队每次重写完整待办 JSON（O(N×列表)），2000 条约 353KB；消费侧已按 64 条批量移除。超大单批（>1 万张）的入队总耗时未单独固化进测试。
+6. 未跑 150+ 全量回归（按任务要求只跑受影响回归+静态检查+CI）；未合并 main、未打 tag、未建 Release。
+
+## 五、状态
+
+- 分支 `review/sidecar-consistency-fix` 已推送 origin（tracking 已设）；工作树干净。
+- 未触碰 `D:/tmp2/birdtrace-win` 与任何真实照片库。
+- 等待独立复核与负责人对 1.0 RC 的验收决定。
