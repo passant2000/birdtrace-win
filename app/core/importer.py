@@ -710,6 +710,18 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                             "source_link": str(f), "target": str(target),
                             "policy": "copied_target_content_link_unchanged"})
                     imported.append((pid, fh, str(f.parent)))
+                    # A4: add_photo 已提交；在 _finish_import_journal 删除日志前
+                    # 把 Sidecar 回填待办持久化（自身原子写+提交）。失败则保留
+                    # journal 供恢复端据 src/expected_hash 补登记，不静默丢失。
+                    pending_ok = True
+                    try:
+                        lib._sidecar_import_pending_add(
+                            [{"photo_id": pid, "file_hash": fh,
+                              "source_folder": str(f.parent)}], commit=True)
+                    except Exception as exc:
+                        pending_ok = False
+                        stats["warnings"].append(
+                            _warning(f, "sidecar_pending", exc))
                     fr_by_pid[pid] = ex.get("rating") or 0
                     known.add(fh)
                     if ex_warn:
@@ -727,7 +739,8 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                                 stats["warnings"].append(
                                     _warning(f, "src_delete", exc))
                                 journal_done = False
-                        if journal_done and not _finish_import_journal(lib, jop):
+                        if journal_done and pending_ok \
+                                and not _finish_import_journal(lib, jop):
                             stats["warnings"].append({
                                 "path": str(target), "stage": "journal",
                                 "error": "JournalError",
@@ -788,7 +801,9 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     # 识别完成后的flush会自动在新目录落一份。
     try:
         from .sidecar import apply_for_imports
-        sidecar_res = apply_for_imports(lib, imported)
+        # A4: 消费持久待办（settings.sidecar_import_pending），不再依赖内存
+        # imported 列表；成功提交 DB 后才从待办移除。
+        sidecar_res = apply_for_imports(lib)
         sidecar_res.setdefault("failed", [])
         sidecar_res.setdefault("partial", [])
         stats["sidecar"] = sidecar_res

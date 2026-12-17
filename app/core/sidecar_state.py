@@ -17,6 +17,17 @@ class SidecarDirtyStateError(RuntimeError):
     """无法确认 Sidecar dirty 状态（不得静默按空列表处理）。"""
 
 
+class SidecarPendingStateError(RuntimeError):
+    """无法确认 Sidecar 导入待办状态（不得静默按空列表处理）。"""
+
+
+def import_pending_key(photo_id, file_hash, source_folder) -> tuple:
+    """待办条目去重/匹配键（source_folder 按平台路径规范化）。"""
+    import os
+    return (int(photo_id), str(file_hash),
+            os.path.normcase(os.path.normpath(str(source_folder))))
+
+
 def parse_dirty_value(raw) -> dict:
     """把 settings.sidecar_dirty_json 原始值解析为三态。
 
@@ -82,6 +93,78 @@ def preserve_dirty_state_evidence(root, raw, error: str) -> str:
         from .diagnostic_store import preserve_corrupt_evidence
         p = preserve_corrupt_evidence(
             Path(root), Path(root) / "catalog.db#sidecar_dirty_json",
+            str(raw).encode("utf-8"), error)
+        return str(p)
+    except Exception:
+        return ""
+
+
+def parse_import_pending_value(raw) -> dict:
+    """把 settings.sidecar_import_pending 解析为三态。
+
+    返回 {"status": "clean"|"pending"|"unknown", "items": [...],
+          "error": str, "raw": raw}
+    条目必须含 photo_id(正整数)/file_hash(非空串)/source_folder(非空串)；
+    可选 attempts(非负整数)/last_error(字符串)。结构非法视为 unknown，
+    绝不静默按空列表覆盖原值。
+    """
+    if raw is None or raw == "":
+        return {"status": "clean", "items": [], "error": "", "raw": raw}
+    if not isinstance(raw, str):
+        return {"status": "unknown", "items": [],
+                "error": "value is not text", "raw": raw}
+    if not raw.strip():
+        return {"status": "clean", "items": [], "error": "", "raw": raw}
+    try:
+        v = json.loads(raw)
+    except ValueError as exc:
+        return {"status": "unknown", "items": [],
+                "error": "invalid json: %s" % exc, "raw": raw}
+    if not isinstance(v, list):
+        return {"status": "unknown", "items": [],
+                "error": "pending import value is not a list", "raw": raw}
+    items = []
+    for i, x in enumerate(v):
+        if not isinstance(x, dict):
+            return {"status": "unknown", "items": [],
+                    "error": "pending entry #%d is not an object" % i, "raw": raw}
+        pid = x.get("photo_id")
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            return {"status": "unknown", "items": [],
+                    "error": "pending entry #%d has invalid photo_id" % i,
+                    "raw": raw}
+        fh = x.get("file_hash")
+        if not isinstance(fh, str) or not fh.strip():
+            return {"status": "unknown", "items": [],
+                    "error": "pending entry #%d has invalid file_hash" % i,
+                    "raw": raw}
+        sf = x.get("source_folder")
+        if not isinstance(sf, str) or not sf.strip():
+            return {"status": "unknown", "items": [],
+                    "error": "pending entry #%d has invalid source_folder" % i,
+                    "raw": raw}
+        if "attempts" in x and x.get("attempts") is not None:
+            at = x.get("attempts")
+            if isinstance(at, bool) or not isinstance(at, int) or at < 0:
+                return {"status": "unknown", "items": [],
+                        "error": "pending entry #%d has invalid attempts" % i,
+                        "raw": raw}
+        if "last_error" in x and x.get("last_error") is not None \
+                and not isinstance(x.get("last_error"), str):
+            return {"status": "unknown", "items": [],
+                    "error": "pending entry #%d has invalid last_error" % i,
+                    "raw": raw}
+        items.append(dict(x))
+    return {"status": "pending" if items else "clean", "items": items,
+            "error": "", "raw": raw}
+
+
+def preserve_pending_state_evidence(root, raw, error: str) -> str:
+    """把无法解析的导入待办原始值另存诊断文件；失败返回空串。"""
+    try:
+        from .diagnostic_store import preserve_corrupt_evidence
+        p = preserve_corrupt_evidence(
+            Path(root), Path(root) / "catalog.db#sidecar_import_pending",
             str(raw).encode("utf-8"), error)
         return str(p)
     except Exception:

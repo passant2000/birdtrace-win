@@ -1226,6 +1226,17 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
                 # 保留现场：不改写/不删除日志文件，后续人工处理
                 continue
             all_done = not unfinished
+            # A2/A3/A4: 结清日志前先把受影响 Sidecar 目录 / 导入回填待办
+            # 可靠持久化到耐久移交点；失败则保留 journal 不结清。
+            if all_done:
+                try:
+                    _record_sidecar_handoff_for_op(rdb, kind, entries, root)
+                except Exception as e:
+                    _unconverged(
+                        out, t("Sidecar 同步移交点写入失败（%s）：%s",
+                               "Failed to persist Sidecar sync handoff (%s): %s")
+                        % (jf.name, e))
+                    continue
             # 写回日志（state / actual_photo_id / final_identity）：失败不得当成成功
             try:
                 data = json.dumps(op, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -1248,6 +1259,241 @@ def reconcile_ops_journal(root, ui=None, notices=None) -> dict:
     finally:
         rdb.close()
     return out
+
+
+# ================================================================ sidecar sync handoff (A2/A3/A4)
+SIDECAR_HANDOFF_NAME = "_sidecar_sync_pending.handoff"
+SIDECAR_HANDOFF_VERSION = 1
+
+
+def sidecar_handoff_path(root) -> Path:
+    """恢复期 Sidecar 同步待办移交点（ops_journal 下非 .json 专用文件）。
+
+    放在 ops_journal 目录中：journal 文件扫描只看 *.json，不会把它误当
+    op 日志；「跨进程崩溃后、T11 Library 登记前」它作为耐久事实源保留，
+    由 startup_gate 在主库连接上消费（登记 dirty / 追加导入待办）后清除。
+    """
+    return Path(root) / "ops_journal" / SIDECAR_HANDOFF_NAME
+
+
+def _read_sidecar_handoff(root) -> dict:
+    p = sidecar_handoff_path(root)
+    if not p.is_file():
+        return {"exists": False, "ok": True, "dirs": [],
+                "import_pending": [], "error": ""}
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {"exists": True, "ok": False, "dirs": [],
+                "import_pending": [], "error": str(exc)}
+    if not isinstance(obj, dict):
+        return {"exists": True, "ok": False, "dirs": [],
+                "import_pending": [], "error": "handoff root is not an object"}
+    dirs = obj.get("dirs")
+    pending = obj.get("import_pending")
+    if dirs is None:
+        dirs = []
+    if pending is None:
+        pending = []
+    if not isinstance(dirs, list) or not all(
+            isinstance(x, str) and x.strip() for x in dirs):
+        return {"exists": True, "ok": False, "dirs": [],
+                "import_pending": [], "error": "invalid handoff dirs"}
+    if not isinstance(pending, list):
+        return {"exists": True, "ok": False, "dirs": [],
+                "import_pending": [], "error": "invalid handoff import_pending"}
+    valid_pending = []
+    for i, x in enumerate(pending):
+        if not isinstance(x, dict):
+            return {"exists": True, "ok": False, "dirs": [],
+                    "import_pending": [],
+                    "error": "handoff import_pending #%d not object" % i}
+        pid = x.get("photo_id")
+        fh = x.get("file_hash")
+        sf = x.get("source_folder")
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 \
+                or not isinstance(fh, str) or not fh.strip() \
+                or not isinstance(sf, str) or not sf.strip():
+            return {"exists": True, "ok": False, "dirs": [],
+                    "import_pending": [],
+                    "error": "handoff import_pending #%d invalid fields" % i}
+        valid_pending.append({"photo_id": int(pid), "file_hash": fh,
+                              "source_folder": sf})
+    return {"exists": True, "ok": True, "dirs": list(dirs),
+            "import_pending": valid_pending, "error": ""}
+
+
+def _merge_sidecar_handoff(root, *, dirs=(), import_pending=()) -> None:
+    """幂等合并写入移交点（原子替换）；损坏移交点不静默覆盖。"""
+    from .sidecar_state import import_pending_key
+    cur = _read_sidecar_handoff(root)
+    if cur.get("exists") and not cur.get("ok"):
+        raise RuntimeError("sidecar handoff corrupt: %s" % cur.get("error"))
+    merged_dirs = list(cur.get("dirs") or [])
+    seen_dirs = set(merged_dirs)
+    for d in dirs or []:
+        if isinstance(d, str) and d.strip() and d not in seen_dirs:
+            merged_dirs.append(d)
+            seen_dirs.add(d)
+    merged_pending = list(cur.get("import_pending") or [])
+    seen_pending = {import_pending_key(x["photo_id"], x["file_hash"],
+                                       x["source_folder"])
+                    for x in merged_pending}
+    for it in import_pending or []:
+        if not isinstance(it, dict):
+            continue
+        pid = it.get("photo_id")
+        fh = it.get("file_hash")
+        sf = it.get("source_folder")
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 \
+                or not isinstance(fh, str) or not fh.strip() \
+                or not isinstance(sf, str) or not sf.strip():
+            raise ValueError("invalid import pending entry for handoff")
+        k = import_pending_key(pid, fh, sf)
+        if k in seen_pending:
+            continue
+        seen_pending.add(k)
+        merged_pending.append({"photo_id": int(pid), "file_hash": fh,
+                               "source_folder": sf})
+    doc = {"version": SIDECAR_HANDOFF_VERSION,
+           "dirs": merged_dirs, "import_pending": merged_pending}
+    data = json.dumps(doc, ensure_ascii=False, sort_keys=True,
+                      indent=1).encode("utf-8")
+    p = sidecar_handoff_path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    S.write_replace_atomic(p, data)
+
+
+def _record_sidecar_handoff_for_op(rdb, kind, entries, root) -> None:
+    """在 ops journal 结清前收集本 op 的 Sidecar 同步待办并持久化。"""
+    dirs = []
+    pending = []
+
+    def _add_dir(path):
+        if _nonempty_str(path):
+            d = os.path.dirname(str(path))
+            if d:
+                dirs.append(d)
+
+    if kind == "rename_batch":
+        for e in entries or []:
+            if e.get("state") != "done":
+                continue
+            dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+            _add_dir(e.get("src"))
+            _add_dir(dst)
+    elif kind == "relink":
+        for e in entries or []:
+            if e.get("state") != "done":
+                continue
+            _add_dir(e.get("old_path"))
+            _add_dir(e.get("new_path"))
+    elif kind in ("import_move", "import_copy"):
+        for e in entries or []:
+            if e.get("state") != "done":
+                continue
+            src = e.get("src")
+            dst = e.get("dst") if e.get("dst") is not None else e.get("path")
+            if not _nonempty_str(src) or not _nonempty_str(dst):
+                continue
+            row = rdb.photo_by_path(dst)
+            if row is None:
+                continue
+            folder = os.path.dirname(str(src))
+            fh = row.get("file_hash") or _dbhash(e) or ""
+            if not _nonempty_str(folder) or not _nonempty_str(fh):
+                continue
+            pid = row.get("id")
+            if not _is_int(pid) or pid <= 0:
+                continue
+            pending.append({"photo_id": int(pid), "file_hash": str(fh),
+                            "source_folder": folder})
+    if not dirs and not pending:
+        return
+    _merge_sidecar_handoff(root, dirs=dirs, import_pending=pending)
+
+
+def consume_sidecar_handoff(lib, notices=None) -> dict:
+    """T11 后消费恢复移交点：登记 dirty 目录 + 追加导入待办，成功才清除。
+
+    - 先 lib._mark_dirty_tx(dirs=...)（保留既有 generation/原子写/失败保留），
+      提交后才算目录登记成功；
+    - 再 lib._sidecar_import_pending_add(...)（自身 BEGIN IMMEDIATE+commit）；
+    - 任一步失败/异常：移交点保留（重复执行幂等），不静默丢弃；
+    - FakeLib 等无对应主库接口的宿主不做假登记，返回未消费让移交点保留。
+    """
+    notices = notices if notices is not None else []
+    p = sidecar_handoff_path(lib.root)
+    if not p.is_file():
+        return {"ok": True, "present": False, "dirs": 0,
+                "import_pending": 0}
+    h = _read_sidecar_handoff(lib.root)
+    if not h.get("ok"):
+        notices.append(t("Sidecar 同步移交点损坏，已保留待处理：%s",
+                         "Sidecar sync handoff is corrupt; kept for attention: %s")
+                       % h.get("error"))
+        return {"ok": False, "present": True, "dirs": 0,
+                "import_pending": 0, "error": h.get("error")}
+    dirs = list(h["dirs"])
+    pending = list(h["import_pending"])
+    if not dirs and not pending:
+        try:
+            os.remove(str(p))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            notices.append(t("Sidecar 同步移交点清除失败（下次重试）：%s",
+                             "Failed to clear Sidecar sync handoff (will retry): %s") % e)
+        return {"ok": True, "present": True, "dirs": 0, "import_pending": 0}
+    dirs_done = 0
+    pending_done = 0
+    if dirs:
+        mark = getattr(lib, "_mark_dirty_tx", None)
+        if not callable(mark):
+            return {"ok": False, "present": True, "dirs": 0,
+                    "import_pending": 0, "reason": "library lacks _mark_dirty_tx"}
+        try:
+            mark(dirs=list(dirs))
+            lib.conn.commit()
+        except Exception as e:
+            try:
+                conn = getattr(lib, "conn", None)
+                if conn is not None and conn.in_transaction:
+                    conn.rollback()
+            except Exception:
+                pass
+            notices.append(t("恢复后的 Sidecar 目录登记失败（移交点已保留）：%s",
+                             "Failed to register recovered Sidecar folders "
+                             "(handoff kept): %s") % e)
+            return {"ok": False, "present": True, "dirs": 0,
+                    "import_pending": 0, "error": str(e)}
+        dirs_done = len(dirs)
+    if pending:
+        add_pending = getattr(lib, "_sidecar_import_pending_add", None)
+        if not callable(add_pending):
+            return {"ok": False, "present": True, "dirs": dirs_done,
+                    "import_pending": 0,
+                    "reason": "library lacks _sidecar_import_pending_add"}
+        try:
+            add_pending(pending, commit=True)
+        except Exception as e:
+            notices.append(t("恢复后的导入 Sidecar 待办登记失败（移交点已保留）：%s",
+                             "Failed to register recovered import Sidecar "
+                             "pending items (handoff kept): %s") % e)
+            return {"ok": False, "present": True, "dirs": dirs_done,
+                    "import_pending": 0, "error": str(e)}
+        pending_done = len(pending)
+    try:
+        os.remove(str(p))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        notices.append(t("Sidecar 同步移交点清除失败（下次重试）：%s",
+                         "Failed to clear Sidecar sync handoff (will retry): %s") % e)
+        return {"ok": False, "present": True, "dirs": dirs_done,
+                "import_pending": pending_done, "error": str(e)}
+    return {"ok": True, "present": True, "dirs": dirs_done,
+            "import_pending": pending_done}
 
 
 # ================================================================ sidecar dirty (T8 / T12)

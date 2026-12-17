@@ -18,6 +18,8 @@ import re
 import time
 from pathlib import Path
 
+from ..i18n import t
+
 SIDECAR_NAME = ".birdtrace.json"
 FORMAT = "birdtrace-sidecar/1"
 SUPPORTED_MAJOR = 1
@@ -592,9 +594,6 @@ def apply_entry(lib, photo_id: int, entry: dict) -> dict:
                 lib.conn.execute("UPDATE photos SET spot_id=? WHERE id=?",
                                  (sid, photo_id))
                 done["spot"] = True
-        return done
-
-
     except BaseException:
         try:
             conn.execute("ROLLBACK TO %s" % sp)
@@ -602,7 +601,13 @@ def apply_entry(lib, photo_id: int, entry: dict) -> dict:
         except Exception:
             pass
         raise
-    conn.execute("RELEASE %s" % sp)
+    # 成功路径必须 RELEASE + commit（A4：待办移除前要求本条 DB 已提交）。
+    # 注意：内部 create_spot/tag_create 等兼容 helper 可能自行 commit 使
+    # SAVEPOINT 已不存在，此时忽略 RELEASE 失败并仍提交/确认落库。
+    try:
+        conn.execute("RELEASE %s" % sp)
+    except Exception:
+        pass
     conn.commit()
     return done
 
@@ -631,81 +636,213 @@ def _failed_records_result(pid, fh, src_dir, done) -> dict:
     }
 
 
-def apply_for_imports(lib, items: list[tuple[int, str, str]]) -> dict:
-    """导入后回填: items=[(photo_id, file_hash, 源文件夹)]。
-    返回 {"restored", "spots", "folders", "failed", "partial"}；单条校验/
-    写入失败只回滚该条并记录 photo_id/原因，不中断其他照片导入。
+def _apply_import_sidecar_item(lib, pid, fh, src_dir, cache, out):
+    """回填单条导入照片的 Sidecar；更新 out 统计并返回 (outcome, error)。
+
+    outcome: "applied"（已提交，含无记录但其他字段/无操作）|
+             "noop"（源目录无 sidecar/无对应 hash，可视为完成）|
+             "failed"（校验失败/写入异常/全未知记录，待办需保留）。
+    """
+    key = os.path.normcase(os.path.normpath(str(src_dir)))
+    if key not in cache:
+        st = read_sidecar_detailed(src_dir)
+        cache[key] = st
+        if st["status"] == "ok" and st["photos"]:
+            out["folders"] += 1
+    st = cache[key]
+    if st["status"] != "ok":
+        if st["status"] == "missing" and not os.path.isdir(str(src_dir)):
+            err = "source folder missing or unavailable: %s" % src_dir
+            out["failed"].append({"photo_id": int(pid), "file_hash": fh,
+                                  "folder": str(src_dir), "error": err})
+            return "failed", err
+        if st["status"] in ("missing", "empty"):
+            return "noop", ""
+        err = "sidecar %s: %s" % (st["status"], st.get("error") or "")
+        out["failed"].append({"photo_id": int(pid), "file_hash": fh,
+                              "folder": str(src_dir), "error": err})
+        return "failed", err
+    entry = st["photos"].get(fh)
+    if not entry:
+        return "noop", ""
+    # P2-01: 跨机器回填若有强哈希则核对当前文件完整内容，防止快速指纹碰撞
+    exp_strong = entry.get("content_sha256") if isinstance(entry, dict) else None
+    if exp_strong:
+        try:
+            rowp = lib.conn.execute(
+                "SELECT path FROM photos WHERE id=?", (pid,)).fetchone()
+            from .. import media as _media
+            actual = _media.strong_file_hash(rowp["path"]) if rowp else ""
+            if actual != exp_strong:
+                err = "content_sha256 mismatch (strong verification failed)"
+                out["failed"].append({
+                    "photo_id": int(pid), "file_hash": fh,
+                    "folder": str(src_dir), "error": err})
+                return "failed", err
+        except OSError as exc:
+            err = "strong verification failed: %s" % exc
+            out["failed"].append({
+                "photo_id": int(pid), "file_hash": fh,
+                "folder": str(src_dir), "error": err})
+            return "failed", err
+    try:
+        done = apply_entry(lib, pid, entry)
+    except Exception as exc:
+        try:
+            if lib.conn.in_transaction:
+                lib.conn.rollback()
+        except Exception:
+            pass
+        err = str(exc)
+        out["failed"].append({
+            "photo_id": int(pid), "file_hash": fh,
+            "folder": str(src_dir), "error": err})
+        return "failed", err
+    outcome = "applied"
+    err = ""
+    if done["records"]:
+        out["restored"] += 1
+        if done.get("records_status") == "partial" \
+                or done.get("unrecognized"):
+            out["partial"].append(
+                _partial_result(pid, fh, src_dir, done))
+    elif done.get("unsupported"):
+        res = _failed_records_result(pid, fh, src_dir, done)
+        out["failed"].append(res)
+        outcome = "failed"
+        err = res.get("error") or "unrecognized sidecar species codes"
+    if done["spot"]:
+        out["spots"] += 1
+    return outcome, err
+
+
+def apply_for_imports(lib, items: list[tuple[int, str, str]] | None = None) -> dict:
+    """导入后回填 Sidecar。
+
+    - items 显式给出：[(photo_id, file_hash, 源文件夹)]（兼容旧调用/测试），
+      逐条回填并返回统计。
+    - items=None（A4 主链路）：消费持久待办 settings.sidecar_import_pending；
+      每条先 apply_entry 提交 DB（已有编辑优先/SAVEPOINT 语义不变），成功且
+      提交后才批量从待办移除并持久化；失败的保留待办并累积 attempts/
+      last_error。返回 {"restored", "spots", "folders", "failed", "partial"}。
+    单条校验/写入失败只回滚该条并记录 photo_id/原因，不中断其他照片。
     R2: 部分识别/全部未知/未知 major 都保留可诊断结果供导入界面展示。"""
     cache: dict[str, dict] = {}
     out = {"restored": 0, "spots": 0, "folders": 0, "failed": [],
            "partial": []}
-    for pid, fh, src_dir in items:
-        key = os.path.normcase(os.path.normpath(src_dir))
-        if key not in cache:
-            cache[key] = read_sidecar_detailed(src_dir)
-            st = cache[key]
-            if st["status"] in ("corrupt", "unreadable"):
-                out["failed"].append({
-                    "photo_id": int(pid), "file_hash": fh,
-                    "folder": str(src_dir),
-                    "error": "sidecar %s: %s" % (st["status"], st.get("error") or "")})
-            elif st["status"] == "ok" and st["photos"]:
-                out["folders"] += 1
-        st = cache[key]
-        if st["status"] != "ok":
-            if st["status"] in ("missing", "empty"):
-                continue
-            # already recorded corrupt folder failure per item above? ensure id recorded once
-            err = "sidecar %s: %s" % (st["status"], st.get("error") or "")
-            if not any(x["photo_id"] == pid and x["error"] == err
-                       for x in out["failed"]):
-                out["failed"].append({"photo_id": int(pid), "file_hash": fh,
-                                      "folder": str(src_dir), "error": err})
-            continue
-        entry = st["photos"].get(fh)
-        if not entry:
-            continue
-        # P2-01: 跨机器回填若有强哈希则核对当前文件完整内容，防止快速指纹碰撞
-        exp_strong = entry.get("content_sha256") if isinstance(entry, dict) else None
-        if exp_strong:
-            try:
-                rowp = lib.conn.execute(
-                    "SELECT path FROM photos WHERE id=?", (pid,)).fetchone()
-                from .. import media as _media
-                actual = _media.strong_file_hash(rowp["path"]) if rowp else ""
-                if actual != exp_strong:
-                    out["failed"].append({
-                        "photo_id": int(pid), "file_hash": fh,
-                        "folder": str(src_dir),
-                        "error": "content_sha256 mismatch (strong verification failed)"})
-                    continue
-            except OSError as exc:
-                out["failed"].append({
-                    "photo_id": int(pid), "file_hash": fh,
-                    "folder": str(src_dir),
-                    "error": "strong verification failed: %s" % exc})
-                continue
-        try:
-            done = apply_entry(lib, pid, entry)
-        except Exception as exc:
-            try:
-                if lib.conn.in_transaction:
-                    lib.conn.rollback()
-            except Exception:
-                pass
+    if items is not None:
+        for pid, fh, src_dir in items:
+            _apply_import_sidecar_item(lib, pid, fh, src_dir, cache, out)
+        return out
+
+    loader = getattr(lib, "_sidecar_import_pending_load", None)
+    if not callable(loader):
+        return out
+    try:
+        pending = loader()
+    except Exception as exc:
+        out["failed"].append({
+            "photo_id": None, "file_hash": "", "folder": "",
+            "error": "pending import sidecar state unknown: %s" % exc})
+        return out
+    if not pending:
+        return out
+
+    remover = getattr(lib, "_sidecar_import_pending_remove", None)
+    marker = getattr(lib, "_sidecar_import_pending_mark_failed", None)
+    done_batch: list[dict] = []
+    failed_batch: list[dict] = []
+    PENDING_BATCH = 64
+
+    def _flush_done():
+        nonlocal done_batch
+        if not done_batch:
+            return
+        batch = done_batch
+        done_batch = []
+        if not callable(remover):
             out["failed"].append({
-                "photo_id": int(pid), "file_hash": fh,
-                "folder": str(src_dir), "error": str(exc)})
+                "photo_id": None, "file_hash": "", "folder": "",
+                "error": "pending removal unavailable"})
+            return
+        try:
+            remover(batch, commit=True)
+        except Exception as exc:
+            # 不移除则待办仍保留；条目已提交，下次幂等重放不丢不重。
+            out["failed"].append({
+                "photo_id": None, "file_hash": "", "folder": "",
+                "error": "pending removal failed: %s" % exc})
+
+    for item in pending:
+        try:
+            pid = int(item["photo_id"])
+            fh = str(item["file_hash"])
+            src_dir = str(item["source_folder"])
+        except Exception as exc:
+            out["failed"].append({
+                "photo_id": None, "file_hash": "", "folder": "",
+                "error": "invalid pending import entry: %s" % exc})
             continue
-        if done["records"]:
-            out["restored"] += 1
-            if done.get("records_status") == "partial" \
-                    or done.get("unrecognized"):
-                out["partial"].append(
-                    _partial_result(pid, fh, src_dir, done))
-        elif done.get("unsupported"):
-            out["failed"].append(
-                _failed_records_result(pid, fh, src_dir, done))
-        if done["spot"]:
-            out["spots"] += 1
+        outcome, err = _apply_import_sidecar_item(
+            lib, pid, fh, src_dir, cache, out)
+        if outcome in ("applied", "noop"):
+            done_batch.append({"photo_id": pid, "file_hash": fh,
+                               "source_folder": src_dir})
+            if len(done_batch) >= PENDING_BATCH:
+                _flush_done()
+        else:
+            failed_batch.append({"photo_id": pid, "file_hash": fh,
+                                 "source_folder": src_dir,
+                                 "error": err or "failed"})
+    _flush_done()
+    if failed_batch and callable(marker):
+        try:
+            marker(failed_batch, commit=True)
+        except Exception as exc:
+            out["failed"].append({
+                "photo_id": None, "file_hash": "", "folder": "",
+                "error": "pending failure mark failed: %s" % exc})
     return out
+
+
+def process_pending_imports(lib, notices=None) -> dict:
+    """启动恢复入口（A4）：处理残留 sidecar_import_pending，幂等续做。
+
+    状态未知（JSON 损坏/结构非法）时保留原值+诊断证据并提示，不静默清空；
+    失败条目保留待办并累积 attempts/last_error，后续启动继续重试。
+    """
+    notices = notices if notices is not None else []
+    state_fn = getattr(lib, "_sidecar_import_pending_load_state", None)
+    if not callable(state_fn):
+        return {"restored": 0, "spots": 0, "folders": 0, "failed": [],
+                "partial": [], "skipped": True}
+    try:
+        st = state_fn()
+    except Exception as exc:
+        notices.append(t("无法确认导入 Sidecar 待办状态（保留原值）：%s",
+                         "Cannot confirm pending import Sidecar state "
+                         "(original value kept): %s") % exc)
+        return {"restored": 0, "spots": 0, "folders": 0,
+                "failed": [{"photo_id": None, "file_hash": "", "folder": "",
+                            "error": "pending state unknown: %s" % exc}],
+                "partial": []}
+    if st.get("status") == "unknown":
+        notices.append(t("导入 Sidecar 待办状态无法确认（已保留原值/诊断证据）：%s",
+                         "Pending import Sidecar state cannot be confirmed "
+                         "(original value and evidence preserved): %s")
+                       % (st.get("error") or "unknown"))
+        return {"restored": 0, "spots": 0, "folders": 0,
+                "failed": [{"photo_id": None, "file_hash": "", "folder": "",
+                            "error": "pending state unknown: %s"
+                                     % (st.get("error") or "unknown")}],
+                "partial": []}
+    if st.get("status") == "clean":
+        return {"restored": 0, "spots": 0, "folders": 0, "failed": [],
+                "partial": []}
+    res = apply_for_imports(lib)
+    if res.get("failed"):
+        notices.append(t("上次导入仍有 %d 条 Sidecar 标注未回填（待办已保留，稍后重试）",
+                         "Sidecar annotations from the previous import still "
+                         "have %d item(s) not restored (pending kept for retry)")
+                       % len(res["failed"]))
+    return res

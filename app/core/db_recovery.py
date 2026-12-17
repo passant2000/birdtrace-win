@@ -1806,8 +1806,26 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
                 return StartupResult("blocked", reason="recovery_incomplete",
                                      message=rg_msg)
 
+            # ---------------- A2/A3/A4：消费恢复 Sidecar 移交点 + 残留导入待办 ----------------
+            sidecar_handoff_dirs = 0
+            try:
+                from .db_reconcile import consume_sidecar_handoff
+                hres = consume_sidecar_handoff(lib, notices=notices)
+                sidecar_handoff_dirs = int(hres.get("dirs") or 0)
+            except Exception as e:
+                notices.append(t("Sidecar 同步移交点处理失败（已保留待下次启动）：%s",
+                                 "Failed to process Sidecar sync handoff "
+                                 "(kept for next start): %s") % e)
+            try:
+                from .sidecar import process_pending_imports
+                process_pending_imports(lib, notices=notices)
+            except Exception as e:
+                notices.append(t("导入 Sidecar 待办处理失败（已保留待下次启动）：%s",
+                                 "Failed to process pending import Sidecar items "
+                                 "(kept for next start): %s") % e)
+
             # ---------------- T12：Sidecar dirty flush（迁移后） ----------------
-            if need_reconcile:
+            if need_reconcile or sidecar_handoff_dirs:
                 try:
                     from .db_reconcile import flush_sidecar_dirty
                     flush_sidecar_dirty(lib, notices=notices)

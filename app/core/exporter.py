@@ -1009,8 +1009,11 @@ def apply_rename_to_db_detailed(lib, done: list[dict], *,
                     touched.add(op["dst"])
             try:
                 lib._mark_dirty_tx(paths=sorted(touched))
-            except Exception:
-                pass
+            except Exception as e:
+                # A1: dirty 登记失败必须回滚整个重命名 DB 事务并保留 journal，
+                # 由外层兜底记入 failed（needs_recovery），不得静默 commit。
+                raise RuntimeError(
+                    "sidecar dirty mark failed: %s" % e) from e
             lib.conn.commit()
             n += len(valid_updates) + len(already_items)
         except Exception as e:

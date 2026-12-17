@@ -3033,6 +3033,195 @@ class Library:
         if gens is not None:
             self._sidecar_dirty_gens_save(gens)
 
+    # ---------- A4: 导入 Sidecar 回填持久待办（settings.sidecar_import_pending） ----------
+    def _sidecar_import_pending_load_state(self) -> dict:
+        """三态读取导入 Sidecar 待办；unknown 保留诊断证据，不按空列表覆盖。"""
+        from .core.sidecar_state import (parse_import_pending_value,
+                                         preserve_pending_state_evidence)
+        try:
+            raw = self.get_setting("sidecar_import_pending", "")
+        except Exception as exc:
+            return {"status": "unknown", "items": [],
+                    "error": "read failed: %s" % exc, "raw": None,
+                    "evidence": ""}
+        st = parse_import_pending_value(raw)
+        if st["status"] == "unknown":
+            st["evidence"] = preserve_pending_state_evidence(
+                self.root, raw, st["error"])
+        else:
+            st["evidence"] = ""
+        return st
+
+    def _sidecar_import_pending_load(self) -> list[dict]:
+        from .core.sidecar_state import SidecarPendingStateError
+        st = self._sidecar_import_pending_load_state()
+        if st["status"] == "unknown":
+            raise SidecarPendingStateError(
+                "sidecar import pending state unknown: %s%s" % (
+                    st.get("error") or "unknown",
+                    " (evidence: %s)" % st["evidence"]
+                    if st.get("evidence") else ""))
+        return [dict(x) for x in st["items"]]
+
+    def _sidecar_import_pending_save(self, items, *, commit=False):
+        """原子写入待办清单（JSON 列表，写入当前事务；commit=True 时提交）。"""
+        data = json.dumps(list(items), ensure_ascii=False,
+                          separators=(",", ":"))
+        self.conn.execute(
+            "INSERT INTO settings(key,value) VALUES('sidecar_import_pending',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (data,))
+        if commit:
+            self.conn.commit()
+
+    def _sidecar_import_pending_add(self, entries, *, commit=True) -> int:
+        """追加待办条目（BEGIN IMMEDIATE 读改写，按 photo_id/hash/folder 去重）。
+
+        返回实际新增条数；同一事务内完成读取/合并/写入，崩溃回滚保留旧值。
+        """
+        from .core.sidecar_state import import_pending_key
+        normalized = []
+        for e in entries or []:
+            if not isinstance(e, dict):
+                raise ValueError("pending entry must be object")
+            pid = e.get("photo_id")
+            fh = e.get("file_hash")
+            sf = e.get("source_folder")
+            if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+                raise ValueError("invalid pending photo_id: %r" % (pid,))
+            if not isinstance(fh, str) or not fh.strip():
+                raise ValueError("invalid pending file_hash")
+            if not isinstance(sf, str) or not sf.strip():
+                raise ValueError("invalid pending source_folder")
+            normalized.append({"photo_id": int(pid), "file_hash": fh,
+                               "source_folder": sf})
+        if not normalized:
+            return 0
+        conn = self.conn
+        started = False
+        try:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+                started = True
+            cur_items = self._sidecar_import_pending_load()
+            existing = {import_pending_key(x["photo_id"], x["file_hash"],
+                                           x["source_folder"])
+                        for x in cur_items}
+            added = 0
+            for it in normalized:
+                k = import_pending_key(it["photo_id"], it["file_hash"],
+                                       it["source_folder"])
+                if k in existing:
+                    continue
+                cur_items.append(it)
+                existing.add(k)
+                added += 1
+            if added:
+                self._sidecar_import_pending_save(cur_items)
+            if commit:
+                conn.commit()
+            return added
+        except Exception:
+            try:
+                if started or conn.in_transaction:
+                    conn.rollback()
+            except Exception:
+                pass
+            raise
+
+    def _sidecar_import_pending_remove(self, entries, *, commit=True) -> int:
+        """原子移除已完成待办条目（只移除显式匹配键，保留并发新增条目）。"""
+        from .core.sidecar_state import import_pending_key
+        remove_keys = set()
+        for e in entries or []:
+            try:
+                remove_keys.add(import_pending_key(
+                    e["photo_id"], e["file_hash"], e["source_folder"]))
+            except Exception:
+                continue
+        if not remove_keys:
+            return 0
+        conn = self.conn
+        started = False
+        try:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+                started = True
+            cur_items = self._sidecar_import_pending_load()
+            kept = []
+            for x in cur_items:
+                try:
+                    k = import_pending_key(x["photo_id"], x["file_hash"],
+                                           x["source_folder"])
+                except Exception:
+                    k = None
+                if k in remove_keys:
+                    continue
+                kept.append(x)
+            removed = len(cur_items) - len(kept)
+            if removed:
+                self._sidecar_import_pending_save(kept)
+            if commit:
+                conn.commit()
+            return removed
+        except Exception:
+            try:
+                if started or conn.in_transaction:
+                    conn.rollback()
+            except Exception:
+                pass
+            raise
+
+    def _sidecar_import_pending_mark_failed(self, entries, *, commit=True) -> int:
+        """为失败待办累积 attempts/last_error（保留条目，不静默丢弃）。"""
+        from .core.sidecar_state import import_pending_key
+        marks = {}
+        for e in entries or []:
+            try:
+                k = import_pending_key(e["photo_id"], e["file_hash"],
+                                       e["source_folder"])
+            except Exception:
+                continue
+            marks[k] = str(e.get("error") or e.get("last_error") or "failed")
+        if not marks:
+            return 0
+        conn = self.conn
+        started = False
+        try:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+                started = True
+            cur_items = self._sidecar_import_pending_load()
+            changed = 0
+            out = []
+            for x in cur_items:
+                try:
+                    k = import_pending_key(x["photo_id"], x["file_hash"],
+                                           x["source_folder"])
+                except Exception:
+                    out.append(x)
+                    continue
+                if k in marks:
+                    y = dict(x)
+                    y["attempts"] = int(y.get("attempts") or 0) + 1
+                    y["last_error"] = marks[k]
+                    out.append(y)
+                    changed += 1
+                else:
+                    out.append(x)
+            if changed:
+                self._sidecar_import_pending_save(out)
+            if commit:
+                conn.commit()
+            return changed
+        except Exception:
+            try:
+                if started or conn.in_transaction:
+                    conn.rollback()
+            except Exception:
+                pass
+            raise
+
     def _dirty_dirs_for(self, photo_ids=None, record_id=None, spot_id=None,
                         paths=None) -> list[str]:
         import os
