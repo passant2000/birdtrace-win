@@ -1,0 +1,140 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_import_enh.py D:\tmp2\_r1r2_reg_runs\verify_import_enh
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] T1 should_stop: 第10张后停→入库10张且cancelled
+  ✓ 30张合成图就绪 (got 30)
+  ✓ 入库10张 (got 10)
+  ✓ stats 带 cancelled=True
+  ✓ stats.new_ids=10张 (got 10)
+  ✓ 已入库的照片保留(库内10张)
+  ✓ 批次计数=实际入库数
+  ✓ 正常导入(未停)不带 cancelled
+  ✓ new_ids=本批新入库照片id
+[2] T1 ImportThread.request_stop: 启动前停→0张且cancelled
+  ✓ done信号已回传
+  ✓ 置位即停: added=0且cancelled (got added=0, cancelled=True)
+  ✓ 已入库的保留(仍11张)
+[3] T1 取消导入按钮: 已取消状态+挂点询问照常
+  ✓ 导入期间显示「取消导入」按钮
+  ✓ 导入进行中(已过10张, 处在可取消窗口)
+  ✓ 点击后 request_stop 已置位
+  ✓ done信号已回传
+  ✓ stats.cancelled=True (got True)
+  ✓ 取消前已入库≥10张 (added=10)
+  ✓ 已入库的照片保留
+  ✓ 状态=「已取消：已导入 n 张后停止」 (got '已取消：已导入 10 张后停止')
+  ✓ 导入结束后取消按钮隐藏
+  ✓ 取消后的挂点询问照常发生(未被跳过)
+[4] T2 拖拽: 文件列表/文件夹→来源与预览生效
+  ✓ 全是文件→文件设源流程 (got 3)
+  ✓ 来源文案=文件流程 (3 个文件 · 扫描到 3 张照片，预览在后台生成，可直接开始导入)
+  ✓ 开始导入按钮已放开
+  ✓ 预览线程完成
+  ✓ 预览线程完成
+  ✓ 文件夹→文件夹流程扫到2张 (got 2)
+  ✓ 来源文案=文件夹流程 (文件夹 t2folder（含子文件夹） · 扫描到 2 张照片，预览在后台生成，可直接开始导入)
+  ✓ 预览线程完成
+  ✓ 混合拖入: 取第一个文件夹
+  ✓ 拖入受支持图片→接受
+  ✓ 预览线程完成
+  ✓ dropEvent→accept_dropped_paths 生效
+  ✓ 无关文件→忽略
+[5] T3 常用目录自动扫描: 角标/首页数字/内嵌提示/导入后清除
+  ✓ 后台扫描线程已收尾
+  ✓ 导航角标「导入  ● 3」 (got '导入  ● 3')
+  ✓ 首页数字=3 (got 3)
+  ✓ 导入页顶部内嵌提示出现
+  ✓ 提示文案 (got '常用目录发现 3 张新照片')
+  ✓ 预览线程完成
+  ✓ 「去导入」填入目录并开始预览 (文件夹 roots（含子文件夹） · 扫描到 3 张照片，预览在后台生成，可直接开始导入)
+  ✓ 点「去导入」后提示收起
+  ✓ 角标复原 (got '导入')
+  ✓ 首页数字清零
+  ✓ 用户导入过后提示清除
+[6] T4 导入小结: new_ids/数字/生涯新种(A、B、C、D场景)
+  ✓ 没有待小结批次时不弹
+  ✓ b1 导入线程完成
+  ✓ 批次1入库5张 (got 5)
+  ✓ stats.new_ids=本批新入库的5个id
+  ✓ 导入页登记待小结批次
+  ✓ recognition_finished→弹出导入小结
+  ✓ 小结对应批次 (got 5)
+  ✓ 导入张数=5 (got 5)
+  ✓ 识别出鸟种=3(A/B/D) (got 3)
+  ✓ 待复核=1 (got 1)
+  ✓ 没识别出鸟=1 (got 1)
+  ✓ 批次1生涯新种=A/B/D (got {'abbsta2', 'abbbab1', 'aakspa1'})
+  ✓ 生涯新种非空→庆祝文案
+  ✓ 有待复核→「去待复核」按钮出现
+  ✓ 「去待复核」切到待复核页
+  ✓ 小结每批只弹一次(再次信号不重复)
+  ✓ b2 导入线程完成
+  ✓ 批次2入库2张 (got 2)
+  ✓ 批次2小结弹出
+  ✓ 导入张数=2 (got 2)
+  ✓ 鸟种数=2(C/D) (got 2)
+  ✓ 待复核=0 (got 0)
+  ✓ 没识别出鸟=0 (got 0)
+  ✓ 批次2生涯新种只有C (got ['abbboo2'])
+  ✓ C首见日期=2026-05-01 (got 2026-05-01 08:00:00)
+  ✓ D首见已被提前到2026-01-02 (got 2026-01-02 08:00:00)
+  ✓ 无待复核→无「去待复核」按钮
+  ✓ C为新种→庆祝文案
+  ✓ 重复导入线程完成
+  ✓ 重复导入全跳过 (added=0, dup=5)
+  ✓ 全重复跳过→不登记待小结
+  ✓ 全重复跳过→不弹小结
+  ✓ b3 导入线程完成
+  ✓ 批次3入库1张 (got 1)
+  ✓ 批次3小结弹出
+  ✓ 批次3生涯新种为空(A此前已见)
+  ✓ 无庆祝文案
+  ✓ 数字=1张/1种 (got 1/1)
+[7] 过片打星: b_cull/chk_auto_cull/auto_cull_after_import路由
+  ✓ 小结出现「过片打星…」按钮
+  ✓ 有待复核→「去待复核」保持主按钮, b_cull普通样式
+  ✓ _cull_ids=本批new_ids (5张)
+  ✓ 勾选初值=设置0→未勾
+  ✓ 勾上→设置auto_cull_after_import=1立即落库
+  ✓ 点「过片打星…」→小结关闭并走timeline._open_cull(ids)
+  ✓ 无待复核→「过片打星…」成为主按钮
+  ✓ new_ids没给→按batch_id兜底查整批
+  ✓ 导入页有「直接进入过片」勾选
+  ✓ refresh后导入页勾选态与设置同步(勾上)
+  ✓ showEvent后勾选态同步(取消)——小结里改过回页面也对上
+  ✓ 设置=1→不弹导入小结
+  ✓ 设置=1→识别收尾直接进过片(时间线路径)
+  ✓ 有时间线→优先走时间线(不就地构造CullDialog)
+  ✓ 兜底路径同样不弹小结
+  ✓ 无timeline→就地构造CullDialog(本批ids)
+  ✓ 兜底结束后发library_changed
+  ✓ 设置=0→恢复照常弹导入小结
+  ✓ EN「过片打星…」用&&转义 (got 'Cull && rate…')
+  ✓ EN勾选文本无未转义裸& ('Go straight to culling after import and ID')
+  ✓ EN宽度≥起步520 (w=520)
+  ✓ [EN/无待复核] 按钮文字不截断 (Create day's haul card: 184≥max(184, 148+18))
+  ✓ [EN/无待复核] 按钮文字不截断 (Cull & rate…: 146≥max(146, 94+18))
+  ✓ [EN/无待复核] 按钮文字不截断 (Done: 73≥max(73, 37+18))
+  ✓ EN四按钮行不被固定宽度压紧 (w=674≥520)
+  ✓ [EN/有待复核] 按钮文字不截断 (Create day's haul card: 184≥max(184, 148+18))
+  ✓ [EN/有待复核] 按钮文字不截断 (Cull & rate…: 119≥max(119, 83+18))
+  ✓ [EN/有待复核] 按钮文字不截断 (Go to pending review: 214≥max(214, 162+18))
+  ✓ [EN/有待复核] 按钮文字不截断 (Done: 73≥max(73, 37+18))
+  ✓ [ZH/有待复核] 按钮文字不截断 (生成今日收获卡: 134≥max(134, 98+18))
+  ✓ [ZH/有待复核] 按钮文字不截断 (过片打星…: 103≥max(103, 67+18))
+  ✓ [ZH/有待复核] 按钮文字不截断 (去待复核: 112≥max(112, 60+18))
+  ✓ [ZH/有待复核] 按钮文字不截断 (完成: 64≥max(64, 28+18))
+[8] 静态检查
+app/ui/import_page.py:42: 裸中文«不支持版本»  (入 t()/sname() 或行尾加 # i18n:ok)
+
+I18N_STATIC 1 处待处理
+  ✗ tools/check_i18n_static.py 退出码=1
+UNDEF_CANDIDATES=0 FILES=121 SKIPPED_STAR_IMPORT=0
+  ✓ tools/check_undef_names.py 退出码=0
+DEAD_BLOCKS=0 FILES=355
+  ✓ tools/check_dead_code.py 退出码=0
+
+FAILED
+
+EXIT_CODE=1
+ELAPSED=19.56s

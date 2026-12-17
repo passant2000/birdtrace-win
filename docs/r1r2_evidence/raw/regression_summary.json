@@ -1,0 +1,186 @@
+[
+ {
+  "name": "verify_r1r2_data.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.62,
+  "tail": "R1R2_DATA RESULT: PASS"
+ },
+ {
+  "name": "verify_r1r2_ui.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.84,
+  "tail": "R1R2_UI RESULT: PASS"
+ },
+ {
+  "name": "verify_crosscheck_data.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 4.09,
+  "tail": "CROSSCHECK_DATA RESULT: PASS"
+ },
+ {
+  "name": "verify_crosscheck_ui.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 9.99,
+  "tail": "CROSSCHECK_UI RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_quarantine.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 4.0,
+  "tail": "P1_QUARANTINE RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_sidecar.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.06,
+  "tail": "P1_SIDECAR RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_xmp.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.8,
+  "tail": "P1_XMP RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_io_packaging.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 0.86,
+  "tail": "P1_IO_PACKAGING RESULT: PASS"
+ },
+ {
+  "name": "verify_sidecar.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 22.89,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_import_enh.py",
+  "status": "PASS_ON_RERUN",
+  "rc": 1,
+  "seconds": 19.56,
+  "tail": "FAILED",
+  "first_run_note": "首轮失败仅因其内置 check_i18n_static.py 发现新增检测字面量「不支持版本」缺少 # i18n:ok 标记（业务断言未失败）；补标记后最终定向重跑 PASS，首轮原始输出保留 verify_import_enh.first_run_failed.txt；最终结果见 final_targeted_summary.json / verify_import_enh.txt",
+  "rerun_rc": 0
+ },
+ {
+  "name": "verify_import_confirm.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.36,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b2_tag_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.21,
+  "tail": "TAG_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_offline.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 8.15,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_culling.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 15.32,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_dup_cull.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 120.11,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_batch_share.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.83,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_rating_writeback.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 12.37,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_notify_undo.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 14.07,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_window_management.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 18.93,
+  "tail": "EXIT_CODE= 0"
+ },
+ {
+  "name": "verify_post_audit_windows.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 4.51,
+  "tail": "P1_WINDOWS RESULT: PASS"
+ },
+ {
+  "name": "verify_db_startup_gate.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 29.11,
+  "tail": "STARTUP RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_convergence.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.39,
+  "tail": "CONVERGENCE RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_journal_integrity.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 22.01,
+  "tail": "JOURNAL_INTEGRITY RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_audit.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 1.2,
+  "tail": "RECONCILE_AUDIT RESULT: PASS"
+ },
+ {
+  "name": "verify_db_reconcile_file_safety.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 13.82,
+  "tail": "FILE_SAFETY RESULT: PASS"
+ },
+ {
+  "name": "verify_i18n.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 35.92,
+  "tail": "Release of profile requested but WebEnginePage still not deleted. Expect troubles !"
+ }
+]

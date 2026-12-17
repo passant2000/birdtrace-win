@@ -607,12 +607,38 @@ def apply_entry(lib, photo_id: int, entry: dict) -> dict:
     return done
 
 
+def _partial_result(pid, fh, src_dir, done) -> dict:
+    codes = list(done.get("unrecognized_codes") or [])
+    skipped = int(done.get("records_skipped") or 0)
+    diag = done.get("diagnostic") or (
+        "partially restored sidecar records; skipped %d record(s); "
+        "unrecognized species codes: %s"
+        % (skipped, ", ".join(codes) if codes else "(none)"))
+    return {"photo_id": int(pid), "file_hash": fh, "folder": str(src_dir),
+            "unrecognized_codes": codes, "records_skipped": skipped,
+            "diagnostic": diag}
+
+
+def _failed_records_result(pid, fh, src_dir, done) -> dict:
+    codes = list(done.get("unrecognized_codes") or [])
+    return {
+        "photo_id": int(pid), "file_hash": fh, "folder": str(src_dir),
+        "error": "unrecognized sidecar species codes: %s"
+                 % (", ".join(codes) or "(none)"),
+        "unrecognized_codes": codes,
+        "records_skipped": int(done.get("records_skipped") or 0),
+        "diagnostic": done.get("diagnostic") or "",
+    }
+
+
 def apply_for_imports(lib, items: list[tuple[int, str, str]]) -> dict:
     """导入后回填: items=[(photo_id, file_hash, 源文件夹)]。
-    返回 {"restored", "spots", "folders", "failed"}；单条校验/写入失败
-    只回滚该条并记录 photo_id/原因，不中断其他照片导入。"""
+    返回 {"restored", "spots", "folders", "failed", "partial"}；单条校验/
+    写入失败只回滚该条并记录 photo_id/原因，不中断其他照片导入。
+    R2: 部分识别/全部未知/未知 major 都保留可诊断结果供导入界面展示。"""
     cache: dict[str, dict] = {}
-    out = {"restored": 0, "spots": 0, "folders": 0, "failed": []}
+    out = {"restored": 0, "spots": 0, "folders": 0, "failed": [],
+           "partial": []}
     for pid, fh, src_dir in items:
         key = os.path.normcase(os.path.normpath(src_dir))
         if key not in cache:
@@ -673,13 +699,13 @@ def apply_for_imports(lib, items: list[tuple[int, str, str]]) -> dict:
             continue
         if done["records"]:
             out["restored"] += 1
+            if done.get("records_status") == "partial" \
+                    or done.get("unrecognized"):
+                out["partial"].append(
+                    _partial_result(pid, fh, src_dir, done))
         elif done.get("unsupported"):
-            out["failed"].append({
-                "photo_id": int(pid), "file_hash": fh,
-                "folder": str(src_dir),
-                "error": "unrecognized sidecar species codes: %s"
-                         % (", ".join(done.get("unrecognized_codes") or [])
-                            or "(none)")})
+            out["failed"].append(
+                _failed_records_result(pid, fh, src_dir, done))
         if done["spot"]:
             out["spots"] += 1
     return out

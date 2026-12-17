@@ -21,11 +21,15 @@ from pathlib import Path
 
 from ..i18n import t
 from .db_safety import sha256_file, write_replace_atomic
-from .fs_safety import InterProcessFileLock, norm_key
+from .fs_safety import (InterProcessFileLock, canonical_path,
+                        is_reparse_point, norm_key)
 
 JOURNAL_DIR_NAME = "quarantine_ops"
 LOCK_NAME = ".lock"
 LOCK_WAIT = 5.0
+# A5/R1: 合法隔离目录名（中文/英文界面切换后历史日志仍可恢复）
+_QUARANTINE_DIR_NAMES = ("隔离区", "Quarantine")
+_QP_TMP_SUFFIX_RE = re.compile(r"^[0-9a-fA-F]{4,32}$")
 
 
 def _journal_dir(root) -> Path:
@@ -36,10 +40,21 @@ def _journal_path(root, op_id) -> Path:
     return _journal_dir(root) / (op_id + ".json")
 
 
+def _strip_private(obj):
+    """R1: 内存里的校验上下文 (_allowed_dirs 等) 不写入磁盘日志。"""
+    if isinstance(obj, dict):
+        return {k: _strip_private(v) for k, v in obj.items()
+                if not (isinstance(k, str) and k.startswith("_"))}
+    if isinstance(obj, list):
+        return [_strip_private(x) for x in obj]
+    return obj
+
+
 def _write_journal(root, op: dict):
     jd = _journal_dir(root)
     jd.mkdir(parents=True, exist_ok=True)
-    data = json.dumps(op, ensure_ascii=False, indent=1).encode("utf-8")
+    data = json.dumps(_strip_private(op), ensure_ascii=False,
+                      indent=1).encode("utf-8")
     write_replace_atomic(_journal_path(root, op["op_id"]), data)
 
 
@@ -125,37 +140,141 @@ def _move_file_verified(src: Path, dst: Path, sha: str, size: int) -> str:
     return "cross_volume"
 
 
-def _cleanup_tmp(paths):
+def _reparse_in_path(path) -> bool:
+    """R1: 路径自身或任一现存祖先是否符号链接/junction/reparse point。"""
+    try:
+        p = Path(os.path.abspath(str(path)))
+    except Exception:
+        return True
+    cur = p
+    for _ in range(512):
+        try:
+            if os.path.lexists(str(cur)) and is_reparse_point(cur):
+                return True
+        except Exception:
+            return True
+        parent = cur.parent
+        if parent == cur:
+            return False
+        cur = parent
+    return True
+
+
+def _allowed_dir_list(allowed_dirs) -> list[str]:
+    out = []
+    for d in allowed_dirs or []:
+        try:
+            out.append(norm_key(Path(d)))
+        except Exception:
+            continue
+    return out
+
+
+def _in_allowed_dir(allowed_dirs, parent) -> bool:
+    allowed = _allowed_dir_list(allowed_dirs)
+    if not allowed:
+        return False
+    try:
+        key = norm_key(Path(parent))
+    except Exception:
+        return False
+    return key in allowed
+
+
+def _valid_qpart_name(name: str, dst_name: str) -> bool:
+    prefix = "." + str(dst_name) + ".qpart-"
+    if not isinstance(name, str) or not name.startswith(prefix):
+        return False
+    suffix = name[len(prefix):]
+    return bool(_QP_TMP_SUFFIX_RE.match(suffix))
+
+
+def _validate_tmp_value(tmp_value, dst_value) -> str:
+    """R1: tmp 必须位于已验证目标文件的同目录且符合受管 .qpart 命名。"""
+    if tmp_value is None:
+        return ""
+    if not _valid_abs_path(tmp_value):
+        return "tmp invalid path"
+    try:
+        tmp = Path(tmp_value)
+        dst = Path(dst_value)
+    except Exception:
+        return "tmp invalid path"
+    if str(tmp_value).endswith(("/", "\\")) or not tmp.name \
+            or tmp.name in (".", ".."):
+        return "tmp invalid filename"
+    if _reparse_in_path(tmp_value):
+        return "tmp path contains symlink/junction/reparse point"
+    try:
+        same_parent = norm_key(tmp.parent) == norm_key(dst.parent)
+    except Exception:
+        return "tmp path normalization failed"
+    if not same_parent:
+        return "tmp is outside verified operation directory: %s" % tmp
+    if not _valid_qpart_name(tmp.name, dst.name):
+        return "tmp filename is not a legal managed temp name: %s" % tmp.name
+    return ""
+
+
+def _cleanup_tmp(paths, allowed_dirs=None, dst_path=None):
+    """R1: 仅清理经过验证的操作目录内、匹配受管命名的临时文件。"""
+    if dst_path is None or not _in_allowed_dir(
+            allowed_dirs, Path(dst_path).parent):
+        return
     for tmp in paths or []:
         if not tmp:
             continue
+        perr = _validate_tmp_value(tmp, dst_path)
+        if perr:
+            continue
         try:
             p = Path(tmp)
-            if p.name.startswith(".") and ".qpart-" in p.name and p.is_file():
+            if p.is_file() and not is_reparse_point(p):
                 p.unlink()
         except OSError:
             pass
 
 
-def _cleanup_qparts_for(f: dict):
+def _cleanup_qparts_for(f: dict, allowed_dirs=None):
+    """R1: 只在已验证的操作目录清理受管 .qpart 临时文件，不再仅凭日志 dst 清理。"""
+    if not allowed_dirs:
+        return
     try:
         dst = Path(f["dst"])
-        prefix = "." + dst.name + ".qpart-"
-        if dst.parent.is_dir():
-            for p in dst.parent.glob(prefix + "*"):
-                try:
-                    if p.is_file():
-                        p.unlink()
-                except OSError:
-                    pass
+        if not _in_allowed_dir(allowed_dirs, dst.parent):
+            return
+        if _reparse_in_path(dst.parent):
+            return
+        if not dst.parent.is_dir():
+            return
+        for p in dst.parent.iterdir():
+            if not _valid_qpart_name(p.name, dst.name):
+                continue
+            try:
+                if p.is_file() and not is_reparse_point(p):
+                    p.unlink()
+            except OSError:
+                pass
     except OSError:
         pass
 
 
-def _file_rollback(f: dict) -> str:
-    """把单个已移动/复制的文件恢复原位；返回错误消息（空串=成功）。"""
+def _file_rollback(f: dict, allowed_dirs=None) -> str:
+    """把单个已移动/复制的文件恢复原位；返回错误消息（空串=成功）。
+
+    R1: 无已验证操作目录上下文 / 路径含链接或越界时 fail closed，不移动不删除。
+    """
+    if not allowed_dirs:
+        return "cannot rollback: missing validated operation directory context"
     src = Path(f["src"])
     dst = Path(f["dst"])
+    if not _in_allowed_dir(allowed_dirs, dst.parent):
+        return "cannot rollback: destination outside verified operation directory: %s" % dst
+    if _reparse_in_path(src) or _reparse_in_path(dst):
+        return "cannot rollback: symlink/junction/reparse point in path"
+    tmperr = _validate_tmp_value(f.get("tmp"), f["dst"])
+    if tmperr:
+        return "cannot rollback: %s" % tmperr
     sha = f["sha256"]
     size = f["size"]
     mode = f.get("mode") or (
@@ -179,8 +298,8 @@ def _file_rollback(f: dict) -> str:
             os.remove(str(dst))
         elif not dst_e and not src_e:
             return "both source and destination missing: %s" % src
-        _cleanup_tmp([f.get("tmp")])
-        _cleanup_qparts_for(f)
+        _cleanup_tmp([f.get("tmp")], allowed_dirs, f["dst"])
+        _cleanup_qparts_for(f, allowed_dirs)
         f["tmp"] = None
         return ""
     except OSError as exc:
@@ -188,20 +307,36 @@ def _file_rollback(f: dict) -> str:
 
 
 def _rollback_entry_files(entry: dict) -> list[str]:
+    allowed = entry.get("_allowed_dirs")
+    if not allowed:
+        return ["cannot rollback: missing validated operation directory context"]
     errs = []
     for f in reversed(entry.get("files") or []):
-        err = _file_rollback(f)
+        err = _file_rollback(f, allowed)
         if err:
             errs.append(err)
     return errs
 
 
 def _cleanup_committed_entry(entry: dict):
-    """DB 已确认提交后：跨卷清理源文件（校验哈希一致才删）；同卷无源可删。"""
+    """DB 已确认提交后：跨卷清理源文件（校验哈希一致才删）；同卷无源可删。
+
+    R1: 必须带经过验证的 allowed_dirs；路径含链接/越界/临时文件不合法时 fail closed。
+    """
+    allowed = entry.get("_allowed_dirs")
+    if not allowed:
+        raise OSError("unvalidated cleanup context for committed quarantine entry")
     warnings = []
     for f in entry.get("files") or []:
         src = Path(f["src"])
         dst = Path(f["dst"])
+        if not _in_allowed_dir(allowed, dst.parent):
+            raise OSError("committed destination outside verified operation directory: %s" % dst)
+        if _reparse_in_path(src) or _reparse_in_path(dst):
+            raise OSError("committed path contains symlink/junction/reparse point")
+        tmperr = _validate_tmp_value(f.get("tmp"), f["dst"])
+        if tmperr:
+            raise OSError("invalid temp path in committed entry: %s" % tmperr)
         if not _verify_file(dst, f["sha256"], f["size"]):
             raise OSError("committed destination missing/changed: %s" % dst)
         if f.get("mode") == "cross_volume":
@@ -221,8 +356,8 @@ def _cleanup_committed_entry(entry: dict):
                 warnings.append("source still exists after DB commit: %s" % src)
             else:
                 f["state"] = "source_cleaned"
-        _cleanup_tmp([f.get("tmp")])
-        _cleanup_qparts_for(f)
+        _cleanup_tmp([f.get("tmp")], allowed, f["dst"])
+        _cleanup_qparts_for(f, allowed)
         f["tmp"] = None
     return warnings
 
@@ -447,8 +582,206 @@ def _valid_abs_path(v) -> bool:
         return False
 
 
-def _validate_journal_op(jp: Path, op) -> str:
-    """A5: 严格校验隔离区操作日志顶层与每个 entry/file。返回错误串（空=有效）。"""
+def _row_value(row, key):
+    try:
+        return row[key]
+    except Exception:
+        return None
+
+
+def _same_journal_path(a, b) -> bool:
+    if not _valid_abs_path(a) or not _valid_abs_path(b):
+        return False
+    try:
+        return norm_key(a) == norm_key(b)
+    except Exception:
+        return False
+
+
+def _safe_file_component(v) -> bool:
+    if not isinstance(v, str) or not v.strip() or str(v).endswith(("/", "\\")):
+        return False
+    try:
+        p = Path(v)
+        return bool(p.name) and p.name not in (".", "..")
+    except Exception:
+        return False
+
+
+def _is_legal_move_dst(root, op_id, dst) -> bool:
+    if not _valid_abs_path(dst) or not _safe_file_component(dst):
+        return False
+    if _reparse_in_path(dst):
+        return False
+    try:
+        dstp = Path(dst)
+        parent_key = norm_key(dstp.parent)
+        rootp = Path(root)
+        croot = canonical_path(rootp)
+        cdst = canonical_path(dstp)
+        if norm_key(cdst) == norm_key(croot):
+            return False
+        try:
+            if os.path.commonpath([norm_key(croot), norm_key(cdst)]) \
+                    != norm_key(croot):
+                return False
+        except ValueError:
+            return False
+        for lang in _QUARANTINE_DIR_NAMES:
+            exp = rootp / lang / op_id
+            if parent_key == norm_key(exp):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _validate_move_semantics(lib, op, entry) -> str:
+    """R1: move 日志路径归属校验（DB 路径 + 本次 op 隔离目录）。"""
+    root = Path(lib.root)
+    pid = entry["photo_id"]
+    files = entry["files"]
+    by_role = {f["role"]: f for f in files}
+    fm = by_role.get("main")
+    fr = by_role.get("raw")
+    if fm is None:
+        return "move entry missing main file"
+    for f in files:
+        if not _safe_file_component(f.get("src")):
+            return "move source has invalid filename: %r" % (f.get("src"),)
+        if not _safe_file_component(f.get("dst")):
+            return "move destination has invalid filename: %r" % (f.get("dst"),)
+        if _reparse_in_path(f["src"]) or _reparse_in_path(f["dst"]):
+            return "move path contains symlink/junction/reparse point"
+        if not _is_legal_move_dst(root, op["op_id"], f["dst"]):
+            return "move dst is outside this quarantine operation directory: %s" % f["dst"]
+        terr = _validate_tmp_value(f.get("tmp"), f["dst"])
+        if terr:
+            return terr
+
+    prow = lib.conn.execute(
+        "SELECT path, raw_path FROM photos WHERE id=?", (pid,)).fetchone()
+    if not prow:
+        return "move photo_id %s not found in database" % pid
+    db_path = prow["path"]
+    db_raw = _row_value(prow, "raw_path")
+    if not _valid_abs_path(db_path):
+        return "database photo path is invalid"
+    qrows = lib.conn.execute(
+        "SELECT id, photo_id, op_no, quar_path, orig_path, restored_at, "
+        "raw_quar_path, raw_orig_path FROM quarantine "
+        "WHERE op_no=? AND photo_id=?", (op["op_id"], pid)).fetchall()
+    if len(qrows) > 1:
+        return "multiple quarantine records for move op/photo"
+    qrow = qrows[0] if qrows else None
+
+    main_src_match = _same_journal_path(fm["src"], db_path)
+    main_dst_match = _same_journal_path(fm["dst"], db_path)
+    if main_src_match:
+        # 未提交状态：DB 仍指向原路径，且不应有本 op 的隔离记录
+        if qrow is not None:
+            return "move photo path is original but quarantine record already exists"
+        if db_raw:
+            if fr is None:
+                return "move journal missing raw entry for database raw_path"
+            if not _same_journal_path(fr["src"], db_raw):
+                return "move raw src does not match database raw_path"
+        else:
+            if fr is not None:
+                return "move journal has raw entry but database raw_path is empty"
+    elif main_dst_match:
+        # 已提交状态：DB 指向隔离目标，必须有匹配的 quarantine 记录
+        if qrow is None:
+            return "move dst matches photo path but quarantine record is missing"
+        if not _same_journal_path(qrow["orig_path"], fm["src"]):
+            return "move main src does not match quarantine.orig_path"
+        if not _same_journal_path(qrow["quar_path"], fm["dst"]):
+            return "move main dst does not match quarantine.quar_path"
+        rq = _row_value(qrow, "raw_quar_path")
+        ro = _row_value(qrow, "raw_orig_path")
+        if db_raw:
+            if fr is None:
+                return "move journal missing raw entry for committed raw_path"
+            if not _same_journal_path(fr["dst"], db_raw):
+                return "move raw dst does not match database raw_path"
+            if not (rq and ro and _same_journal_path(fr["src"], ro)
+                    and _same_journal_path(fr["dst"], rq)):
+                return "move raw paths do not match quarantine RAW record"
+        else:
+            if fr is not None:
+                return "move journal has raw entry but database raw_path is empty"
+            if rq or ro:
+                return "quarantine RAW record present but database raw_path is empty"
+    else:
+        return "move main src/dst does not match database photo path"
+    return ""
+
+
+def _validate_restore_semantics(lib, op, entry) -> str:
+    """R1: restore 日志路径归属校验（quarantine 记录逐项 + 照片记录）。"""
+    pid = entry["photo_id"]
+    qid = entry["qid"]
+    qrow = lib.conn.execute(
+        "SELECT id, photo_id, op_no, quar_path, orig_path, restored_at, "
+        "raw_quar_path, raw_orig_path FROM quarantine WHERE id=?",
+        (qid,)).fetchone()
+    if not qrow:
+        return "restore qid %s not found in quarantine database" % qid
+    if qrow["photo_id"] is None or int(qrow["photo_id"]) != int(pid):
+        return "restore photo_id %s does not match quarantine record" % pid
+    files = entry["files"]
+    by_role = {f["role"]: f for f in files}
+    fm = by_role.get("main")
+    fr = by_role.get("raw")
+    if fm is None:
+        return "restore entry missing main file"
+    for f in files:
+        if not _safe_file_component(f.get("src")):
+            return "restore source has invalid filename: %r" % (f.get("src"),)
+        if not _safe_file_component(f.get("dst")):
+            return "restore destination has invalid filename: %r" % (f.get("dst"),)
+        if _reparse_in_path(f["src"]) or _reparse_in_path(f["dst"]):
+            return "restore path contains symlink/junction/reparse point"
+        terr = _validate_tmp_value(f.get("tmp"), f["dst"])
+        if terr:
+            return terr
+    if not _same_journal_path(fm["src"], qrow["quar_path"]):
+        return "restore main src does not match quarantine.quar_path"
+    if not _same_journal_path(fm["dst"], qrow["orig_path"]):
+        return "restore main dst does not match quarantine.orig_path"
+    rq = _row_value(qrow, "raw_quar_path")
+    ro = _row_value(qrow, "raw_orig_path")
+    if rq or ro:
+        if not (rq and ro):
+            return "quarantine RAW path pair is incomplete"
+        if fr is None:
+            return "restore journal missing raw entry for quarantine RAW paths"
+        if not _same_journal_path(fr["src"], rq):
+            return "restore raw src does not match quarantine.raw_quar_path"
+        if not _same_journal_path(fr["dst"], ro):
+            return "restore raw dst does not match quarantine.raw_orig_path"
+    elif fr is not None:
+        return "restore journal has raw entry but quarantine record has no RAW paths"
+    prow = lib.conn.execute(
+        "SELECT path, raw_path FROM photos WHERE id=?", (pid,)).fetchone()
+    if not prow:
+        return "restore photo record missing from database"
+    db_path = prow["path"]
+    if not _valid_abs_path(db_path):
+        return "restore database photo path is invalid"
+    if not (_same_journal_path(db_path, fm["src"])
+            or _same_journal_path(db_path, fm["dst"])):
+        return "restore photo path inconsistent with quarantine record/journal"
+    if fr is not None:
+        db_raw = _row_value(prow, "raw_path")
+        if not db_raw or not (_same_journal_path(db_raw, fr["src"])
+                             or _same_journal_path(db_raw, fr["dst"])):
+            return "restore database raw_path inconsistent with journal"
+    return ""
+
+
+def _validate_journal_op(jp: Path, op, lib=None) -> str:
+    """A5/R1: 严格校验日志结构；传入 lib 时进一步校验路径归属/DB 一致性。"""
     if not isinstance(op, dict):
         return "journal root is not an object"
     fmt = op.get("format")
@@ -529,6 +862,39 @@ def _validate_journal_op(jp: Path, op) -> str:
                 return "entries[%d].files[%d].tmp invalid" % (i, j)
         if roles.count("main") != 1 or roles.count("raw") > 1:
             return "entries[%d].files role set invalid: %r" % (i, roles)
+    if lib is not None:
+        seen_paths = set()
+        for i, e in enumerate(entries):
+            if kind == "move":
+                err = _validate_move_semantics(lib, op, e)
+            else:
+                err = _validate_restore_semantics(lib, op, e)
+            if err:
+                return "entries[%d] semantic validation failed: %s" % (i, err)
+            for f in e["files"]:
+                for key in (norm_key(f["src"]), norm_key(f["dst"])):
+                    if key in seen_paths:
+                        return ("entries[%d] duplicates a file path across "
+                                "entries" % i)
+                    seen_paths.add(key)
+    else:
+        # 即使只调用结构校验器，也先做不依赖 DB 的路径归属/链接安全检查
+        root = (jp.parent.parent if jp.parent.name == JOURNAL_DIR_NAME
+                else jp.parent)
+        for i, e in enumerate(entries):
+            for f in e["files"]:
+                if _reparse_in_path(f["src"]) or _reparse_in_path(f["dst"]):
+                    return ("entries[%d] semantic validation failed: path "
+                            "contains symlink/junction/reparse point" % i)
+                terr = _validate_tmp_value(f.get("tmp"), f["dst"])
+                if terr:
+                    return ("entries[%d] semantic validation failed: %s"
+                            % (i, terr))
+                if kind == "move" and not _is_legal_move_dst(
+                        root, op_id, f["dst"]):
+                    return ("entries[%d] semantic validation failed: move dst "
+                            "is outside this quarantine operation directory"
+                            % i)
     return ""
 
 
@@ -551,6 +917,9 @@ def _recover_locked(lib) -> dict:
         out["errors"].append(
             "unresolved corrupt quarantine journal(s) preserved: %s"
             % ", ".join(legacy_corrupt))
+    # R1: 先校验全部日志；任一日志解析/路径归属校验失败时整体 fail closed：
+    # 不处理任何 journal、不移动/删除/清理任何文件、保留全部原件并返回诊断。
+    valid_ops = []
     for jp in sorted(jd.glob("*.json")):
         try:
             raw = jp.read_text(encoding="utf-8")
@@ -561,12 +930,27 @@ def _recover_locked(lib) -> dict:
             out["errors"].append(
                 "corrupt quarantine journal %s: %s" % (jp.name, exc))
             continue
-        verr = _validate_journal_op(jp, op)
+        verr = _validate_journal_op(jp, op, lib)
         if verr:
             out["ok"] = False
             out["errors"].append(
                 "invalid quarantine journal %s: %s" % (jp.name, verr))
             continue
+        try:
+            for entry in op["entries"]:
+                entry["_allowed_dirs"] = sorted({
+                    str(canonical_path(Path(f["dst"]).parent))
+                    for f in entry["files"]})
+        except Exception as exc:
+            out["ok"] = False
+            out["errors"].append(
+                "invalid quarantine journal %s: cannot derive operation "
+                "directory context: %s" % (jp.name, exc))
+            continue
+        valid_ops.append((jp, op))
+    if out["errors"]:
+        return out
+    for jp, op in valid_ops:
         changed = False
         for entry in op["entries"]:
             if entry.get("state") in ("done", "rolled_back"):
@@ -655,6 +1039,7 @@ def quarantine_move(lib, photo_ids: list[int]) -> dict:
                     "idx": idx, "photo_id": pid, "file_hash": r["file_hash"],
                     "raw_hash": (r["raw_hash"] if "raw_hash" in r.keys() else None),
                     "state": "planned", "files": files,
+                    "_allowed_dirs": [str(canonical_path(dest_dir))],
                 })
             except Exception as exc:
                 failed.append((pid, t("校验/准备失败: %s", "Validation/prepare failed: %s") % exc))
@@ -810,7 +1195,10 @@ def quarantine_restore(lib, qids: list[int]) -> dict:
                         "mode": "", "state": "planned", "tmp": None})
                 entries.append({"idx": idx, "qid": qid,
                                 "photo_id": q["photo_id"], "state": "planned",
-                                "files": files})
+                                "files": files,
+                                "_allowed_dirs": sorted({
+                                    str(canonical_path(Path(f["dst"]).parent))
+                                    for f in files})})
             except Exception as exc:
                 failed.append((qid, t("恢复准备失败: %s", "Restore prepare failed: %s") % exc))
         op["entries"] = entries

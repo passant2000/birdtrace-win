@@ -788,9 +788,13 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     # 识别完成后的flush会自动在新目录落一份。
     try:
         from .sidecar import apply_for_imports
-        stats["sidecar"] = apply_for_imports(lib, imported)
+        sidecar_res = apply_for_imports(lib, imported)
+        sidecar_res.setdefault("failed", [])
+        sidecar_res.setdefault("partial", [])
+        stats["sidecar"] = sidecar_res
     except Exception as exc:
-        stats["sidecar"] = {"restored": 0, "spots": 0, "folders": 0}
+        stats["sidecar"] = {"restored": 0, "spots": 0, "folders": 0,
+                            "failed": [], "partial": []}
         stats["warnings"].append(_warning("", "sidecar", exc))
     # 文件自带星级带入(2026-12-13): 其他软件(支持 XMP/EXIF 分级的软件/Windows 资源管理器等)
     # 写进照片文件的星级(xmp:Rating/EXIF Rating), 导入时一并带入。

@@ -1,0 +1,80 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_post_audit_quarantine.py D:\tmp2\_r1r2_final_runs\verify_post_audit_quarantine
+CWD: D:\tmp2\_impl_41
+
+[1] 同磁盘移动/恢复（含 RAW、pick 还原、重复恢复）
+PASS 同卷移动成功 ([1], [])
+PASS 隔离即拒绝 pick='reject'
+PASS prev_pick 记录原标记
+PASS 主文件移入隔离区且校验一致
+PASS RAW 附属文件同操作移动并记录
+PASS 完成后操作日志清理（无残留）
+PASS 同卷恢复成功 ({'restored': [1], 'failed': []})
+PASS 主文件回原路径且内容一致
+PASS RAW 回原路径且内容一致
+PASS 恢复还原原 pick 标记
+PASS 重复恢复明确失败
+PASS 恢复后无日志残留
+
+[2] 跨磁盘移动/恢复（顺序：复制校验→DB 提交→才删源）
+PASS 测试夹具确为跨卷（不同 st_dev）
+PASS 跨卷移动成功 ({'op_no': 'Q20261217-153540-34d2', 'dest': 'C:\\Users\\zhaohp2116\\AppData\\Local\\Temp\\bt_p1q_c__m1se21q\\lib2\\隔离区\\Q20261217-153540-34d2', 'moved': [1], 'failed': []})
+PASS DB 提交前源文件仍存在（未提前删除）
+PASS DB 提交前目标已复制且 SHA-256 校验一致
+PASS DB 提交事务完成后才进入源清理阶段
+PASS 跨卷主文件已在隔离区且源已清理
+PASS 跨卷 RAW 已移动且源已清理
+PASS 跨卷恢复成功 ({'restored': [1], 'failed': []})
+PASS 恢复时 DB 提交前隔离区源文件仍存在
+PASS 跨卷恢复后原文件内容一致
+PASS 跨卷恢复后隔离区源已清理
+
+[3] 目标名冲突不覆盖 & 恢复原路径占用拒绝
+PASS 同名目标存在时仍完成移动
+PASS 既有同名文件未被覆盖
+PASS 使用新文件名避开冲突
+PASS 原路径被占用时恢复明确失败
+PASS 占用文件未被覆盖且隔离文件仍保留
+PASS 清除占用后可恢复
+
+[4] DB 更新失败、文件移动失败回滚
+PASS DB 失败返回失败原因 ([(1, '移动失败: injected quarantine db fail')])
+PASS DB 失败后文件回滚原位且内容一致
+PASS DB 失败后无隔离记录
+PASS 跨卷 DB 失败返回失败
+PASS 跨卷 DB 失败源文件保留
+PASS 跨卷 DB 失败清理复制到隔离区的副本 ([])
+PASS 第二文件失败返回原因
+PASS 第一文件已处理但回滚原位、RAW 未丢
+PASS 文件失败后隔离区无残留文件 ([])
+
+[5] 进程中断模拟（os._exit）与重启恢复
+PASS 子进程在 DB 提交前被中断 (rc=77)
+PASS 中断后操作日志保留可识别阶段
+PASS 重启恢复把跨卷已复制文件回滚并保留源（内容一致）
+PASS 重启恢复 DB 路径仍为原路径
+PASS 重启恢复无残留隔离记录
+PASS 恢复完成后日志清理
+PASS 恢复后不残留复制副本 ([])
+PASS 子进程在 DB 提交后/清源前被中断 (rc=77)
+PASS 中断现场：源文件尚未删除
+PASS 重启恢复识别 DB 已提交：清理源并保留隔离区目标
+PASS DB 隔离记录保留
+PASS 恢复完成后日志清理
+PASS 恢复中断子进程退出 (rc=77)
+PASS 恢复中断后重启回滚：文件仍在隔离区、DB 未变
+PASS 恢复中断后隔离记录仍未恢复
+
+[6] 多进程并发隔离操作与锁保护
+PASS 子进程成功持有隔离锁
+PASS 锁被占用时明确返回失败（不并发破坏）
+PASS 锁忙时未移动任何文件
+PASS 两个并发进程均成功 ([(0, 'OK', ''), (0, 'OK', '')])
+PASS 并发后 photo#1 路径与文件一致
+PASS photo#1 有隔离记录
+PASS 并发后 photo#2 路径与文件一致
+PASS photo#2 有隔离记录
+
+P1_QUARANTINE RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=4.15s

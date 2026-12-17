@@ -34,6 +34,14 @@ GRID_COLS = 7
 MODE_SEG_KEYS = ("ref", "copy", "move")
 
 
+def _is_unsupported_sidecar_issue(it) -> bool:
+    """R2: 判断 Sidecar 失败项是否属于未知 major 版本（用于界面明确提示）。"""
+    err = str((it or {}).get("error") or (it or {}).get("reason") or "").lower()
+    return ("unsupported_version" in err
+            or "unsupported sidecar major" in err
+            or "不支持版本" in err)  # i18n:ok
+
+
 class PreviewThread(QThread):
     """后台扫描+hash+缩略图: 选文件夹后UI不冻结(每张回传一个预览项)。"""
     item_ready = Signal(object, str, object, bool)   # Path, hash|None, QPixmap|None, imported
@@ -443,6 +451,12 @@ class ImportPage(QWidget):
         self.status = QLabel("")
         self.status.setObjectName("Hint")
         bottom.addWidget(self.status, 1)
+        self.sidecar_btn = QPushButton(t("查看 Sidecar 回填详情…",
+                                          "View Sidecar restore details…"))
+        self.sidecar_btn.setCursor(Qt.PointingHandCursor)
+        self.sidecar_btn.setVisible(False)
+        self.sidecar_btn.clicked.connect(self._show_sidecar_details)
+        bottom.addWidget(self.sidecar_btn)
         bottom.addWidget(self.progress, 2)
         lay.addLayout(bottom)
 
@@ -1104,7 +1118,31 @@ class ImportPage(QWidget):
         if raw_skips:
             txt += t(f"，纯RAW未入库 {len(raw_skips)}",
                      f", {len(raw_skips)} pure RAW skipped")
+        sc = stats.get("sidecar") or {}
+        sc_failed = list(sc.get("failed") or [])
+        sc_partial = list(sc.get("partial") or [])
+        if sc_failed:
+            txt += t(f"，Sidecar 回填失败 {len(sc_failed)}",
+                     f", {len(sc_failed)} Sidecar restore failure(s)")
+            unsupported_n = sum(
+                1 for it in sc_failed
+                if _is_unsupported_sidecar_issue(it))
+            if unsupported_n:
+                txt += t(f"（其中不支持版本 {unsupported_n}）",
+                         f" ({unsupported_n} unsupported version)")
+        if sc_partial:
+            txt += t(f"，Sidecar 部分回填 {len(sc_partial)}",
+                     f", {len(sc_partial)} Sidecar partial restore(s)")
         self.status.setText(txt)
+        self._last_sidecar_issues = {"failed": sc_failed, "partial": sc_partial}
+        btn = getattr(self, "sidecar_btn", None)
+        if btn is not None:
+            btn.setVisible(bool(sc_failed or sc_partial))
+            if sc_failed or sc_partial:
+                btn.setToolTip(t(
+                    "查看 Sidecar 回填失败/部分回填的照片、未识别鸟种代码与原因",
+                    "View photos with failed/partial Sidecar restore, "
+                    "unrecognized species codes and reasons"))
         self._last_import_stats = dict(stats)
         self.files = []
         # 用户导入过后清掉常用目录新照片提示(WP-T T3, 角标/首页数字一并清)
@@ -1147,6 +1185,76 @@ class ImportPage(QWidget):
                 txt = self._spot_done_text(txt, dlg)
                 self.status.setText(txt)
                 self.win.library_changed.emit()
+
+    def _sidecar_details_text(self, stats=None) -> str:
+        """R2: Sidecar 完全失败/部分回填的逐条说明（含未识别代码及原因）。"""
+        if stats is None:
+            issues = getattr(self, "_last_sidecar_issues", None)
+            if issues is None:
+                st = getattr(self, "_last_import_stats", None) or {}
+                sc = st.get("sidecar") or {}
+                issues = {"failed": sc.get("failed") or [],
+                          "partial": sc.get("partial") or []}
+            failed = list(issues.get("failed") or [])
+            partial = list(issues.get("partial") or [])
+        else:
+            sc = (stats or {}).get("sidecar") or {}
+            failed = list(sc.get("failed") or [])
+            partial = list(sc.get("partial") or [])
+        lines = []
+
+        def _who(it):
+            pid = it.get("photo_id")
+            fh = str(it.get("file_hash") or "")
+            tag = f"#{pid}" if pid is not None else "#?"
+            if fh:
+                tag += f" ({fh[:8]})"
+            return tag
+
+        for it in failed:
+            who = _who(it)
+            err = str(it.get("error") or it.get("reason") or "")
+            codes = ", ".join(str(c) for c in
+                              (it.get("unrecognized_codes") or []))
+            diag = str(it.get("diagnostic") or "")
+            if _is_unsupported_sidecar_issue(it):
+                lines.append(t(
+                    f"照片 {who}：Sidecar 不支持版本 — {err}",
+                    f"Photo {who}: unsupported Sidecar version — {err}"))
+            elif codes:
+                reason = diag or err
+                lines.append(t(
+                    f"照片 {who}：Sidecar 回填失败 — 未识别鸟种代码：{codes}；原因：{reason}",
+                    f"Photo {who}: Sidecar restore failed — unrecognized "
+                    f"species codes: {codes}; reason: {reason}"))
+            else:
+                lines.append(t(
+                    f"照片 {who}：Sidecar 回填失败 — {err}",
+                    f"Photo {who}: Sidecar restore failed — {err}"))
+        unrec_default = t("部分记录未被当前物种库识别",
+                          "some records are not recognized by the current "
+                          "species database")
+        for it in partial:
+            who = _who(it)
+            codes = ", ".join(str(c) for c in
+                              (it.get("unrecognized_codes") or [])) or "(none)"
+            skipped = int(it.get("records_skipped") or 0)
+            reason = str(it.get("diagnostic") or "") or unrec_default
+            lines.append(t(
+                f"照片 {who}：Sidecar 部分回填（跳过 {skipped} 条）— "
+                f"未识别鸟种代码：{codes}；原因：{reason}",
+                f"Photo {who}: Sidecar partially restored ({skipped} skipped) "
+                f"— unrecognized species codes: {codes}; reason: {reason}"))
+        if not lines:
+            return t("没有 Sidecar 回填问题。",
+                     "No Sidecar restore issues.")
+        return "\n".join(lines)
+
+    def _show_sidecar_details(self):
+        QMessageBox.information(
+            self,
+            t("Sidecar 回填详情", "Sidecar restore details"),
+            self._sidecar_details_text())
 
     def _spot_done_text(self, txt: str, dlg) -> str:
         """挂点对话框关闭后的状态文案(分段挂载起一段可挂多个鸟点):

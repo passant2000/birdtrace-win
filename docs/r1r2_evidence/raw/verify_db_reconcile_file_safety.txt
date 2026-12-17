@@ -1,0 +1,153 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_reconcile_file_safety.py D:\tmp2\_r1r2_reg_runs\verify_db_reconcile_file_safety
+CWD: D:\tmp2\_impl_41
+[PASS] S1 import_move tmp replaced: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S1 import_move tmp replaced: Library factory NOT called (no T11/migration)
+[PASS] S1 import_move tmp replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153322-22584.db']
+[PASS] S1 import_move tmp replaced: forced_exit.marker retained; no recovery marker
+[PASS] S1 import_move tmp replaced: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S1 import_move tmp replaced: unrelated root files snapshot unchanged
+[PASS] S1 import_move tmp replaced: external files content + identity + dir listing unchanged
+[PASS] S1 import_move tmp replaced: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S1 import_move tmp replaced: _needs_attention.json records needs_user
+[PASS] S1 import_move tmp replaced: blocked_action kind t10_restricted
+[PASS] S1 external tmp still exists with external bytes (not deleted)
+[PASS] S2 import_copy tmp replaced: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S2 import_copy tmp replaced: Library factory NOT called (no T11/migration)
+[PASS] S2 import_copy tmp replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153323-22584.db']
+[PASS] S2 import_copy tmp replaced: forced_exit.marker retained; no recovery marker
+[PASS] S2 import_copy tmp replaced: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S2 import_copy tmp replaced: unrelated root files snapshot unchanged
+[PASS] S2 import_copy tmp replaced: external files content + identity + dir listing unchanged
+[PASS] S2 import_copy tmp replaced: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S2 import_copy tmp replaced: _needs_attention.json records needs_user
+[PASS] S2 import_copy tmp replaced: blocked_action kind t10_restricted
+[PASS] S2 external copy tmp preserved
+[PASS] S3 import_move tmp hash mismatch: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S3 import_move tmp hash mismatch: Library factory NOT called (no T11/migration)
+[PASS] S3 import_move tmp hash mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153324-22584.db']
+[PASS] S3 import_move tmp hash mismatch: forced_exit.marker retained; no recovery marker
+[PASS] S3 import_move tmp hash mismatch: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S3 import_move tmp hash mismatch: unrelated root files snapshot unchanged
+[PASS] S3 import_move tmp hash mismatch: external files content + identity + dir listing unchanged
+[PASS] S3 import_move tmp hash mismatch: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S3 import_move tmp hash mismatch: _needs_attention.json records needs_user
+[PASS] S3 import_move tmp hash mismatch: blocked_action kind t10_restricted
+[PASS] S3 tmp with mismatched hash preserved (same identity, modified bytes)
+[PASS] S4 import_move tmp identity mismatch: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S4 import_move tmp identity mismatch: Library factory NOT called (no T11/migration)
+[PASS] S4 import_move tmp identity mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153324-22584.db']
+[PASS] S4 import_move tmp identity mismatch: forced_exit.marker retained; no recovery marker
+[PASS] S4 import_move tmp identity mismatch: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S4 import_move tmp identity mismatch: unrelated root files snapshot unchanged
+[PASS] S4 import_move tmp identity mismatch: external files content + identity + dir listing unchanged
+[PASS] S4 import_move tmp identity mismatch: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S4 import_move tmp identity mismatch: _needs_attention.json records needs_user
+[PASS] S4 import_move tmp identity mismatch: blocked_action kind t10_restricted
+[PASS] S4 same-hash external tmp preserved (identity mismatch)
+[PASS] S5 import_move tmp identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S5 import_move tmp identity unknown: Library factory NOT called (no T11/migration)
+[PASS] S5 import_move tmp identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153325-22584.db']
+[PASS] S5 import_move tmp identity unknown: forced_exit.marker retained; no recovery marker
+[PASS] S5 import_move tmp identity unknown: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S5 import_move tmp identity unknown: unrelated root files snapshot unchanged
+[PASS] S5 import_move tmp identity unknown: external files content + identity + dir listing unchanged
+[PASS] S5 import_move tmp identity unknown: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S5 import_move tmp identity unknown: _needs_attention.json records needs_user
+[PASS] S5 import_move tmp identity unknown: blocked_action kind t10_restricted
+[PASS] S5 tmp preserved when identity not recorded (path alone not proof)
+[PASS] S6 copy_export part replaced: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S6 copy_export part replaced: Library factory NOT called (no T11/migration)
+[PASS] S6 copy_export part replaced: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153326-22584.db']
+[PASS] S6 copy_export part replaced: forced_exit.marker retained; no recovery marker
+[PASS] S6 copy_export part replaced: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S6 copy_export part replaced: unrelated root files snapshot unchanged
+[PASS] S6 copy_export part replaced: external files content + identity + dir listing unchanged
+[PASS] S6 copy_export part replaced: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S6 copy_export part replaced: _needs_attention.json records needs_user
+[PASS] S6 copy_export part replaced: blocked_action kind t10_restricted
+[PASS] S6 replaced part preserved; final not created
+[PASS] S7 copy_export final exists + external part: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S7 copy_export final exists + external part: Library factory NOT called (no T11/migration)
+[PASS] S7 copy_export final exists + external part: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153327-22584.db']
+[PASS] S7 copy_export final exists + external part: forced_exit.marker retained; no recovery marker
+[PASS] S7 copy_export final exists + external part: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S7 copy_export final exists + external part: unrelated root files snapshot unchanged
+[PASS] S7 copy_export final exists + external part: external files content + identity + dir listing unchanged
+[PASS] S7 copy_export final exists + external part: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S7 copy_export final exists + external part: _needs_attention.json records needs_user
+[PASS] S7 copy_export final exists + external part: blocked_action kind t10_restricted
+[PASS] S7 final and external part both preserved
+[PASS] S8 copy_export part hash mismatch: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S8 copy_export part hash mismatch: Library factory NOT called (no T11/migration)
+[PASS] S8 copy_export part hash mismatch: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153328-22584.db']
+[PASS] S8 copy_export part hash mismatch: forced_exit.marker retained; no recovery marker
+[PASS] S8 copy_export part hash mismatch: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S8 copy_export part hash mismatch: unrelated root files snapshot unchanged
+[PASS] S8 copy_export part hash mismatch: external files content + identity + dir listing unchanged
+[PASS] S8 copy_export part hash mismatch: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S8 copy_export part hash mismatch: _needs_attention.json records needs_user
+[PASS] S8 copy_export part hash mismatch: blocked_action kind t10_restricted
+[PASS] S8 part with mismatched hash preserved (not deleted)
+[PASS] S9 copy_export part identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S9 copy_export part identity unknown: Library factory NOT called (no T11/migration)
+[PASS] S9 copy_export part identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153328-22584.db']
+[PASS] S9 copy_export part identity unknown: forced_exit.marker retained; no recovery marker
+[PASS] S9 copy_export part identity unknown: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S9 copy_export part identity unknown: unrelated root files snapshot unchanged
+[PASS] S9 copy_export part identity unknown: external files content + identity + dir listing unchanged
+[PASS] S9 copy_export part identity unknown: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S9 copy_export part identity unknown: _needs_attention.json records needs_user
+[PASS] S9 copy_export part identity unknown: blocked_action kind t10_restricted
+[PASS] S9 part preserved and not renamed to final when identity unknown
+[PASS] S10 copy_export final identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S10 copy_export final identity unknown: Library factory NOT called (no T11/migration)
+[PASS] S10 copy_export final identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153329-22584.db']
+[PASS] S10 copy_export final identity unknown: forced_exit.marker retained; no recovery marker
+[PASS] S10 copy_export final identity unknown: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S10 copy_export final identity unknown: unrelated root files snapshot unchanged
+[PASS] S10 copy_export final identity unknown: external files content + identity + dir listing unchanged
+[PASS] S10 copy_export final identity unknown: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S10 copy_export final identity unknown: _needs_attention.json records needs_user
+[PASS] S10 copy_export final identity unknown: blocked_action kind t10_restricted
+[PASS] S10 final & part preserved when final identity cannot be proven
+[PASS] S11 import_move src delete without src_identity: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S11 import_move src delete without src_identity: Library factory NOT called (no T11/migration)
+[PASS] S11 import_move src delete without src_identity: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153330-22584.db']
+[PASS] S11 import_move src delete without src_identity: forced_exit.marker retained; no recovery marker
+[PASS] S11 import_move src delete without src_identity: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S11 import_move src delete without src_identity: unrelated root files snapshot unchanged
+[PASS] S11 import_move src delete without src_identity: external files content + identity + dir listing unchanged
+[PASS] S11 import_move src delete without src_identity: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S11 import_move src delete without src_identity: _needs_attention.json records needs_user
+[PASS] S11 import_move src delete without src_identity: blocked_action kind t10_restricted
+[PASS] S11 src preserved when src_identity missing (no blind delete)
+[PASS] S12 rename_batch tmp identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S12 rename_batch tmp identity unknown: Library factory NOT called (no T11/migration)
+[PASS] S12 rename_batch tmp identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153331-22584.db']
+[PASS] S12 rename_batch tmp identity unknown: forced_exit.marker retained; no recovery marker
+[PASS] S12 rename_batch tmp identity unknown: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S12 rename_batch tmp identity unknown: unrelated root files snapshot unchanged
+[PASS] S12 rename_batch tmp identity unknown: external files content + identity + dir listing unchanged
+[PASS] S12 rename_batch tmp identity unknown: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S12 rename_batch tmp identity unknown: _needs_attention.json records needs_user
+[PASS] S12 rename_batch tmp identity unknown: blocked_action kind t10_restricted
+[PASS] S12 tmp preserved; dst not created without identity proof
+[PASS] S13 rename_batch src identity unknown: startup_gate blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] S13 rename_batch src identity unknown: Library factory NOT called (no T11/migration)
+[PASS] S13 rename_batch src identity unknown: no T10 normal backup; T3 protect retained -- normal=[] protect=['catalog-protect-20261217-153332-22584.db']
+[PASS] S13 rename_batch src identity unknown: forced_exit.marker retained; no recovery marker
+[PASS] S13 rename_batch src identity unknown: original DB unchanged (identity/size/sha); schema unchanged
+[PASS] S13 rename_batch src identity unknown: unrelated root files snapshot unchanged
+[PASS] S13 rename_batch src identity unknown: external files content + identity + dir listing unchanged
+[PASS] S13 rename_batch src identity unknown: valid journal preserved byte-identical (needs_user scene kept)
+[PASS] S13 rename_batch src identity unknown: _needs_attention.json records needs_user
+[PASS] S13 rename_batch src identity unknown: blocked_action kind t10_restricted
+[PASS] S13 src preserved; dst not created without src_identity
+[PASS] S14 positive: owned tmp (hash+identity) rollback deletes only tmp and converges -- ready/ tmp=False src=True
+[PASS] S15 positive: owned part lands to final (no overwrite) and converges -- ready/ final=True part=False
+------------------------------------------------------------------------
+FILE_SAFETY SUMMARY: 145 passed, 0 failed
+FILE_SAFETY RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=13.82s

@@ -1,0 +1,204 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_reconcile_journal_integrity.py D:\tmp2\_r1r2_reg_runs\verify_db_reconcile_journal_integrity
+CWD: D:\tmp2\_impl_41
+[PASS] J1 entries null: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J1 entries null: factory NOT called; no normal backup; protect retained
+[PASS] J1 entries null: forced marker retained; no recovery marker
+[PASS] J1 entries null: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J1 entries null: unrelated files & media (sha+identity) unchanged
+[PASS] J1 entries null: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J1 entries null: attention recorded (journal_invalid)
+[PASS] J1 entries null: blocked_action kind t10_restricted
+[PASS] J2 entries contains null: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J2 entries contains null: factory NOT called; no normal backup; protect retained
+[PASS] J2 entries contains null: forced marker retained; no recovery marker
+[PASS] J2 entries contains null: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J2 entries contains null: unrelated files & media (sha+identity) unchanged
+[PASS] J2 entries contains null: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J2 entries contains null: attention recorded (journal_invalid)
+[PASS] J2 entries contains null: blocked_action kind t10_restricted
+[PASS] J3 entries contains string: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J3 entries contains string: factory NOT called; no normal backup; protect retained
+[PASS] J3 entries contains string: forced marker retained; no recovery marker
+[PASS] J3 entries contains string: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J3 entries contains string: unrelated files & media (sha+identity) unchanged
+[PASS] J3 entries contains string: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J3 entries contains string: attention recorded (journal_invalid)
+[PASS] J3 entries contains string: blocked_action kind t10_restricted
+[PASS] J4 entries contains number: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J4 entries contains number: factory NOT called; no normal backup; protect retained
+[PASS] J4 entries contains number: forced marker retained; no recovery marker
+[PASS] J4 entries contains number: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J4 entries contains number: unrelated files & media (sha+identity) unchanged
+[PASS] J4 entries contains number: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J4 entries contains number: attention recorded (journal_invalid)
+[PASS] J4 entries contains number: blocked_action kind t10_restricted
+[PASS] J5 entries is dict: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J5 entries is dict: factory NOT called; no normal backup; protect retained
+[PASS] J5 entries is dict: forced marker retained; no recovery marker
+[PASS] J5 entries is dict: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J5 entries is dict: unrelated files & media (sha+identity) unchanged
+[PASS] J5 entries is dict: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J5 entries is dict: attention recorded (journal_invalid)
+[PASS] J5 entries is dict: blocked_action kind t10_restricted
+[PASS] J6 entry missing hash: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J6 entry missing hash: factory NOT called; no normal backup; protect retained
+[PASS] J6 entry missing hash: forced marker retained; no recovery marker
+[PASS] J6 entry missing hash: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J6 entry missing hash: unrelated files & media (sha+identity) unchanged
+[PASS] J6 entry missing hash: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J6 entry missing hash: attention recorded (journal_invalid)
+[PASS] J6 entry missing hash: blocked_action kind t10_restricted
+[PASS] J7 entry missing dst (import_copy): blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J7 entry missing dst (import_copy): factory NOT called; no normal backup; protect retained
+[PASS] J7 entry missing dst (import_copy): forced marker retained; no recovery marker
+[PASS] J7 entry missing dst (import_copy): DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J7 entry missing dst (import_copy): unrelated files & media (sha+identity) unchanged
+[PASS] J7 entry missing dst (import_copy): journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J7 entry missing dst (import_copy): attention recorded (journal_invalid)
+[PASS] J7 entry missing dst (import_copy): blocked_action kind t10_restricted
+[PASS] J8 entry missing batch_id: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J8 entry missing batch_id: factory NOT called; no normal backup; protect retained
+[PASS] J8 entry missing batch_id: forced marker retained; no recovery marker
+[PASS] J8 entry missing batch_id: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J8 entry missing batch_id: unrelated files & media (sha+identity) unchanged
+[PASS] J8 entry missing batch_id: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J8 entry missing batch_id: attention recorded (journal_invalid)
+[PASS] J8 entry missing batch_id: blocked_action kind t10_restricted
+[PASS] J9 entry missing photo_id (relink): blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J9 entry missing photo_id (relink): factory NOT called; no normal backup; protect retained
+[PASS] J9 entry missing photo_id (relink): forced marker retained; no recovery marker
+[PASS] J9 entry missing photo_id (relink): DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J9 entry missing photo_id (relink): unrelated files & media (sha+identity) unchanged
+[PASS] J9 entry missing photo_id (relink): journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J9 entry missing photo_id (relink): attention recorded (journal_invalid)
+[PASS] J9 entry missing photo_id (relink): blocked_action kind t10_restricted
+[PASS] J10 entry missing idx: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J10 entry missing idx: factory NOT called; no normal backup; protect retained
+[PASS] J10 entry missing idx: forced marker retained; no recovery marker
+[PASS] J10 entry missing idx: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J10 entry missing idx: unrelated files & media (sha+identity) unchanged
+[PASS] J10 entry missing idx: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J10 entry missing idx: attention recorded (journal_invalid)
+[PASS] J10 entry missing idx: blocked_action kind t10_restricted
+[PASS] J11 field type: idx string: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J11 field type: idx string: factory NOT called; no normal backup; protect retained
+[PASS] J11 field type: idx string: forced marker retained; no recovery marker
+[PASS] J11 field type: idx string: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J11 field type: idx string: unrelated files & media (sha+identity) unchanged
+[PASS] J11 field type: idx string: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J11 field type: idx string: attention recorded (journal_invalid)
+[PASS] J11 field type: idx string: blocked_action kind t10_restricted
+[PASS] J12 field type: hash int: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J12 field type: hash int: factory NOT called; no normal backup; protect retained
+[PASS] J12 field type: hash int: forced marker retained; no recovery marker
+[PASS] J12 field type: hash int: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J12 field type: hash int: unrelated files & media (sha+identity) unchanged
+[PASS] J12 field type: hash int: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J12 field type: hash int: attention recorded (journal_invalid)
+[PASS] J12 field type: hash int: blocked_action kind t10_restricted
+[PASS] J13 field type: src number: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J13 field type: src number: factory NOT called; no normal backup; protect retained
+[PASS] J13 field type: src number: forced marker retained; no recovery marker
+[PASS] J13 field type: src number: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J13 field type: src number: unrelated files & media (sha+identity) unchanged
+[PASS] J13 field type: src number: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J13 field type: src number: attention recorded (journal_invalid)
+[PASS] J13 field type: src number: blocked_action kind t10_restricted
+[PASS] J14 field type: batch_id string: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J14 field type: batch_id string: factory NOT called; no normal backup; protect retained
+[PASS] J14 field type: batch_id string: forced marker retained; no recovery marker
+[PASS] J14 field type: batch_id string: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J14 field type: batch_id string: unrelated files & media (sha+identity) unchanged
+[PASS] J14 field type: batch_id string: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J14 field type: batch_id string: attention recorded (journal_invalid)
+[PASS] J14 field type: batch_id string: blocked_action kind t10_restricted
+[PASS] J15 field type: state list: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J15 field type: state list: factory NOT called; no normal backup; protect retained
+[PASS] J15 field type: state list: forced marker retained; no recovery marker
+[PASS] J15 field type: state list: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J15 field type: state list: unrelated files & media (sha+identity) unchanged
+[PASS] J15 field type: state list: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J15 field type: state list: attention recorded (journal_invalid)
+[PASS] J15 field type: state list: blocked_action kind t10_restricted
+[PASS] J16 field type: tmp_identity string: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J16 field type: tmp_identity string: factory NOT called; no normal backup; protect retained
+[PASS] J16 field type: tmp_identity string: forced marker retained; no recovery marker
+[PASS] J16 field type: tmp_identity string: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J16 field type: tmp_identity string: unrelated files & media (sha+identity) unchanged
+[PASS] J16 field type: tmp_identity string: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J16 field type: tmp_identity string: attention recorded (journal_invalid)
+[PASS] J16 field type: tmp_identity string: blocked_action kind t10_restricted
+[PASS] J17 semantic: unknown state: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J17 semantic: unknown state: factory NOT called; no normal backup; protect retained
+[PASS] J17 semantic: unknown state: forced marker retained; no recovery marker
+[PASS] J17 semantic: unknown state: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J17 semantic: unknown state: unrelated files & media (sha+identity) unchanged
+[PASS] J17 semantic: unknown state: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J17 semantic: unknown state: attention recorded (journal_invalid)
+[PASS] J17 semantic: unknown state: blocked_action kind t10_restricted
+[PASS] J18 semantic: duplicate idx: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J18 semantic: duplicate idx: factory NOT called; no normal backup; protect retained
+[PASS] J18 semantic: duplicate idx: forced marker retained; no recovery marker
+[PASS] J18 semantic: duplicate idx: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J18 semantic: duplicate idx: unrelated files & media (sha+identity) unchanged
+[PASS] J18 semantic: duplicate idx: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J18 semantic: duplicate idx: attention recorded (journal_invalid)
+[PASS] J18 semantic: duplicate idx: blocked_action kind t10_restricted
+[PASS] J19 semantic: bad hash format: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J19 semantic: bad hash format: factory NOT called; no normal backup; protect retained
+[PASS] J19 semantic: bad hash format: forced marker retained; no recovery marker
+[PASS] J19 semantic: bad hash format: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J19 semantic: bad hash format: unrelated files & media (sha+identity) unchanged
+[PASS] J19 semantic: bad hash format: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J19 semantic: bad hash format: attention recorded (journal_invalid)
+[PASS] J19 semantic: bad hash format: blocked_action kind t10_restricted
+[PASS] J20 semantic: src == dst: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J20 semantic: src == dst: factory NOT called; no normal backup; protect retained
+[PASS] J20 semantic: src == dst: forced marker retained; no recovery marker
+[PASS] J20 semantic: src == dst: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J20 semantic: src == dst: unrelated files & media (sha+identity) unchanged
+[PASS] J20 semantic: src == dst: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J20 semantic: src == dst: attention recorded (journal_invalid)
+[PASS] J20 semantic: src == dst: blocked_action kind t10_restricted
+[PASS] J21 semantic: batch_id <= 0: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J21 semantic: batch_id <= 0: factory NOT called; no normal backup; protect retained
+[PASS] J21 semantic: batch_id <= 0: forced marker retained; no recovery marker
+[PASS] J21 semantic: batch_id <= 0: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J21 semantic: batch_id <= 0: unrelated files & media (sha+identity) unchanged
+[PASS] J21 semantic: batch_id <= 0: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J21 semantic: batch_id <= 0: attention recorded (journal_invalid)
+[PASS] J21 semantic: batch_id <= 0: blocked_action kind t10_restricted
+[PASS] J22 semantic: op_id missing: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J22 semantic: op_id missing: factory NOT called; no normal backup; protect retained
+[PASS] J22 semantic: op_id missing: forced marker retained; no recovery marker
+[PASS] J22 semantic: op_id missing: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J22 semantic: op_id missing: unrelated files & media (sha+identity) unchanged
+[PASS] J22 semantic: op_id missing: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J22 semantic: op_id missing: attention recorded (journal_invalid)
+[PASS] J22 semantic: op_id missing: blocked_action kind t10_restricted
+[PASS] J23 semantic: root is array: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J23 semantic: root is array: factory NOT called; no normal backup; protect retained
+[PASS] J23 semantic: root is array: forced marker retained; no recovery marker
+[PASS] J23 semantic: root is array: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J23 semantic: root is array: unrelated files & media (sha+identity) unchanged
+[PASS] J23 semantic: root is array: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J23 semantic: root is array: attention recorded (journal_invalid)
+[PASS] J23 semantic: root is array: blocked_action kind t10_restricted
+[PASS] J24 semantic: tmp_identity malformed dict: blocked/recovery_not_converged -- blocked/recovery_not_converged
+[PASS] J24 semantic: tmp_identity malformed dict: factory NOT called; no normal backup; protect retained
+[PASS] J24 semantic: tmp_identity malformed dict: forced marker retained; no recovery marker
+[PASS] J24 semantic: tmp_identity malformed dict: DB unchanged (identity/sha) & schema unchanged (no migration)
+[PASS] J24 semantic: tmp_identity malformed dict: unrelated files & media (sha+identity) unchanged
+[PASS] J24 semantic: tmp_identity malformed dict: journal preserved byte-identical; no corrupt-rename/tmp -- ['op.json']
+[PASS] J24 semantic: tmp_identity malformed dict: attention recorded (journal_invalid)
+[PASS] J24 semantic: tmp_identity malformed dict: blocked_action kind t10_restricted
+[PASS] J25 mixed valid+invalid entry not processed: blocked/recovery_not_converged
+[PASS] J25 mixed valid+invalid entry not processed: valid first entry NOT processed (tmp not deleted, no DB write)
+[PASS] J25 mixed valid+invalid entry not processed: journal byte-identical; external snapshot unchanged
+[PASS] J25 mixed valid+invalid entry not processed: forced marker retained
+------------------------------------------------------------------------
+JOURNAL_INTEGRITY SUMMARY: 196 passed, 0 failed
+JOURNAL_INTEGRITY RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=22.01s

@@ -1,0 +1,35 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_r1r2_ui.py D:\tmp2\_r1r2_final_runs\verify_r1r2_ui
+CWD: D:\tmp2\_impl_41
+
+[R2-UI] ImportPage 显示 Sidecar 失败/部分回填与查看入口
+PASS R2-UI: 全未知导入状态显示 Sidecar 回填失败数量 (导入完成：新增 1，跳过重复 0，Sidecar 回填失败 1)
+PASS R2-UI: 全未知不误报为部分回填
+PASS R2-UI: 全未知显示 Sidecar 详情查看入口
+PASS R2-UI: 详情包含未识别代码与原因 (照片 #1 (4e140823)：Sidecar 回填失败 — 未识别鸟种代码：FUTURE_A, FUTURE_B；原因：sidecar records have no species code recognized by the current species library: FUTURE_A, FUTURE_B)
+PASS R2-UI: 点击查看入口展示未识别代码与原因
+PASS R2-UI: 全未知 Sidecar 不把整批照片导入判失败
+PASS R2-UI: 混合导入状态显示部分回填数量 (导入完成：新增 1，跳过重复 0，Sidecar 部分回填 1)
+PASS R2-UI: 混合导入不误报完全失败
+PASS R2-UI: 部分回填详情包含未识别代码/跳过数与原因 (照片 #1 (a351e077)：Sidecar 部分回填（跳过 1 条）— 未识别鸟种代码：UNKNOWN_X；原因：some sidecar records were skipped: 1 record(s), unrecognized species codes: UNKNOWN_X)
+PASS R2-UI: 混合 Sidecar 照片成功导入且统计为 partial=1
+PASS R2-UI: 未知 major 状态显示失败与不支持版本 (导入完成：新增 1，跳过重复 0，Sidecar 回填失败 1（其中不支持版本 1）)
+PASS R2-UI: 未知 major 详情明确显示不支持版本 (照片 #1 (4d77b48a)：Sidecar 不支持版本 — sidecar unsupported_version: unsupported sidecar major version 2 (birdtrace-sidecar/2))
+PASS R2-UI: 未知 major 原始 Sidecar 文件逐字节保留
+PASS R2-UI: 未知 major 不阻止照片导入
+PASS R2-UI: 正常回填无 Sidecar 错误提示 (导入完成：新增 1，跳过重复 0)
+PASS R2-UI: 正常回填隐藏 Sidecar 详情入口
+PASS R2-UI: 正常回填详情为空提示
+PASS R2-UI: 正常回填 failed/partial 为空
+PASS R2-UI: 多张混合导入统计 added=4 failed=0 (4/0)
+PASS R2-UI: 多张混合状态未把整批导入误报失败 (导入完成：新增 4，跳过重复 0，Sidecar 回填失败 2（其中不支持版本 1），Sidecar 部分回填 1)
+PASS R2-UI: 多张混合状态显示失败 2/部分 1 (导入完成：新增 4，跳过重复 0，Sidecar 回填失败 2（其中不支持版本 1），Sidecar 部分回填 1)
+PASS R2-UI: 多张混合显示 Sidecar 详情入口
+PASS R2-UI: 多张混合详情覆盖失败/部分/不支持版本 (照片 #3 (2aa70c72)：Sidecar 回填失败 — 未识别鸟种代码：FUTURE_Z；原因：sidecar records have no species code recognized by the current species library: FUTURE_Z
+照片 #4 (19df2fad)：Sidecar 不支持版本 — sidecar unsupported_version: unsupported sidecar major version 2 (birdtrace-sidecar/2)
+照片 #2 (d8a7e671)：Sidecar 部分回填（跳过 1 条）— 未识别鸟种代码：UNKNOWN_X；原因：some sidecar records were skipped: 1 record(s), unrecognized species codes: UNKNOWN_X)
+PASS R2-UI: 多张混合未知 major 原文件保留
+
+R1R2_UI RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.2s

@@ -1,0 +1,30 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_startup_gate.py D:\tmp2\_r1r2_final_runs\verify_db_startup_gate
+CWD: D:\tmp2\_impl_41
+[PASS] S1 normal startup ready
+[PASS] S1 T3 protect + T10 normal backups both created & quick_check ok -- files=['catalog-20261217-153637.db', 'catalog-protect-20261217-153637-47344.db']
+[PASS] S1 T10 normal backup exists BEFORE T11 Library construction
+[PASS] S1 lock released after startup (second acquire ok)
+[PASS] S1 no recovery marker/forced marker left
+[PASS] S2 C-A: blocked with c_a kind, no recovery option offered -- blocked/c_a_backup_failed
+[PASS] S3 C-C: blocked, no recovery option, original preserved -- blocked/c_c_unknown
+[PASS] S4 lock busy: startup blocked at lock (T5'), library not constructed -- blocked/lock_busy
+[PASS] S4 D unchanged; forced marker kept; no marker
+[PASS] S4 retry after lock released -> ready; T14 deletes forced marker -- ready/
+[PASS] S5 startup ready with forced_exit reconcile -- ready/
+[PASS] S5 T7 reconcile before T11: DB path updated to dst before Library built -- [('factory', 'D:\\tmp2\\_r1r2_final_runs\\verify_db_startup_gate\\s5_root\\media\\IMG_0_renamed.jpg', '["D:\\\\tmp2\\\\_r1r2_final_runs\\\\verify_db_startup_gate\\\\s5_root\\\\media"]')]
+[PASS] S5 T8 dirty kept until after T11 (still present at factory time) -- dirty=['D:\\tmp2\\_r1r2_final_runs\\verify_db_startup_gate\\s5_root\\media']
+[PASS] S5 T12 flush after T11: export_folder called & dirty cleared
+[PASS] S5 op journal removed after done
+[PASS] S5 T14 forced marker deleted last (absent now)
+[PASS] S6 old db missing minimal columns -> restricted state, no migration/DDL -- blocked/recovery_not_converged
+[PASS] S6 forced marker kept; no recover-failed/rollback
+[PASS] S6 blocked kind t10_restricted
+[PASS] S7 C-B with lock held -> blocked (no recovery started) -- blocked/c_b_blocked
+[PASS] S7 retry after lock released -> C-B recovery completes, startup ready -- ready/
+[PASS] S8 reconcile: relink updated path; journal removed; 2nd call no-op
+------------------------------------------------------------------------
+STARTUP SUMMARY: 22 passed, 0 failed
+STARTUP RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=28.7s

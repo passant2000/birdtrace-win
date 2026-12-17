@@ -1,0 +1,85 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_batch_share.py D:\tmp2\_r1r2_reg_runs\verify_batch_share
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+
+[1] best_share_cards 选取口径
+  ✓ A/B/D入选, C待复核与E无评分被排除 (实际['aakspa1', 'abbbab1', 'abbwar1'])
+  ✓ A取组合分最高的那张(资格与选取分离)
+  ✓ 非空
+  ✓ 行带中英文名
+  ✓ 行带path/taken_at(渲染需要)
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+
+[2] BatchShareDialog 构造+计数+导出全流程
+  ✓ 计数提示含 3 («共 3 张（每鸟种 1 张「最美」：AI 美学×识别把握，仅已确认或识别把握≥0.5）»)
+  ✓ 按鸟种过滤后计数=1 («共 1 张（每鸟种 1 张「最美」：AI 美学×识别把握，仅已确认或识别把握≥0.5）»)
+  ✓ 快捷'今年'→1月1日~今天 (2026-01-01~2026-12-17)
+  ✓ 多余年份下拉已移除
+  ✓ 日期控件=自绘ThemedDateEdit(非QDateEdit, 无原生弹层)
+  ✓ 日期文字可见(2026-01-01/2026-12-17, 宽168)
+  ✓ 年份下拉覆盖多年(91项, 含2019)
+  ✓ 月份下拉12项
+  ✓ 日网格不带原生导航栏(年份月份由下拉控制)
+  ✓ 年份+月份下拉联动日历页 (2019-12)
+  ✓ 选日→只换日期回填 (2019-12-17)
+  ✓ 快捷'今天'→从=到=今天
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+  ✓ 导出3张PNG (实际['2026-12-17_异色树莺.png', '2026-12-17_阿岛麻雀.png', '2026-12-17_阿氏雅鹛.png'])
+  ✓ 文件名=日期_鸟种名 (['2026-12-17_异色树莺', '2026-12-17_阿岛麻雀', '2026-12-17_阿氏雅鹛'])
+  ✓ 文件名带日期前缀 (['2026-12-17_异色树莺']…)
+  ✓ 2026-12-17_异色树莺.png 2000宽PNG
+  ✓ 2026-12-17_阿岛麻雀.png 2000宽PNG
+  ✓ 2026-12-17_阿氏雅鹛.png 2000宽PNG
+  ✓ 导出后显示打开文件夹按钮
+
+[3] 文件名安全化
+  ✓ 非法字符清洗
+  ✓ 空白回退card
+
+[4] 原图离线跳过并在完成框说明
+  ✓ 离线B跳过, 导出其余2张 (['2026-12-17_异色树莺.png', '2026-12-17_阿岛麻雀.png'])
+
+[5] 清单模式同种同日多张: 递增后缀绝不覆盖
+  ✓ 清单模式标题带张数 («批量分享卡 · 已选 5 张»)
+  ✓ 计数提示=逐张出卡 («将按所选 5 张照片逐张出卡（以照片当前鸟种命名）。»)
+  ✓ 5张各成文件, 零覆盖 (实际5: ['2026-12-17_阿岛麻雀', '2026-12-17_阿岛麻雀_2', '2026-12-17_阿岛麻雀_3', '2026-12-17_阿岛麻雀_4', '2026-12-17_阿岛麻雀_5'])
+  ✓ 后缀_2~_5齐全且仅一张无后缀 (['2026-12-17_阿岛麻雀', '2026-12-17_阿岛麻雀_2', '2026-12-17_阿岛麻雀_3', '2026-12-17_阿岛麻雀_4', '2026-12-17_阿岛麻雀_5'])
+This plugin does not support propagateSizeHints()
+
+[6] 挑片指引(2026-12用户: 自动最美≠想要, 指引自选片逐张出卡)
+  ✓ [zh] 日期范围模式指引可见且文字正确 («想自己挑片？在时间线点「选择」进入多选，勾选照片后点工具条上的「分享卡…」，会按所选照片逐张出卡。»)
+This plugin does not support propagateSizeHints()
+  ✓ 清单模式(多选→分享卡…)指引隐藏(用户已在自选片)
+This plugin does not support propagateSizeHints()
+  ✓ [en] 切英文后指引可见且文字正确 («Want to pick the photos yourself? In the timeline, click Select, tick the photos, then click “Share cards…” in the toolbar — one card per selected photo.»)
+  ✓ 英文指引无中文残留
+  ✓ 英文长句单行放不下→自动换行收纳 (advance=1836px > label宽484px)
+  ✓ 英文模式对话框宽度未因提示撑宽 (实际560, ≤640)
+
+[7] 连拍组去重(2026-12-14用户: 连拍都给了五星会重复)
+  ✓ 夹具汉距: 组内<10 同构图, 组外≥12 异构图
+  ✓ per=3: 连拍组只出排序最前1张+组外两张 ([12, 15, 16])
+  ✓ 同一连拍组最多1张
+  ✓ per=1 = 排序最前那张(旧行为不变)
+  ✓ per=5: 3张不同先出, 被跳过的姊妹帧按原顺序回补垫尾 ([12, 15, 16, 13, 14])
+  ✓ 名额没满时回补: 宁可重复也不少出
+
+[8] Library.pick_diverse 纯函数口径(三个选取器共用)
+  ✓ dedup=False: 每鸟种取排序最前2张(旧行为)
+  ✓ 无组无哈希: 无从判重 → 取前N ([2, 1, 3])
+  ✓ 同组只留排序最前1张(fallback=False 不回补)
+  ✓ fallback=True: 名额没满按原顺序回补, 垫在该鸟种末尾
+  ✓ 无组但汉距0(<10): 同构图第2张跳过
+  ✓ 哈希跳过+fallback: 回补垫尾, 不少出
+  ✓ 前置: F_burst0/1 同内容(file_hash唯一)且库中phash均为NULL (n=1, ph=0)
+  ✓ phash=NULL: 懒算 phash_of 后同内容(汉距0)第2张跳过 ([7])
+  ✓ 懒算结果经 phash_of 落库缓存, 两张同值
+  ✓ 懒算判重+fallback=True: 回补垫尾, 不少出
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=13.83s

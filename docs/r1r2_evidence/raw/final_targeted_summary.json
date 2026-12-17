@@ -1,0 +1,79 @@
+[
+ {
+  "name": "verify_r1r2_data.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.73,
+  "tail": "R1R2_DATA RESULT: PASS"
+ },
+ {
+  "name": "verify_r1r2_ui.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.2,
+  "tail": "R1R2_UI RESULT: PASS"
+ },
+ {
+  "name": "verify_crosscheck_data.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 4.14,
+  "tail": "CROSSCHECK_DATA RESULT: PASS"
+ },
+ {
+  "name": "verify_crosscheck_ui.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 7.74,
+  "tail": "CROSSCHECK_UI RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_quarantine.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 4.15,
+  "tail": "P1_QUARANTINE RESULT: PASS"
+ },
+ {
+  "name": "verify_post_audit_sidecar.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.13,
+  "tail": "P1_SIDECAR RESULT: PASS"
+ },
+ {
+  "name": "verify_import_enh.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 18.4,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_import_confirm.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 6.26,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_sidecar.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 23.24,
+  "tail": "ALL PASS"
+ },
+ {
+  "name": "verify_b2_tag_001.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 2.42,
+  "tail": "TAG_001 RESULT: PASS"
+ },
+ {
+  "name": "verify_db_startup_gate.py",
+  "status": "PASS",
+  "rc": 0,
+  "seconds": 28.7,
+  "tail": "STARTUP RESULT: PASS"
+ }
+]
