@@ -1,0 +1,75 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b5_media_exif.py D:\tmp2\_post_audit_regression_runs\verify_b5_media_exif
+CWD: D:\tmp2\_impl_41
+[BT-CULL-002] 美学评分 EXIF 方向
+PASS 样本 Orientation=6 经 exif_transpose 恢复横向尺寸
+PASS 样本确实带 Orientation=6
+PASS 无 Orientation 图评分正常 (5.409602642059326)
+PASS 带 Orientation 图评分正常 (5.432412147521973)
+PASS 带 Orientation 图评分与正向图一致/接近 (5.4324 vs 5.4096, Δ=0.0228)
+PASS 样本旋转后原始像素评分确有差异(旧实现失真证据) (6.0685 vs 正向 5.4096)
+PASS 无 Orientation 结果可重复且未被方向逻辑改变
+PASS 损坏图评分返回 None
+PASS 缺失图评分返回 None
+[BT-MAP-003] GPS 范围与 Ref 校验
+PASS 合法 N/E 度分秒解析不变 (39.907000,116.407500)
+PASS 合法 S/W 取负 (-39.907000,-116.407500)
+PASS bytes 方向 N/S/E/W 兼容
+PASS 小写方向兼容
+PASS 方向缺失默认正向(兼容旧数据)
+PASS 边界 90°/180° 合法
+PASS 纬度 >90° 拒绝
+PASS 经度 >180° 拒绝
+PASS 分=60 拒绝
+PASS 秒=60 拒绝
+PASS 负分拒绝
+PASS 0° 合法
+PASS 纬度错误 Ref=E 拒绝
+PASS 经度错误 Ref=N 拒绝
+PASS 未知 Ref=X 拒绝
+PASS NaN 纬度拒绝
+PASS Inf 纬度拒绝
+PASS NaN 秒拒绝
+PASS 分母为 0 拒绝
+PASS 仅纬度存在时经度为 None
+PASS GPS 全缺失返回 (None, None)
+PASS 非三元组 DMS 拒绝
+PASS read_exif 合法 GPS 解析保持
+PASS GPS 正常时其他 EXIF 字段不受影响
+PASS read_exif 越界纬度为 None(不写错误坐标)
+PASS GPS 越界不放弃其他 EXIF 字段
+PASS read_exif 非法 Ref 忽略 GPS
+PASS read_exif 边界 90/180 正常解析
+[BT-META-001] XMP 显式值不回退 EXIF 星级
+PASS XMP Rating=0 且 EXIF=5 → 0
+PASS read_exif rating 同样为 0
+PASS XMP Rating=-1(拒绝旗标) 且 EXIF=5 → 0
+PASS XMP Rating=5 且 EXIF=0 → 5
+PASS XMP Rating 缺失 且 EXIF=5 → 5
+PASS XMP Rating 乱码 且 EXIF=5 → 0(字段存在不回退)
+PASS XMP Rating 缺失 + Percent=80 且 EXIF=5 → 5(EXIF 优先保持)
+PASS 仅 RatingPercent=80 → 4
+PASS 合法 1~5 不变 (XMP=1 压 EXIF=5)
+PASS 无元数据 → 0
+[BT-MED-002] 缩略图缓存校验与自愈
+PASS 首次生成 512 可解码 (rebuilt_from_source)
+PASS cached_thumbnail 返回有效缓存
+PASS 256 从 512 缓存降采样 (rebuilt_from_cache)
+PASS cached_thumbnail 不返回损坏缓存
+PASS 损坏目标缓存被检测并重建 (repaired_corrupt_cache)
+PASS 重建缓存尺寸受控 ((256, 192))
+PASS 更大缓存损坏时回退原图重建 (rebuilt_from_source)
+PASS 损坏的更大缓存已清理或不复可用
+PASS 全部缓存损坏仍能从原图自愈 (repaired_corrupt_cache)
+PASS 自愈过程不修改/不删除原图
+PASS 原子替换无 tmp 残留 ([])
+PASS 损坏原图返回明确状态 source_unreadable (source_unreadable)
+PASS 损坏原图不被删除/修改
+PASS 缺失原图返回明确状态 source_missing (source_missing)
+PASS 写入失败返回明确失败状态 (failed)
+PASS 写入失败无 tmp 残留
+PASS 视频不生成缩略图 (video)
+B5_MEDIA_EXIF SUMMARY: 0 failed
+B5_MEDIA_EXIF RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=4.72s

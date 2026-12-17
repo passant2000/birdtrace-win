@@ -1,0 +1,51 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_share_exif.py D:\tmp2\_post_audit_regression_runs\verify_share_exif
+CWD: D:\tmp2\_impl_41
+
+[1] 测试库与EXIF解析
+  ✓ exif.py 解析真实EXIF: Canon EOS R5 ISO1600 1/1600s f/6.3 500mm
+species filled: 11171
+  ✓ 导入 2 张(1带EXIF/1无EXIF)
+  ✓ 图鉴含 Anas platyrhynchos
+
+[2] 参数两列渲染(中文模式: 左=焦·孔·快·ISO, 右=机身/镜头叠logo上方)
+  ✓ 参数三段正确(机身/镜头/焦·孔·快·ISO): {'body': 'Canon EOS R5', 'lens': 'RF100-500mm F4.5-7.1 L IS USM', 'shot': '500mm · f/6.3 · 1/1600s · ISO 1600'}
+  ✓ 拍摄日期取EXIF DateTimeOriginal: 2024-05-12
+  ✓ 默认勾选, 提示行含机型: «Canon EOS R5 · RF100-500mm F4.5-7.1 L IS USM · 500mm · f/6.3 · 1/1600s · ISO 1600»
+  ✓ 开启参数: 尺寸 1600x3048 (文字区含品牌行)
+  ✓ 关闭勾选后参数段消失
+  ✓ 关闭后画布高度不变(品牌行常驻) 3048
+  ✓ 重新勾选实时恢复渲染
+  ✓ 右列机身行渲染出文字(墨水 3012)
+  ✓ 关闭后机身行无墨水(0)
+  ✓ 右列镜头行渲染出文字(墨水 6657)
+  ✓ 关闭后镜头行无墨水(0)
+  ✓ 右列参数行渲染出文字(墨水 6908)
+  ✓ 关闭后参数行无墨水(0)
+  ✓ 稀有红胶囊在英文名行右侧(墨水 7359)
+  ✓ 品牌行(produced by+logo)有内容(墨水 9737)
+
+[3] 无EXIF/部分EXIF
+  ✓ 无EXIF照片勾选后不产生空段
+  ✓ 提示行显示无参数: «照片未检测到拍摄参数»
+  ✓ 无参数卡片高度 2200
+  ✓ 无参数卡片右列三行无墨水
+  ✓ 只有ISO时仅显示ISO段: {'body': '', 'lens': '', 'shot': 'ISO 3200'}
+  ✓ 仅参数行画布高度 2200 (品牌行常驻)
+  ✓ ISO参数在拍摄者同行右列渲染出文字
+  ✓ 机身/镜头行保持空白(只显示ISO)
+
+[4] EN模式文案
+  ✓ EN 对话框 40 条可见文案无中文残留
+  ✓ EN 含 Camera data 标签
+  ✓ EN 卡片标题取英文名 Mallard
+
+[5] 渲染健壮性
+  ✓ dark主题渲染不崩溃 1600x3048
+  ✓ 照片文件丢失时占位图渲染不崩溃
+  ✓ 超长参数不崩溃(右列880封顶/左列省略号截断) 1600x3048
+
+截图/卡片: D:\tmp2\_impl_41\data\ui_shots\share_exif_*.png  测试库: D:\tmp2\_impl_41\data\share_exif_check
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=8.24s

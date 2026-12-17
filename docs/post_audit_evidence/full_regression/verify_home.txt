@@ -1,0 +1,30 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_home.py D:\tmp2\_post_audit_regression_runs\verify_home
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+species filled: 11171
+[1] 默认启动页
+  ✓ 默认启动页=首页(c7)
+[2] 新功能导览卡
+  ✓ 导览卡显示(seen_tour未置位)
+  ✓ 导览条目渲染
+  ✓ 导览卡有「知道了」按钮
+  ✓ 关闭写 seen_tour=1
+  ✓ 关闭后导览卡不再显示
+[3] 每日一鸟横幅(自时间线搬入)
+  ✓ 首页含每日一鸟横幅(文化资产可用时)
+  ✓ 每日一鸟构造稳定
+  ✓ 同日确定性(两次构造同文案)
+[4] 时间线不再含横幅
+  ✓ 时间线已无每日一鸟横幅(迁至首页)
+[5] 最近导入卡
+  ✓ 最近导入卡渲染
+  ✓ 批量计数显示 (每日一鸟 · 文化故事 黄喉纹胁林莺 献给格蕾丝的林莺 查看 › 最近导入 3 张 · 2026-12-17 12:15 快速开始 🎉 三步上手 ✓ 导入第一批照片 ✓ 处理待复核 3 生成第一张分享)
+[6] 快速入口+档案速览
+  ✓ 快速入口按钮 (查看全部 › 导入照片 待复核 0 时间线 查重取舍… 导出… 记录中心… 静态站… 不再显示 去导入 去待复核 去时间线 查看 › 生涯鸟种 0 照片 3 鸟)
+  ✓ 档案速览(生涯鸟种)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=6.47s

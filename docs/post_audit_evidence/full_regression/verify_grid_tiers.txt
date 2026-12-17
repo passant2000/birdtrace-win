@@ -1,0 +1,55 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_grid_tiers.py D:\tmp2\_post_audit_regression_runs\verify_grid_tiers
+CWD: D:\tmp2\_impl_41
+
+[1] PhotoGridItem tile几何
+  ✓ 默认tile=120→120×140(历史尺寸) 120×140
+  ✓ tile180→180×210 180×210
+  ✓ tile320→320×373(标签带53) 320×373
+  ✓ 横图整图可见(信纸式132×66) 实际132×66
+  ✓ tile属性可读(网格重建用)
+
+[2] grid_tile_of 持久化/回退
+  ✓ 未设→回退132(≈0.8.4视觉)
+  ✓ 已设240→240
+  ✓ 非法999→回退132
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+
+[3] 档位控件: 写库+回调+初值对齐
+  ✓ 控件构造
+  ✓ 切换特大→写库320+触发刷新回调
+  ✓ 新控件初值读库=320(三页一致)
+
+[4] 列数公式换算(与页面同式)
+  ✓ 鸟点详情320档cols=5
+  ✓ 时间线132档1000px视口cols=6 实际6
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+
+[5] 时间线档位切换功能级(0.8.5实测修: stale tile+签名吞刷新)
+species filled: 11171
+  ✓ 时间线渲染出网格项
+  ✓ 档位切换生效 132→320
+  ✓ 时间线横图整图可见(320×240) 实际320×240
+This plugin does not support propagateSizeHints()
+
+[6] 鸟点详情档位切换功能级(0.8.5实测修)
+  ✓ 鸟点详情渲染出缩略图
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+  ✓ 鸟点档位切换生效(出现180项) 320→[180, 320]
+This plugin does not support propagateSizeHints()
+
+[7] 重影回归: 嵌套布局行不再漏删(0.8.5实测)
+  ✓ 鸟种详情重渲染档位控件不残留 (1→1)
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+  ✓ 鸟点详情_reload操作行不残留 (1→1)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=5.65s

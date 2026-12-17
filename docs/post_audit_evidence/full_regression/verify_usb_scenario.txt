@@ -1,0 +1,6 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_usb_scenario.py D:\tmp2\_post_audit_regression_runs\verify_usb_scenario
+CWD: D:\tmp2\_impl_41
+U盘不在(G:/成片不存在), 退出
+
+EXIT_CODE=2
+ELAPSED=0.2s

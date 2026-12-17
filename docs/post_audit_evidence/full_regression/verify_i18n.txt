@@ -1,0 +1,82 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_i18n.py D:\tmp2\_post_audit_regression_runs\verify_i18n
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+测试库就绪: 10张/3种/1鸟点
+
+===== 语言: zh =====
+  ✓ 页面[home] 无中文残留
+  ✓ 页面[timeline] 无中文残留
+  ✓ 页面[import] 无中文残留
+  ✓ 页面[species] 无中文残留
+  ✓ 页面[review] 无中文残留
+  ✓ 页面[life] 无中文残留
+  ✓ 页面[collections] 无中文残留
+  ✓ 页面[yearbook] 无中文残留
+  ✓ 页面[settings] 无中文残留
+  ✓ 页面[about] 无中文残留
+  ✓ 页面[species详情] 无中文残留
+  ✓ 页面[species图鉴] 无中文残留
+  ✓ 页面[map+弹卡] 无中文残留
+  ✓ 对话框[report] 无中文残留
+  ✓ 对话框[share] 无中文残留
+  ✓ 对话框[batchshare] 无中文残留
+  ✓ 对话框[export] 无中文残留
+  ✓ 对话框[quarantine] 无中文残留
+  ✓ 对话框[compare] 无中文残留
+  ✓ 对话框[copyright] 无中文残留
+  ✓ 对话框[badge_ev] 无中文残留
+  ✓ 对话框[rebox] 无中文残留
+  ✓ 对话框[spotpick] 无中文残留
+  ✓ 对话框[batchspot] 无中文残留
+  ✓ 对话框[speciespick] 无中文残留
+  ✓ 对话框[distributionmap] 无中文残留
+  ✓ 对话框[migrationmap] 无中文残留
+  ✓ 对话框[tempid] 无中文残留
+  ✓ 对话框[help] 无中文残留
+  ✓ 对话框[importsummary] 无中文残留
+  ✓ 对话框[daycard] 无中文残留
+  ✓ 对话框[cull] 无中文残留
+
+===== 语言: en =====
+  ✓ 页面[home] 无中文残留
+  ✓ 页面[timeline] 无中文残留
+  ✓ 页面[import] 无中文残留
+  ✓ 页面[species] 无中文残留
+  ✓ 页面[review] 无中文残留
+  ✓ 页面[life] 无中文残留
+  ✓ 页面[collections] 无中文残留
+  ✓ 页面[yearbook] 无中文残留
+  ✓ 页面[settings] 无中文残留
+  ✓ 页面[about] 无中文残留
+  ✓ 页面[species详情] 无中文残留
+  ✓ 页面[species图鉴] 无中文残留
+  ✓ 页面[map+弹卡] 无中文残留
+  ✓ 对话框[report] 无中文残留
+  ✓ 对话框[share] 无中文残留
+  ✓ 对话框[batchshare] 无中文残留
+  ✓ 对话框[export] 无中文残留
+  ✓ 对话框[quarantine] 无中文残留
+  ✓ 对话框[compare] 无中文残留
+  ✓ 对话框[copyright] 无中文残留
+  ✓ 对话框[badge_ev] 无中文残留
+  ✓ 对话框[rebox] 无中文残留
+  ✓ 对话框[spotpick] 无中文残留
+  ✓ 对话框[batchspot] 无中文残留
+  ✓ 对话框[speciespick] 无中文残留
+  ✓ 对话框[distributionmap] 无中文残留
+  ✓ 对话框[migrationmap] 无中文残留
+  ✓ 对话框[tempid] 无中文残留
+  ✓ 对话框[help] 无中文残留
+  ✓ 对话框[importsummary] 无中文残留
+  ✓ 对话框[daycard] 无中文残留
+  ✓ 对话框[cull] 无中文残留
+  ✓ EN长图渲染成功
+
+ALL PASS
+Release of profile requested but WebEnginePage still not deleted. Expect troubles !
+Release of profile requested but WebEnginePage still not deleted. Expect troubles !
+Release of profile requested but WebEnginePage still not deleted. Expect troubles !
+Release of profile requested but WebEnginePage still not deleted. Expect troubles !
+
+EXIT_CODE=0
+ELAPSED=28.33s

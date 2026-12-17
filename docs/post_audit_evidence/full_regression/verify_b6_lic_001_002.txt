@@ -1,0 +1,37 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_lic_001_002.py D:\tmp2\_post_audit_regression_runs\verify_b6_lic_001_002
+CWD: D:\tmp2\_impl_41
+[1] 内部例外清单（LIC-001）
+  PASS 清单格式合法([])
+  PASS note 声明内部接受风险非许可授予
+  PASS 仅 2 项已拍板资源(['amap:keyless-tiles', 'assets/map/china_provinces.json'])
+  PASS 条目字段齐: amap:keyless-tiles
+  PASS 条目字段齐: assets/map/china_provinces.json
+  PASS 精确匹配、无通配符
+  PASS 通配符被拒绝
+[2] 公开构建严格策略（fake dist，不跑 PyInstaller）
+  PASS 许可齐全 → 公开构建通过([])
+  PASS 组件版本写入 licenses/_components.json
+  PASS 已知例外记录在组件清单
+  PASS 缺许可 → public 构建 SystemExit(公开构建失败)
+  PASS 失败输出列出缺项 beta(['LICENSE VERIFY FAILED:', '  - missing license/exception: beta (no license files under licenses/ and not listed in license_exceptions.json)'])
+  PASS 失败后组件清单记录缺项
+  PASS 开发/个人构建缺许可仅告警不失败
+  PASS  china_provinces 不在例外清单 → 公开构建失败
+[3] NOTICE 披露保持
+  PASS NOTICE 披露含「高德开放平台」
+  PASS NOTICE 披露含「DataV」
+  PASS NOTICE 披露含「china_provinces.json」
+  PASS NOTICE 披露含「免 Key」
+  PASS NOTICE 披露含「简单混淆」
+  PASS NOTICE 披露含「不是加密」
+  PASS NOTICE 披露含「公开构建」
+  PASS NOTICE 披露含「internal accepted-risk record; NOT a license grant」
+  PASS NOTICE 未声称授权风险已消除
+[4] make_release 严格模式接线
+  PASS make_release.main 调用公开构建严格许可策略
+  PASS 个人模式/开发模式收集容错保留
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=0.22s

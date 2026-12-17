@@ -1,0 +1,23 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_atomic_write.py D:\tmp2\_post_audit_regression_runs\verify_atomic_write
+CWD: D:\tmp2\_impl_41
+[PASS] A: write_new_atomic given tmp exists -> TempFileConflict
+[PASS] A: foreign tmp NOT deleted/overwritten; target NOT created
+[PASS] B: write_replace_atomic given tmp exists -> TempFileConflict
+[PASS] B: target OLD preserved & foreign tmp preserved
+[PASS] C: write_new_atomic lands data; no tmp residue -- []
+[PASS] C: second write_new_atomic -> FileExistsError; target unchanged; own tmp cleaned -- [WinError 183] 当文件已存在时，无法创建该文件。: 'D:\\tmp2\\_post_audit_regression_runs\\verify_atomic_write\\c_new_success\\r_root\\a.txt.d0446aecacc3.tmp' -> 'D:\\tmp2\\_post_audit_regression_runs\\verify_atomic_write\\c_new_success\\r_root\\a.txt' []
+[PASS] D: write_replace_atomic replaces content; no tmp residue -- []
+[PASS] E: write failure raises; own tmp cleaned; target absent -- [Errno 5] simulated write failure []
+[PASS] E: retry succeeds after failure
+[PASS] F: default tmp path exists -> TempFileConflict; foreign preserved; target absent
+[PASS] G: replaced file identity differs; _discard_own_tmp does NOT delete it -- same=False exists=True
+[PASS] G: own tmp with matching identity IS discarded
+[PASS] H: child crashed (exit=9), residue tmp left with partial data -- rc=9
+[PASS] H: later write_new/write_replace do NOT delete crash residue
+[PASS] H: reusing crash residue tmp path -> TempFileConflict; residue untouched
+------------------------------------------------------------------------
+ATOMIC_WRITE SUMMARY: 15 passed, 0 failed
+ATOMIC_WRITE RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=1.57s

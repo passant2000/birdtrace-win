@@ -1,0 +1,37 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_feedback2.py D:\tmp2\_post_audit_regression_runs\verify_feedback2
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+
+[1] add_records 幂等 + 人工优先
+  ✓ 重复写入=整体替换非叠加 (1条, soucas1)
+  ✓ 人工确认后自动结果不覆盖 (1条, dwacas1)
+
+[2] 老库启动自愈去重(双主鸟)
+  ✓ 构造2条rank=1 (2)
+  ✓ 自愈后1条且保留人工 ({'species_code': 'ostric3', 'source': 'manual'})
+
+[3] sidecar 存取 top5
+  ✓ 导出含top5候选 ([{'code': 'soucas1', 'prob': 0.8}])
+  ✓ 回填恢复top5 (1个候选)
+
+[4] sp_extend_candidates 候选补齐
+  ✓ 低概率候选补齐到top5(4个), top1不变
+  ✓ 全球模式(无名录层)不补齐
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+
+[5] 图鉴地区=照片实际地区(非最后导入的默认地区)
+  ✓ 最美照地区优先→CN-SH (got CN-SH)
+  ✓ 仅安徽照片的物种→CN-AH (got CN-AH)
+  ✓ 无照片回退默认地区 (got CN-AH)
+
+[6] 图鉴正文颜色主题感知
+  ✓ 深色主题用LABEL(#F2F2F7) (color:#F2F2F7;font-size:13px;background:transparent;)
+
+[7] 待复核下拉显示top5候选
+  ✓ 待复核下拉含top5候选 (['非洲鸵鸟（保持）', '灰颈鸵鸟  15%', '双垂鹤鸵  10%', '侏鹤鸵  5%', '单垂鹤鸵  3%'])
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=6.37s

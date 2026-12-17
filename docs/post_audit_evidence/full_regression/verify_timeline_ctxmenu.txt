@@ -1,0 +1,50 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_timeline_ctxmenu.py D:\tmp2\_post_audit_regression_runs\verify_timeline_ctxmenu
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] 单张右键菜单
+  ✓ 菜单以「打开」「生成分享卡…」开头 (得['打开', '生成分享卡…'])
+  ✓ 设置鸟点/加入作品集/在资源管理器中显示都在
+  ✓ 分隔线后是「从鸟迹移除…」收尾
+  ✓ 「从鸟迹移除…」为红色项
+  ✓ 标记▸子菜单四项 (得['保留', '待定', '拒绝', '清除'])
+  ✓ 星级▸子菜单=★1~★5+清星
+  ✓ 非多选右键「拒绝」只改那一张
+  ✓ 非多选右键打标记不弹撤销通知(TL2只覆盖多选与过片)
+  ✓ 非多选右键打★4落库
+[2] 连拍封面
+  ✓ 连拍封面弹出组级菜单
+  ✓ 组级菜单在最前 (得['整组改鸟种…', '整组重新识别（多取景）…'])
+  ✓ 分隔线后追加单项菜单(移除收尾)
+  ✓ 单项菜单齐全
+  ✓ 封面单项「待定」只作用于封面那张
+  ✓ 封面单项「★★」只作用于封面那张
+  ✓ 封面单项打标不弹撤销通知(非多选)
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+[3] 多选右键与TL2撤销
+  ✓ 多选右键「保留」作用于整个选区
+  ✓ TL2撤销通知弹出(按钮「撤销」) (得('已把 2 张标为保留', '撤销'))
+  ✓ 通知带撤销回调
+  ✓ 多选右键「★★★★★」作用于整个选区
+  ✓ 撤销把星级还原(4/0, 得4/0)
+  ✓ 撤销后弹「已撤销」
+  ✓ 右键不在选区内的照片只改那一张
+  ✓ 移除应答No → 不删
+  ✓ 移除应答Yes → 那一张被移除
+[4] 批量改鸟种
+  ✓ 候选命中数统计=1(照鸟种页_top5_hit写法)
+  ✓ set_species_batch写人工确认 (得['abbbab1', 'abbbab1'])
+[5] 过片入口
+  ✓ 头部「过片」=全部可见照片按显示顺序
+  ✓ 工具条「过片…」=选区按显示顺序
+[6] 静态检查
+I18N_STATIC CLEAN
+  ✓ tools/check_i18n_static.py 退出码=0
+UNDEF_CANDIDATES=0 FILES=121 SKIPPED_STAR_IMPORT=0
+  ✓ tools/check_undef_names.py 退出码=0
+DEAD_BLOCKS=0 FILES=351
+  ✓ tools/check_dead_code.py 退出码=0
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=11.51s

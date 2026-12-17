@@ -1,0 +1,6 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_relink.py D:\tmp2\_post_fix_runs\verify_relink
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+
+EXIT_CODE=0
+ELAPSED=16.22s

@@ -10,7 +10,7 @@
 > 1. Git/CI：`impl-41` 已推送到 `origin/impl-41`；基准提交 `1e2cc26` 的 GitHub Actions run #38 已真实全绿（static/security/functional 三 job success），后续 `post-audit-remediation` 分支的 CI 运行见新报告；"CI 未触发/失败"仅适用于历史早期 run #32/#33。
 > 2. 脚本数量：历史报告 149 个 `tools/verify_*.py` 的统计保留为历史证据；当前仓库已有更多 verify 脚本，最新数量、执行/跳过/失败分类及原始输出见新报告与 `docs/post_audit_evidence/`；不得将 CI 绿色扩大解释为所有脚本都在 CI 中运行。
 > 3. XMP：产品范围**不包含 Lightroom 插件、集成、API、双向同步或所谓“Lightroom 往返流程”**；历史报告中出现的 Lightroom 仅指 JPEG 中第三方 XMP 命名空间/字段示例。XMP 测试统一表述为 **“第三方 XMP 元数据兼容性测试”**。
-> 4. 当前仍不允许合并 `main`、不允许发布 RC，需满足新报告列出的真实环境/当前代码重打包等门槛。
+> 4. 当前仍不允许合并 `main`、不允许发布 RC：post-audit 已按当前源码重建公开便携包/zip 并完成干净部署/真实模型/美学/退出/备份恢复/zip 解压 E2E，但仍有 P0-01/P1-13 真实 OS 文件 symlink 子场景待具备权限环境补测、产品决策待用户确认、真实图库原件/真实 5 万张副本/F2/F3/非 NTFS/Cloudflare 生产/真实照片样本第三方 XMP 等门槛与实际独立验收未完成（见 `docs/FINAL_POST_AUDIT_REMEDIATION_REPORT.md`）。
 
 ## A. 总体结论与完成计数
 

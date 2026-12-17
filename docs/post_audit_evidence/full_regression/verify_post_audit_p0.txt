@@ -1,0 +1,80 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_post_audit_p0.py D:\tmp2\_post_audit_regression_runs\verify_post_audit_p0
+CWD: D:\tmp2\_impl_41
+
+[1] 图库根/照片目录/上级目录/普通目录/根目录拒绝
+PASS 目标=图库根目录 -> 拒绝（拒绝使用不安全的站点输出目录: 目标是图库目录或照片目录本身 (library_root C:\Users\zhaohp2116\AppData\Local\T）
+PASS 图库根目录未被改动
+PASS 目标=照片目录 -> 拒绝（拒绝使用不安全的站点输出目录: 目标是图库目录或照片目录本身 (photo_dir C:\Users\zhaohp2116\AppData\Local\Temp）
+PASS 照片目录未被改动
+PASS 目标=图库/照片目录父目录 -> 拒绝（拒绝使用不安全的站点输出目录: 目标包含图库或照片目录（危险的上级目录） (library_root C:\Users\zhaohp2116\AppData\L）
+PASS 父目录及其内图库/照片目录未被改动
+PASS 目标=照片目录的上级目录 -> 拒绝（拒绝使用不安全的站点输出目录: 目标包含图库或照片目录（危险的上级目录） (photo_dir C:\Users\zhaohp2116\AppData\Loca）
+PASS 照片目录上级未被改动
+PASS 目标位于图库内部 -> 拒绝（拒绝使用不安全的站点输出目录: 目标位于图库或照片目录内部 (library_root C:\Users\zhaohp2116\AppData\Local\Te）
+PASS 未在图库内部创建站点
+PASS 目标=非空普通用户目录 -> 拒绝（目标目录非空且没有 BirdTrace 站点标记，拒绝替换/删除：C:\Users\zhaohp2116\AppData\Local\Temp\bt_p0_si）
+PASS 用户目录未被移动/覆盖/删除
+PASS 目标=驱动器根 C:\ -> 拒绝（拒绝使用驱动器根目录或文件系统根目录作为站点输出：C:\）
+PASS 目标=照片目录内的空子目录 -> 拒绝（拒绝使用不安全的站点输出目录: 目标位于图库或照片目录内部 (photo_dir C:\Users\zhaohp2116\AppData\Local\Temp\）
+
+[2] 大小写/路径别名/符号链接/junction
+PASS 目标=图库根不同大小写 -> 拒绝（拒绝使用不安全的站点输出目录: 目标是图库目录或照片目录本身 (library_root C:\Users\zhaohp2116\AppData\Local\T）
+PASS 目标=含 .. 的路径别名指向图库 -> 拒绝（拒绝使用不安全的站点输出目录: 目标是图库目录或照片目录本身 (library_root C:\Users\zhaohp2116\AppData\Local\T）
+PASS 创建 junction 别名夹具
+PASS 目标=junction 指向图库根 -> 拒绝（站点输出目录不能是符号链接/junction：C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_p0_site_4crhgk7s\）
+PASS 目标=junction 内路径 -> 拒绝（拒绝使用不安全的站点输出目录: 目标位于图库或照片目录内部 (library_root C:\Users\zhaohp2116\AppData\Local\Te）
+PASS junction 目标图库未被改动
+PASS 创建上级 junction 别名夹具
+PASS 目标=经 junction 上级别名到图库根 -> 拒绝（拒绝使用不安全的站点输出目录: 目标是图库目录或照片目录本身 (library_root C:\Users\zhaohp2116\AppData\Local\T）
+SKIP 真实 symlink 创建受权限限制：[WinError 1314] 客户端没有所需的特权。: 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p0_site_4crhgk7s\\lib' -> 'C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_p0_site_4crhgk7s\\alias_symlink'（本机 junction/reparse 已测；以下为 symlink 分支逻辑注入验证，non-OS symlink）
+PASS 目标=逻辑注入 symlink（非 OS 真实 symlink） -> 拒绝（站点输出目录不能是符号链接/junction：C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_p0_site_4crhgk7s\）
+PASS 逻辑 symlink 目标目录未被改动
+
+[3] 合法空目录构建、站点标记、更新与旧目录清理
+PASS 空目录构建成功
+PASS 站点含所有权标记
+PASS 正常构建后无临时/旧目录残留
+PASS 已托管站点可整体更新
+PASS 更新后旧站点被清理
+PASS 非空含 index.html 但无站点标记 -> 拒绝（目标目录非空且没有 BirdTrace 站点标记，拒绝替换/删除：C:\Users\zhaohp2116\AppData\Local\Temp\bt_p0_si）
+PASS 无标记目录内容未被改动
+
+[4] 临时/旧目录冲突、替换异常、回滚异常
+PASS work 与 dest 相同 -> 拒绝（站点临时构建目录不能与目标目录相同）
+PASS work 无站点标记 -> 拒绝（拒绝替换：临时构建目录缺少有效 BirdTrace 站点标记）
+PASS work 父目录与 dest 不同 -> 拒绝（站点临时构建目录必须与目标目录同父目录）
+PASS 未带标记的 .old-* 目录不被自动删除
+PASS 替换第二步失败抛错
+PASS 替换异常后旧站点恢复逐文件一致
+PASS 替换异常后不残留真实 old 目录
+PASS 替换异常后 work 保留供重试/清理
+PASS 双失败抛 SitePathSafetyError
+PASS 双失败后保留唯一 old 目录
+PASS 双失败后旧站点内容完整保留在 old 目录（未删除）
+PASS 新站点未替换成功
+PASS 测试夹具恢复旧站点
+PASS old 目录名冲突 -> 拒绝（旧站点备份目录名冲突：C:\Users\zhaohp2116\AppData\Local\Temp\bt_p0_site_4crhgk7s\.site.old-）
+PASS old 目录冲突不覆盖且旧站点不变
+
+[5] 检查后目标被替换的竞态场景
+PASS 目标在检查后被替换 -> 中止
+PASS 检查后出现的替代目录未被覆盖/删除
+PASS 检查后 rename 前目标被换 -> 检测并中止
+PASS 被换入的目录已恢复且内容未删除
+PASS 原站点目录未被破坏
+
+[6] 中断恢复只处理托管站点
+PASS 中断恢复还原带标记旧站点
+PASS 恢复流程不删除无标记旧目录
+
+[7] 总复核
+PASS 图库根目录用户文件全程一致（仅正常构建生成缩略图缓存）
+PASS 照片目录全程一致
+PASS 另一照片目录全程一致
+PASS 非空用户目录全程一致
+PASS 源照片仍在
+
+P0_SITE_SAFETY RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=1.76s

@@ -1,0 +1,34 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_best18.py D:\tmp2\_post_audit_regression_runs\verify_best18
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+
+[1] 鸟种≥18: 全局美学Top18且各种一张
+  ✓ 选满18张 (实际18)
+  ✓ 18张=18个不同鸟种
+  ✓ 按评分降序
+
+[2] 鸟种<18: 第2张补位条件
+species filled: 11171
+  ✓ 补位后共5张 (实际5: [1, 3, 4, 5, 7])
+  ✓ 各种Top(第1张)全在
+  ✓ B2(异构图0.86>中位0.82)补入
+  ✓ A2同构图高分未补入(去重生效)
+  ✓ C2(0.74≤中位0.86)未补入
+  ✓ 返回按评分降序
+  ✓ 每种≤2张
+
+[2b] 连拍组门: 与该种已选照片同组(group_id相同)的帧不补
+species filled: 11171
+  ✓ 夹具: E1与E2同内容(汉距0)
+  ✓ 夹具: F2与F1构图不同(汉距26≥12, 汉距门拦不住)
+  ✓ E1(同组拷贝, 汉距0)不补入
+  ✓ E3(组外异构图)正常补入
+  ✓ F2(同组但汉距≥12)被组门拦下——连拍帧不再以『构图不同』混入
+  ✓ 顺序=美学降序 ([1, 2, 4])
+  ✓ 种E=榜首+异组异构图两张 (2)
+  ✓ 种F无异组备选 → 只出同组最前一张(宁少出不出近重复)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=15.94s

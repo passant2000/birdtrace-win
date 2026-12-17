@@ -1,0 +1,57 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_life.py D:\tmp2\_post_audit_regression_runs\verify_life
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] db 生涯查询
+  ✓ lifer_feed 3种 (got 3)
+  ✓ 编号连续1..N ([1, 2, 3])
+  ✓ 首见种带鸟点名 (奥森南园)
+  ✓ 无鸟点回落地区显示名 (/中国·北京)
+  ✓ 年鸟标记字段存在
+  ✓ day_counts 总量/天数 ({'2026-01-15': 1, '2026-02-15': 1, '2026-03-15': 1, '2026-04-15': 1, '2026-05-15': 1})
+  ✓ day_counts 用 EXIF 日期
+  ✓ timeline 数据同月存在(口径对照)
+  ✓ 省份统计 region_id 口径 ([('CN-BJ', 3)])
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+[2] UI 冒烟
+  ✓ 生涯页已注册且可切
+  ✓ 四Tab栈
+  ✓ 里程碑卡渲染
+  ✓ 热力图卡渲染
+  ✓ 生涯之最渲染 (观鸟者 2026-01-15 起 · 0.3 年 生涯第 1 种 斑头大翠鸟 最新收录 苍鹭 3 生涯鸟种 5 照片总数 1 鸟点数 5 拍摄天数 3 今年新种 0 今年回归（年鸟） 🎯 生涯里程碑 已收录 3 种 · 下一站 #100，还)
+  ✓ 年度卡行渲染
+  ✓ 时间线Tab含地点 (🎯 已收录 3 种 · 下一站 #100，还差 97 种 #1  斑头大翠鸟  <span style='color:#AEAEB2;font-style:it)
+  ✓ 年份筛选(全部+1年) (2)
+  ✓ 搜索过滤后仍有条目
+  ✓ 足迹Tab鸟点卡 (足迹：1 个省级地区 · 1 个鸟点 · 1 个年份 鸟点（1） 收录鸟种数：<span style="background:#D7EEDD;color:#D7)
+  ✓ 足迹: 左侧地图栏存在
+  ✓ 足迹: 右侧鸟点列表存在
+  ✓ 列表标题 (鸟点（1）)
+  ✓ 点击省份→选中 (北京市)
+  ✓ 右侧列表按省份过滤 (鸟点 · 北京市（1）)
+  ✓ 无鸟点省份空态文案
+  ✓ 显示全部恢复 (鸟点（1）)
+  ✓ 拖动平移不触发省份筛选
+This plugin does not support propagateSizeHints()
+  ✓ 内嵌省级地图渲染(路径已解析)
+  ✓ 装备榜机身过别名 (💡 点击徽章看它背后的照片/鸟种 照片收藏 鸟点足迹 连续观鸟 猛禽图鉴 水鸟图鉴 年度鸟种增长  ·  蓝=当年新增  浅蓝=累计 装备榜  ·  出片数 <b>机身</b><br>1. Canon R5 — 3<br>2. SONY α7C II — 2 <b>镜头</b><br>1. RF 600mm — 3<b)
+  ✓ 装备榜不再显示裸型号
+  ✓ db层原始计数(Sony ILCE-7CM2×2)——UI层聚合后按别名显示
+  ✓ 徽章24枚渲染(搬家后) (got 24)
+  ✓ 徽章数据源(species/photos) (3/5)
+[3] 生涯清单
+  ✓ CSV 3种+表头 (4)
+  ✓ CSV 地点列
+[4] 罕见度之王: 按每张照片实拍批次地区(与分享卡同口径)
+  ✓ 测试鸟种在库(rocpig/redcro)
+  ✓ 先验前提: 原鸽沪0.9分/京10.0分
+  ✓ 罕见度之王卡渲染(默认地区=CN-BJ)
+  ✓ 王=上海实拍的红交嘴雀(10.0/10)且标注实拍地区
+  ✓ 原鸽未按北京误称王, 王值带地区 (<b style='color:#1C1C1E'>👑 罕见度之王</b>　<span style='color:#6D6D72'>红交嘴雀 · 罕见 10.0/10 · 中国·上海</span>)
+  ✓ 清单口径: 原鸽首见照片地区=CN-SH→罕见度=常见
+  ✓ 对照: 旧口径一律按CN-BJ会把原鸽评成罕见(本次已修复)
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=7.98s

@@ -1,0 +1,16 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b6_zip_e2e.py --dist D:\tmp2\_impl_41\packaging\dist\birdtrace --placeholder-models
+CWD: D:\tmp2\_impl_41
+[1] 运行时资源清单校验
+  FAIL 运行时资源清单完整（模式=placeholder）
+  [INFO] 占位模型模式：仅验证资源与启动链路，不代表真实模型验收
+[2] 冻结包首次启动/建库/关闭/重开
+  PASS 首次启动未提前退出(rc=None)
+  PASS 首次启动创建 catalog.db
+  PASS 首启数据库 quick_check 通过(['ok'])
+  PASS 再次启动(升级/重开)未提前退出(rc=None)
+  PASS 重开后数据库仍可打开且 quick_check 通过
+
+FAILED
+
+EXIT_CODE=1
+ELAPSED=42.22s

@@ -1,0 +1,15 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b2_cull_001.py D:\tmp2\_post_audit_regression_runs\verify_b2_cull_001
+CWD: D:\tmp2\_impl_41
+PASS id=1 -> reject/nobird (got reject/nobird)
+PASS id=2 -> pending/fail (got pending/fail)
+PASS id=3 -> pending/fail (got pending/fail)
+PASS id=4 -> pending/unrecognized (got pending/unrecognized)
+PASS id=5 -> pending/low_conf (got pending/low_conf)
+PASS id=6 -> keep/tier_keep (got keep/tier_keep)
+PASS 仅确认无鸟(rec_fail=3)进入 reject
+PASS 识别失败/未识别/低把握进入 pending
+CULL_001 SUMMARY: 0 failed
+CULL_001 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=0.16s

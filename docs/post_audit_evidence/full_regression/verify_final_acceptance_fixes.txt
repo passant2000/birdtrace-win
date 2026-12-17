@@ -1,0 +1,51 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_final_acceptance_fixes.py D:\tmp2\_post_audit_regression_runs\verify_final_acceptance_fixes
+CWD: D:\tmp2\_impl_41
+
+[1] 无 forced 标记的残留 journal/dirty 自动对账
+PASS 夹具没有 .forced_exit.marker
+PASS 无 forced 标记仍正常启动 (ready/)
+PASS 未停滞在人工处理 ([])
+PASS 对账成功不伪造 forced 标记
+PASS 未终态 journal 已收敛/删除 ([])
+PASS import_copy dst 已补登记、旧照片保留 (n=2)
+PASS 持久 dirty 已 flush 并清空 ([])
+PASS T12 已写出 sidecar 镜像
+PASS 二次启动仍 ready
+
+[2] 恢复存档侧车文件不误报 R-d
+PASS 有报告时不阻塞
+PASS 侧车不产生未报告提示 ([])
+PASS 未知存档仅报主 UUID 一次 (detected a recovery that left no report (recovery_id=11111111-2222-3333-4444-555555555555); continuing normal startup)
+
+[3] unify_burst_species 同事务标 sidecar dirty
+PASS 连拍统一改写 1 帧 ({'groups': 1, 'changed': 1})
+PASS unify 改写后已标 dirty (['C:\\Users\\ZHAOHP~1\\AppData\\Local\\Temp\\bt_accept_fixes_tal1kur1\\lib_burst'])
+
+[4] 工作线程真实 QThread 生命周期：SQLite 连接创建/关闭/异常清理
+PASS AestheticWorker 真实 QThread 正常结束
+PASS AestheticWorker 在工作线程创建连接并在结束时关闭 ([{'thread': 'Dummy-1', 'main': False, 'had_conn': True, 'conn_usable_before': True, 'after_none': True, 'conn_closed': True}])
+Error calling Python override of QThread::run(): Traceback (most recent call last):
+  File "D:\tmp2\_impl_41\app\core\aesthetic_worker.py", line 32, in run
+    self._run_impl()
+    ~~~~~~~~~~~~~~^^
+  File "D:\tmp2\_impl_41\app\core\aesthetic_worker.py", line 42, in _run_impl
+    rows = self.lib.pending_aesthetic()
+  File "D:\tmp2\_impl_41\tools\verify_final_acceptance_fixes.py", line 270, in boom_pending
+    raise RuntimeError("injected aesthetic failure")
+RuntimeError: injected aesthetic failure
+PASS AestheticWorker 异常路径线程结束
+PASS AestheticWorker 异常退出仍关闭线程连接 ([{'thread': 'Dummy-2', 'main': False, 'had_conn': True, 'conn_usable_before': True, 'after_none': True, 'conn_closed': True}])
+PASS SharpnessWorker 真实 QThread 正常结束
+PASS SharpnessWorker 在工作线程创建连接并关闭 ([{'thread': 'Dummy-3', 'main': False, 'had_conn': True, 'conn_usable_before': True, 'after_none': True, 'conn_closed': True}])
+PASS SharpnessWorker 异常路径线程结束
+PASS SharpnessWorker 异常退出仍关闭线程连接 ([{'thread': 'Dummy-4', 'main': False, 'had_conn': True, 'conn_usable_before': True, 'after_none': True, 'conn_closed': True}])
+PASS BurstWorker 真实 QThread 正常结束
+PASS BurstWorker 在工作线程创建连接并关闭 ([{'thread': 'Dummy-5', 'main': False, 'had_conn': True, 'conn_usable_before': True, 'after_none': True, 'conn_closed': True}])
+PASS BurstWorker 异常路径线程结束
+PASS BurstWorker 异常退出仍关闭线程连接 ([{'thread': 'Dummy-6', 'main': False, 'had_conn': True, 'conn_usable_before': True, 'after_none': True, 'conn_closed': True}])
+
+ACCEPT_FIXES SUMMARY: PASS
+EXIT_CODE= 0
+
+EXIT_CODE=0
+ELAPSED=2.22s

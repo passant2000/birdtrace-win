@@ -1,0 +1,57 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_db_recovery_baseline_rebuild.py D:\tmp2\_post_audit_regression_runs\verify_db_recovery_baseline_rebuild
+CWD: D:\tmp2\_impl_41
+[PASS] N1 C-B flow completed -- completed
+[PASS] N1 baseline file written BEFORE planned marker (order spy) -- {'marker_called': True, 'baseline_exists_before_marker': True, 'no_archives_before_marker': True}
+[PASS] N1 no catalog.corrupt-*/catalog.restoring-* at baseline land time
+[PASS] N1 recovery report exists
+[PASS] N1 baseline file exists
+[PASS] N1 baseline rows valid & match marker counts (total=3)
+[PASS] N1 baseline backup sha matches report
+[PASS] N1 report fk_after == baseline; added/missing empty
+[PASS] N1 D == backup; quick_check ok; marker deleted
+[PASS] N1 historical orphan rows kept (no DELETE)
+[PASS] N2 child crashed (exit=17) -- rc=17
+[PASS] N2 no planned marker written
+[PASS] N2 no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] N2 no archives/restoring files created
+[PASS] N2 no official baseline file (only tmp possible) -- files=['0f9b79f2-9a13-45df-8530-64c3124b5b95-baseline.json.crashtmp']
+[PASS] N2 re-run T5b completes -- completed
+[PASS] N2 after re-run marker deleted & D valid
+[PASS] N3 child crashed (exit=17) -- rc=17
+[PASS] N3 no planned marker written
+[PASS] N3 no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] N3 no archives/restoring files created
+[PASS] N3 no official baseline file (only tmp possible) -- files=['ff7151a1-e78a-4ec3-ab12-ec8434e97125-baseline.json.crashtmp']
+[PASS] N3 re-run T5b completes -- completed
+[PASS] N3 after re-run marker deleted & D valid
+[PASS] N4 child crashed (exit=17) -- rc=17
+[PASS] N4 no planned marker written
+[PASS] N4 no DB file operation started (D/W unchanged; SHM existence same)
+[PASS] N4 no archives/restoring files created
+[PASS] N4 orphan baseline file landed (old rid) and not deleted -- baselines=['5564380b-c3ee-4375-a109-1e2fa9a632fb-baseline.json']
+[PASS] N4 re-run T5b completes -- completed
+[PASS] N4 after re-run marker deleted & D valid
+[PASS] N4 orphan baseline file still untouched after re-run
+[PASS] N5 corrupted baseline -> rebuilt & completed -- completed/
+[PASS] N5 rebuilt baseline file valid & equals M.fk_baseline
+[PASS] N5 rebuild used os.replace on baseline path -- replaced=['n-509e8c89333f-baseline.json', '.db_recovery.json', 'n-509e8c89333f.json', '.db_recovery.json']
+[PASS] N5 report exists (rebuilt run finished)
+[PASS] N6 missing baseline -> rebuilt & completed -- completed/
+[PASS] N7 rebuilt hash != M.fk_baseline -> needs_user baseline_unverifiable -- needs_user/baseline_unverifiable
+[PASS] N7 never wrote validated/completed stage -- stages=['needs_user']
+[PASS] N7 no report file created
+[PASS] N7 scene intact (D/backup/archives present; baseline still corrupt)
+[PASS] N7 marker stage needs_user (resume validating)
+[PASS] N8a B missing -> needs_user baseline_unverifiable -- needs_user/baseline_unverifiable
+[PASS] N8a B missing never validated/completed; no report; archives kept
+[PASS] N8b B bytes changed -> needs_user baseline_unverifiable -- needs_user/baseline_unverifiable
+[PASS] N8b B bytes changed never validated/completed; no report; archives kept
+[PASS] N9 report write failure -> blocked, not completed (tries=3) -- blocked/report_write_failed
+[PASS] N9 report failure: M kept stage validated, D/archives/baseline kept
+[PASS] N9 retry after report-write fixed -> completed -- completed/
+------------------------------------------------------------------------
+N SUMMARY: 49 passed, 0 failed
+N RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=10.82s

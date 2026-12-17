@@ -1,0 +1,34 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_nav_drag.py D:\tmp2\_post_audit_regression_runs\verify_nav_drag
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+species filled: 11171
+
+[1] 组内拖到底部(一次到位)
+  ✓ 初始图库组序=['timeline', 'species', 'map']
+  ✓ timeline已到图库组末位 (['species', 'map', 'timeline'])
+  ✓ 松手后组序=['species', 'map', 'timeline']
+
+[1b] 跨组拖动不动(图库→整理组方向)
+  ✓ timeline仍在图库组原位(组间隔离)
+  ✓ 整理组未被混入
+
+[2] 拖回组顶 + 小幅移动不算拖动
+  ✓ 拖到组顶一次到位 (['timeline', 'species', 'map'])
+  ✓ 小幅移动后点击照常切页
+
+[2b] 拖动后松手仍在按钮上: 不误切页
+  ✓ 拖动后的clicked被吞掉(未误切页)
+  ✓ 随后正常点击仍生效
+
+[3] 拖到按钮外松手不吞下一次点击
+  ✓ 拖到外面松手后, 下一次点击正常生效
+
+[4] 组内顺序持久化 + 重启恢复 + 旧格式丢弃
+  ✓ 组序已存nav_order:gallery (timeline,species,map)
+  ✓ 重启后组序恢复(['timeline', 'species', 'map']), 旧nav_order被丢弃
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=7.92s

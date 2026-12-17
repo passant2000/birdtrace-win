@@ -1,0 +1,2 @@
+zip: BirdTrace-1.0.0-post-audit-rc-public-portable-win64.zip | entries: 297 | bytes: 759810170 | sha256: 16a2b1242447aeaaa075fa3bee23576452c97e62b317db6a4f562d592fa16e36 | sec: 56.6
+ZIP_RC=0

@@ -1,0 +1,29 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_review_perf.py D:\tmp2\_post_audit_regression_runs\verify_review_perf
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] 初始状态
+  ✓ 待复核 6 行 (得6)
+  ✓ 标题含张数 (得'待复核 · 6 张')
+[2] 确认当前行=增量摘行
+  ✓ 行数 6→5 (得5)
+  ✓ 待复核页未整页重建 (refresh 调用 1 次, 原 1 次)
+  ✓ 标题张数跟着减 (得'待复核 · 5 张')
+  ✓ 当前行落到「原来下一张」
+  ✓ 隐藏页没有被 library_changed 重算
+  ✓ _skip_next_refresh 已被消费(不会漏到下一次)
+[3] 切页补刷
+  ✓ 切到鸟种页时补刷 (调用 1 次)
+[4] 确认最后一行
+  ✓ 当前行落到新的最后一行
+[5] 不是鸟
+  ✓ 行数 4→3
+  ✓ 不是鸟同样不整页重建
+  ✓ 记录已清、照片进未识别 (records=0, rec_fail=3)
+[6] 摘空
+  ✓ 库里待复核队列已空
+  ✓ 页面显示「全部处理完毕」 (标签: ['待复核 · 0 张', '识别没把握的照片在这里确认或纠正, 结果计入成就统计 · ↑↓ 换行 · 1–9 选候选 · 回车确认', '灰颈鸵鸟', "<span style='color:#AEAEB2'>2026-06-01 08:00</span>&nbsp;&nbsp;<span style='color:#FF9500;font-weight:600'>识别把握 15%</span>"])
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=13.6s

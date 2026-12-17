@@ -1,0 +1,14 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_queue_001.py D:\tmp2\_post_audit_regression_runs\verify_b3_queue_001
+CWD: D:\tmp2\_impl_41
+PASS 时长成功写入
+PASS 首帧失败未生成缩略图
+PASS 首帧失败被记录
+PASS 普通队列不会无限自动重试首帧失败
+PASS 显式重试入口重新入队 1 个视频 (got 1)
+PASS 重试后首帧缩略图生成成功
+PASS 成功后从失败集合移除
+QUEUE_001 SUMMARY: 0 failed
+QUEUE_001 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.51s

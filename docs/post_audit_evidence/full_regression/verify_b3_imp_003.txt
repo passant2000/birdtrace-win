@@ -1,0 +1,15 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_imp_003.py D:\tmp2\_post_audit_regression_runs\verify_b3_imp_003
+CWD: D:\tmp2\_impl_41
+PASS 无关新批次不合并历史 JPG+RAW (got 0)
+PASS 历史 JPG raw_path 未变
+PASS 历史 RAW 独立行保留
+PASS 新 JPG 与库内已有 RAW 配对成功
+PASS 配对的 RAW 独立行删除
+PASS 新 RAW 与库内已有 JPG 配对成功
+PASS 配对的新 RAW 独立行删除
+PASS 重复运行不重复配对
+IMP_003 SUMMARY: 0 failed
+IMP_003 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.58s

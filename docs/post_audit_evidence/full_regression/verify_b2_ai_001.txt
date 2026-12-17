@@ -1,0 +1,15 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b2_ai_001.py D:\tmp2\_post_audit_regression_runs\verify_b2_ai_001
+CWD: D:\tmp2\_impl_41
+PASS rebox 记录被判为人工痕迹
+PASS reset pending 跳过 rebox-only 照片
+PASS rebox-only 记录保留
+PASS manual 记录被判为人工痕迹
+PASS reset pending 跳过 manual 照片
+PASS manual 记录保留
+PASS 普通 detect 记录仍可增量重置
+PASS 普通 detect 记录已清除
+AI_001 SUMMARY: 0 failed
+AI_001 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.25s

@@ -1,0 +1,414 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_iucn_status.py D:\tmp2\_post_audit_regression_runs\verify_iucn_status
+CWD: D:\tmp2\_impl_41
+[PASS] exact binomial normalized
+[PASS] case/extra spaces/trailing authority normalized
+[PASS] trinomial rejected (exact binomial only)
+[PASS] version as plain string
+[PASS] version as raw API object (dict)
+[PASS] citation exact (year from version)
+[PASS] citation exact (dict version)
+[PASS] citation falls back to fetched_at year when version empty
+[PASS] family exception: Cettiidae -> Scotocercidae
+[PASS] family exception: Leiothrichidae -> Leiotrichidae
+[PASS] family exception: Phaenicophilidae -> Spindalidae+Nesospingidae
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 0 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 1 (GBIF-only; by rule: C=1)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 1
+Per category    : VU=1, LC=3
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+
+[dry-run] No files written.
+[PASS] dry-run exits 0
+[PASS] dry-run writes no status file
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 0 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 1 (GBIF-only; by rule: C=1)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 1
+Per category    : VU=1, LC=3
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\run\iucn_status.json (4 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\run\iucn_meta.json
+[PASS] CLI exits 0
+[PASS] exact+alias categories correct: {'ztree1': 'LC', 'acran1': 'VU', 'bdupl1': 'LC', 'dunmt1': 'LC'}
+[PASS] output keys in CATALOG order
+[PASS] compact format with ', '/': ' separators
+[PASS] meta counts (exact=3, alias=1, unmatched=1)
+[PASS] meta version/citation/fetch_method/verified correct
+[PASS] meta aliases_file recorded: alias_test.json
+[PASS] AviList crosswalk agrees with exact matches -> no extra match
+[PASS] meta crosswalk_file + crosswalk block mirror the crosswalk _source
+[PASS] unmatched species absent from status
+[PASS] evidence key and _source block ignored by load_aliases
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 0 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 0 (GBIF-only; by rule: -)
+Stale aliases   : 0
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 2
+Per category    : VU=1, LC=2
+
+First 2 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+  dunmt1	Corvus nonexistentus	Passeriformes / Corvidae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\noalias\iucn_status.json (3 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\noalias\iucn_meta.json
+[PASS] --no-aliases reproduces exact-only map: {'ztree1': 'LC', 'acran1': 'VU', 'bdupl1': 'LC'}
+[PASS] --no-aliases meta counts exact-only
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 0 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 1 (GBIF-only; by rule: C=1)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 1
+Per category    : VU=1, LC=3
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\dictver\iucn_status.json (4 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\dictver\iucn_meta.json
+[PASS] dict-form red_list_version handled end to end
+INPUT VERIFICATION FAILED:
+  - distinct sis_taxon_id 4 != count 99
+Refusing to write (use --allow-unverified to override, meta will record verified=false).
+[PASS] tampered count -> exit 2, no files written
+INPUT VERIFICATION FAILED:
+  - row 5 (sis 3) latest is not True
+Refusing to write (use --allow-unverified to override, meta will record verified=false).
+[PASS] row with latest=False -> exit 2, no files written
+INPUT VERIFICATION FAILED:
+  - evidence field 'class_total_count' missing
+  - evidence field 'per_year' missing or not an object
+Refusing to write (use --allow-unverified to override, meta will record verified=false).
+[PASS] missing evidence fields (per_year/class_total_count) -> exit 2
+INPUT VERIFICATION FAILED:
+  - distinct sis_taxon_id 4 != count 99
+Refusing to write (use --allow-unverified to override, meta will record verified=false).
+INPUT VERIFICATION FAILED:
+  - distinct sis_taxon_id 4 != count 99
+!!! --allow-unverified given: writing UNVERIFIED data (meta verified=false) !!!
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 0 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 1 (GBIF-only; by rule: C=1)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 1
+Per category    : VU=1, LC=3
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+!!! Written data is UNVERIFIED (meta verified=false) !!!
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\allow\iucn_status.json (4 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\allow\iucn_meta.json
+[PASS] --allow-unverified writes with meta verified=false
+ERROR: alias targets missing from the official data:
+  - dunmt1 -> 'Strix nonexistentus'
+[PASS] alias target missing -> exit 1, no files written
+ERROR: two catalog species map to the same IUCN taxon 'corvus nonexistus' via aliases: dunmt1 and cinvl1
+[PASS] two aliases -> same taxon -> exit 1, no files written
+ERROR: alias dunmt1 -> 'anas platyrhynchos' collides with the exact match of another catalog species bdupl1 (two catalog species would map to the same IUCN taxon)
+[PASS] alias target exact-matched by another species -> exit 1, no files written
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 1 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 1 (GBIF-only; by rule: C=1)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 0
+Per category    : VU=1, LC=4
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\avionly\iucn_status.json (5 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\avionly\iucn_meta.json
+[PASS] AviList-only match adds cinvl1 with official category: LC
+[PASS] AviList-only meta counts (exact=3, avilist=1, alias=1, unmatched=0)
+ERROR: AviList crosswalk disagrees with exact name matches (taxonomy changed? needs human review):
+  - ztree1 (Passer montanus): exact match -> 'Passer montanus' (sis 1) but AviList -> 'anas platyrhynchos' (sis 3)
+[PASS] crosswalk vs exact-match conflict -> exit 1, no files written
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 0 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 1 (GBIF-only; by rule: C=1)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 1
+Per category    : VU=1, LC=3
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\unlinked\iucn_status.json (4 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\unlinked\iucn_meta.json
+[PASS] unlinked crosswalk entry falls through to the alias
+[PASS] unlinked crosswalk entry counts as alias match, not AviList
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 1 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 0 (GBIF-only; by rule: -)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 1 aliases superseded by the crosswalk
+  superseded: dunmt1: alias 'Corvus nonexistus' redundant; already covered by AviList (sis 6)
+Unmatched       : 1
+Per category    : VU=1, LC=3
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\supersede\iucn_status.json (4 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\supersede\iucn_meta.json
+[PASS] alias covered by AviList (same target): AviList wins
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 1 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 0 (GBIF-only; by rule: -)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 1 aliases superseded by the crosswalk
+  superseded: dunmt1: alias 'Corvus nonexistus' (sis 6) disagrees with AviList -> sis 2 (grus japonensis); keeping AviList
+Unmatched       : 1
+Per category    : VU=2, LC=2
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\disagree\iucn_status.json (4 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\disagree\iucn_meta.json
+[PASS] alias disagreeing with AviList: AviList target (VU) wins
+[PASS] disagreeing alias counts as AviList match, not alias
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 5
+Catalog species : 5
+Matched exact   : 3
+Matched AviList : 0 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 1 (GBIF-only; by rule: C=1)
+Stale aliases   : 2
+  stale: ztree1 (already matched exactly as 'passer montanus')
+  stale: nosuch9 (code not in catalog)
+Alias->AviList  : 0 aliases superseded by the crosswalk
+Unmatched       : 1
+Per category    : VU=1, LC=3
+
+First 1 unmatched catalog species:
+  cinvl1	Falco peregrinus	Falconiformes / Falconidae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\nocx\iucn_status.json (4 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_build_1j_not77\nocx\iucn_meta.json
+[PASS] --no-crosswalk reproduces exact+alias map: {'ztree1': 'LC', 'acran1': 'VU', 'bdupl1': 'LC', 'dunmt1': 'LC'}
+[PASS] --no-crosswalk omits the meta crosswalk block
+[real] tools/avilist_iucn_crosswalk.json + assets/data/iucn_*.json
+[PASS] crosswalk has 10277 code->sis entries (got 10277)
+[PASS] crosswalk entries are nonempty code -> positive int
+[PASS] crosswalk _about/_source blocks present (license CC BY 4.0)
+[PASS] crosswalk _source.sha256 == AviList v2026 xlsx fingerprint
+[PASS] actual AviList xlsx on disk still hashes to the fingerprint
+[PASS] meta matched_exact == 10609 (got 10609)
+[PASS] meta matched_avilist == 311 (got 311)
+[PASS] meta matched_alias == 9 GBIF-only (got 9)
+[PASS] meta unmatched_catalog == 242 (got 242)
+[PASS] exact+avilist+alias+unmatched == catalog_species == 11171
+[PASS] len(iucn_status) == 10929 (got 10929)
+[PASS] blelor1 == NT (via AviList crosswalk)
+[PASS] comwea1 == LC (via AviList crosswalk)
+[PASS] plhfin1 == LC (via AviList crosswalk)
+[PASS] strxen1 == LC (via AviList crosswalk)
+[PASS] vinlor1 == LC (via AviList crosswalk)
+[PASS] redlor1 == LC (via AviList crosswalk)
+[PASS] swagoo1 == EN (via AviList crosswalk)
+[PASS] chiswa1 == LC (via AviList crosswalk)
+[PASS] magrif3 == LC (via AviList crosswalk)
+[PASS] creibi1 == EN (via AviList crosswalk)
+[PASS] meta.crosswalk mirrors the crosswalk _source (name/version/license)
+[PASS] meta.crosswalk mirrors citation + sha256
+[PASS] real meta keeps red_list_version/citation/verified semantics
+[repro] real build twice -> byte-identical outputs
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 11185
+Catalog species : 11171
+Matched exact   : 10609
+Matched AviList : 311 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 9 (GBIF-only; by rule: B=8, H=1)
+Stale aliases   : 0
+Alias->AviList  : 297 aliases superseded by the crosswalk
+  superseded: affeag1: alias 'Haliaeetus vocifer' redundant; already covered by AviList (sis 22695115)
+  superseded: akeowl1: alias 'Bubo leucostictus' redundant; already covered by AviList (sis 22688996)
+  superseded: alepar2: alias 'Palaeornis eupatria' redundant; already covered by AviList (sis 22685434)
+  superseded: amsduc1: alias 'Anas marecula' redundant; already covered by AviList (sis 22728666)
+  superseded: amtspa: alias 'Passerella arborea' redundant; already covered by AviList (sis 22721159)
+  superseded: andeme1: alias 'Amazilia franciae' redundant; already covered by AviList (sis 22687566)
+  superseded: andgoo1: alias 'Chloephaga melanoptera' redundant; already covered by AviList (sis 22679972)
+  superseded: andgul1: alias 'Larus serranus' redundant; already covered by AviList (sis 22694440)
+  superseded: anglar1: alias 'Mirafra angolensis' redundant; already covered by AviList (sis 22717064)
+  superseded: anteup2: alias 'Euphonia musica' redundant; already covered by AviList (sis 103868399)
+  ... (287 more)
+Unmatched       : 242
+Per category    : EX=163, EW=5, CR=206, EN=353, VU=645, NT=936, LC=8588, DD=33
+
+First 40 unmatched catalog species:
+  x00758	Anser anser x Branta canadensis	Anseriformes / Anatidae
+  x00776	Anser anser x cygnoides	Anseriformes / Anatidae
+  tunbeg1	Anser serrirostris	Anseriformes / Anatidae
+  mdxmal1	Cairina moschata x Anas platyrhynchos	Anseriformes / Anatidae
+  mexduc	Anas diazi	Anseriformes / Anatidae
+  dulgua3	Penelope bridgesi	Galliformes / Cracidae
+  varcha3	Ortalis ruficeps	Galliformes / Cracidae
+  wilpta1	Lagopus scotica	Galliformes / Phasianidae
+  sulcud1	Macropygia doreya	Columbiformes / Columbidae
+  barcud1	Macropygia modiglianii	Columbiformes / Columbidae
+  norgrd1	Pampusana norfolkensis	Columbiformes / Columbidae
+  scgcuc1	Neomorphus squamiger	Cuculiformes / Cuculidae
+  whbcou3	Centropus burchellii	Cuculiformes / Cuculidae
+  bkbkoe1	Eudynamys melanorhynchus	Cuculiformes / Cuculidae
+  brucuc2	Cacomantis sepulcralis	Cuculiformes / Cuculidae
+  brucuc5	Cacomantis virescens	Cuculiformes / Cuculidae
+  brucuc13	Cacomantis addendus	Cuculiformes / Cuculidae
+  brucuc10	Cacomantis blandus	Cuculiformes / Cuculidae
+  kaynig1	Caprimulgus griseatus	Caprimulgiformes / Caprimulgidae
+  javfro2	Batrachostomus affinis	Podargiformes / Podargidae
+  palfro1	Batrachostomus chaseni	Podargiformes / Podargidae
+  barown5	Aegotheles terborghi	Aegotheliformes / Aegothelidae
+  cavswi3	Collocalia dodgei	Apodiformes / Apodidae
+  palswi2	Aerodramus amelis	Apodiformes / Apodidae
+  marswi2	Aerodramus ocistus	Apodiformes / Apodidae
+  saaswi1	Apus salimalii	Apodiformes / Apodidae
+  blyswi1	Apus leuconyx	Apodiformes / Apodidae
+  cooswi1	Apus cooki	Apodiformes / Apodidae
+  lesvio1	Colibri cyanotus	Apodiformes / Trochilidae
+  boorat2	Ocreatus peruanus	Apodiformes / Trochilidae
+  rubrat1	Ocreatus addae	Apodiformes / Trochilidae
+  buvhum1	Saucerottia hoffmanni	Apodiformes / Trochilidae
+  virrai1	Rallus aequatorialis	Gruiformes / Rallidae
+  purswa4	Porphyrio indicus	Gruiformes / Rallidae
+  purswa2	Porphyrio madagascariensis	Gruiformes / Rallidae
+  purswa6	Porphyrio melanotus	Gruiformes / Rallidae
+  purswa5	Porphyrio pulverulentus	Gruiformes / Rallidae
+  purswa3	Porphyrio poliocephalus	Gruiformes / Rallidae
+  piesti1	Himantopus leucocephalus	Charadriiformes / Recurvirostridae
+  bknsti	Himantopus mexicanus	Charadriiformes / Recurvirostridae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_repro_35qivkzv\run1\iucn_status.json (10929 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_repro_35qivkzv\run1\iucn_meta.json
+IUCN Version    : 2026-2
+Citation        : IUCN 2026. IUCN Red List of Threatened Species. Version 2026-2. <www.iucnredlist.org>
+Assessments     : 11185
+Catalog species : 11171
+Matched exact   : 10609
+Matched AviList : 311 (crosswalk code -> sis_taxon_id; categories still official)
+Matched alias   : 9 (GBIF-only; by rule: B=8, H=1)
+Stale aliases   : 0
+Alias->AviList  : 297 aliases superseded by the crosswalk
+  superseded: affeag1: alias 'Haliaeetus vocifer' redundant; already covered by AviList (sis 22695115)
+  superseded: akeowl1: alias 'Bubo leucostictus' redundant; already covered by AviList (sis 22688996)
+  superseded: alepar2: alias 'Palaeornis eupatria' redundant; already covered by AviList (sis 22685434)
+  superseded: amsduc1: alias 'Anas marecula' redundant; already covered by AviList (sis 22728666)
+  superseded: amtspa: alias 'Passerella arborea' redundant; already covered by AviList (sis 22721159)
+  superseded: andeme1: alias 'Amazilia franciae' redundant; already covered by AviList (sis 22687566)
+  superseded: andgoo1: alias 'Chloephaga melanoptera' redundant; already covered by AviList (sis 22679972)
+  superseded: andgul1: alias 'Larus serranus' redundant; already covered by AviList (sis 22694440)
+  superseded: anglar1: alias 'Mirafra angolensis' redundant; already covered by AviList (sis 22717064)
+  superseded: anteup2: alias 'Euphonia musica' redundant; already covered by AviList (sis 103868399)
+  ... (287 more)
+Unmatched       : 242
+Per category    : EX=163, EW=5, CR=206, EN=353, VU=645, NT=936, LC=8588, DD=33
+
+First 40 unmatched catalog species:
+  x00758	Anser anser x Branta canadensis	Anseriformes / Anatidae
+  x00776	Anser anser x cygnoides	Anseriformes / Anatidae
+  tunbeg1	Anser serrirostris	Anseriformes / Anatidae
+  mdxmal1	Cairina moschata x Anas platyrhynchos	Anseriformes / Anatidae
+  mexduc	Anas diazi	Anseriformes / Anatidae
+  dulgua3	Penelope bridgesi	Galliformes / Cracidae
+  varcha3	Ortalis ruficeps	Galliformes / Cracidae
+  wilpta1	Lagopus scotica	Galliformes / Phasianidae
+  sulcud1	Macropygia doreya	Columbiformes / Columbidae
+  barcud1	Macropygia modiglianii	Columbiformes / Columbidae
+  norgrd1	Pampusana norfolkensis	Columbiformes / Columbidae
+  scgcuc1	Neomorphus squamiger	Cuculiformes / Cuculidae
+  whbcou3	Centropus burchellii	Cuculiformes / Cuculidae
+  bkbkoe1	Eudynamys melanorhynchus	Cuculiformes / Cuculidae
+  brucuc2	Cacomantis sepulcralis	Cuculiformes / Cuculidae
+  brucuc5	Cacomantis virescens	Cuculiformes / Cuculidae
+  brucuc13	Cacomantis addendus	Cuculiformes / Cuculidae
+  brucuc10	Cacomantis blandus	Cuculiformes / Cuculidae
+  kaynig1	Caprimulgus griseatus	Caprimulgiformes / Caprimulgidae
+  javfro2	Batrachostomus affinis	Podargiformes / Podargidae
+  palfro1	Batrachostomus chaseni	Podargiformes / Podargidae
+  barown5	Aegotheles terborghi	Aegotheliformes / Aegothelidae
+  cavswi3	Collocalia dodgei	Apodiformes / Apodidae
+  palswi2	Aerodramus amelis	Apodiformes / Apodidae
+  marswi2	Aerodramus ocistus	Apodiformes / Apodidae
+  saaswi1	Apus salimalii	Apodiformes / Apodidae
+  blyswi1	Apus leuconyx	Apodiformes / Apodidae
+  cooswi1	Apus cooki	Apodiformes / Apodidae
+  lesvio1	Colibri cyanotus	Apodiformes / Trochilidae
+  boorat2	Ocreatus peruanus	Apodiformes / Trochilidae
+  rubrat1	Ocreatus addae	Apodiformes / Trochilidae
+  buvhum1	Saucerottia hoffmanni	Apodiformes / Trochilidae
+  virrai1	Rallus aequatorialis	Gruiformes / Rallidae
+  purswa4	Porphyrio indicus	Gruiformes / Rallidae
+  purswa2	Porphyrio madagascariensis	Gruiformes / Rallidae
+  purswa6	Porphyrio melanotus	Gruiformes / Rallidae
+  purswa5	Porphyrio pulverulentus	Gruiformes / Rallidae
+  purswa3	Porphyrio poliocephalus	Gruiformes / Rallidae
+  piesti1	Himantopus leucocephalus	Charadriiformes / Recurvirostridae
+  bknsti	Himantopus mexicanus	Charadriiformes / Recurvirostridae
+
+Wrote C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_repro_35qivkzv\run2\iucn_status.json (10929 species) and C:\Users\ZHAOHP~1\AppData\Local\Temp\bt_iucn_repro_35qivkzv\run2\iucn_meta.json
+[PASS] both real builds exit 0
+[PASS] iucn_status.json byte-identical across two runs
+[PASS] iucn_meta.json byte-identical across two runs
+
+===== PASS=71 =====
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=1.16s

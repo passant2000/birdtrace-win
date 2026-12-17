@@ -1,0 +1,156 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_rating_writeback.py D:\tmp2\_post_audit_regression_runs\verify_rating_writeback
+CWD: D:\tmp2\_impl_41
+[1] build_xmp(rating=)
+  ✓ rating=4 → xmp:Rating 元素入包
+  ✓ xmp 命名空间已声明
+  ✓ rating=4 → MicrosoftPhoto:Rating=75 入包
+  ✓ MicrosoftPhoto 命名空间已声明
+  ✓ build_xmp(rating=4) XML 合法
+  ✓ rating=0 → 不写星级项
+  ✓ rating=7(越界) → 不写星级项
+  ✓ 原有字段不受影响(关键词/日期)
+[2] 四种JPEG写入/读回/字节级证明
+  ✓ a_elem_camorder 预置星级读出 3 (got 3)
+  ✓ b_attr 预置星级读出 4 (got 4)
+  ✓ c_noxmp 预置星级读出 0 (got 0)
+  ✓ d_pct 预置星级读出 4 (got 4)
+D:\tmp2\_impl_41\tools\verify_rating_writeback.py:273: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  px = list(im.convert("RGB").getdata())
+  ✓ a_elem_camorder 写入1~5逐个读回同值
+  ✓ b_attr 写入1~5逐个读回同值
+  ✓ c_noxmp 写入1~5逐个读回同值
+  ✓ d_pct 写入1~5逐个读回同值
+  ✓ a_elem_camorder 除APP1段外逐字节不变
+  ✓ a_elem_camorder SOS..EOI 压缩像素流逐字节不变
+  ✓ a_elem_camorder XMP 段数 1→1(不重复插段)
+  ✓ a_elem_camorder EXIF 段数=1 (got 1)
+  ✓ a_elem_camorder x:xmpmeta 只有一份
+  ✓ a_elem_camorder XMP 为合法 XML
+  ✓ a_elem_camorder 像素重解码逐点相等
+  ✓ b_attr 除APP1段外逐字节不变
+  ✓ b_attr SOS..EOI 压缩像素流逐字节不变
+  ✓ b_attr XMP 段数 1→1(不重复插段)
+  ✓ b_attr EXIF 段数=1 (got 1)
+  ✓ b_attr x:xmpmeta 只有一份
+  ✓ b_attr XMP 为合法 XML
+  ✓ b_attr 像素重解码逐点相等
+  ✓ c_noxmp 除APP1段外逐字节不变
+  ✓ c_noxmp SOS..EOI 压缩像素流逐字节不变
+  ✓ c_noxmp XMP 段数 0→1(新建)
+  ✓ c_noxmp EXIF 段数=1 (got 1)
+  ✓ c_noxmp x:xmpmeta 只有一份
+  ✓ c_noxmp XMP 为合法 XML
+  ✓ c_noxmp 像素重解码逐点相等
+  ✓ d_pct 除APP1段外逐字节不变
+  ✓ d_pct SOS..EOI 压缩像素流逐字节不变
+  ✓ d_pct XMP 段数 1→1(不重复插段)
+  ✓ d_pct EXIF 段数=1 (got 1)
+  ✓ d_pct x:xmpmeta 只有一份
+  ✓ d_pct XMP 为合法 XML
+  ✓ d_pct 像素重解码逐点相等
+  ✓ a 写入5星含 xmp:Rating+MicrosoftPhoto:Rating, 旧关键词保留
+  ✓ b 属性旧值清除并写入双字段, 旧关键词保留
+  ✓ 双写形式预置读出4
+  ✓ 双写形式: 旧属性与旧元素一并替换且 XML 合法
+  ✓ 双写形式: 写2后读回2
+  ✓ 双写形式: 写0两种形式一起移除
+  ✓ 双写形式: 写0后读回0
+[3] 写0移除
+  ✓ a 写0→读回0
+  ✓ a 星级元素已从包中移除
+  ✓ b 属性形式星级已移除
+  ✓ d 只移除 Rating 项, RatingPercent 不动
+  ✓ d 移除后 read_rating 回落百分比换算4(Windows 同口径)
+  ✓ c 无星级写0→仍0
+[4] 幂等与守卫
+  ✓ 已是目标星级→True 且文件逐字节/mtime不动(不无谓重写)
+  ✓ 星级越界(6/-1)→False
+  ✓ 不存在的路径→False
+  ✓ PNG→False
+  ✓ 假 JPEG(非SOI)→False
+  ✓ 残缺 XMP→False 且原件逐字节不动
+[5] rating_sync.set_rating 开关
+species filled: 11171
+  ✓ 开关默认关
+  ✓ 开关关闭: 两次打星文件逐字节不变
+  ✓ 开关关闭: 库内星级照常写4
+  ✓ 开关打开: 打5星→文件 xmp:Rating=5
+  ✓ 非 JPEG(PNG): 开关打开也跳过, 文件不变
+  ✓ 非 JPEG: 库内星级照常写(静默跳过文件)
+[6] 鸟种写回保留星级
+  ✓ 写回后文件带星级项
+  ✓ 触发鸟种写回(整段重建包)
+  ✓ 鸟种关键词入段
+  ✓ 重建包后同时保留 xmp:Rating 与 MicrosoftPhoto:Rating
+  ✓ 重建包后星级仍为5(不被冲掉)
+  ✓ 重建包后 Windows WIC 仍读出 99/5 ({'System.Rating': 99, 'System.SimpleRating': 5})
+[7] write_back_batch
+  ✓ 计数 ok=2 failed=0 skipped=1(PNG) ({'ok': 2, 'failed': 0, 'skipped': 1})
+  ✓ 两张 JPEG 的库里星级已写回文件
+  ✓ 进度回调完整([(1, 3), (2, 3), (3, 3)])
+  ✓ cancelled_cb 第1张处理后中止({'ok': 1, 'failed': 0, 'skipped': 0})
+  ✓ 写失败计入 failed({'ok': 0, 'failed': 1, 'skipped': 0})
+[8] 查看器打星(真实窗口)
+  ✓ 查看器用图先清到无星级
+qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 9.0.1 LGPL version 2.1 or later
+  ✓ 查看器点4星→文件 read_rating=4
+  ✓ 查看器点4星→Windows WIC 读出 75/4 ({'System.Rating': 75, 'System.SimpleRating': 4})
+  ✓ 查看器点4星→库内星级=4
+  ✓ 查看器清星→文件星级移除(读回0)
+  ✓ 查看器清星→Windows WIC 读出 None/None ({'System.Rating': None, 'System.SimpleRating': None})
+  ✓ 开关关闭: 查看器打星文件不变
+[9] 真实世界 JPEG / 无损 EXIF / Windows WIC 实测
+  ✓ [9a] 纯白板 JPEG 写 0★ → True 且文件逐字节/mtime 不动(不注入空 XMP)
+  ✓ [9a] 纯白板 JPEG 写 4★ 成功
+  ✓ [9a] app.exif.read_rating() == 4
+  ✓ [9a] read_xmp_head 含 xmp:Rating=4 与 MicrosoftPhoto:Rating=75 且 XML 合法
+  ✓ [9a] Pillow getexif() 0x4746=4, 0x4749=75 (got 4, 75)
+  ✓ [9a] Windows WIC System.Rating=75, SimpleRating=4 ({'System.Rating': 75, 'System.SimpleRating': 4})
+  ✓ [9a] SOS..EOI 扫描流逐字节不变
+  ✓ [9b] 自闭合 Description 写 5★ 成功
+  ✓ [9b] 自闭合展开成功: 保留 CreatorTool, XML 合法
+  ✓ [9b] read_rating() == 5
+  ✓ [9b] Windows WIC 返回 99/5 ({'System.Rating': 99, 'System.SimpleRating': 5})
+  ✓ [9c] 多 Description 写 3★ 成功
+  ✓ [9c] 多 Description: 前置自闭合未破坏, XML 合法, 字段完整
+  ✓ [9c] read_rating() == 3
+  ✓ [9c] Windows WIC 返回 50/3 ({'System.Rating': 50, 'System.SimpleRating': 3})
+  ✓ [9d] 单引号 xmlns + xap:Rating + 0xFF 填充字节写 4★ 成功
+  ✓ [9d] 单引号 xmlns 不重复声明, 旧 xap:Rating 清除, XML 合法
+  ✓ [9d] Windows WIC 返回 75/4 ({'System.Rating': 75, 'System.SimpleRating': 4})
+  ✓ [9e] 丰富 EXIF 预置旧星级=2
+  ✓ [9e] 丰富 EXIF 写 5★ 成功
+  ✓ [9e] 写 5★ 后 SOS..EOI 与像素逐字节/逐点不变
+  ✓ [9e] Pillow getexif() 0x4746=5, 0x4749=99 (got 5, 99)
+  ✓ [9e] Make/Model/ExifIFD(DateTimeOriginal,ISO)/GPS IFD 全部完好
+  ✓ [9e] app.exif.read_exif() 相机与 GPS 字段全保真
+  ✓ [9e] Windows WIC 返回 99/5 ({'System.Rating': 99, 'System.SimpleRating': 5})
+  ✓ [9f] 反复改星 step=1 成功
+  ✓ [9f] 反复改星 step=3 成功
+  ✓ [9f] 反复改星 step=5 成功
+  ✓ [9f] 反复改星 step=2 成功
+  ✓ [9f] 反复改星 step=4 成功
+  ✓ [9f] 反复改星 step=0 成功
+  ✓ [9f] 反复改星 step=5 成功
+  ✓ [9f] 反复改星 step=0 成功
+  ✓ [9f] 反复改星 step=3 成功
+  ✓ [9f] 反复改星 step=0 成功
+  ✓ [9f] 反复改星 EXIF 段体积封顶不增长 (sizes=[304, 304, 304, 304, 304, 280, 304, 280, 304, 280])
+  ✓ [9f] 清 0★ 后 Windows WIC 返回 None/None ({'System.Rating': None, 'System.SimpleRating': None})
+  ✓ [9f] 清 0★ 后 read_rating() == 0
+  ✓ [9f] 清 0★ 后相机 EXIF/GPS 与 SOS..EOI 像素流完好
+  ✓ [9e] 丰富 EXIF 清 0★ 成功
+  ✓ [9e] 丰富 EXIF 清 0★ 后 WIC=None/read_rating=0/Canon+像素完好 ({'System.Rating': None, 'System.SimpleRating': None})
+  ✓ [9g] 大端 MM EXIF 写 4★ 成功
+  ✓ [9g] 大端 EXIF: Nikon 保留, 0x4746=4/0x4749=75, WIC={'System.Rating': 75, 'System.SimpleRating': 4}
+  ✓ [9g] 大端 EXIF 清 0★ 后 WIC=None 且 Nikon 保留
+  ✓ [9h] 接近 64KB EXIF 回退纯 XMP 写回成功且 WIC=50/3, Leica 保留
+  ✓ [9i] 嵌套 Description 写 5★ 成功
+  ✓ [9i] 嵌套 Description: 星级写入顶层 Description(非 History 内)且 WIC=99/5
+
+[ok] 全部场景执行完毕
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=13.12s

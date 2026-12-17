@@ -249,6 +249,7 @@
 2. **完整冻结包**：本 worktree 缺少部分大体积数据/模型外的打包前置文件且未运行 PyInstaller 发布；
    未生成 `packaging/dist`，未运行真实 `assert_pkg_100 --public`、未做真实 zip 干净解压 exe 启动、
    未做真实模型识别/美学评分验收（占位模型冒烟已在合成包/后端链路通过，但不代表真实模型通过）。
+   （post-audit 更正：已按当前源码完成公开便携包构建、`assert_pkg_100 --public` 253/0、真实 zip 干净解压、冻结 exe 真实模型推理/美学/退出 E2E，见 `docs/FINAL_POST_AUDIT_REMEDIATION_REPORT.md` 第 8 节；人工 GUI 点击流程仍待验）
 3. **真实旧图库/数据库恢复演练**：DB-005 的 UI/导出/只读完整检查在合成库验证；未在真实旧图库副本
    上做启动/损坏/恢复演练（合规约束下不碰真实图库）。
 4. **真实照片样本的第三方 XMP 元数据兼容性**：XMP 合并写回用合成 JPEG/第三方 XMP 风格 XML 验证；未做真实照片样本的第三方 XMP 元数据兼容性、真实大图批量与性能验证。
@@ -256,6 +257,7 @@
    （`select_bar.py` / `timeline/actions.py`），本批已提供结构化 API 与摘要函数，尚未接线（§4）。
 6. **CI**：未在 GitHub Actions 实跑（不能推送）；本机无 PyYAML，YAML 仅做结构与引用检查；仓库基线
    `check_i18n_static`/`check_secrets` 既有失败未由本批修复（非 B6 独占文件）。
+   （post-audit 更正：基准提交 `1e2cc26` 的 CI run #38 与 post-audit 分支的 CI 运行/结果见 `docs/FINAL_POST_AUDIT_REMEDIATION_REPORT.md` 第 7 节。）
 7. **回归中两项环境性失败**（不是本批引入，如实记录）：
    - `verify_site_sync.py`：仅 `[8e]/[8f]` 两个“空库回落内置 CF 凭据”断言失败，因本 worktree 无
      `credentials_local.py`（未从主树复制真实凭据）；其余全部通过（含本批 cleanup 跳过逻辑）。

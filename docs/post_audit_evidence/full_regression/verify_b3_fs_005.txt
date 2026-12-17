@@ -1,0 +1,13 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_b3_fs_005.py D:\tmp2\_post_audit_regression_runs\verify_b3_fs_005
+CWD: D:\tmp2\_impl_41
+PASS 扫描新候选含成品图、同名配对 RAW、视频
+PASS 孤立纯 RAW 永不进入扫描候选
+PASS 新候选带角色标记 raw_pair/video
+PASS 与库内已有 JPG 同名的 RAW 进入配对候选
+PASS scan_sources 排除孤立纯 RAW，保留配对 RAW/视频
+PASS import_files 跳过纯 RAW 并记入 pure_raw_skipped
+FS_005 SUMMARY: 0 failed
+FS_005 RESULT: PASS
+
+EXIT_CODE=0
+ELAPSED=2.19s

@@ -1,0 +1,143 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_app_update.py D:\tmp2\_post_audit_regression_runs\verify_app_update
+CWD: D:\tmp2\_impl_41
+[0] 常量与异常类型
+  ✓ RELEASES_API = …/repos/passant2000/birdtrace-win/releases?per_page=20
+  ✓ RELEASES_PAGE = …/releases
+  ✓ USER_AGENT = BirdTrace-Win/1.0.0-test13
+  ✓ AppUpdateError 是 RuntimeError 且带 kind/message
+[1] parse_version / is_prerelease_version / is_newer
+  ✓ 链上全部版本号均可解析
+  ✓ 0.8.6 < 1.0.0-test9  (元组 (0, 8, 6, 1, 0, 0) < (1, 0, 0, 0, 3, 9))
+  ✓ 1.0.0-test9 < 1.0.0-test10  (元组 (1, 0, 0, 0, 3, 9) < (1, 0, 0, 0, 3, 10))
+  ✓ 1.0.0-test10 < 1.0.0-test12  (元组 (1, 0, 0, 0, 3, 10) < (1, 0, 0, 0, 3, 12))
+  ✓ 1.0.0-test12 < 1.0.0-rc1  (元组 (1, 0, 0, 0, 3, 12) < (1, 0, 0, 0, 4, 1))
+  ✓ 1.0.0-rc1 < 1.0.0  (元组 (1, 0, 0, 0, 4, 1) < (1, 0, 0, 1, 0, 0))
+  ✓ 1.0.0 < 1.0.1-test1  (元组 (1, 0, 0, 1, 0, 0) < (1, 0, 1, 0, 3, 1))
+  ✓ 1.0.1-test1 < 1.0.1  (元组 (1, 0, 1, 0, 3, 1) < (1, 0, 1, 1, 0, 0))
+  ✓ 前导 v/V 剥掉后等价
+  ✓ 首尾空白剥掉
+  ✓ test.9 / test-9 / test9 三种连写等价
+  ✓ 无编号预发布(alpha)解析, 编号记0
+  ✓ 未知预发布标签(dev)排序位记0, 仍是预发布
+  ✓ 非版本号 'data-latest' → None
+  ✓ 非版本号 'data-2026-12-20' → None
+  ✓ 非版本号 '' → None
+  ✓ 非版本号 '   ' → None
+  ✓ 非版本号 'abc' → None
+  ✓ 非版本号 '1.0' → None
+  ✓ 非版本号 '1.0.0.0' → None
+  ✓ 非版本号 '1.0.0-' → None
+  ✓ 非版本号 'release-1.0.0' → None
+  ✓ 非版本号 None → None
+  ✓ is_prerelease_version: test/rc/beta/alpha/未知标签 → True
+  ✓ is_prerelease_version: 正式版/解析失败 → False
+  ✓ 1.0.0 > 1.0.0-test10
+  ✓ 1.0.0-test12 > 1.0.0-test10
+  ✓ 1.0.1-test1 > 1.0.0
+  ✓ 1.0.1 > 1.0.1-test1
+  ✓ 同版本 → False
+  ✓ rc1 不比正式版新
+  ✓ 旧版 → False
+  ✓ 远端tag解析不了 → False
+[2] select_latest_release(纯函数)
+  ✓ test10 当前 → test12 与 1.0.0 都可见, 取最高 1.0.0
+  ✓ 1.0.0 是正式版: prerelease=False, name 带出
+  ✓ 首选 .zip 资产: 文件名/直链/字节数
+  ✓ html_url / published_at / notes 原样带出
+  ✓ current 原样带出
+  ✓ 正式版 1.0.0 当前: 自身即最高候选, has_update=False
+  ✓ 正式版当前: 忽略 1.0.1-test1, 检出 1.0.1
+  ✓ 正式版当前且只有预发布: 空结果, html_url 回退 RELEASES_PAGE
+  ✓ 预发布当前: 1.0.1-test1 可见且标记 prerelease
+  ✓ 预发布当前: 同通道 test12 检出
+  ✓ 显式 include_prerelease=True 仍取最高(1.0.1)
+  ✓ 显式 include_prerelease=True: 正式版当前也看到 1.0.1-test1
+  ✓ 显式 include_prerelease=False: 预发布一律过滤
+  ✓ 空列表 → 空结果
+  ✓ tag 前导 v 剥掉(latest=1.0.2)
+  ✓ 选中条目无 .zip 资产: 资产三件为空
+[3] check_app_update 对本地 http.server
+  ✓ 200 正常列表 → 1.0.0 检出且 .zip 资产带出
+  ✓ 请求头正确(User-Agent='BirdTrace-Win/1.0.0-test13', Accept='application/vnd.github+json')
+  ✓ opener=OpenerDirector 注入路径亦通
+  ✓ 当前 9.9.9 比远端新: has_update=False
+  ✓ 404(还没有发布) → 空结果, html_url 回退 RELEASES_PAGE
+  ✓ HTTP 403 → AppUpdateError kind=rate_limit
+  ✓ HTTP 429 → AppUpdateError kind=rate_limit
+  ✓ HTTP 500 → AppUpdateError kind=http
+  ✓ 坏JSON → corrupt(实际 corrupt)
+  ✓ 非列表JSON → corrupt(实际 corrupt)
+  ✓ 拒连 → offline(实际 offline)
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+[4] 真实 Qt 关于页(ZH/EN) + 结果弹窗 + worker 全链路
+  ✓ [zh] btn_check_update 存在且可见
+  ✓ [zh] update_status 初始隐藏
+  ✓ [zh] 按钮文案=检查软件更新
+  ✓ [zh] 界面确有中文(语言生效)
+  ✓ [zh] 页面渲染成功
+This plugin does not support propagateSizeHints()
+  ✓ [zh] 弹窗标题=发现新版本 1.0.0
+  ✓ [zh] 版本头 1.0.0-test13 → 1.0.0
+  ✓ [zh] 预发布徽章随 prerelease 出现
+  ✓ [zh] 资产行含文件名与 115.0 MB
+  ✓ [zh] 发布说明已渲染进 QTextBrowser
+  ✓ [zh] 弹窗确有中文文案
+  ✓ [zh] 弹窗渲染成功(upd)
+This plugin does not support propagateSizeHints()
+  ✓ [zh] 弹窗标题=发现新版本 1.0.1-rc1
+  ✓ [zh] 版本头 1.0.0-test13 → 1.0.1-rc1
+  ✓ [zh] 预发布徽章随 prerelease 出现
+  ✓ [zh] 资产行含文件名与 115.0 MB
+  ✓ [zh] 发布说明已渲染进 QTextBrowser
+  ✓ [zh] 弹窗确有中文文案
+  ✓ [zh] 弹窗渲染成功(pre)
+This plugin does not support propagateSizeHints()
+  ✓ [en] btn_check_update 存在且可见
+  ✓ [en] update_status 初始隐藏
+  ✓ [en] 按钮文案=Check for updates
+  ✓ [en] 页面全树零中文残留
+  ✓ [en] 页面渲染成功
+This plugin does not support propagateSizeHints()
+  ✓ [en] 弹窗标题=New version available: 1.0.0
+  ✓ [en] 版本头 1.0.0-test13 → 1.0.0
+  ✓ [en] 预发布徽章随 prerelease 出现
+  ✓ [en] 资产行含文件名与 115.0 MB
+  ✓ [en] 发布说明已渲染进 QTextBrowser
+  ✓ [en] 弹窗全树零中文残留
+  ✓ [en] 弹窗渲染成功(upd)
+This plugin does not support propagateSizeHints()
+  ✓ [en] 弹窗标题=New version available: 1.0.1-rc1
+  ✓ [en] 版本头 1.0.0-test13 → 1.0.1-rc1
+  ✓ [en] 预发布徽章随 prerelease 出现
+  ✓ [en] 资产行含文件名与 115.0 MB
+  ✓ [en] 发布说明已渲染进 QTextBrowser
+  ✓ [en] 弹窗全树零中文残留
+  ✓ [en] 弹窗渲染成功(pre)
+This plugin does not support propagateSizeHints()
+  ✓ worker 完成(done)
+  ✓ done: 按钮恢复可用与原文案
+  ✓ done: 状态栏显示「发现新版本 1.0.0」
+  ✓ done: 结果弹窗带 info 打开
+  ✓ worker 完成(up-to-date)
+  ✓ 已是最新: 状态栏文案
+  ✓ worker 完成(no-release)
+  ✓ 无发布: 状态栏文案
+  ✓ worker 完成(failed)
+  ✓ failed: 按钮恢复可用
+  ✓ failed: 状态栏为可点链接(带 RELEASES_PAGE)
+  ✓ 销毁测试: worker 运行中
+  ✓ 销毁测试: worker 被模块级 _LIVE_WORKERS 持有
+  ✓ 销毁测试: 页面已真实销毁
+  ✓ 页面销毁: destroyed 钩子等到线程收尾(线程已停)
+  ✓ 销毁路径: 线程收尾后已从 _LIVE_WORKERS 清理
+  ✓ 销毁路径: 结果弹窗未被误开
+  ✓ 退出测试: worker 运行中
+  ✓ 退出测试: aboutToQuit 兜底等到线程收尾
+  ✓ 退出测试: 收尾后 _LIVE_WORKERS 清空
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=8.14s

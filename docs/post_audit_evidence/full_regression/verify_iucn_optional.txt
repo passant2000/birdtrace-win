@@ -1,0 +1,32 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_iucn_optional.py D:\tmp2\_post_audit_regression_runs\verify_iucn_optional
+CWD: D:\tmp2\_impl_41
+[1] load_iucn_status
+[PASS] assets 下没有 iucn_status.json → 返回空字典
+[PASS] 有 iucn_status.json → 原样读出等级表
+[2] share_dialog.iucn_of
+[PASS] 空等级 → None
+[PASS] LC(无危) → None(无危不显示)
+[PASS] 无数据(NULL) → None
+[PASS] 非受威胁码 → None
+[PASS] 受威胁码 EN → 原样返回
+[PASS] code=None → None
+[3] fill_species 缺 IUCN 文件(临时库)
+species filled: 11171
+[PASS] 图鉴建完: species 11171 种 == catalog 11171 种
+[PASS] species.iucn 列全空
+[4] fill_species 带假 IUCN 文件(临时库)
+species filled: 11171
+[PASS] 图鉴建完: species 11171 种
+[PASS] 恰好 3 个鸟种读到等级
+[PASS] 等级与假文件一致(EN/VU/LC); LC 也按文件内容落库(显示层由 iucn_of 过滤无危)
+[5] load_iucn_meta & iucn_version_label
+[PASS] 缺 iucn_meta.json → load_iucn_meta() 返回空字典
+[PASS] 缺 iucn_meta.json → iucn_version_label() 返回 'IUCN'
+[PASS] 有 iucn_meta.json → load_iucn_meta() 读出版本号
+[PASS] 有 iucn_meta.json → iucn_version_label() 返回 'IUCN 2026-2'
+
+===== PASS=17 =====
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=3.08s

@@ -1,0 +1,47 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_culling_fix.py D:\tmp2\_post_audit_regression_runs\verify_culling_fix
+CWD: D:\tmp2\_impl_41
+species filled: 11171
+[1] 十八图(best_of_year)不选拒绝片
+  ✓ 美学最高的拒绝片被排除, 次高补上
+  ✓ 清掉标记后回到第一位
+  ✓ 标「保留」不受影响
+  ✓ 标「待定」不受影响
+[2] 分享卡(best_share_cards)不选拒绝片
+  ✓ 日期范围出卡的候选不含拒绝片(次高补上)
+  ✓ share_card_rows 显式传入拒绝片仍返回(用户显式挑选优先)
+  ✓ 清除拒绝后回到候选首位
+[3] 批量打三态保留备注
+  ✓ 三态+备注落库
+  ✓ 改三态不传note → 备注保留
+  ✓ 显式备注覆盖旧备注
+  ✓ 显式空串清空备注
+  ✓ 清态同时清三态与备注
+  ✓ 批量打三态: 有备注保留原样, 无备注仍为空
+[4] 全选(界面层)
+  ✓ 时间线页面可见
+  ✓ 无筛选: 口径=全库6张 (得6)
+QFont::setPointSize: Point size <= 0 (-1), must be greater than 0
+  ✓ 选片:保留 → 可见集合=2张保留 (得2)
+  ✓ 切筛选不清残留选择(复现前提)
+  ✓ 全选把残留选择替换成可见的2张保留 (得2张)
+  ✓ 按钮切换为全不选
+  ✓ 选中已覆盖可见集 → 再点翻成全不选, 按钮回「全选」
+  ✓ 再点全选重新选上可见的2张保留
+  ✓ 按X后这2张保留片变拒绝
+  ✓ 其余4张不受影响(拒绝仍拒绝, 未标仍未标)
+  ✓ 筛选切回全部 → 口径恢复全库
+  ✓ 无筛选全选=6张(旧行为): 集合6, 界面高亮6
+[5] 界面入口不清备注
+  ✓ 多选打「待定」后备注仍在 (得('pending', '光最好'))
+[6] 静态检查
+I18N_STATIC CLEAN
+  ✓ tools/check_i18n_static.py 退出码=0
+UNDEF_CANDIDATES=0 FILES=121 SKIPPED_STAR_IMPORT=0
+  ✓ tools/check_undef_names.py 退出码=0
+DEAD_BLOCKS=0 FILES=351
+  ✓ tools/check_dead_code.py 退出码=0
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=12.01s

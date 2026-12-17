@@ -1,0 +1,57 @@
+COMMAND: D:/tmp2/birdtrace-win/.venv/Scripts/python.exe -X utf8 D:\tmp2\_impl_41\tools\verify_temp_id.py D:\tmp2\_post_audit_regression_runs\verify_temp_id
+CWD: D:\tmp2\_impl_41
+QFontDatabase: Cannot find font directory D:/tmp2/birdtrace-win/.venv/Lib/site-packages/PySide6/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+This plugin does not support propagateSizeHints()
+species filled: 11171
+  ✓ 对话框构造不立即拉起worker(懒加载)
+
+[1] 剪贴板路径
+  ✓ 空剪贴板提示 (剪贴板里没有图片——请先用截图工具截图（如 Win+Shift+S）)
+  ✓ 测试图就绪 (['普通翠鸟中文.jpg', 'plain.png'])
+
+[2] 识别链路(子进程)
+  ✓ 真实照片识别出结果 (['识别到 1 只鸟：', '#1 普通翠鸟 — 100%'])
+  ✓ 预览图已显示
+This plugin does not support propagateSizeHints()
+  ✓ 无鸟图走无检测路径 (画面里没认出鸟（可能没有鸟，或鸟太小/被遮挡）)
+
+[3] 不落库断言
+  ✓ photos表零新增
+  ✓ records表零新增
+  ✓ 库目录无临时html落盘
+
+[4] 过期结果丢弃
+  ✓ 旧pid不崩溃
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+
+[5] RAW支持(mock解码集成+损坏RAW错误路径)
+  ✓ RAW经rawpy解码落临时JPG
+  ✓ mock RAW→识别链路完整走通 (画面里没认出鸟（可能没有鸟，或鸟太小/被遮挡）)
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+unknown file: Unexpected end of file
+This plugin does not support propagateSizeHints()
+  ✓ 损坏RAW报错不崩溃 (RAW 解码失败：b'Input/output error')
+This plugin does not support propagateSizeHints()
+  ✓ HE等不支持档位给人话提示 (RAW 解码失败：该压缩格式内置解码器暂不支持，也未找到内嵌预览（如尼康「高效RAW HE/HE)
+This plugin does not support propagateSizeHints()
+
+[5c] 内嵌JPEG兜底(FastStone同款: LibRaw追不上的新压缩档→抠内嵌预览)
+  ✓ TIFF系RAW解不开时兜底抠出内嵌JPEG(逐字节一致)
+  ✓ 无内嵌预览时给人话提示 (RAW 解码失败：该压缩格式内置解码器暂不支持，也未找到内嵌预览（如尼康)
+This plugin does not support propagateSizeHints()
+
+[5d] 真实Z8 HE NEF(data/test_raw/z8_he.nef = 用户样张副本)
+  ✓ Z8 HE兜底提取全尺寸内嵌JPEG (8256, 5504)
+This plugin does not support propagateSizeHints()
+
+[6] EN模式
+  ✓ EN模式对话框无中文残留 ([])
+
+ALL PASS
+
+EXIT_CODE=0
+ELAPSED=16.38s
