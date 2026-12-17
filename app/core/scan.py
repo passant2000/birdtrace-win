@@ -42,7 +42,9 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
     rootp = Path(root)
     res = {"root": str(rootp), "ok": False, "error": "",
            "new": [], "moved": [], "changed": [], "meta_only": 0,
-           "unchanged": 0, "skipped_hash": 0, "cancelled": False}
+           "unchanged": 0, "skipped_hash": 0, "cancelled": False,
+           "partial": False, "errors": [], "failed_files": [],
+           "hash_failed": 0}
     if not rootp.is_dir():
         res["error"] = t("目录不存在", "Folder not found")
         return res
@@ -59,16 +61,40 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
             os.path.abspath(r["path"])))] = r
         by_hash.setdefault(r["file_hash"], []).append(r)
     it = []
+    walk_errors = []
+
+    def _onerror(exc):
+        fn = getattr(exc, "filename", None) or str(rootp)
+        walk_errors.append({"path": str(fn),
+                            "error": "%s: %s" % (type(exc).__name__, exc)})
+
     try:
-        for f in rootp.rglob("*"):
+        from .fs_safety import is_reparse_point
+        for dp, dns, fns in os.walk(str(rootp), topdown=True,
+                                    onerror=_onerror, followlinks=False):
             if should_stop is not None and should_stop():
                 res["cancelled"] = True
                 break
-            it.append(f)
+            dns[:] = [d for d in dns
+                      if not is_reparse_point(Path(dp) / d)]
+            for nm in sorted(fns):
+                if should_stop is not None and should_stop():
+                    res["cancelled"] = True
+                    break
+                it.append(Path(dp) / nm)
+            if res["cancelled"]:
+                break
     except OSError as e:
-        res["error"] = t(f"枚举失败: {e}", f"Enum failed: {e}")
-        return res
-    res["ok"] = True
+        walk_errors.append({"path": str(rootp), "error": str(e)})
+    if walk_errors:
+        res["errors"].extend(walk_errors)
+        res["partial"] = True
+        res["ok"] = False
+        res["error"] = t(
+            f"目录遍历不完整（{len(walk_errors)} 项错误，可能结果不完整）",
+            f"Directory traversal incomplete ({len(walk_errors)} error(s); results may be partial)")
+    else:
+        res["ok"] = True
     if res["cancelled"]:
         return res
     # 拍板 6.3/FS-005: RAW 只有在同目录存在同名 JPG/JPEG（盘上或库内）
@@ -90,7 +116,15 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
         if should_stop is not None and should_stop():
             res["cancelled"] = True
             break
-        if not f.is_file():
+        try:
+            isf = f.is_file()
+        except OSError as exc:
+            res["failed_files"].append({
+                "path": str(f), "stage": "stat",
+                "error": "%s: %s" % (type(exc).__name__, exc)})
+            res["partial"] = True
+            continue
+        if not isf:
             continue
         ext = f.suffix.lower()
         if ext in VIDEO_EXTS:
@@ -108,13 +142,24 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
         key = os.path.normcase(os.path.normpath(os.path.abspath(str(f))))
         try:
             st = f.stat()
-        except OSError:
-            res["error"] = res["error"] or t("部分文件不可读(已跳过)", "Some files unreadable (skipped)")
+        except OSError as exc:
+            res["failed_files"].append({
+                "path": str(f), "stage": "stat",
+                "error": "%s: %s" % (type(exc).__name__, exc)})
+            res["partial"] = True
             continue
         r = by_path.get(key)
         if r is None:
             # new: 算hash定性质(移动改名 vs 全新)
-            h = _content_hash(f)
+            try:
+                h = _content_hash(f)
+            except Exception as exc:
+                res["hash_failed"] += 1
+                res["failed_files"].append({
+                    "path": str(f), "stage": "hash",
+                    "error": "%s: %s" % (type(exc).__name__, exc)})
+                res["partial"] = True
+                continue
             res["skipped_hash"] += 0
             mates = by_hash.get(h) or []
             gone_mates = [m for m in mates if m["missing"]]
@@ -134,13 +179,29 @@ def scan_increment(lib, root: str | Path, should_stop=None) -> dict:
             if same_meta:
                 res["unchanged"] += 1
                 continue
-            h = _content_hash(f)
+            try:
+                h = _content_hash(f)
+            except Exception as exc:
+                res["hash_failed"] += 1
+                res["failed_files"].append({
+                    "path": str(f), "stage": "hash",
+                    "error": "%s: %s" % (type(exc).__name__, exc)})
+                res["partial"] = True
+                continue
             if h == r["file_hash"]:
                 res["meta_only"] += 1   # 仅元数据变化: 不误判新照片
             else:
                 res["changed"].append({"path": str(f), "size": st.st_size,
                                        "mtime": st.st_mtime, "hash": h,
                                        "photo_id": r["id"]})
+    if res["partial"] or res["errors"] or res["failed_files"]:
+        res["partial"] = True
+        res["ok"] = False
+        if not res["error"]:
+            res["error"] = t(
+                f"扫描不完整：{len(res['errors']) + len(res['failed_files'])} 项错误/失败（结果不完整）",
+                f"Scan incomplete: {len(res['errors']) + len(res['failed_files'])} error/failure item(s); results may be partial")
+    res["errors"].extend(res["failed_files"])
     return res
 
 

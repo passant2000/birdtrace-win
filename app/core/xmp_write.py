@@ -19,6 +19,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import io
+import json
 import os
 import re
 import struct
@@ -320,12 +321,55 @@ class _XmpAbort(Exception):
         self.detail = detail
 
 
-def _atomic_write_result(fp: Path, content: bytes, pre_replace=None) -> dict:
-    """同卷唯一临时文件 + flush/fsync + 可选替换前校验/备份 + os.replace。
+def _write_conflict_record(conflict_dir: Path, fp: Path,
+                           expected_sha: str, current_sha: str,
+                           current_bytes: bytes) -> str:
+    """P1-10: 保留外部修改冲突证据（不改原文件）。失败返回空串。"""
+    try:
+        conflict_dir = Path(conflict_dir)
+        conflict_dir.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        name = "conflict_%s_%s.json" % (
+            hashlib.sha256(str(fp).encode("utf-8")).hexdigest()[:12], ts)
+        target = conflict_dir / name
+        k = 1
+        while target.exists():
+            k += 1
+            target = conflict_dir / name.replace(".json", "_%d.json" % k)
+        doc = {
+            "path": str(fp),
+            "detected_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "expected_sha256": expected_sha,
+            "current_sha256": current_sha,
+            "current_size": len(current_bytes),
+            "reason": "external_modified_during_replace_retry",
+            "note": "BirdTrace aborted XMP write and preserved current file",
+        }
+        data = json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8")
+        from .db_safety import write_new_atomic
+        try:
+            return str(write_new_atomic(target, data))
+        except Exception:
+            tmp = target.with_name("." + target.name + ".tmp")
+            with open(str(tmp), "xb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(str(tmp), str(target))
+            return str(target)
+    except Exception:
+        return ""
 
-    pre_replace(tmp_path) 在临时文件完整落盘后、替换前调用；它可以读回
-    临时文件做全量验证、备份原 XMP 包；抛 _XmpAbort 则中止且原文件不变。
-    任一步最终失败都尽力清理临时文件, 原件保持逐字节不变。"""
+
+def _atomic_write_result(fp: Path, content: bytes, pre_replace=None, *,
+                         expected_sha256: str | None = None,
+                         conflict_dir: str | Path | None = None) -> dict:
+    """同卷唯一临时文件 + flush/fsync + 替换前校验/备份 + os.replace。
+
+    P1-10: 给定 expected_sha256 时，每次真正执行 os.replace（含重试）前
+    都重新读取原文件核验内容指纹；发现外部软件已修改立即中止并保留冲突
+    证据，绝不覆盖新版本；有限次退避重试不绕过冲突检测。
+    """
     tmp: Path | None = None
     try:
         def _make_tmp() -> Path:
@@ -338,14 +382,10 @@ def _atomic_write_result(fp: Path, content: bytes, pre_replace=None) -> dict:
                     f.flush()
                     os.fsync(f.fileno())
             except BaseException:
-                try:                    # fdopen 本身失败时兜底, 防句柄泄漏
+                try:
                     os.close(fd)
                 except OSError:
                     pass
-                # 2026-12-12 补漏: 文件已建出之后的任何失败(含重试前的
-                # 失败)都要先删掉刚建的空/半截临时文件再抛——否则不可重试
-                # 错误(磁盘满)或瞬时占用走重试时, 它会永远留在用户的照片
-                # 文件夹里(旧固定名实现本会清理)。
                 _remove_quietly(Path(name))
                 raise
             return Path(name)
@@ -357,8 +397,48 @@ def _atomic_write_result(fp: Path, content: bytes, pre_replace=None) -> dict:
             except _XmpAbort as exc:
                 _remove_quietly(tmp)
                 return {"ok": False, "reason": exc.reason,
-                        "detail": exc.detail}
-        _retry_transient(lambda: os.replace(tmp, fp))   # 同卷原子替换
+                        "detail": exc.detail,
+                        "conflict_path": getattr(exc, "conflict_path", "")}
+        last: OSError | None = None
+        for attempt in range(len(_RETRY_DELAYS) + 1):
+            if expected_sha256 is not None:
+                try:
+                    cur_bytes = fp.read_bytes()
+                except OSError as exc:
+                    _remove_quietly(tmp)
+                    return {"ok": False, "reason": "external_modified",
+                            "detail": "cannot re-verify original file before "
+                                      "replace: %s" % exc,
+                            "conflict_path": ""}
+                cur_sha = hashlib.sha256(cur_bytes).hexdigest()
+                if cur_sha != expected_sha256:
+                    cdir = Path(conflict_dir) if conflict_dir is not None \
+                        else fp.parent / ".birdtrace_xmp_backup"
+                    cpath = _write_conflict_record(
+                        cdir, fp, expected_sha256, cur_sha, cur_bytes)
+                    _remove_quietly(tmp)
+                    return {
+                        "ok": False, "reason": "external_modified",
+                        "detail": "file changed externally before replace "
+                                  "(expected %s, current %s); new version kept%s"
+                                  % (expected_sha256[:16], cur_sha[:16],
+                                     "; conflict evidence: " + cpath if cpath else ""),
+                        "conflict_path": cpath,
+                        "expected_sha256": expected_sha256,
+                        "current_sha256": cur_sha,
+                    }
+            try:
+                os.replace(tmp, fp)
+                tmp = None
+                break
+            except OSError as exc:
+                if not _is_transient(exc):
+                    raise
+                last = exc
+                if attempt < len(_RETRY_DELAYS):
+                    time.sleep(_RETRY_DELAYS[attempt])
+        else:
+            raise last if last is not None else OSError("replace failed")
     except OSError as exc:
         _remove_quietly(tmp)
         return {"ok": False, "reason": "replace_failed",
@@ -969,8 +1049,34 @@ def _insert_pos_for_xmp(tokens) -> int:
     return pos
 
 
+def _stable_photo_key(fp: Path) -> str:
+    """P1-12: 稳定照片身份（路径规范化哈希），不随 JPEG 内容变化。"""
+    try:
+        real = os.path.normcase(os.path.realpath(str(fp)))
+    except OSError:
+        real = os.path.normcase(os.path.abspath(str(fp)))
+    return "p" + hashlib.sha256(real.encode("utf-8")).hexdigest()[:20]
+
+
+def _backup_belongs_to_key(path: Path, key: str) -> bool:
+    """清理前验证备份归属：文件名前缀 + 普通文件 + 非符号链接 + XMP 内容特征。"""
+    try:
+        if not path.is_file() or path.is_symlink():
+            return False
+        if not path.name.startswith(str(key) + "_") or path.suffix != ".xmp":
+            return False
+        head = path.read_bytes()[:4096]
+        return (b"xpacket" in head or b"xmpmeta" in head
+                or b"rdf:RDF" in head or b"<?xml" in head)
+    except OSError:
+        return False
+
+
 def _backup_xmp_packet(backup_dir: Path, file_hash: str,
                        packet: bytes) -> Path:
+    """写前备份原始 XMP 包；file_hash 参数现在是稳定照片 key（P1-12）。
+
+    保留最近 XMP_BACKUP_KEEP 份；清理前验证备份归属（名称/普通文件/内容）。"""
     backup_dir = Path(backup_dir)
     backup_dir.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d-%H%M%S")
@@ -982,10 +1088,6 @@ def _backup_xmp_packet(backup_dir: Path, file_hash: str,
         dst = backup_dir / (f"{base}_{k}.xmp")
     tmp = None
     try:
-        # 备份原语故意不走 tempfile.mkstemp/os.fdopen/os.replace：
-        # 这三个是写入临时文件路径的瞬时占用重试/故障注入观测点，备份操作
-        # 不应混入它们的调用计数；用独占创建 + 直接 fd 写入 + fsync +
-        # 无覆盖 rename（目标名已确保不存在）同样安全。
         for attempt in range(10):
             name = backup_dir / (
                 f".xmpbak-{os.getpid()}-{time.time_ns()}-{attempt}.tmp")
@@ -1014,10 +1116,11 @@ def _backup_xmp_packet(backup_dir: Path, file_hash: str,
     except OSError as exc:
         _remove_quietly(tmp)
         raise _XmpAbort("backup_failed", str(exc)) from exc
-    # 按 file_hash 保留最近 XMP_BACKUP_KEEP 份
+    # 只清理属于同一照片 key 且验证通过的备份
     try:
         mine = sorted(backup_dir.glob(f"{file_hash}_*.xmp"),
                       key=lambda p: (p.stat().st_mtime_ns, p.name))
+        mine = [x for x in mine if _backup_belongs_to_key(x, file_hash)]
         for old in mine[:-XMP_BACKUP_KEEP] if len(mine) > XMP_BACKUP_KEEP \
                 else []:
             try:
@@ -1151,17 +1254,20 @@ def write_xmp_detailed(path: str | Path, xmp_bytes: bytes, *,
     bdir = Path(backup_dir) if backup_dir is not None else (
         fp.parent / ".birdtrace_xmp_backup")
 
+    orig_sha = hashlib.sha256(orig).hexdigest()
+    photo_key = _stable_photo_key(fp)
+
     def _pre(tmp: Path):
         _validate_written(tmp, orig, token_idx=token_idx, ins_pos=ins_pos,
                           new_seg_len=len(new_seg), merged_text=merged_text,
                           orig_root=orig_root, expected=expected)
         bpath = None
         if orig_packet:
-            fh = hashlib.sha256(orig).hexdigest()
-            bpath = str(_backup_xmp_packet(bdir, fh, orig_packet))
+            bpath = str(_backup_xmp_packet(bdir, photo_key, orig_packet))
         return {"backup_path": bpath, "merged_keywords": expected["keywords"]}
 
-    res = _atomic_write_result(fp, out, _pre)
+    res = _atomic_write_result(fp, out, _pre,
+                               expected_sha256=orig_sha, conflict_dir=bdir)
     res.setdefault("backup_path", None)
     res.setdefault("merged_keywords", expected["keywords"] if res.get("ok")
                    else [])
@@ -1502,34 +1608,30 @@ def _patch_exif_rating(exif_payload: bytes, rating: int) -> bytes | None:
     return out
 
 
-def write_rating(path: str | Path, rating: int) -> bool:
-    """把星级同时写进 JPEG 的 XMP(xmp:Rating + MicrosoftPhoto:Rating) 与
-    EXIF IFD0(0x4746 + 0x4749), 0=移除星级。失败返回 False, 原件不动。
-
-    · 只处理已存在的 .jpg/.jpeg, 非JPEG/路径不存在/星级越界→False;
-    · EXIF 与 XMP 两处段更新合并为单次原子落盘, 像素与其余段逐字节不变;
-    · 无变化(已是目标星级/无星级文件写0)→True 且不动文件(mtime 不变);
-    · EXIF 段损坏或接近 64KB 上限时静默回退纯 XMP 写回, 不导致整体失败。"""
+def write_rating_detailed(path: str | Path, rating: int) -> dict:
+    """P1-10/11: 写回星级（结构化结果，含外部修改冲突检测）。"""
     if rating not in (0, 1, 2, 3, 4, 5):
-        return False
+        return {"ok": False, "reason": "bad_rating", "detail": "",
+                "changed": False}
     fp = Path(path)
     if not fp.is_file() or fp.suffix.lower() not in (".jpg", ".jpeg"):
-        return False
+        return {"ok": False, "reason": "not_jpeg", "detail": "",
+                "changed": False}
     try:
         data = fp.read_bytes()
-    except OSError:
-        return False
+    except OSError as exc:
+        return {"ok": False, "reason": "read_failed", "detail": str(exc),
+                "changed": False}
     if data[:2] != b"\xff\xd8":
-        return False
-
+        return {"ok": False, "reason": "not_jpeg", "detail": "not SOI",
+                "changed": False}
     cur_exif: bytes | None = None
     cur_xmp: str | None = None
-    for marker, s, e in _segments(data):
-        if cur_exif is None and _is_exif_seg(data, marker, s):
-            cur_exif = data[s + 4:e]
-        elif cur_xmp is None and _is_xmp_seg(data, marker, s):
-            cur_xmp = data[s + 4 + len(XMP_NS_HDR):e].decode("utf-8", "replace")
-
+    for marker, st, en in _segments(data):
+        if cur_exif is None and _is_exif_seg(data, marker, st):
+            cur_exif = data[st + 4:en]
+        elif cur_xmp is None and _is_xmp_seg(data, marker, st):
+            cur_xmp = data[st + 4 + len(XMP_NS_HDR):en].decode("utf-8", "replace")
     exif_action: bytes | None = None
     if cur_exif is None:
         if rating > 0:
@@ -1538,7 +1640,6 @@ def write_rating(path: str | Path, rating: int) -> bool:
         patched_exif = _patch_exif_rating(cur_exif, rating)
         if patched_exif is not None and patched_exif != cur_exif:
             exif_action = patched_exif
-
     xmp_action: bytes | None = None
     if cur_xmp is None:
         if rating > 0:
@@ -1546,20 +1647,34 @@ def write_rating(path: str | Path, rating: int) -> bool:
     else:
         new_xmp = _patch_rating_xmp(cur_xmp, rating)
         if new_xmp is None:
-            return False
+            return {"ok": False, "reason": "xmp_corrupt", "detail": "",
+                    "changed": False}
         if new_xmp != cur_xmp:
             enc = new_xmp.encode("utf-8")
             if len(enc) > 65500:
-                return False
+                return {"ok": False, "reason": "xmp_too_large", "detail": "",
+                        "changed": False}
             xmp_action = enc
-
     if exif_action is None and xmp_action is None:
-        return True
-
+        return {"ok": True, "reason": "unchanged", "detail": "",
+                "changed": False}
     out = _rebuild_jpeg(data, exif_action=exif_action, xmp_action=xmp_action)
     if out is None:
-        return False
-    return _atomic_write(fp, out)
+        return {"ok": False, "reason": "build_failed", "detail": "",
+                "changed": False}
+    orig_sha = hashlib.sha256(data).hexdigest()
+    res = _atomic_write_result(
+        fp, out, expected_sha256=orig_sha,
+        conflict_dir=fp.parent / ".birdtrace_xmp_backup")
+    res["changed"] = bool(res.get("ok"))
+    return res
+
+
+def write_rating(path: str | Path, rating: int) -> bool:
+    """把星级同时写进 JPEG 的 XMP 与 EXIF IFD0；失败/外部冲突返回 False。
+
+    结构化结果/冲突详情见 write_rating_detailed。"""
+    return bool(write_rating_detailed(path, rating)["ok"])
 
 
 def maybe_write_for_photo_detail(lib, photo_id: int) -> dict:
@@ -1592,6 +1707,18 @@ def maybe_write_for_photo_detail(lib, photo_id: int) -> dict:
         build_xmp(kws, (r["ts"] or "")[:19].replace(" ", "T")[:10],
                   rights, rating=r["rating"] or 0),
         backup_dir=Path(lib.root) / "xmp_backup")
+    if res.get("ok"):
+        res["file_updated"] = True
+        refresh = getattr(lib, "refresh_photo_file_identity", None)
+        if callable(refresh):
+            try:
+                rr = refresh(photo_id) or {}
+                res["db_refresh_ok"] = bool(rr.get("ok"))
+                res["db_refresh_error"] = rr.get("error") or ""
+                res["new_file_hash"] = rr.get("new_hash") or ""
+            except Exception as exc:
+                res["db_refresh_ok"] = False
+                res["db_refresh_error"] = str(exc)
     return res
 
 

@@ -88,29 +88,68 @@ def _paired_raw_ok(f: Path) -> bool:
     return False
 
 
+def _is_link_path(p: Path) -> bool:
+    """符号链接/reparse point 检测（不解析链接目标）。"""
+    try:
+        if p.is_symlink():
+            return True
+        from .fs_safety import is_reparse_point
+        return bool(is_reparse_point(p))
+    except OSError:
+        return False
+
+
 def scan_sources(paths: list[Path], recursive: bool = True) -> list[Path]:
     """从文件/文件夹列表收集支持的照片, 保持顺序去重; 一律转为绝对路径
     (引用模式记录的是原位置, 不能受程序启动目录影响)。
+    P1-13：不得对源路径调用 resolve() 静默改变用户选择的符号链接对象；
+    保留链接自身路径，由 import_files 按模式决定拒绝/复制目标内容。
+    P1-14：目录遍历使用 os.walk(followlinks=False)，不跟随目录链接。
     拍板 6.3：孤立纯 RAW 不再作为导入候选。"""
     out: list[Path] = []
     seen: set[str] = set()
     for p in paths:
-        p = Path(p).resolve()
+        try:
+            p = Path(os.path.abspath(str(p)))
+        except OSError:
+            p = Path(p)
         if p.is_file():
             if p.suffix.lower() in _IMPORT_EXTS and _paired_raw_ok(p):
-                key = str(p).lower()
+                key = os.path.normcase(str(p))
                 if key not in seen:
                     seen.add(key)
                     out.append(p)
         elif p.is_dir():
-            it = p.rglob("*") if recursive else p.iterdir()
-            for f in it:
-                if f.is_file() and f.suffix.lower() in _IMPORT_EXTS \
+            if recursive:
+                dirs_files = []
+                try:
+                    for dp, dns, fns in os.walk(str(p), topdown=True,
+                                                followlinks=False):
+                        # P1-13/14: 不跟随目录符号链接/junction/reparse point
+                        dns[:] = [d for d in dns
+                                  if not _is_link_path(Path(dp) / d)]
+                        for nm in sorted(fns):
+                            dirs_files.append(Path(dp) / nm)
+                except OSError:
+                    dirs_files = []
+            else:
+                try:
+                    dirs_files = [Path(e.path) for e in os.scandir(str(p))
+                                  if e.is_file(follow_symlinks=False)
+                                  or Path(e.path).is_symlink()]
+                except OSError:
+                    dirs_files = []
+            for f in dirs_files:
+                try:
+                    isf = f.is_file() or f.is_symlink()
+                except OSError:
+                    isf = False
+                if isf and f.suffix.lower() in _IMPORT_EXTS \
                         and _paired_raw_ok(f):
-                    key = str(f).lower()
+                    key = os.path.normcase(str(f))
                     if key not in seen:
                         seen.add(key)
-                        out.append(f.resolve())
+                        out.append(f)
     return out
 
 
@@ -449,7 +488,8 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
 
     stats = {"batch_id": batch_id, "added": 0, "skipped_dup": 0, "failed": 0,
              "spots_created": 0, "new_ids": [], "cancelled": False,
-             "pure_raw_skipped": [], "failures": [], "warnings": []}
+             "pure_raw_skipped": [], "failures": [], "warnings": [],
+             "symlink_dereferenced": []}
     total = len(files)
     imported: list[tuple[int, str, str]] = []   # (pid, hash, 源文件夹)
     fr_by_pid: dict[int, int] = {}   # pid→文件自带星级(read_exif已顺带读出)
@@ -458,7 +498,25 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     # 别的cwd下找不到文件; UI的QFileDialog天然绝对, 此处防御脚本/API调用)
     todo: list[Path] = []
     for f in files:
-        f = f.resolve()
+        try:
+            f = Path(os.path.abspath(str(f)))
+        except OSError:
+            f = Path(f)
+        is_link = _is_link_path(f)
+        if is_link and mode != "copy":
+            # P1-13: 移动模式拒绝符号链接（不静默移动/改变未选择的目标或链接）；
+            # 引用模式也拒绝，避免之后写回/操作沿链接落到未选择的文件对象。
+            reason = (t("符号链接不支持移动导入：请先在文件管理器处理链接或改用复制导入",
+                        "Symbolic link cannot be moved; resolve it yourself or use copy import")
+                      if mode == "move" else
+                      t("引用导入不支持符号链接：请使用复制导入（复制目标文件内容）",
+                        "Reference import does not support symbolic links; use copy import (copies target content)"))
+            stats["failed"] += 1
+            stats["failures"].append(_failure(f, "symlink", OSError(reason)))
+            if progress_cb:
+                progress_cb(stats["added"] + stats["skipped_dup"]
+                            + stats["failed"], total, f.name)
+            continue
         if f.suffix.lower() in RAW_EXTS and not _paired_raw_ok(f):
             # 拍板 6.3: 孤立纯 RAW 不自动入库，由导入小结提示走临时识别/先出 JPG
             stats["pure_raw_skipped"].append(str(f))
@@ -560,6 +618,11 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
                     # ---------- 已真正入库：之后的失败只记 warning ----------
                     stats["added"] += 1
                     stats["new_ids"].append(pid)   # WP-T T4 导入小结用
+                    if is_link and mode == "copy":
+                        # 明确记录：复制模式复制的是链接目标文件内容，链接本身保持不变
+                        stats["symlink_dereferenced"].append({
+                            "source_link": str(f), "target": str(target),
+                            "policy": "copied_target_content_link_unchanged"})
                     imported.append((pid, fh, str(f.parent)))
                     fr_by_pid[pid] = ex.get("rating") or 0
                     known.add(fh)

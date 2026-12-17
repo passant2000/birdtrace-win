@@ -390,9 +390,36 @@ def main():
     from .core import data_pack
     try:
         _dp = data_pack.apply_pending(assets / "data", lib, log=print)
+        if _dp.get("blocked"):
+            _msg = _dp.get("detail") or _dp.get("reason") or "data pack blocked"
+            print(f"data pack blocked: {_msg}")  # i18n:ok
+            try:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.critical(
+                    None, t("鸟迹 BirdTrace", "BirdTrace"),
+                    t("数据包更新无法证明文件一致性，已阻断启动（原备份与诊断已保留）：\n",
+                      "Data pack update consistency cannot be verified; startup "
+                      "is blocked (backup and diagnostics preserved):\n") + _msg)
+            except Exception:
+                pass
+            sys.exit(2)
         if _dp.get("applied"):
             lib.set_setting("species_data_version", "")
-    except Exception as _e:   # 数据包坏了也不拦启动
+    except Exception as _e:
+        if getattr(_e, "reason", "") in (
+                "rollback_failed", "apply_state_corrupt",
+                "apply_state_inconsistent"):
+            print(f"data pack blocked: {_e}")  # i18n:ok
+            try:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.critical(
+                    None, t("鸟迹 BirdTrace", "BirdTrace"),
+                    t("数据包更新无法证明文件一致性，已阻断启动：\n",
+                      "Data pack update consistency cannot be verified; startup "
+                      "is blocked:\n") + str(_e))
+            except Exception:
+                pass
+            sys.exit(2)
         print(f"data pack: {_e}")  # i18n:ok
     # 鸟种表随资产版本重刷: 只在空库填充会让旧库永远用不到资产更新
     # (用户实测: 新包里改的中文名在改鸟种列表里搜不到, 2026-11-03)。

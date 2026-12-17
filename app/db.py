@@ -226,6 +226,11 @@ class Library:
         except Exception as exc:
             self._quarantine_recovery = {"ok": False, "errors": [str(exc)],
                                          "warnings": [], "processed": 0}
+        # P1-11: 恢复上次 XMP 写回后 DB 指纹刷新失败留下的待刷新记录
+        try:
+            self._identity_recovery = self.process_pending_file_identities()
+        except Exception as exc:
+            self._identity_recovery = {"ok": False, "error": str(exc)}
 
     def _migrate(self):
         """旧库升级: photos.spot_id (鸟点挂载, B3); photos.aesthetic (美学评分);
@@ -1447,6 +1452,175 @@ class Library:
         self._mark_dirty_tx(record_id=record_id)
         self.conn.commit()
         self._xmp_touch(record_id=record_id)   # ⑪可选写回(设置默认关)
+
+    # ---------- P1-11: XMP 写回后文件指纹刷新与失败恢复 ----------
+    def _identity_pending_path(self):
+        return self.root / "xmp_identity_pending.json"
+
+    def _write_identity_pending(self, items):
+        from .core.db_safety import write_replace_atomic
+        data = json.dumps(list(items), ensure_ascii=False, indent=1).encode("utf-8")
+        write_replace_atomic(self._identity_pending_path(), data)
+
+    def _queue_identity_refresh(self, photo_id, path, new_hash, size, mtime,
+                                error: str) -> bool:
+        try:
+            import time
+            from .core.diagnostic_store import read_json_list
+            p = self._identity_pending_path()
+            st = read_json_list(p)
+            if st["status"] in ("corrupt", "unreadable"):
+                return False
+            items = list(st["items"]) if st["status"] == "ok" else []
+            items = [x for x in items if not (
+                isinstance(x, dict) and x.get("photo_id") == photo_id)]
+            items.append({"photo_id": int(photo_id), "path": str(path),
+                          "new_hash": new_hash, "size": int(size),
+                          "mtime": float(mtime), "error": str(error),
+                          "queued_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            self._write_identity_pending(items)
+            return True
+        except Exception:
+            return False
+
+    def _write_identity_error_diag(self, photo_id, path, error, new_hash,
+                                   old_hash) -> str:
+        try:
+            from .core.diagnostic_store import preserve_corrupt_evidence
+            doc = {"photo_id": photo_id, "path": str(path),
+                   "error": str(error), "old_hash": old_hash,
+                   "new_hash": new_hash,
+                   "stage": "xmp_db_identity_refresh"}
+            p = preserve_corrupt_evidence(
+                self.root, Path(str(path) + "#identity"),
+                json.dumps(doc, ensure_ascii=False).encode("utf-8"),
+                "xmp_identity_refresh_failed")
+            return str(p)
+        except Exception:
+            return ""
+
+    def refresh_photo_file_identity(self, photo_id: int) -> dict:
+        """XMP 写回成功后刷新 photos.file_hash/size/mtime（P1-11）。
+
+        DB 更新失败时回滚、登记待刷新文件并写诊断，不把失败伪装成成功；
+        下次启动 process_pending_file_identities 会重试恢复。
+        """
+        row = self.conn.execute(
+            "SELECT path, file_hash, size, mtime FROM photos WHERE id=?",
+            (photo_id,)).fetchone()
+        if not row:
+            return {"ok": False, "error": "photo_not_found", "queued": False}
+        p = Path(row["path"])
+        try:
+            st = p.stat()
+            from . import media as _media
+            new_hash = _media.file_hash(p)
+        except Exception as exc:
+            return {"ok": False, "error": "stat/hash failed: %s" % exc,
+                    "queued": False}
+        old_hash = row["file_hash"]
+        old_size = int(row["size"] or 0)
+        old_mtime = float(row["mtime"] or 0.0)
+        changed = (new_hash != old_hash or old_size != int(st.st_size)
+                   or abs(old_mtime - float(st.st_mtime)) > 1e-6)
+        if not changed:
+            return {"ok": True, "changed": False, "old_hash": old_hash,
+                    "new_hash": new_hash, "size": int(st.st_size),
+                    "mtime": float(st.st_mtime), "queued": False}
+        try:
+            cur = self.conn.execute(
+                "UPDATE photos SET file_hash=?, size=?, mtime=? "
+                "WHERE id=? AND path=?",
+                (new_hash, int(st.st_size), float(st.st_mtime),
+                 int(photo_id), row["path"]))
+            if cur.rowcount != 1:
+                raise RuntimeError("photo row changed when refreshing hash")
+            self._mark_dirty_tx(photo_ids=[photo_id])
+            self.conn.commit()
+            # 成功后清除同照片之前排队项
+            try:
+                from .core.diagnostic_store import read_json_list
+                pp = self._identity_pending_path()
+                stp = read_json_list(pp)
+                if stp["status"] == "ok":
+                    rem = [x for x in stp["items"]
+                           if not (isinstance(x, dict)
+                                   and x.get("photo_id") == int(photo_id))]
+                    if len(rem) != len(stp["items"]):
+                        if rem:
+                            self._write_identity_pending(rem)
+                        else:
+                            pp.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return {"ok": True, "changed": True, "old_hash": old_hash,
+                    "new_hash": new_hash, "size": int(st.st_size),
+                    "mtime": float(st.st_mtime), "queued": False}
+        except Exception as exc:
+            try:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+            except Exception:
+                pass
+            queued = self._queue_identity_refresh(
+                int(photo_id), row["path"], new_hash, int(st.st_size),
+                float(st.st_mtime), str(exc))
+            diag = self._write_identity_error_diag(
+                int(photo_id), row["path"], str(exc), new_hash, old_hash)
+            return {"ok": False, "changed": True, "old_hash": old_hash,
+                    "new_hash": new_hash, "error": str(exc),
+                    "queued": queued, "diagnostics": diag}
+
+    def process_pending_file_identities(self) -> dict:
+        """启动恢复：重试 XMP 写回后失败的文件指纹刷新队列。"""
+        p = self._identity_pending_path()
+        if not p.is_file():
+            return {"ok": True, "updated": [], "remaining": 0}
+        from .core.diagnostic_store import read_json_list
+        st = read_json_list(p)
+        if st["status"] in ("corrupt", "unreadable"):
+            return {"ok": False, "updated": [], "remaining": 0,
+                    "error": "identity pending file %s: %s"
+                             % (st["status"], st.get("error") or "")}
+        items = list(st["items"]) if st["status"] == "ok" else []
+        updated, remaining = [], []
+        for it in items:
+            if not isinstance(it, dict) or not it.get("photo_id"):
+                continue
+            pid = int(it["photo_id"])
+            try:
+                row = self.conn.execute(
+                    "SELECT path FROM photos WHERE id=?", (pid,)).fetchone()
+                if not row:
+                    continue        # 照片已删除：丢弃该队列项
+                fp = Path(row["path"])
+                fst = fp.stat()
+                from . import media as _media
+                nh = _media.file_hash(fp)
+                self.conn.execute(
+                    "UPDATE photos SET file_hash=?, size=?, mtime=? WHERE id=?",
+                    (nh, int(fst.st_size), float(fst.st_mtime), pid))
+                self._mark_dirty_tx(photo_ids=[pid])
+                self.conn.commit()
+                updated.append(pid)
+            except Exception as exc:
+                try:
+                    if self.conn.in_transaction:
+                        self.conn.rollback()
+                except Exception:
+                    pass
+                it = dict(it)
+                it["last_error"] = str(exc)
+                remaining.append(it)
+        try:
+            if remaining:
+                self._write_identity_pending(remaining)
+            else:
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return {"ok": not remaining, "updated": updated,
+                "remaining": len(remaining)}
 
     def _xmp_touch(self, record_id: int):
         """⑪XMP写回钩子: 设置开启且为JPEG时, 人工确认后把生效鸟种/

@@ -10,10 +10,12 @@
   公开包: .venv/Scripts/python.exe packaging/make_release.py --public
       给PyInstaller子进程env设 BT_PUBLIC_BUILD=1, birdtrace.spec 据此把
       两个凭据模块加入 excludes——公开包不含任何凭据, 随包包含 IUCN 保护
-      等级码与版本元数据(assets/data/iucn_status.json、iucn_meta.json);
-      发布前必须跑 tools/assert_pkg_100.py --public。
-产物: packaging/dist/birdtrace/ (含 鸟迹BirdTrace.exe 与 assets/)。
-两种包输出目录相同, 不能同时存在: 换打另一种前先删掉 packaging/dist。
+      等级码与版本元数据(assets/data/iucn_status.json、iucn_meta.json)。
+      P1-15: 公开构建结束时自动执行最终凭据门禁（打包目录/文件/Key 值扫描
+      + tools/assert_pkg_100.py --public），任何失败都会使构建失败。
+产物（两种模式目录隔离，互不覆盖）:
+  个人包: packaging/dist/birdtrace/
+  公开包: packaging/dist-public/birdtrace/
 """
 from __future__ import annotations
 
@@ -25,7 +27,30 @@ import sys
 from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
-DIST = PROJ / "packaging" / "dist" / "birdtrace"
+DIST = PROJ / "packaging" / "dist" / "birdtrace"   # 个人包默认产物目录
+
+
+def resolve_build_layout(argv=None) -> dict:
+    """解析构建参数与输出目录；未知参数立即失败，避免误打个人/公开包。"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    unknown = [a for a in args if a != "--public"]
+    if unknown:
+        raise SystemExit("unknown build argument(s): %s" % " ".join(unknown))
+    public = "--public" in args
+    dist_root = PROJ / "packaging" / ("dist-public" if public else "dist")
+    dist = dist_root / "birdtrace"
+    workpath = PROJ / "packaging" / ("build-public" if public else "build")
+    return {"public": public, "dist_root": dist_root,
+            "dist": dist, "workpath": workpath}
+
+
+def build_env(public: bool) -> dict:
+    env = os.environ.copy()
+    if public:
+        env["BT_PUBLIC_BUILD"] = "1"
+    else:
+        env.pop("BT_PUBLIC_BUILD", None)
+    return env
 
 COPY_FILES = [
     "assets/data/geo_prior.sqlite",
@@ -275,12 +300,10 @@ def main():
     # 公开版开关(WP-PUB, 2026-12-13): --public → PyInstaller子进程env设
     # BT_PUBLIC_BUILD=1, spec 据此排除两个本机凭据模块; 不带参数=个人包,
     # 显式去掉该变量, 外部环境恰好有也不影响个人包构建。
-    public = "--public" in sys.argv[1:]
-    py_env = os.environ.copy()
-    if public:
-        py_env["BT_PUBLIC_BUILD"] = "1"
-    else:
-        py_env.pop("BT_PUBLIC_BUILD", None)
+    layout = resolve_build_layout()
+    public = layout["public"]
+    DIST = layout["dist"]
+    py_env = build_env(public)
     # WP-G3: 打包前生成内置数据清单(先跑 sp_regions 结构检查, 不通过即失败),
     # 随包分发成版本对照基线(检查更新/恢复内置都用它)
     subprocess.check_call([
@@ -289,8 +312,8 @@ def main():
     ], cwd=PROJ)
     subprocess.check_call([
         sys.executable, "-m", "PyInstaller", "--noconfirm",
-        "--distpath", str(PROJ / "packaging" / "dist"),
-        "--workpath", str(PROJ / "packaging" / "build"),
+        "--distpath", str(layout["dist_root"]),
+        "--workpath", str(layout["workpath"]),
         str(PROJ / "packaging" / "birdtrace.spec"),
     ], cwd=PROJ, env=py_env)
 
@@ -379,6 +402,23 @@ def main():
         requirements_file=PROJ / "requirements.txt")
     freed = prune_dist(DIST)
     print(f"prune freed {freed // 1048576}MB")
+    if public:
+        # P1-15: 公开包自动最终凭据门禁（模块/文件/Key 值 + assert_pkg_100 --public）
+        try:
+            from credential_gate import (CredentialGateError,
+                                         enforce_public_credential_gate)
+        except Exception:
+            sys.path.insert(0, str(PROJ / "packaging"))
+            from credential_gate import (CredentialGateError,
+                                         enforce_public_credential_gate)
+        try:
+            gate = enforce_public_credential_gate(
+                DIST, proj=PROJ, run_assert_pkg=True)
+        except CredentialGateError as exc:
+            print(str(exc))
+            raise SystemExit(2) from exc
+        print("公开包凭据门禁通过：扫描 %d 个本机凭据值，"
+              "assert_pkg_100 --public 通过" % gate["checked_values"])
     print("RELEASE READY:", DIST)
     print("=" * 62)
     if public:

@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .xmp_write import write_rating
+import json
+from .xmp_write import write_rating, write_rating_detailed
 
 
 def _photo_path(lib, photo_id: int) -> Path | None:
@@ -30,16 +31,61 @@ def _photo_path(lib, photo_id: int) -> Path | None:
     return p
 
 
+def _record_conflict(lib, pid, res):
+    """P1-10: 外部修改冲突记录到库属性与设置，供界面明确提示。"""
+    item = {"photo_id": pid, "reason": res.get("reason") or "",
+            "detail": res.get("detail") or "",
+            "conflict_path": res.get("conflict_path") or ""}
+    try:
+        cur = list(getattr(lib, "xmp_conflicts", []) or [])
+        cur.append(item)
+        lib.xmp_conflicts = cur
+    except Exception:
+        pass
+    try:
+        raw = lib.get_setting("xmp_conflict_notice", "")
+        arr = json.loads(raw) if raw else []
+        if not isinstance(arr, list):
+            arr = []
+        arr.append(item)
+        lib.set_setting("xmp_conflict_notice",
+                        json.dumps(arr[-20:], ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def _after_file_write(lib, pid, res):
+    if not res.get("ok"):
+        if res.get("reason") == "external_modified":
+            _record_conflict(lib, pid, res)
+        return
+    if not res.get("changed"):
+        return
+    refresh = getattr(lib, "refresh_photo_file_identity", None)
+    if callable(refresh):
+        try:
+            rr = refresh(pid) or {}
+        except Exception as exc:
+            rr = {"ok": False, "error": str(exc)}
+        if not rr.get("ok"):
+            _record_conflict(lib, pid, {
+                "reason": "db_refresh_failed",
+                "detail": rr.get("error") or "",
+                "conflict_path": rr.get("diagnostics") or ""})
+
+
 def set_rating(lib, photo_ids: list[int], rating: int) -> None:
     """打星统一入口(查看器/对比弹窗调用): 先照旧写库, 再在开关打开时
-    逐张写回文件。非 JPEG 静默跳过; 写失败静默(不打断界面)。"""
+    逐张写回文件。非 JPEG 静默跳过; 外部修改冲突/P1-10 记录提示，
+    XMP 成功写回后刷新 DB 文件指纹(P1-11)。"""
     lib.set_rating(photo_ids, rating)
     if lib.get_setting("rating_writeback", "0") != "1":
         return
     for pid in photo_ids or []:
         p = _photo_path(lib, pid)
         if p is not None:
-            write_rating(p, rating)
+            res = write_rating_detailed(p, rating)
+            _after_file_write(lib, pid, res)
 
 
 def write_back_batch(lib, photo_ids, progress_cb=None,
@@ -57,10 +103,15 @@ def write_back_batch(lib, photo_ids, progress_cb=None,
         p = _photo_path(lib, pid)
         if p is None:
             skipped += 1
-        elif write_rating(p, _db_rating(lib, pid)):
-            ok += 1
         else:
-            failed += 1
+            res = write_rating_detailed(p, _db_rating(lib, pid))
+            if res.get("ok"):
+                ok += 1
+                _after_file_write(lib, pid, res)
+            else:
+                failed += 1
+                if res.get("reason") == "external_modified":
+                    _record_conflict(lib, pid, res)
         done += 1
         if progress_cb is not None:
             progress_cb(done, len(ids))

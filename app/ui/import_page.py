@@ -499,12 +499,14 @@ class ImportPage(QWidget):
         new_entries, moved, changed, errs = [], [], [], []
         for r in roots:
             res = scan_increment(self.lib, r)
-            if not res["ok"]:
+            if not res["ok"] and not res.get("partial"):
                 errs.append(f"{r}: {res['error']}")
                 continue
-            new_entries += res["new"]
-            moved += res["moved"]
-            changed += res["changed"]
+            if res.get("partial"):
+                errs.append(f"{r}: {res['error']}")
+            new_entries += res.get("new") or []
+            moved += res.get("moved") or []
+            changed += res.get("changed") or []
         self._last_scan = {"new": new_entries, "moved": moved,
                            "changed": changed}
         self.scan_status.setText(t(

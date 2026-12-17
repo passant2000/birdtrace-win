@@ -518,21 +518,250 @@ def _apply_restore_plan(plan: list[dict], pre_backup: Path,
             ) from exc
 
 
+def _unlink_temp_file(p):
+    """可注入的临时文件删除点（测试可模拟清理失败）。"""
+    os.unlink(str(p))
+
+
+def _cleanup_apply_temps(paths, diagnostics):
+    for p in paths:
+        if not p:
+            continue
+        pp = Path(p)
+        if not os.path.lexists(str(pp)):
+            continue
+        try:
+            _unlink_temp_file(pp)
+        except OSError as exc:
+            diagnostics.append({"kind": "temp_cleanup_failed",
+                                "path": str(pp), "error": str(exc)})
+
+
+def _scan_apply_temps(dst: Path, ts: str) -> list[Path]:
+    out = []
+    try:
+        parent = dst.parent
+        if not parent.is_dir():
+            return out
+        for pat in (".%s.new_%s*" % (dst.name, ts),
+                    ".%s.rbak_%s*" % (dst.name, ts)):
+            out.extend(parent.glob(pat))
+    except OSError:
+        pass
+    return out
+
+
+def _write_apply_diagnostics(update_dir: Path, ts: str, diagnostics: list) -> Path | None:
+    if not diagnostics:
+        return None
+    try:
+        update_dir.mkdir(parents=True, exist_ok=True)
+        p = update_dir / ("apply_diagnostics_%s.json" % ts)
+        data = json.dumps({"ts": ts, "issues": diagnostics},
+                          ensure_ascii=False, indent=1).encode("utf-8")
+        write_new_atomic = None
+        from .db_safety import write_replace_atomic
+        write_replace_atomic(p, data)
+        return p
+    except Exception:
+        return None
+
+
+def _apply_state_path(update_dir: Path) -> Path:
+    return update_dir / "apply_state.json"
+
+
+def _write_apply_state(update_dir: Path, state: dict):
+    from .db_safety import write_replace_atomic
+    update_dir.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(state, ensure_ascii=False, indent=1).encode("utf-8")
+    write_replace_atomic(_apply_state_path(update_dir), data)
+
+
+def _remove_apply_state(update_dir: Path):
+    try:
+        _apply_state_path(update_dir).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+
+def _write_fsync_temp(dst: Path, data: bytes, tmp: Path):
+    if os.path.lexists(str(tmp)):
+        raise FileExistsError("temp exists: %s" % tmp)
+    with open(str(tmp), "xb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _rollback_pack_files(assets_data: Path, backup: Path, entries: list[dict],
+                         ts: str, diagnostics: list) -> list[str]:
+    """按备份回滚已替换/已改动的受管文件；返回回滚错误列表。"""
+    errors = []
+    for e in reversed(entries):
+        fname = e["path"]
+        dst = assets_data / fname
+        temps = _scan_apply_temps(dst, ts)
+        try:
+            if e.get("existed"):
+                bfile = backup / fname
+                if not bfile.is_file():
+                    errors.append("%s: backup missing" % fname)
+                    continue
+                data = bfile.read_bytes()
+                old_sha = e.get("old_sha256")
+                if old_sha and sha256_hex(data) != old_sha:
+                    errors.append("%s: backup hash mismatch" % fname)
+                    continue
+                tmp = dst.with_name(".%s.rbak_%s_%s" % (
+                    dst.name, ts, os.urandom(3).hex()))
+                temps.append(tmp)
+                _write_fsync_temp(dst, data, tmp)
+                os.replace(tmp, dst)
+                if sha256_hex(dst.read_bytes()) != sha256_hex(data):
+                    errors.append("%s: rollback verification failed" % fname)
+            else:
+                if os.path.lexists(str(dst)):
+                    if dst.is_dir():
+                        errors.append("%s: rollback target is directory" % fname)
+                    else:
+                        dst.unlink()
+        except Exception as exc:
+            errors.append("%s: %s" % (fname, exc))
+        finally:
+            _cleanup_apply_temps(temps, diagnostics)
+    return errors
+
+
+def _recover_interrupted_apply(assets_data: Path, update_dir: Path,
+                               library=None) -> dict:
+    """启动时恢复上次中断的 apply_pending（journal + 备份）。"""
+    sp = _apply_state_path(update_dir)
+    if not sp.is_file():
+        return {"ok": True, "recovered": False}
+    try:
+        state = json.loads(sp.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or not isinstance(state.get("files"), list):
+            raise ValueError("invalid apply state structure")
+    except Exception as exc:
+        # 无法证明一致性：保留证据文件并阻断
+        try:
+            dst = sp.with_name("apply_state.corrupt-%s.json" % time.strftime("%Y%m%d-%H%M%S"))
+            os.rename(str(sp), str(dst))
+        except OSError:
+            dst = sp
+        return {"ok": False, "blocked": True, "reason": "apply_state_corrupt",
+                "detail": "apply state corrupt (%s); preserved at %s" % (exc, dst)}
+    st = str(state.get("state") or "")
+    ts = str(state.get("ts") or time.strftime("%Y%m%d-%H%M%S"))
+    backup = Path(str(state.get("backup") or ""))
+    entries = state.get("files") or []
+    diagnostics: list = []
+    if st == "rollback_failed":
+        return {"ok": False, "blocked": True, "reason": "rollback_failed",
+                "detail": "previous data pack rollback failed; manual recovery required",
+                "rollback_errors": state.get("rollback_errors") or []}
+    if st == "committed":
+        # 文件已全部换新：验证新文件一致性；成功则完成收尾（设置/pending/日志）
+        bad = []
+        for e in entries:
+            dst = assets_data / e["path"]
+            try:
+                if not dst.is_file() or sha256_hex(dst.read_bytes()) != e.get("new_sha256"):
+                    bad.append(e["path"])
+            except OSError as exc:
+                bad.append("%s (%s)" % (e["path"], exc))
+            diagnostics.extend({"kind": "temp_cleanup_failed",
+                                "path": str(p), "error": "leftover"}
+                               for p in _scan_apply_temps(dst, ts))
+        if bad:
+            return {"ok": False, "blocked": True,
+                    "reason": "apply_state_inconsistent",
+                    "detail": "committed data pack files missing/changed: %s" % bad}
+        ver = str(state.get("data_version") or "unknown")
+        try:
+            _setting(library, "data_version_applied", ver)
+            _setting(library, "data_update_notice", "1")
+            _setting(library, "data_update_error", "")
+            _setting(library, "data_update_fails", "0")
+        except Exception as exc:
+            diagnostics.append({"kind": "setting_write_failed", "error": str(exc)})
+        mpath = update_dir / "pending" / "manifest.json"
+        try:
+            if mpath.is_file():
+                (update_dir / "applied.json").write_bytes(mpath.read_bytes())
+        except OSError as exc:
+            diagnostics.append({"kind": "applied_copy_failed", "error": str(exc)})
+        try:
+            shutil.rmtree(update_dir / "pending", ignore_errors=True)
+        except OSError:
+            pass
+        _write_apply_diagnostics(update_dir, ts, diagnostics)
+        _remove_apply_state(update_dir)
+        return {"ok": True, "recovered": True, "completed_apply": True,
+                "data_version": ver, "n": len(entries)}
+    # replacing（或未知非终态）：回滚到备份的恢复前状态
+    if not backup.is_dir():
+        return {"ok": False, "blocked": True, "reason": "rollback_failed",
+                "detail": "apply backup missing: %s" % backup}
+    errs = _rollback_pack_files(assets_data, backup, entries, ts, diagnostics)
+    diag_path = _write_apply_diagnostics(update_dir, ts, diagnostics)
+    if errs:
+        state["state"] = "rollback_failed"
+        state["rollback_errors"] = errs
+        try:
+            _write_apply_state(update_dir, state)
+        except Exception:
+            pass
+        return {"ok": False, "blocked": True, "reason": "rollback_failed",
+                "detail": "interrupted data pack rollback failed: %s" % "; ".join(errs),
+                "rollback_errors": errs,
+                "diagnostics": str(diag_path) if diag_path else ""}
+    _remove_apply_state(update_dir)
+    return {"ok": True, "recovered": True, "rolled_back": True,
+            "diagnostics": str(diag_path) if diag_path else ""}
+
+
 def apply_pending(assets_data, library, log=print) -> dict:
     """启动早期调用: 把 pending/ 里的数据包备份后替换进程序目录。
 
-    - 程序目录写测试不过 → 写设置 data_update_error, 原样保留 pending/
-    - 逐个「临时文件 + os.replace」; 任何一步失败 → 用备份回滚已替换的,
-      保留 pending/ 下次再试(文件被占用时提示先关闭其他鸟迹窗口);
-      连续失败 FAIL_LIMIT 次后放弃, pending/ 改名 pending.failed-<时间戳>
-    - 成功 → 写设置 data_version_applied / data_update_notice=1, 删 pending/
-    返回 {"applied": bool, "reason": str, ...}; 调用方(主程序)在 applied
-    为真时置空 species_data_version 让鸟种表重刷。"""
+    P1-09:
+    - 替换前写 apply_state.json（含备份位置/旧新 sha/文件列表）；
+    - 每一步替换/临时文件读写/替换异常（含普通 OSError）统一进入回滚；
+    - 回滚覆盖所有已替换文件；回滚失败/状态不一致 → blocked=True，
+      调用方必须进入阻断/受限状态，不得继续刷新鸟种表；
+    - 进程中断由 _recover_interrupted_apply 在下次启动恢复（回滚或完成）；
+    - 临时文件清理失败保留诊断文件，不丢数据。
+    返回 {"applied": bool, "reason": str, ...}。
+    """
     assets_data = Path(assets_data)
     update_dir = _lib_root(library) / "data_update"
     pending = update_dir / "pending"
     mpath = pending / "manifest.json"
     out = {"applied": False, "reason": ""}
+
+    rec = _recover_interrupted_apply(assets_data, update_dir, library)
+    if rec.get("blocked"):
+        out["reason"] = rec.get("reason") or "rollback_failed"
+        out["blocked"] = True
+        out["detail"] = rec.get("detail") or ""
+        out["rollback_errors"] = rec.get("rollback_errors") or []
+        try:
+            _setting(library, "data_update_error", str(out["detail"]))
+        except Exception:
+            pass
+        log("data pack: blocked (%s)" % out["detail"])
+        return out
+    if rec.get("completed_apply"):
+        out.update(applied=True, reason="", data_version=rec.get("data_version"),
+                   n=int(rec.get("n") or 0), recovered=True)
+        log("data pack: recovered committed apply %s" % rec.get("data_version"))
+        return out
+    if rec.get("recovered"):
+        log("data pack: recovered interrupted apply (rolled back)")
+
     if not mpath.exists():
         out["reason"] = "no_pending"
         return out
@@ -582,54 +811,141 @@ def apply_pending(assets_data, library, log=print) -> dict:
         backup = bak_root / sfx
     backup.mkdir(parents=True)
     n_bak = 0
-    for f in files:
-        dst = assets_data / f["path"]
-        if dst.exists():
-            shutil.copy2(dst, backup / f["path"])
-            n_bak += 1
-    log(f"data pack: backup {n_bak} file(s) -> {backup.name}")
-
-    # 逐个替换(临时文件放同目录, 同盘 os.replace 才原子); sha 再核对一遍
-    # (暂存时已验, 这里防 pending 在两次启动之间被改动)
-    replaced: list[str] = []
+    journal_entries: list[dict] = []
+    diagnostics: list = []
     try:
         for f in files:
             fname = f["path"]
-            data = (pending / fname).read_bytes()
-            if sha256_hex(data) != (f.get("sha256") or ""):
+            dst = assets_data / fname
+            existed = dst.is_file()
+            old_sha = None
+            if existed:
+                old_data = dst.read_bytes()
+                old_sha = sha256_hex(old_data)
+                bfile = backup / fname
+                bfile.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dst, bfile)
+                if sha256_hex(bfile.read_bytes()) != old_sha:
+                    raise DataPackError("backup", t(
+                        f"备份文件校验失败（{fname}），已中止更新",
+                        f"Backup verification failed ({fname}); update aborted"))
+                n_bak += 1
+            journal_entries.append({
+                "path": fname, "existed": existed, "old_sha256": old_sha,
+                "new_sha256": str(f.get("sha256") or "")})
+    except Exception as exc:
+        err = exc if isinstance(exc, DataPackError) else DataPackError(
+            "backup", str(exc))
+        out["reason"] = "replace_failed"
+        out["detail"] = str(err)
+        out["blocked"] = True
+        _setting(library, "data_update_error",
+                 t(f"数据更新备份失败：{err}；未修改任何程序数据文件",
+                   f"Data update backup failed: {err}; no app data file was changed"))
+        log(f"data pack: backup failed ({err})")
+        return out
+    log(f"data pack: backup {n_bak} file(s) -> {backup.name}")
+
+    state = {"format": "birdtrace-data-apply/1", "state": "replacing",
+             "ts": ts, "backup": str(backup), "data_version": ver,
+             "files": journal_entries}
+    try:
+        _write_apply_state(update_dir, state)
+    except Exception as exc:
+        out["reason"] = "replace_failed"
+        out["blocked"] = True
+        out["detail"] = "cannot write apply journal: %s" % exc
+        _setting(library, "data_update_error", str(exc))
+        return out
+
+    replaced: list[str] = []
+    try:
+        for f, ent in zip(files, journal_entries):
+            fname = f["path"]
+            dst = assets_data / fname
+            try:
+                data = (pending / fname).read_bytes()
+            except OSError as e:
+                raise DataPackError("io", t(
+                    f"读取待安装文件失败（{fname}）：{e}，已回滚",
+                    f"Failed to read pending file ({fname}): {e}; rolled back")) from e
+            expected = f.get("sha256") or ""
+            if sha256_hex(data) != expected:
                 raise DataPackError("sha", t(
                     f"待安装文件校验失败（{fname}），已回滚",
                     f"Pending file failed verification ({fname}); changes "
                     "were rolled back"))
-            dst = assets_data / fname
-            tmp = dst.with_name(dst.name + f".new_{ts}")
-            tmp.write_bytes(data)
+            if ent["new_sha256"] != expected:
+                ent["new_sha256"] = expected
+            tmp = dst.with_name(".%s.new_%s_%s" % (
+                dst.name, ts, os.urandom(3).hex()))
             try:
-                os.replace(tmp, dst)
+                _write_fsync_temp(dst, data, tmp)
+            except Exception as e:
+                _cleanup_apply_temps([tmp], diagnostics)
+                raise DataPackError("io", t(
+                    f"写入临时文件失败（{fname}）：{e}，已回滚",
+                    f"Failed to write temp file ({fname}): {e}; rolled back")) from e
+            try:
+                os.replace(str(tmp), str(dst))
             except OSError as e:
-                _quiet_unlink(tmp)
-                raise DataPackError("busy", t(
-                    f"替换 {fname} 失败，请先关闭其他鸟迹窗口后重启重试",
-                    f"Failed to replace {fname}. Close other BirdTrace "
-                    "windows, then restart and try again")
-                    ) from e
+                _cleanup_apply_temps([tmp], diagnostics)
+                if isinstance(e, PermissionError) or getattr(e, "winerror", 0) in (5, 32, 33):
+                    raise DataPackError("busy", t(
+                        f"替换 {fname} 失败，请先关闭其他鸟迹窗口后重启重试",
+                        f"Failed to replace {fname}. Close other BirdTrace "
+                        "windows, then restart and try again")) from e
+                raise DataPackError("io", t(
+                    f"替换 {fname} 失败：{e}，已回滚",
+                    f"Failed to replace {fname}: {e}; rolled back")) from e
             replaced.append(fname)
-    except DataPackError as e:
-        # 回滚已替换的(备份里有就复制回去, 原本没有的删掉), 保留 pending/
-        for fname in replaced:
-            dst = assets_data / fname
-            bfile = backup / fname
-            if bfile.exists():
-                rb = dst.with_name(dst.name + f".rbak_{ts}")
-                shutil.copy2(bfile, rb)
-                os.replace(rb, dst)
-            else:
-                _quiet_unlink(dst)
+            try:
+                _write_apply_state(update_dir, state)
+            except Exception as e:
+                raise DataPackError("io", t(
+                    f"写入更新状态失败：{e}，已回滚",
+                    f"Failed to write apply state: {e}; rolled back")) from e
+    except Exception as exc:
+        e = exc if isinstance(exc, DataPackError) else DataPackError("io", str(exc))
+        # 只回滚本次实际替换过的条目（含已写临时文件清理）
+        rb_entries = [ent for ent in journal_entries if ent["path"] in replaced]
+        rollback_errors = _rollback_pack_files(
+            assets_data, backup, rb_entries, ts, diagnostics) if rb_entries else []
+        # 清理所有未落定临时文件（失败保留诊断）
+        for ent in journal_entries:
+            _cleanup_apply_temps(_scan_apply_temps(assets_data / ent["path"], ts),
+                                 diagnostics)
+        diag_path = _write_apply_diagnostics(update_dir, ts, diagnostics)
+        if rollback_errors:
+            state["state"] = "rollback_failed"
+            state["rollback_errors"] = rollback_errors
+            try:
+                _write_apply_state(update_dir, state)
+            except Exception:
+                pass
+            detail = t(
+                f"数据包替换失败且回滚未完成：{e}；回滚错误：{'; '.join(rollback_errors)}",
+                f"Data pack replacement failed and rollback was incomplete: {e}; "
+                f"rollback errors: {'; '.join(rollback_errors)}")
+            try:
+                _setting(library, "data_update_error", detail)
+            except Exception:
+                pass
+            out.update(applied=False, reason="rollback_failed", blocked=True,
+                       detail=detail, rollback_errors=rollback_errors,
+                       diagnostics=str(diag_path) if diag_path else "")
+            log(f"data pack: rollback failed ({detail})")
+            return out
+        # 回滚成功：清理状态日志，按原逻辑累计失败/放弃留档
+        _remove_apply_state(update_dir)
         fails = int(_setting(library, "data_update_fails", default="0") or 0) + 1
         if fails >= FAIL_LIMIT:
             _setting(library, "data_update_fails", "0")
             done = update_dir / f"pending.failed-{ts}"
-            shutil.move(str(pending), str(done))
+            try:
+                shutil.move(str(pending), str(done))
+            except OSError:
+                done = pending
             out["reason"] = "gave_up"
             out["detail"] = str(e)
             log(f"data pack: gave up after {FAIL_LIMIT} failures, kept at "
@@ -642,16 +958,36 @@ def apply_pending(assets_data, library, log=print) -> dict:
                 f"{e}；下次启动会自动重试",
                 f"{e}; will retry automatically on the next startup"))
             log(f"data pack: apply failed, rolled back ({e})")
+        if diagnostics:
+            out["diagnostics"] = str(diag_path) if diag_path else ""
         return out
 
-    _setting(library, "data_version_applied", ver)
-    _setting(library, "data_update_notice", "1")
-    _setting(library, "data_update_error", "")
-    _setting(library, "data_update_fails", "0")
-    # 应用后的清单留一份(设置页显示当前版本/生成日期用)
-    shutil.copy2(mpath, update_dir / "applied.json")
-    shutil.rmtree(pending, ignore_errors=True)
+    # 全部文件已替换并校验：标记 committed（恢复时保留新文件完成收尾）
+    state["state"] = "committed"
+    try:
+        _write_apply_state(update_dir, state)
+    except Exception as exc:
+        diagnostics.append({"kind": "state_commit_write_failed", "error": str(exc)})
+    try:
+        _setting(library, "data_version_applied", ver)
+        _setting(library, "data_update_notice", "1")
+        _setting(library, "data_update_error", "")
+        _setting(library, "data_update_fails", "0")
+    except Exception as exc:
+        diagnostics.append({"kind": "setting_write_failed", "error": str(exc)})
+    try:
+        shutil.copy2(mpath, update_dir / "applied.json")
+    except OSError as exc:
+        diagnostics.append({"kind": "applied_copy_failed", "error": str(exc)})
+    try:
+        shutil.rmtree(pending, ignore_errors=True)
+    except OSError:
+        pass
+    _write_apply_diagnostics(update_dir, ts, diagnostics)
+    _remove_apply_state(update_dir)
     out.update(applied=True, reason="", data_version=ver, n=len(replaced))
+    if diagnostics:
+        out["diagnostics"] = str(_write_apply_diagnostics(update_dir, ts, diagnostics) or "")
     log(f"data pack: applied {ver} ({len(replaced)} file(s))")
     return out
 

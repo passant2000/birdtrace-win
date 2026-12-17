@@ -64,6 +64,7 @@ class _RootsScanThread(QThread):
     只取「新照片」计数(绝不写库/移动文件), done带回新照片总数与首个
     有新照片的目录。lib.conn 是线程本地连接, 子线程自取, 互不干扰。"""
     done = Signal(int, str)   # 新照片总数, 首个发现新照片的目录
+    partial = Signal(str, list)   # P1-14: 扫描不完整/目录错误报告
 
     def __init__(self, lib, roots, parent=None):
         super().__init__(parent)
@@ -102,9 +103,17 @@ class _RootsScanThread(QThread):
                         res = scan_increment(self.lib, r)
                     if res.get("cancelled"):
                         break
+                    if res.get("partial") or not res.get("ok"):
+                        errs = [str(res.get("error") or "scan error")]
+                        for it in (res.get("errors") or [])[:3]:
+                            if isinstance(it, dict):
+                                errs.append("%s: %s" % (it.get("path"),
+                                                       it.get("error")))
+                        self.partial.emit(str(r), errs)
                     cnt = len(res.get("new") or [])
-                except Exception:
-                    cnt = 0   # 单个目录出错不拖垮其余目录(错误只弃本次计数)
+                except Exception as exc:
+                    self.partial.emit(str(r), ["%s: %s" % (type(exc).__name__, exc)])
+                    cnt = 0   # 单个目录出错不拖垮其余目录
                 if cnt:
                     n += cnt
                     if not first_root:
@@ -305,6 +314,7 @@ class AppController(QObject):
         self._roots_last = time.time()
         self._roots_thread = _RootsScanThread(self.win.lib, roots, parent=self)
         self._roots_thread.done.connect(self._roots_scan_done)
+        self._roots_thread.partial.connect(self._roots_scan_partial)
         self._roots_thread.start()
 
     def _roots_scan_done(self, n: int, root: str):
@@ -313,6 +323,22 @@ class AppController(QObject):
             return
         if n > 0:
             self.set_new_in_roots(n, root)
+
+    def _roots_scan_partial(self, root: str, errs: list):
+        """P1-14: 自动扫描部分失败明确报告，不把失败显示为正常零新增。"""
+        if self._shutting_down or self._shutdown_completed:
+            return
+        try:
+            self._roots_scan_errors = list(errs or [])
+        except Exception:
+            pass
+        chip = getattr(self.win, "status_chip", None)
+        if chip is not None:
+            try:
+                chip.setText(t("常用目录扫描不完整：%s",
+                               "Folder scan incomplete: %s") % (errs[0] if errs else root))
+            except Exception:
+                pass
 
     def set_new_in_roots(self, n: int, root: str = ""):
         """常用目录发现新照片: ① 导航「导入」角标「导入  ● N」;

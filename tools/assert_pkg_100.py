@@ -15,12 +15,13 @@ from pathlib import Path
 
 from _pkg_secrets import mt_key, plain_keys  # noqa: E402  打包断言用的 Key 不入库
 
-DIST = Path(__file__).resolve().parents[1] / "packaging" / "dist" / "birdtrace"
+PUBLIC = "--public" in sys.argv[1:]
+PROJ = Path(__file__).resolve().parent.parent
+# P1-15: 个人包/公开包产物目录隔离
+DIST = PROJ / "packaging" / ("dist-public" if PUBLIC else "dist") / "birdtrace"
 # 模式(WP-PUB, 2026-12-13): --public=公开包(两个凭据模块必须都不在PYZ,
 # 且全PYZ字符串常量零出现本机Key值); 默认=个人包(源码树里有凭据文件就必须
 # 真进PYZ; 排除凭据模块自身后Key值零出现)。
-PUBLIC = "--public" in sys.argv[1:]
-PROJ = Path(__file__).resolve().parent.parent
 print("[模式]", "公开包(--public)" if PUBLIC else "个人包(默认)")
 ok = fail = 0
 

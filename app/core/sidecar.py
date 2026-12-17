@@ -301,7 +301,13 @@ def export_folder(lib, folder: str | Path) -> Path | None:
         return None
     mine = build_entries(lib, str(folder))
     existing = state["photos"] if state["status"] in ("ok", "empty") else {}
-    merged = {h: e for h, e in existing.items() if h not in mine}
+    # P1-11: 同一文件名若因 XMP/元数据写回导致 hash 变化，移除旧的同文件 hash 项，
+    # 避免 Sidecar 同时保留新旧身份造成回填歧义。
+    mine_files = {str((e or {}).get("file") or "") for e in mine.values()}
+    mine_files.discard("")
+    merged = {h: e for h, e in existing.items()
+              if h not in mine
+              and str((e or {}).get("file") or "") not in mine_files}
     merged.update(mine)
     if not merged:
         return folder
