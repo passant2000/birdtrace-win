@@ -152,6 +152,9 @@ class AppController(QObject):
         self.stop_wait_total = 15.0
         self._shutting_down = False
         self._shutdown_completed = False
+        # B2: 整窗重建独立状态（不得复用/永久设置 _shutting_down）
+        self._rebuilding = False
+        self._rebuild_prev_timers = {}
         self._shutdown_phase = "idle"      # idle | waiting | timeout | completed
         self._shutdown_items = []
         self._shutdown_stage_idx = 0
@@ -191,7 +194,7 @@ class AppController(QObject):
         """队列式补视频元数据: duration + 首帧缩略图(webp进缩略图缓存)。
         BT-QUEUE-001: duration 已成功但首帧失败/缺失的视频，由
         queue_video_thumb_retry() 显式重新入队；普通队列仍只取 duration NULL。"""
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             self._vid_timer.stop()
             return
         lib = self.win.lib
@@ -251,7 +254,7 @@ class AppController(QObject):
     def queue_video_thumb_retry(self, photo_ids=None) -> int:
         """BT-QUEUE-001: 把 duration 已成功但首帧缩略图缺失/失败过的视频
         重新加入队列；返回实际入队数量。可由设置页入口或调用方显式触发。"""
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             return 0
         lib = self.win.lib
         from .media import thumb_path
@@ -285,7 +288,7 @@ class AppController(QObject):
         return len(queued)
 
     def wake_video_queue(self):
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             return
         if not self._vid_timer.isActive():
             self._vid_timer.start()
@@ -294,7 +297,10 @@ class AppController(QObject):
     def _auto_scan_roots(self):
         """到点先排下一次(10分钟后, 同一次运行里10分钟内不重复扫描);
         没有导入/识别在跑且常用目录非空才真正扫。"""
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
+            if self._rebuilding:
+                # 重建结束后继续自动扫描节拍，不永久丢失该 timer
+                QTimer.singleShot(10000, self._auto_scan_roots)
             return
         QTimer.singleShot(600000, self._auto_scan_roots)
         if self._roots_thread is not None and self._roots_thread.isRunning():
@@ -319,14 +325,14 @@ class AppController(QObject):
 
     def _roots_scan_done(self, n: int, root: str):
         self._roots_thread = None
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             return
         if n > 0:
             self.set_new_in_roots(n, root)
 
     def _roots_scan_partial(self, root: str, errs: list):
         """P1-14: 自动扫描部分失败明确报告，不把失败显示为正常零新增。"""
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             return
         try:
             self._roots_scan_errors = list(errs or [])
@@ -368,7 +374,7 @@ class AppController(QObject):
     # ---------- 识别(自 main_window 纯搬家) ----------
     def start_recognition(self):
         """后台识别所有待处理照片(导入后自动调用)。"""
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             return
         if self.worker and self.worker.isRunning():
             return  # 已在跑, 会自动拾取新增
@@ -387,20 +393,20 @@ class AppController(QObject):
 
     def _recognition_progress(self, done: int, total: int, name: str):
         # 波次循环下done/total每波归零会闪烁——统一展示"已识别N"(累计)
-        if self._shutting_down:
+        if self._tasks_blocked():
             return
         self._update_status()
 
     def _import_progress_tick(self, done: int, total: int):
         """导入进度上报(并行识别时状态栏双计数用)。"""
-        if self._shutting_down:
+        if self._tasks_blocked():
             return
         self._imp_prog = (done, total)
         self._update_status()
 
     def _recognition_done(self, summary: dict):
         self.worker = None
-        if self._shutting_down:
+        if self._tasks_blocked():
             return
         # 导入仍在进行(并行识别的一波结束): 静默收尾, 不抢导入的状态显示,
         # 文件丢失弹窗也等导入结束后由最后一波给出
@@ -485,7 +491,7 @@ class AppController(QObject):
     # ---------- 美学评分回填(自 main_window 纯搬家) ----------
     def start_aesthetic_backfill(self):
         """给未评分照片补美学分(单线程后台; 导入/识别进行中自动让路)。"""
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             return
         if self.aes_worker and self.aes_worker.isRunning():
             return
@@ -507,7 +513,7 @@ class AppController(QObject):
         self._update_status()
 
     def _aes_progress(self, done: int, total: int):
-        if self._shutting_down:
+        if self._tasks_blocked():
             return
         self._aes_prog = (done, total)
         self._update_status()
@@ -515,7 +521,7 @@ class AppController(QObject):
     def _aes_done(self, summary: dict):
         self.aes_worker = None
         self._aes_last = summary
-        if self._shutting_down:
+        if self._tasks_blocked():
             return
         # 排序变了(封面/详情/报告): 刷新相关页
         self._refresh_skipped()
@@ -531,7 +537,7 @@ class AppController(QObject):
     # ---------- 连拍分组(0.8-③, 自 main_window 纯搬家) ----------
     def start_burst_regroup(self, force: bool = False):
         """后台重算连拍分组: 识别/美学回填完成后(force)或规则版本变化。"""
-        if self._shutting_down or self._shutdown_completed:
+        if self._tasks_blocked():
             return
         if self.burst_worker and self.burst_worker.isRunning():
             return
@@ -553,7 +559,7 @@ class AppController(QObject):
     def _burst_done(self, res: dict):
         self.burst_worker = None
         self._regroup_pending = False
-        if self._shutting_down:
+        if self._tasks_blocked():
             return
         if res.get("changed"):
             for key in ("timeline", "species"):
@@ -563,17 +569,17 @@ class AppController(QObject):
 
     def _flush_sidecars_tick(self):
         """定时写 .birdtrace.json; 识别/导入运行中让路(避免与worker抢库)。"""
-        if self._shutting_down or self._shutdown_completed:
-            return
-        if not self.win.lib.sidecar_dirty_count():
-            return
-        if self.worker and self.worker.isRunning():
-            return
-        imp = self.win.pages.get("import")
-        if imp is not None and imp.import_thread is not None \
-                and imp.import_thread.isRunning():
+        if self._tasks_blocked():
             return
         try:
+            if not self.win.lib.sidecar_dirty_count():
+                return
+            if self.worker and self.worker.isRunning():
+                return
+            imp = self.win.pages.get("import")
+            if imp is not None and imp.import_thread is not None \
+                    and imp.import_thread.isRunning():
+                return
             self.win.lib.flush_sidecars()
         except Exception as exc:
             self._last_sidecar_flush_error = str(exc)
@@ -584,6 +590,62 @@ class AppController(QObject):
 
     def is_shutdown_completed(self) -> bool:
         return self._shutdown_completed
+
+    def is_rebuilding(self) -> bool:
+        return bool(self._rebuilding)
+
+    def _tasks_blocked(self) -> bool:
+        """退出或整窗重建期间均禁止新后台任务启动。"""
+        return bool(self._shutting_down or self._shutdown_completed
+                    or self._rebuilding)
+
+    def tasks_blocked(self) -> bool:
+        """公共查询：当前是否禁止启动新后台任务（退出/重建中）。"""
+        return self._tasks_blocked()
+
+    def _enter_rebuild_state(self) -> bool:
+        """进入独立 rebuilding 状态：禁止新任务并停止自动 timer。"""
+        if self._shutting_down or self._shutdown_completed:
+            return False
+        if self._rebuilding:
+            return True
+        self._rebuilding = True
+        self._rebuild_prev_timers = {
+            "sc": bool(self._sc_timer.isActive()),
+            "vid": bool(self._vid_timer.isActive()),
+        }
+        try:
+            self._sc_timer.stop()
+        except Exception:
+            pass
+        try:
+            self._vid_timer.stop()
+        except Exception:
+            pass
+        self.shutdown_trace.append(("rebuild_begin", time.monotonic()))
+        return True
+
+    def cancel_rebuild(self) -> bool:
+        """取消/失败重建后恢复旧窗口正常工作状态（解除 rebuilding 并恢复 timer）。"""
+        if self._shutting_down or self._shutdown_completed:
+            return False
+        if not self._rebuilding:
+            return True
+        self._rebuilding = False
+        prev = dict(getattr(self, "_rebuild_prev_timers", {}) or {})
+        self._rebuild_prev_timers = {}
+        try:
+            if prev.get("sc", True) and not self._sc_timer.isActive():
+                self._sc_timer.start()
+        except Exception:
+            pass
+        try:
+            if prev.get("vid", True) and not self._vid_timer.isActive():
+                self._vid_timer.start()
+        except Exception:
+            pass
+        self.shutdown_trace.append(("rebuild_cancel", time.monotonic()))
+        return True
 
     def _is_running_obj(self, obj) -> bool:
         if obj is None:
@@ -718,10 +780,13 @@ class AppController(QObject):
         if self._shutting_down or self._shutdown_completed:
             return {"ok": False, "timed_out": False, "cancelled": False,
                     "reason": "shutdown_in_progress", "remaining": []}
+        if not self._enter_rebuild_state():
+            return {"ok": False, "timed_out": False, "cancelled": False,
+                    "reason": "shutdown_in_progress", "remaining": []}
         items = self._collect_shutdown_items()
         if not items:
             return {"ok": True, "timed_out": False, "cancelled": False,
-                    "remaining": [], "names": []}
+                    "remaining": [], "names": [], "elapsed": 0.0}
         for it in items:
             self._stop_item(it)
         per = float(timeout_per if timeout_per is not None
@@ -755,12 +820,13 @@ class AppController(QObject):
             if cancel_cb is not None:
                 try:
                     if cancel_cb():
+                        rem = [{"key": it["key"], "name": it["name"]}
+                               for it in remaining]
+                        names = self._names_of(remaining)
+                        self.cancel_rebuild()
                         return {"ok": False, "timed_out": False,
-                                "cancelled": True,
-                                "remaining": [{"key": it["key"], "name": it["name"]}
-                                              for it in remaining],
-                                "names": self._names_of(remaining),
-                                "elapsed": elapsed}
+                                "cancelled": True, "remaining": rem,
+                                "names": names, "elapsed": elapsed}
                 except Exception:
                     pass
             if app is not None:

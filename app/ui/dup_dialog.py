@@ -1612,25 +1612,41 @@ class DupDialog(QDialog):
     # ---------- 写库(一律先 MarkUndo 入栈; S5 语义) ----------
     def _mark_drop(self, pid: int):
         if self._pick_now(pid) == "reject":
-            return
-        MarkUndo.get(self.lib).push_pick([pid], "reject")
-        self.lib.set_pick([pid], "reject")
+            return True
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick([pid], "reject")
+        try:
+            self.lib.set_pick([pid], "reject")
+        except Exception as exc:
+            mu.discard_last(kind="pick", ids=[pid])
+            self.set_status(t(f"标记失败：{exc}（未修改任何记录）",
+                              f"Mark failed: {exc} (nothing changed)"))
+            return False
         self._marks[pid] = "reject"
         self._ever_dirty = True
         self._after_change()
+        return True
 
     def _restore_pid(self, pid: int):
         if self._pick_now(pid) != "reject":
-            return
+            return True
         target = self._restore_target(pid)
-        MarkUndo.get(self.lib).push_pick([pid], target)
-        if target == "":
-            self.lib.set_pick([pid], "", note=self._orig_note.get(pid, ""))
-        else:
-            self.lib.set_pick([pid], target)
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick([pid], target)
+        try:
+            if target == "":
+                self.lib.set_pick([pid], "", note=self._orig_note.get(pid, ""))
+            else:
+                self.lib.set_pick([pid], target)
+        except Exception as exc:
+            mu.discard_last(kind="pick", ids=[pid])
+            self.set_status(t(f"恢复标记失败：{exc}（未修改任何记录）",
+                              f"Restore mark failed: {exc} (nothing changed)"))
+            return False
         self._marks[pid] = target
         self._ever_dirty = True
         self._after_change()
+        return True
 
     def _toggle(self, pid: int):
         if self._pick_now(pid) == "reject":
@@ -1645,8 +1661,15 @@ class DupDialog(QDialog):
             return
         todo = [pid for pid in g["ids"] if self._pick_now(pid) == ""]
         if todo:
-            MarkUndo.get(self.lib).push_pick(todo, "keep")
-            self.lib.set_pick(todo, "keep")
+            mu = MarkUndo.get(self.lib)
+            mu.push_pick(todo, "keep")
+            try:
+                self.lib.set_pick(todo, "keep")
+            except Exception as exc:
+                mu.discard_last(kind="pick", ids=todo)
+                self.set_status(t(f"提交本组失败：{exc}（未修改任何记录）",
+                                  f"Commit group failed: {exc} (nothing changed)"))
+                return
             for pid in todo:
                 self._marks[pid] = "keep"
             self._ever_dirty = True
@@ -1697,15 +1720,38 @@ class DupDialog(QDialog):
         ids = sorted(self._changed_ids())
         if not ids:
             return
-        MarkUndo.get(self.lib).push_pick(ids, "")
-        for pid in ids:
-            target = self._orig.get(pid, "")
-            if target == "":
-                self.lib.set_pick([pid], "",
-                                  note=self._orig_note.get(pid, ""))
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick(ids, "")
+        old = {pid: {"pick": self._orig.get(pid, ""),
+                     "note": self._orig_note.get(pid, "")} for pid in ids}
+        try:
+            if hasattr(self.lib, "batch_transaction"):
+                with self.lib.batch_transaction():
+                    for pid in ids:
+                        target = old[pid]["pick"]
+                        if target == "":
+                            self.lib.set_pick(
+                                [pid], "", note=old[pid]["note"])
+                        else:
+                            self.lib.set_pick([pid], target)
+            elif hasattr(self.lib, "restore_mark_snapshot"):
+                res = self.lib.restore_mark_snapshot(ids, old, "pick")
+                if not res.get("ok"):
+                    raise RuntimeError(res.get("error") or "db_error")
             else:
-                self.lib.set_pick([pid], target)
-            self._marks[pid] = target
+                for pid in ids:
+                    target = old[pid]["pick"]
+                    if target == "":
+                        self.lib.set_pick([pid], "", note=old[pid]["note"])
+                    else:
+                        self.lib.set_pick([pid], target)
+        except Exception as exc:
+            mu.discard_last(kind="pick", ids=ids)
+            self.set_status(t(f"撤销本次全部失败：{exc}（未修改任何记录）",
+                              f"Undo all failed: {exc} (nothing changed)"))
+            return
+        for pid in ids:
+            self._marks[pid] = old[pid]["pick"]
         self._user_keep.clear()
         self._ever_dirty = True
         self._after_change()
@@ -1718,9 +1764,30 @@ class DupDialog(QDialog):
         if g is None or g["kind"] != "exact":
             return
         keep = self._eff_keep(g)
-        for pid in g["ids"]:
-            if pid != keep:
-                self._mark_drop(pid)
+        ids = [pid for pid in g["ids"]
+               if pid != keep and self._pick_now(pid) != "reject"]
+        if not ids:
+            return
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick(ids, "reject")
+        try:
+            if hasattr(self.lib, "batch_transaction"):
+                with self.lib.batch_transaction():
+                    for pid in ids:
+                        self.lib.set_pick([pid], "reject")
+            else:
+                for pid in ids:
+                    self.lib.set_pick([pid], "reject")
+        except Exception as exc:
+            mu.discard_last(kind="pick", ids=ids)
+            self.set_status(t(f"采用建议失败：{exc}（未修改任何记录）",
+                              f"Apply suggestion failed: {exc} "
+                              "(nothing changed)"))
+            return
+        for pid in ids:
+            self._marks[pid] = "reject"
+        self._ever_dirty = True
+        self._after_change()
 
     def _adopt_all(self):
         todo = []
@@ -1747,9 +1814,29 @@ class DupDialog(QDialog):
                   "original files are never touched)."),
                 QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
-        for ids in todo:
-            for pid in ids:
-                self._mark_drop(pid)
+        ids_all = [pid for ids in todo for pid in ids]
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick(ids_all, "reject")
+        try:
+            if hasattr(self.lib, "batch_transaction"):
+                with self.lib.batch_transaction():
+                    for pid in ids_all:
+                        self.lib.set_pick([pid], "reject")
+            else:
+                for pid in ids_all:
+                    self.lib.set_pick([pid], "reject")
+        except Exception as exc:
+            mu.discard_last(kind="pick", ids=ids_all)
+            self.set_status(t(f"全部采用建议失败：{exc}（未修改任何记录）",
+                              f"Apply all suggestions failed: {exc} "
+                              "(nothing changed)"))
+            return
+        for pid in ids_all:
+            self._marks[pid] = "reject"
+        self._ever_dirty = True
+        self._after_change()
+        self.set_status(t(f"已应用建议：标记 {len(ids_all)} 张为不要",
+                          f"Applied suggestions: {len(ids_all)} marked drop"))
 
     # ---------- 次要动作(R2: 范围只限本次会话标的) ----------
     def _quarantine(self):

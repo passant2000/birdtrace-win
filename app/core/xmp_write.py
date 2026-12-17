@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """⑪ XMP 鸟种写回(可选, 默认关; 2026-11-19 用户拍板开发):
 把人工确认的鸟种关键词+拍摄日期+版权块写入 JPEG 的 APP1/XMP 段
-(dc:subject / photoshop:DateCreated / dc:rights), 供 Lightroom 等
+(dc:subject / photoshop:DateCreated / dc:rights), 供支持 XMP 的第三方
 外部软件读取。纯 stdlib 实现——不引第三方依赖(⑪红线)。
 
 安全纪律(原图绝不动原则的⑪调和):
@@ -50,7 +50,7 @@ _RATING_PERCENT = {1: 1, 2: 25, 3: 50, 4: 75, 5: 99}
 
 def build_xmp(keywords: list[str], date_created: str,
               rights: str | None = None, rating: int = 0) -> bytes:
-    """构造最小可读的 XMP RDF(Adobe 常规字段, Lightroom/资源管理器兼容)。
+    """构造最小可读的 XMP RDF(Adobe 常规字段, 第三方 XMP 软件/资源管理器兼容)。
     rating 1~5 时同时写入 xmp:Rating 与 MicrosoftPhoto:Rating(星级写回
     WP-R): 鸟种写回整段重建包时带上库里当前星级, 不把用户/外部软件写的
     星级冲掉。"""
@@ -1283,7 +1283,7 @@ def write_xmp(path: str | Path, xmp_bytes: bytes, *,
 
 # ---------- 星级写回(WP-R 2026-12-13, 与 app.exif.read_rating 读端互逆) ----------
 # 同时写回 XMP(xmp:Rating + MicrosoftPhoto:Rating) 与 EXIF IFD0(0x4746 + 0x4749),
-# 兼顾 Lightroom / Windows 资源管理器(WIC) / app.exif 读取; 全程只动 APP1 段,
+# 兼顾支持 XMP 的第三方软件 / Windows 资源管理器(WIC) / app.exif 读取; 全程只动 APP1 段,
 # 单次原子落盘, 像素与其余段逐字节不变。
 
 _XMLNS_RE = re.compile(
@@ -1717,8 +1717,27 @@ def maybe_write_for_photo_detail(lib, photo_id: int) -> dict:
                 res["db_refresh_error"] = rr.get("error") or ""
                 res["new_file_hash"] = rr.get("new_hash") or ""
             except Exception as exc:
+                rr = {"ok": False, "error": str(exc)}
                 res["db_refresh_ok"] = False
                 res["db_refresh_error"] = str(exc)
+            try:
+                from . import rating_sync as _rs
+                if not res.get("db_refresh_ok"):
+                    _rs.record_writeback_failure(
+                        lib, photo_id, "db_refresh_failed",
+                        res.get("db_refresh_error") or "", str(path))
+                else:
+                    _rs.clear_writeback_failure(lib, photo_id)
+            except Exception:
+                pass
+    else:
+        try:
+            from . import rating_sync as _rs
+            _rs.record_writeback_failure(
+                lib, photo_id, res.get("reason") or "write_failed",
+                res.get("detail") or "", str(path))
+        except Exception:
+            pass
     return res
 
 

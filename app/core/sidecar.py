@@ -14,12 +14,32 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
 SIDECAR_NAME = ".birdtrace.json"
 FORMAT = "birdtrace-sidecar/1"
+SUPPORTED_MAJOR = 1
 HUMAN_SOURCES = ("manual", "rebox")
+
+
+class SidecarFormatError(ValueError):
+    """C7: sidecar format/version 解析失败。"""
+
+
+def parse_sidecar_format(fmt) -> dict:
+    """明确解析 birdtrace-sidecar/<major>[.<minor>]；非法抛 SidecarFormatError。"""
+    if not isinstance(fmt, str) or not fmt.startswith("birdtrace-sidecar/"):
+        raise SidecarFormatError("bad or missing format")
+    ver = fmt[len("birdtrace-sidecar/"):]
+    if not re.fullmatch(r"\d+(?:\.\d+)?", ver):
+        raise SidecarFormatError("invalid format version: %r" % ver)
+    parts = ver.split(".")
+    major = int(parts[0])
+    minor = int(parts[1]) if len(parts) > 1 else 0
+    return {"format": fmt, "major": major, "minor": minor,
+            "supported": major == SUPPORTED_MAJOR}
 
 
 def sidecar_path(folder: str | Path) -> Path:
@@ -59,9 +79,18 @@ def read_sidecar_detailed(folder: str | Path) -> dict:
         return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
                 "error": "root is not an object"}
     fmt = obj.get("format")
-    if not isinstance(fmt, str) or not fmt.startswith("birdtrace-sidecar/"):
+    try:
+        parsed = parse_sidecar_format(fmt)
+    except SidecarFormatError as exc:
         return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
-                "error": "bad or missing format"}
+                "error": str(exc)}
+    if not parsed["supported"]:
+        return {"status": "unsupported_version", "photos": {},
+                "raw_bytes": raw,
+                "error": "unsupported sidecar major version %d (%s)"
+                         % (parsed["major"], parsed["format"]),
+                "format": parsed["format"], "major": parsed["major"],
+                "doc": obj}
     photos = obj.get("photos")
     if not isinstance(photos, dict):
         return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
@@ -70,7 +99,9 @@ def read_sidecar_detailed(folder: str | Path) -> dict:
         if not isinstance(k, str) or not isinstance(v, dict):
             return {"status": "corrupt", "photos": {}, "raw_bytes": raw,
                     "error": "photos contains invalid entry"}
-    return {"status": "ok", "photos": photos, "raw_bytes": raw, "error": ""}
+    return {"status": "ok", "photos": photos, "raw_bytes": raw, "error": "",
+            "format": parsed["format"], "major": parsed["major"],
+            "minor": parsed["minor"], "doc": obj}
 
 
 def read_sidecar(folder: str | Path) -> dict:
@@ -301,8 +332,18 @@ def export_folder(lib, folder: str | Path) -> Path | None:
     if state["status"] in ("corrupt", "unreadable"):
         _preserve_corrupt_sidecar(lib, folder, state)
         return None
+    if state["status"] == "unsupported_version":
+        # C7: 未知 major 版本不得按旧格式重写/降级；原件完整保留。
+        return None
     mine = build_entries(lib, str(folder))
     existing = state["photos"] if state["status"] in ("ok", "empty") else {}
+    # C7: 保留已有 sidecar 条目里的未知字段（不丢弃第三方/新版本字段）
+    for h, entry in list(mine.items()):
+        old = existing.get(h)
+        if isinstance(old, dict):
+            comb = {k: v for k, v in old.items() if k not in entry}
+            comb.update(entry)
+            mine[h] = comb
     # P1-11: 同一文件名若因 XMP/元数据写回导致 hash 变化，移除旧的同文件 hash 项，
     # 避免 Sidecar 同时保留新旧身份造成回填歧义。
     mine_files = {str((e or {}).get("file") or "") for e in mine.values()}
@@ -314,9 +355,14 @@ def export_folder(lib, folder: str | Path) -> Path | None:
     if not merged:
         return folder
     from ..version import VERSION
-    doc = {"format": FORMAT, "app": f"BirdTrace {VERSION}",
-           "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-           "photos": merged}
+    old_doc = state.get("doc") if isinstance(state.get("doc"), dict) else {}
+    doc = dict(old_doc)
+    fmt_out = FORMAT
+    if state["status"] == "ok" and isinstance(state.get("format"), str):
+        fmt_out = state["format"]
+    doc.update({"format": fmt_out, "app": f"BirdTrace {VERSION}",
+                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "photos": merged})
     try:
         _write_atomic(sidecar_path(folder),
                       json.dumps(doc, ensure_ascii=False, indent=1))
@@ -349,16 +395,93 @@ def _resolve_spot(lib, spot: dict) -> int | None:
                            city=spot.get("city") or "")
 
 
+def _filter_recognized_records(conn, recs: list) -> dict:
+    """A11: 先筛选当前物种库可识别的记录，再交给写库逻辑。
+
+    返回 recognized=[(record, use_code, use_conf, original_rank)]（按 rank 排序
+    且同 rank 去重），skipped=未识别条目数，unrecognized_codes=无法识别的
+    code/confirmed 列表。不修改数据库。
+    """
+    codes = set()
+    for r in recs or []:
+        if not isinstance(r, dict):
+            continue
+        for key in ("code", "confirmed"):
+            c = r.get(key)
+            if isinstance(c, str) and c:
+                codes.add(c)
+    valid: set[str] = set()
+    code_list = sorted(codes)
+    for i in range(0, len(code_list), 400):
+        chunk = code_list[i:i + 400]
+        q = ",".join("?" * len(chunk))
+        for row in conn.execute(
+                f"SELECT code FROM species WHERE code IN ({q})", chunk):
+            try:
+                valid.add(row["code"])
+            except Exception:
+                valid.add(row[0])
+    candidates = []
+    skipped = 0
+    unrecognized: list[str] = []
+    for r in recs or []:
+        if not isinstance(r, dict):
+            skipped += 1
+            continue
+        code = r.get("code")
+        conf = r.get("confirmed")
+        use_code = None
+        use_conf = None
+        if isinstance(code, str) and code in valid:
+            use_code = code
+            use_conf = conf if isinstance(conf, str) and conf in valid else None
+        elif isinstance(conf, str) and conf in valid:
+            use_code = conf
+            use_conf = conf
+        else:
+            skipped += 1
+            for c in (code, conf):
+                if isinstance(c, str) and c and c not in valid \
+                        and c not in unrecognized:
+                    unrecognized.append(c)
+            continue
+        rk = r.get("rank")
+        if isinstance(rk, bool) or not isinstance(rk, (int, float)):
+            rk = None
+        candidates.append((r, use_code, use_conf, rk))
+
+    def _rank_key(item):
+        rk = item[3]
+        return float(rk) if rk is not None and rk != 0 else 99.0
+
+    candidates.sort(key=_rank_key)
+    seen_ranks: set = set()
+    recognized = []
+    for r, use_code, use_conf, rk in candidates:
+        ri = int(rk or 0)
+        if ri in seen_ranks:
+            continue
+        seen_ranks.add(ri)
+        recognized.append((r, use_code, use_conf, ri))
+    return {"recognized": recognized, "skipped": skipped,
+            "unrecognized_codes": unrecognized}
+
+
 def apply_entry(lib, photo_id: int, entry: dict) -> dict:
     """把 sidecar 条目回填到本地照片(已有编辑优先)。返回各字段是否应用。
 
     P1-06: 写库前完整校验字段/类型；整条回填放在独立 SAVEPOINT 中，
     任一异常回滚该照片的全部 Sidecar 修改（不影响照片导入与其他照片），
     成功后才提交本条的修改。
+    A11: 先筛选物种库可识别记录；没有任何可识别记录时保留原有非人工标注，
+    返回 unsupported/unrecognized 明确结果与诊断信息，绝不清空原标注。
     """
     validate_entry(entry)
     done = {"records": False, "no_bird": False, "rating": False,
-            "aesthetic": False, "spot": False, "pick": False, "tags": False}
+            "aesthetic": False, "spot": False, "pick": False, "tags": False,
+            "records_status": "none", "unsupported": False,
+            "unrecognized": False, "unrecognized_codes": [],
+            "records_skipped": 0}
     import uuid as _uuid
     conn = lib.conn
     sp = "sidecar_apply_%s" % _uuid.uuid4().hex[:12]
@@ -374,43 +497,48 @@ def apply_entry(lib, photo_id: int, entry: dict) -> dict:
             "SELECT COUNT(*) FROM records WHERE photo_id=?", (photo_id,)).fetchone()[0]
         recs = entry.get("records") or []
         if recs and not _has_human_edit(lib, photo_id):
-            if n_local:
-                lib.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
-            valid = {r["code"] for r in lib.conn.execute(
-                "SELECT code FROM species WHERE code IN (%s)" % ",".join(
-                    "?" * len(recs)),
-                [r.get("confirmed") or r.get("code") for r in recs])}
-            # 按rank去重: 旧版json可能含同rank重复条目, 顺序重编号会凭空
-            # 多出"第二只鸟"(2026-11-05双主鸟反馈的连带防护)
-            seen_ranks: set = set()
-            uniq = []
-            for r in sorted(recs, key=lambda x: x.get("rank") or 99):
-                rk = int(r.get("rank") or 0)
-                if rk in seen_ranks:
-                    continue
-                seen_ranks.add(rk)
-                uniq.append(r)
-            for i, r in enumerate(uniq, 1):
-                code = r.get("code")
-                conf = r.get("confirmed")
-                if code not in valid and conf not in valid:
-                    continue
-                if code not in valid:
-                    code = conf
-                lib.conn.execute(
-                    "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
-                    "box_json,top5_json,reviewed,confirmed_code,eye_json) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (photo_id, code, i, float(r.get("confidence") or 0),
-                     r.get("source") or "sidecar", json.dumps(r.get("box")),
-                     json.dumps(r.get("top5")) if r.get("top5") else None,
-                     int(r.get("reviewed") or 0),
-                     conf if conf in valid else None,
-                     json.dumps(r.get("eye")) if r.get("eye") else None))
+            filt = _filter_recognized_records(conn, recs)
+            recognized = filt["recognized"]
+            skipped = filt["skipped"]
+            unrec = filt["unrecognized_codes"]
+            done["records_skipped"] = skipped
+            done["unrecognized_codes"] = list(unrec)
+            if not recognized:
+                # A11: 没有任何可安全应用的新记录 → 不清空原标注，明确返回
+                done["records_status"] = "unrecognized"
+                done["unrecognized"] = True
+                done["unsupported"] = True
+                done["diagnostic"] = (
+                    "sidecar records have no species code recognized by the "
+                    "current species library: %s"
+                    % (", ".join(unrec) if unrec else "(none)"))
+            else:
+                if n_local:
+                    lib.conn.execute(
+                        "DELETE FROM records WHERE photo_id=?", (photo_id,))
+                for i, (r, use_code, use_conf, _rk) in enumerate(recognized, 1):
+                    lib.conn.execute(
+                        "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
+                        "box_json,top5_json,reviewed,confirmed_code,eye_json) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (photo_id, use_code, i, float(r.get("confidence") or 0),
+                         r.get("source") or "sidecar", json.dumps(r.get("box")),
+                         json.dumps(r.get("top5")) if r.get("top5") else None,
+                         int(r.get("reviewed") or 0),
+                         use_conf,
+                         json.dumps(r.get("eye")) if r.get("eye") else None))
                 done["records"] = True
-            if done["records"]:
+                done["records_status"] = "partial" if skipped else "applied"
+                done["unrecognized"] = bool(skipped)
+                done["unsupported"] = False
                 lib.conn.execute("UPDATE photos SET rec_fail=0, cand_json=NULL "
                                  "WHERE id=?", (photo_id,))
+        elif recs:
+            # 人工确认/手工记录优先：保留现有标注，不因 Sidecar 覆盖
+            done["records_status"] = "human_kept"
+            filt = _filter_recognized_records(conn, recs)
+            done["unrecognized_codes"] = list(filt["unrecognized_codes"])
+            done["records_skipped"] = filt["skipped"]
         elif entry.get("no_bird") and not n_local and (p["rec_fail"] or 0) < 3:
             lib.conn.execute("UPDATE photos SET rec_fail=3 WHERE id=?", (photo_id,))
             done["no_bird"] = True
@@ -533,6 +661,13 @@ def apply_for_imports(lib, items: list[tuple[int, str, str]]) -> dict:
             continue
         if done["records"]:
             out["restored"] += 1
+        elif done.get("unsupported"):
+            out["failed"].append({
+                "photo_id": int(pid), "file_hash": fh,
+                "folder": str(src_dir),
+                "error": "unrecognized sidecar species codes: %s"
+                         % (", ".join(done.get("unrecognized_codes") or [])
+                            or "(none)")})
         if done["spot"]:
             out["spots"] += 1
     return out

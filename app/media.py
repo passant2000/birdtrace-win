@@ -44,6 +44,52 @@ def strong_file_hash(path: str | Path) -> str:
     return h.hexdigest()
 
 
+def file_identity(path: str | Path) -> dict:
+    """A1: 从同一次文件读取取得快速指纹+完整 SHA-256+大小/mtime。
+
+    同时校验读取前后 stat 未变化，确保 strong_hash / file_hash / size / mtime
+    对应同一份文件内容；文件在读取期间变化则抛 OSError，由调用方入队重试。
+    """
+    p = Path(path)
+    st0 = p.stat()
+    size = int(st0.st_size)
+    fast = hashlib.sha1(str(size).encode())
+    strong = hashlib.sha256()
+    head = bytearray()
+    tail = bytearray()
+    keep = 262144
+    total = 0
+    with open(str(p), "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            strong.update(b)
+            total += len(b)
+            if len(head) < keep:
+                head.extend(b[:keep - len(head)])
+            if len(b) >= keep:
+                tail = bytearray(b[-keep:])
+            else:
+                tail.extend(b)
+                if len(tail) > keep:
+                    del tail[:-keep]
+        st1 = p.stat()
+    if total != size or int(st1.st_size) != size \
+            or st1.st_mtime_ns != st0.st_mtime_ns:
+        raise OSError("file changed during identity snapshot: %s" % p)
+    fast.update(head)
+    if size > keep:
+        fast.update(tail)
+    return {"file_hash": fast.hexdigest(), "strong_hash": strong.hexdigest(),
+            "size": size, "mtime": float(st0.st_mtime)}
+
+
+# 保留原始函数引用，供调用方识别测试/外部对公开指纹函数的故障注入替换
+_ORIG_FILE_HASH = file_hash
+_ORIG_STRONG_HASH = strong_file_hash
+
+
 def collision_fingerprint(strong_sha256: str) -> str:
     """快速指纹碰撞且完整内容不同时使用的 40 位唯一键（与快速指纹同为 hex）。"""
     return hashlib.sha1(("bt-strong:" + str(strong_sha256)).encode("ascii")).hexdigest()

@@ -108,7 +108,7 @@ XMP_NS = "http://ns.adobe.com/xap/1.0/"
 
 
 def _to_rating(v) -> int:
-    """星级值归一: 只认 1~5 整数; 0/-1(Lightroom 拒绝旗标)/空/乱码一律
+    """星级值归一: 只认 1~5 整数; 0/-1(第三方软件拒绝旗标)/空/乱码一律
     视为无星级。"""
     try:
         n = int(str(v).strip())

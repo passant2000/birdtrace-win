@@ -143,6 +143,11 @@ jobs:
           done
           exit $fail
 
+      - name: Cross-check A1-A11/B3/C5/C7/D1 专项回归（无 Qt/无模型）
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python -X utf8 tools/verify_crosscheck_data.py
+
       - name: 打包/文档/CI 自检
         if: ${{ !cancelled() }}
         shell: bash

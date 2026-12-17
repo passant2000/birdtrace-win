@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QEventLoop, Qt, QThread, Signal
@@ -72,32 +73,92 @@ class _CardsWorker(QThread):
     def cancel(self):
         self._cancel = True
 
+    @staticmethod
+    def _place_no_replace(tmp: Path, dst: Path):
+        """C3/C4: 原子落位且绝不覆盖已有文件；失败清理本次半成品。"""
+        try:
+            os.link(str(tmp), str(dst))
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return
+        except FileExistsError:
+            raise
+        except OSError:
+            pass
+        # 某些文件系统不支持硬链接：独占创建目标后复制临时文件内容
+        fd = None
+        try:
+            fd = os.open(str(dst), os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                         | getattr(os, "O_BINARY", 0))
+            with open(str(tmp), "rb") as fi:
+                fo = os.fdopen(fd, "wb")
+                fd = None
+                with fo:
+                    while True:
+                        b = fi.read(1 << 20)
+                        if not b:
+                            break
+                        fo.write(b)
+                    fo.flush()
+                    os.fsync(fo.fileno())
+        except FileExistsError:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise
+        except Exception:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            try:
+                if os.path.lexists(str(dst)):
+                    os.unlink(str(dst))
+            except OSError:
+                pass
+            raise
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+    def _pick_name(self, base: str) -> str:
+        name = base
+        seq = 2
+        while True:
+            dst_try = self.out_dir / f"{name}.png"
+            if name not in self._used and not os.path.lexists(str(dst_try)):
+                self._used.add(name)
+                return name
+            name = f"{base}_{seq}"
+            seq += 1
+
     def run(self):
         exported: list[Path] = []
         offline: list[str] = []
         style = self.style
         theme_name = "dark" if style["theme"] == 1 else "light"
-        dst: Path | None = None
+        tmp: Path | None = None
         try:
             for i, row in enumerate(self.cands):
                 if self._cancel:
                     self.done.emit(exported, offline, True, "")
                     return
                 self.tick.emit(i)
-                dst = None   # 每张先清"当前正在写的文件"(出错只清这张)
+                tmp = None
                 title = sname(row["cn"], row["en_name"])
                 if not os.path.exists(row["path"]):
                     offline.append(title)
                     continue
                 date = (row.get("taken_at") or "")[:10]
                 base = f"{date}_{_safe_name(title)}"
-                # 同种同日多张(连拍/多选出卡): 循环递增绝不覆盖(0.8.4)
-                name = base
-                seq = 2
-                while name in self._used:
-                    name = f"{base}_{seq}"
-                    seq += 1
-                self._used.add(name)
+                # C3: 同批次与目标目录已存在文件都绝不覆盖（冲突自动递增）
+                name = self._pick_name(base)
                 if style["res"] == 2:
                     # 原图档: 卡宽=照片像素宽(竖图即短边), 1:1零重采样
                     w = max(1200, int(row.get("width") or 2000))
@@ -116,15 +177,28 @@ class _CardsWorker(QThread):
                 pm = render_card(row["path"], self._dlg._card_info(row, style),
                                  theme_name, width=w, layout=layout,
                                  text_scale=ts, rounded=style["rounded"])
-                dst = self.out_dir / f"{name}.png"
-                pm.save(str(dst), "PNG")
+                # C4: 先写同目录唯一临时文件；QPixmap.save 返回 False 视为失败
+                tmp = self.out_dir / (
+                    f".{name}.{uuid.uuid4().hex[:8]}.part.png")
+                saved = pm.save(str(tmp), "PNG")
+                if not saved or not tmp.is_file() or tmp.stat().st_size <= 0:
+                    raise OSError("save failed for %s" % title)
+                while True:
+                    dst = self.out_dir / f"{name}.png"
+                    try:
+                        self._place_no_replace(tmp, dst)
+                        tmp = None
+                        break
+                    except FileExistsError:
+                        # 落位前竞态出现同名文件：换下一个不冲突名字
+                        name = self._pick_name(base)
                 exported.append(dst)
             self.done.emit(exported, offline, False, "")
         except Exception as e:
-            # 出错收尾: 失败这张(可能写了一半)清掉, 其余已出的保留, 报告错误
+            # 出错收尾: 清理本次未落定临时文件；已成功导出的保留并准确报告
             try:
-                if dst is not None and dst.exists():
-                    dst.unlink()
+                if tmp is not None and os.path.lexists(str(tmp)):
+                    tmp.unlink()
             except OSError:
                 pass
             self.done.emit(exported, offline, False, str(e))

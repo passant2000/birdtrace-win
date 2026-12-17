@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Lightroom式导入: 扫描 -> 去重 -> 引用或复制 -> 编目(含EXIF)。
+"""照片导入: 扫描 -> 去重 -> 引用或复制/移动 -> 编目(含EXIF)。
 
 模式:
   ref   引用原位置, 文件不动
   copy  复制到目标目录 <dest>/<拍摄年月>/文件名, 再引用副本
-  move  移动到目标目录(Lightroom式), 原位置不再保留
+  move  移动到目标目录, 原位置不再保留
 """
 from __future__ import annotations
 
@@ -99,51 +99,100 @@ def _is_link_path(p: Path) -> bool:
         return False
 
 
-def scan_sources(paths: list[Path], recursive: bool = True) -> list[Path]:
+class ScanResult(list):
+    """B3: 可表达扫描完整性的 Path 列表（行为兼容 list）。
+
+    errors: [{"path", "stage", "error"}]；complete: 无遍历/读取错误才为 True。
+    """
+
+    def __init__(self, errors=None):
+        super().__init__()
+        self.errors: list[dict] = list(errors or [])
+
+    @property
+    def complete(self) -> bool:
+        return not self.errors
+
+
+def scan_sources(paths: list[Path], recursive: bool = True) -> ScanResult:
     """从文件/文件夹列表收集支持的照片, 保持顺序去重; 一律转为绝对路径
     (引用模式记录的是原位置, 不能受程序启动目录影响)。
     P1-13：不得对源路径调用 resolve() 静默改变用户选择的符号链接对象；
     保留链接自身路径，由 import_files 按模式决定拒绝/复制目标内容。
     P1-14：目录遍历使用 os.walk(followlinks=False)，不跟随目录链接。
+    B3：显式收集目录遍历/读取错误（os.walk onerror + scandir/stat 异常），
+    返回 ScanResult：保留成功扫描到的文件，errors 记录失败路径与原因，
+    complete=False 表示部分扫描，调用方必须明确告知用户。
     拍板 6.3：孤立纯 RAW 不再作为导入候选。"""
-    out: list[Path] = []
+    import stat as _statmod
+    out = ScanResult()
+    errors = out.errors
     seen: set[str] = set()
+
+    def _err(path, exc, stage):
+        errors.append({"path": str(path), "stage": stage,
+                       "error": str(exc) or type(exc).__name__})
+
     for p in paths:
         try:
             p = Path(os.path.abspath(str(p)))
-        except OSError:
-            p = Path(p)
-        if p.is_file():
+        except Exception as exc:
+            _err(p, exc, "abspath")
+            continue
+        try:
+            st = os.stat(str(p))
+        except OSError as exc:
+            _err(p, exc, "stat")
+            continue
+        if _statmod.S_ISREG(st.st_mode):
             if p.suffix.lower() in _IMPORT_EXTS and _paired_raw_ok(p):
                 key = os.path.normcase(str(p))
                 if key not in seen:
                     seen.add(key)
                     out.append(p)
-        elif p.is_dir():
+        elif _statmod.S_ISDIR(st.st_mode):
+            dirs_files = []
             if recursive:
-                dirs_files = []
+                def _onerror(exc, root_path=p):
+                    _err(getattr(exc, "filename", None) or root_path, exc,
+                         "walk")
                 try:
                     for dp, dns, fns in os.walk(str(p), topdown=True,
-                                                followlinks=False):
+                                                followlinks=False,
+                                                onerror=_onerror):
                         # P1-13/14: 不跟随目录符号链接/junction/reparse point
-                        dns[:] = [d for d in dns
-                                  if not _is_link_path(Path(dp) / d)]
+                        keep = []
+                        for d in dns:
+                            try:
+                                if _is_link_path(Path(dp) / d):
+                                    continue
+                            except Exception as exc:
+                                _err(Path(dp) / d, exc, "walk_link_check")
+                                continue
+                            keep.append(d)
+                        dns[:] = keep
                         for nm in sorted(fns):
                             dirs_files.append(Path(dp) / nm)
-                except OSError:
-                    dirs_files = []
+                except OSError as exc:
+                    _err(p, exc, "walk")
             else:
                 try:
-                    dirs_files = [Path(e.path) for e in os.scandir(str(p))
-                                  if e.is_file(follow_symlinks=False)
-                                  or Path(e.path).is_symlink()]
-                except OSError:
-                    dirs_files = []
+                    with os.scandir(str(p)) as it:
+                        for e in it:
+                            try:
+                                if e.is_file(follow_symlinks=False) \
+                                        or Path(e.path).is_symlink():
+                                    dirs_files.append(Path(e.path))
+                            except OSError as exc:
+                                _err(e.path, exc, "scandir")
+                except OSError as exc:
+                    _err(p, exc, "scandir")
             for f in dirs_files:
                 try:
                     isf = f.is_file() or f.is_symlink()
-                except OSError:
-                    isf = False
+                except OSError as exc:
+                    _err(f, exc, "stat")
+                    continue
                 if isf and f.suffix.lower() in _IMPORT_EXTS \
                         and _paired_raw_ok(f):
                     key = os.path.normcase(str(f))
@@ -743,7 +792,7 @@ def import_files(lib: Library, files: list[Path], mode: str = "ref",
     except Exception as exc:
         stats["sidecar"] = {"restored": 0, "spots": 0, "folders": 0}
         stats["warnings"].append(_warning("", "sidecar", exc))
-    # 文件自带星级带入(2026-12-13): 其他软件(Lightroom/Windows资源管理器等)
+    # 文件自带星级带入(2026-12-13): 其他软件(支持 XMP/EXIF 分级的软件/Windows 资源管理器等)
     # 写进照片文件的星级(xmp:Rating/EXIF Rating), 导入时一并带入。
     # 放在 sidecar 回填之后、逐张 _sidecar_touch 之前——这样:
     # ① .birdtrace.json 里已有的星级(鸟迹自己打的) > 文件里的星级:

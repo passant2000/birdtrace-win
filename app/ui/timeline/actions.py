@@ -269,7 +269,7 @@ class ActionsMixin:
         threading.Thread(target=w.run, daemon=True).start()
 
     def _read_file_ratings(self):
-        """从照片文件读取星级(2026-12-13): 把其他软件(Lightroom/资源管理器等)
+        """从照片文件读取星级(2026-12-13): 把其他软件(支持 XMP/EXIF 分级的软件/资源管理器等)
         写进照片文件的星级带入鸟迹——给已导入但还没评星的照片补星。
         只填还没有评星的照片, 已评过星的不改动; 只读文件, 绝不写回。
         照 _sync_site_cloud 范式: 后台线程只逐张 read_rating(不碰数据库),
@@ -420,12 +420,12 @@ class ActionsMixin:
                                "Read star ratings from files…"))
         a_rate.setToolTip(t(
             "把照片文件里由其他软件写入的星级（资源管理器「详细信息-"
-            "分级」/Lightroom 等）带入鸟迹；只填还没有评星的照片，"
+            "分级」等支持 XMP/EXIF 分级的软件）带入鸟迹；只填还没有评星的照片，"
             "已评过星的不改动，也不写回照片文件",
             "Bring in star ratings written into photo files by other "
-            "apps (Explorer \"Details - Rating\", Lightroom, etc.); "
-            "only unrated photos are filled, rated photos are untouched, "
-            "and files are never modified"))
+            "apps (Explorer \"Details - Rating\" and other XMP/EXIF-aware "
+            "software); only unrated photos are filled, rated photos are "
+            "untouched, and files are never modified"))
         a_exp.triggered.connect(self._export_wizard)
         a_dup.triggered.connect(self._open_dups)
         a_rep.triggered.connect(self._open_birdreport)

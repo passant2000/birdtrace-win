@@ -1164,33 +1164,108 @@ def _stale_swap_dirs(dest: Path) -> list[Path]:
         return []
 
 
+def _cleanup_target_valid(p: Path, expected_ident) -> bool:
+    """D1: 清理/移动前重验目录身份+非 reparse+托管站点标记。"""
+    try:
+        if expected_ident is None or not os.path.lexists(str(p)):
+            return False
+        if is_reparse_point(p) or not p.is_dir():
+            return False
+        if dir_identity(p) != expected_ident:
+            return False
+        return bool(_is_managed_site_dir(p))
+    except OSError:
+        return False
+
+
+def _cleanup_stale_managed(dest: Path, stale: Path, expected_ident) -> bool:
+    """D1: 带身份复核的旧托管站点清理（防检查与删除之间目标被替换）。
+
+    先复核 stale 身份/标记 → 改名到唯一临时名 → 再次复核身份（改名竞态
+    也能发现）→ 最后复核后 rmtree；任一步身份不符则尝试恢复原名并保留，
+    绝不删除无法证明归属的目录。返回是否完成清理。
+    """
+    if not _cleanup_target_valid(stale, expected_ident):
+        return False
+    tomb = dest.parent / f".{dest.name}.cleanup-{uuid.uuid4().hex[:8]}"
+    if os.path.lexists(str(tomb)):
+        return False
+    try:
+        os.rename(stale, tomb)
+    except OSError:
+        return False
+    if not _cleanup_target_valid(tomb, expected_ident):
+        # 改名前后目录身份变化：恢复回原名，不删除
+        try:
+            if not os.path.lexists(str(stale)):
+                os.rename(tomb, stale)
+        except OSError:
+            pass
+        return False
+    if not _cleanup_target_valid(tomb, expected_ident):
+        try:
+            if not os.path.lexists(str(stale)):
+                os.rename(tomb, stale)
+        except OSError:
+            pass
+        return False
+    try:
+        shutil.rmtree(tomb)
+        return True
+    except OSError:
+        try:
+            if os.path.lexists(str(tomb)) and not os.path.lexists(str(stale)):
+                os.rename(tomb, stale)
+        except OSError:
+            pass
+        return False
+
+
 def _recover_interrupted_swap(dest: Path):
     """恢复上次中断的替换；只恢复/清理带站点标记的 BirdTrace 目录，
-    绝不删除任意用户目录。"""
+    绝不删除任意用户目录。D1: 清理/改名均二次校验目录身份（TOCTOU）。"""
     dest = canonical_path(dest)
     try:
         if not dest.parent.is_dir():
             return
     except OSError:
         return
+    parent_ident = dir_identity(dest.parent)
     olds = _stale_swap_dirs(dest)
-    managed = [p for p in olds
-               if p.is_dir() and not is_reparse_point(p)
-               and _is_managed_site_dir(p)]
+    managed = []
+    for p in olds:
+        try:
+            if p.is_dir() and not is_reparse_point(p) and _is_managed_site_dir(p):
+                ident = dir_identity(p)
+                if ident is not None:
+                    managed.append((p, ident))
+        except OSError:
+            pass
     if os.path.lexists(dest):
         if not _is_managed_site_dir(dest):
             return
-        for stale in managed:
+        for stale, ident in managed:
             if norm_key(stale) == norm_key(dest):
                 continue
-            try:
-                shutil.rmtree(stale)
-            except OSError:
-                pass
+            _cleanup_stale_managed(dest, stale, ident)
         return
     if managed:
+        cand, ident = managed[-1]
+        # D1: 恢复改名同样复核父目录/候选身份/目标仍不存在
         try:
-            os.rename(managed[-1], dest)
+            if (dir_identity(dest.parent) != parent_ident
+                    or os.path.lexists(str(dest))
+                    or not _cleanup_target_valid(cand, ident)):
+                return
+            os.rename(cand, dest)
+            if (not _cleanup_target_valid(dest, ident)
+                    or dir_identity(dest.parent) != parent_ident):
+                # 竞态被替换：尽力恢复候选路径，不覆盖/不删除
+                try:
+                    if not os.path.lexists(str(cand)):
+                        os.rename(dest, cand)
+                except OSError:
+                    pass
         except OSError:
             pass
 

@@ -635,6 +635,109 @@ def _rollback_pack_files(assets_data: Path, backup: Path, entries: list[dict],
     return errors
 
 
+_APPLY_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_APPLY_TS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+_APPLY_STATES = ("replacing", "committed", "rollback_failed")
+
+
+def _safe_under(path_str, root: Path) -> bool:
+    """A8: path 必须在 root 内（解析现存祖先链接，防路径逃逸）。"""
+    try:
+        if not isinstance(path_str, str) or not path_str.strip() \
+                or "\x00" in path_str or not os.path.isabs(path_str):
+            return False
+        from .fs_safety import canonical_path, norm_key
+        p = norm_key(canonical_path(Path(path_str)))
+        r = norm_key(canonical_path(Path(root)))
+        return p.startswith(r + os.sep)
+    except Exception:
+        return False
+
+
+def _validate_apply_state(state, assets_data: Path, update_dir: Path,
+                          library=None) -> str:
+    """A8: 逐项校验 apply_state.json 的结构/路径/哈希/状态枚举。"""
+    if not isinstance(state, dict):
+        return "state root is not an object"
+    if state.get("format") != "birdtrace-data-apply/1":
+        return "invalid format: %r" % (state.get("format"),)
+    st = state.get("state")
+    if st not in _APPLY_STATES:
+        return "invalid state enum: %r" % (st,)
+    ts = state.get("ts")
+    if not isinstance(ts, str) or not _APPLY_TS_RE.match(ts) \
+            or ts in (".", ".."):
+        return "invalid ts"
+    bak = state.get("backup")
+    if not isinstance(bak, str) or not bak.strip():
+        return "backup path missing/invalid type"
+    root = _lib_root(library) if library is not None else Path(update_dir).parent
+    allowed_backup = Path(root) / "data_backup"
+    if not _safe_under(bak, allowed_backup):
+        return "backup path escapes allowed data_backup directory"
+    dv = state.get("data_version")
+    if dv is not None and not isinstance(dv, str):
+        return "data_version must be string"
+    if "rollback_errors" in state and state.get("rollback_errors") is not None:
+        re_ = state.get("rollback_errors")
+        if not isinstance(re_, list) or not all(isinstance(x, str) for x in re_):
+            return "rollback_errors must be list of strings"
+    entries = state.get("files")
+    if not isinstance(entries, list) or not entries:
+        return "files must be a non-empty list"
+    seen = set()
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict):
+            return "files[%d] is not an object" % i
+        p = e.get("path")
+        if not isinstance(p, str) or p not in WHITELIST or p in seen:
+            return "files[%d].path invalid/duplicate/out of whitelist" % i
+        seen.add(p)
+        existed = e.get("existed")
+        if not isinstance(existed, bool):
+            return "files[%d].existed must be bool" % i
+        old = e.get("old_sha256")
+        if existed:
+            if not isinstance(old, str) or not _APPLY_SHA_RE.match(old):
+                return "files[%d].old_sha256 invalid" % i
+        else:
+            if old is not None:
+                return "files[%d].old_sha256 must be null when not existed" % i
+        new = e.get("new_sha256")
+        if not isinstance(new, str) or not _APPLY_SHA_RE.match(new):
+            return "files[%d].new_sha256 invalid" % i
+    return ""
+
+
+def _normalize_apply_state(state: dict, assets_data: Path, update_dir: Path,
+                           library=None) -> dict:
+    """校验通过后的规范化状态（返回供恢复逻辑使用）。"""
+    return {
+        "format": "birdtrace-data-apply/1",
+        "state": state["state"],
+        "ts": state["ts"],
+        "backup": state["backup"],
+        "data_version": state.get("data_version") or "unknown",
+        "files": [{
+            "path": e["path"], "existed": e["existed"],
+            "old_sha256": e.get("old_sha256"),
+            "new_sha256": e["new_sha256"],
+        } for e in state["files"]],
+        "rollback_errors": list(state.get("rollback_errors") or []),
+    }
+
+
+def _verify_apply_state_persisted(update_dir: Path, expected: dict):
+    """A9: 回读确认状态文件确实持久化为期望内容。"""
+    sp = _apply_state_path(update_dir)
+    try:
+        data = json.loads(sp.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise RuntimeError("apply state not readable after write: %s" % exc)
+    if not isinstance(data, dict) or data != expected:
+        raise RuntimeError("apply state persistence verification failed")
+
+
 def _recover_interrupted_apply(assets_data: Path, update_dir: Path,
                                library=None) -> dict:
     """启动时恢复上次中断的 apply_pending（journal + 备份）。"""
@@ -643,21 +746,21 @@ def _recover_interrupted_apply(assets_data: Path, update_dir: Path,
         return {"ok": True, "recovered": False}
     try:
         state = json.loads(sp.read_text(encoding="utf-8"))
-        if not isinstance(state, dict) or not isinstance(state.get("files"), list):
-            raise ValueError("invalid apply state structure")
     except Exception as exc:
-        # 无法证明一致性：保留证据文件并阻断
-        try:
-            dst = sp.with_name("apply_state.corrupt-%s.json" % time.strftime("%Y%m%d-%H%M%S"))
-            os.rename(str(sp), str(dst))
-        except OSError:
-            dst = sp
+        # A8: 不重命名/不删除损坏状态原件，持续 fail closed
         return {"ok": False, "blocked": True, "reason": "apply_state_corrupt",
-                "detail": "apply state corrupt (%s); preserved at %s" % (exc, dst)}
-    st = str(state.get("state") or "")
-    ts = str(state.get("ts") or time.strftime("%Y%m%d-%H%M%S"))
-    backup = Path(str(state.get("backup") or ""))
-    entries = state.get("files") or []
+                "detail": "apply state corrupt (%s); original preserved at %s"
+                          % (exc, sp)}
+    verr = _validate_apply_state(state, assets_data, update_dir, library)
+    if verr:
+        return {"ok": False, "blocked": True, "reason": "apply_state_corrupt",
+                "detail": "apply state invalid (%s); original preserved at %s"
+                          % (verr, sp)}
+    state = _normalize_apply_state(state, assets_data, update_dir, library)
+    st = state["state"]
+    ts = state["ts"]
+    backup = Path(state["backup"])
+    entries = state["files"]
     diagnostics: list = []
     if st == "rollback_failed":
         return {"ok": False, "blocked": True, "reason": "rollback_failed",
@@ -905,6 +1008,21 @@ def apply_pending(assets_data, library, log=print) -> dict:
                 raise DataPackError("io", t(
                     f"写入更新状态失败：{e}，已回滚",
                     f"Failed to write apply state: {e}; rolled back")) from e
+        # A9: 全部文件替换完成后，committed 必须先持久化并确认写入结果；
+        # 失败则进入回滚，不得继续更新已应用版本/清理 pending。
+        state["state"] = "committed"
+        try:
+            _write_apply_state(update_dir, state)
+        except Exception as e:
+            raise DataPackError("io", t(
+                f"写入 committed 状态失败：{e}，已回滚",
+                f"Failed to persist committed state: {e}; rolled back")) from e
+        try:
+            _verify_apply_state_persisted(update_dir, state)
+        except Exception as e:
+            raise DataPackError("io", t(
+                f"committed 状态回读校验失败：{e}，已回滚",
+                f"Committed state verification failed: {e}; rolled back")) from e
     except Exception as exc:
         e = exc if isinstance(exc, DataPackError) else DataPackError("io", str(exc))
         # 只回滚本次实际替换过的条目（含已写临时文件清理）
@@ -962,12 +1080,7 @@ def apply_pending(assets_data, library, log=print) -> dict:
             out["diagnostics"] = str(diag_path) if diag_path else ""
         return out
 
-    # 全部文件已替换并校验：标记 committed（恢复时保留新文件完成收尾）
-    state["state"] = "committed"
-    try:
-        _write_apply_state(update_dir, state)
-    except Exception as exc:
-        diagnostics.append({"kind": "state_commit_write_failed", "error": str(exc)})
+    # 全部文件已替换并确认 committed 已持久化（见上）：允许成功收尾
     try:
         _setting(library, "data_version_applied", ver)
         _setting(library, "data_update_notice", "1")

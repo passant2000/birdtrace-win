@@ -601,16 +601,16 @@ class SettingsPage(QWidget):
         cp_hint.setObjectName("Hint")
         form_cp.addWidget(cp_hint)
         # ⑪XMP写回(可选, 默认关): 人工确认后把鸟种关键词/日期/版权写进
-        # JPEG 的 XMP(供 Lightroom 读取); 首次启用弹"先在副本上验证"提示
+        # JPEG 的 XMP(供支持 XMP 的第三方软件读取); 首次启用弹"先在副本上验证"提示
         xrow = QHBoxLayout()
         xl = QLabel(t("XMP 鸟种写回（实验）", "XMP species write-back (experimental)"))
         xl.setObjectName("RowLabel")
         xl.setToolTip(t(
             "开启后人工确认鸟种时, 把鸟种关键词/拍摄日期/版权声明写入该照片 "
-            "JPEG 的 XMP 段(供 Lightroom 等读取)。只写 JPEG; 原子写, 失败不动原文件。",
+            "JPEG 的 XMP 段(供支持 XMP 的第三方软件读取)。只写 JPEG; 原子写, 失败不动原文件。",
             "When on, confirming a species writes keywords/date/copyright "
-            "into the JPEG's XMP segment for Lightroom. JPEG only; atomic "
-            "write that never touches the original on failure."))
+            "into the JPEG's XMP segment for third-party XMP-aware software. "
+            "JPEG only; atomic write that never touches the original on failure."))
         from ..theme.widgets import ToggleSwitch as _TS
         self.xmp_toggle = _TS(self.lib.get_setting("xmp_writeback", "0") == "1")
         xrow.addWidget(xl)
@@ -619,19 +619,20 @@ class SettingsPage(QWidget):
         form_cp.addLayout(xrow)
         self.xmp_toggle.toggled.connect(self._toggle_xmp)
         # WP-R星级写回(可选, 默认关, 2026-12-13): 鸟迹里打的星级写进
-        # JPEG XMP 的 xmp:Rating(Lightroom/资源管理器可见), 与「从文件
+        # JPEG XMP 的 xmp:Rating(支持 XMP 的第三方软件/资源管理器可见), 与「从文件
         # 读星级」互为逆操作; 首次启用弹确认框(会改照片文件)
         rrow = QHBoxLayout()
         rl = QLabel(t("星级写回（把鸟迹里的星级写进照片）", "Rating write-back"))
         rl.setObjectName("RowLabel")
         rl.setToolTip(t(
             "开启后，在鸟迹里给照片打星/清星会把星级写进该照片 JPEG 的 "
-            "XMP（xmp:Rating，供 Lightroom / 资源管理器读取）；清掉星级会"
+            "XMP（xmp:Rating，供支持 XMP 的第三方软件 / 资源管理器读取）；清掉星级会"
             "把文件里的星级一并移除。只写 JPEG；原子写，失败不动原文件。",
             "When on, ratings you set in BirdTrace are written into the "
-            "JPEG's XMP (xmp:Rating) for Lightroom / Windows Explorer; "
-            "clearing stars removes the rating from the file. JPEG only; "
-            "atomic write that never touches the original on failure."))
+            "JPEG's XMP (xmp:Rating) for XMP-aware third-party software / "
+            "Windows Explorer; clearing stars removes the rating from the "
+            "file. JPEG only; atomic write that never touches the original "
+            "on failure."))
         self.rating_wb_toggle = _TS(
             self.lib.get_setting("rating_writeback", "0") == "1")
         rrow.addWidget(rl)
@@ -1301,13 +1302,13 @@ class SettingsPage(QWidget):
                 self, t("开启 XMP 写回", "Enable XMP write-back"),
                 t("开启后，人工确认鸟种会直接修改照片文件的 XMP 数据段"
                   "（原图像素不动，但确实在写文件）。\n\n"
-                  "建议先拿一两张照片的副本试一轮，确认 Lightroom 等"
+                  "建议先拿一两张照片的副本试一轮，确认支持 XMP 的第三方"
                   "软件能正常读取后再全量使用。现在开启吗？",
                   "Confirming species will now write an XMP segment into "
                   "the photo files themselves (pixels untouched, but files "
                   "are modified).\n\nTry it on copies of one or two "
-                  "photos first and make sure Lightroom reads them, then "
-                  "enable for real. Enable now?"),
+                  "photos first and make sure your third-party XMP-aware "
+                  "software reads them, then enable for real. Enable now?"),
                 QMessageBox.Yes | QMessageBox.No)
             if r != QMessageBox.Yes:
                 self.xmp_toggle.setChecked(False)
@@ -1325,15 +1326,15 @@ class SettingsPage(QWidget):
                   "把星级写进 JPEG 的 XMP（原图像素不动，但确实在写文"
                   "件）；清掉星级会把文件里已有的星级一并移除。"
                   "只写 JPEG，其他格式不动。\n\n"
-                  "建议先拿一两张照片的副本试一轮，确认 Lightroom / "
-                  "资源管理器能正常读取后再全量使用。现在开启吗？",
+                  "建议先拿一两张照片的副本试一轮，确认支持 XMP 的第三方"
+                  "软件 / 资源管理器能正常读取后再全量使用。现在开启吗？",
                   "Ratings you set in BirdTrace will now be written into "
                   "the photo files themselves, as XMP rating in JPEGs "
                   "(pixels untouched, but files are modified); clearing "
                   "stars removes the rating from the file. JPEG only.\n\n"
                   "Try it on copies of one or two photos first and make "
-                  "sure Lightroom / Explorer reads them, then enable for "
-                  "real. Enable now?"),
+                  "sure XMP-aware third-party software / Explorer reads "
+                  "them, then enable for real. Enable now?"),
                 QMessageBox.Yes | QMessageBox.No)
             if r != QMessageBox.Yes:
                 self.rating_wb_toggle.setChecked(False)
@@ -1366,6 +1367,31 @@ class SettingsPage(QWidget):
         box.exec()
         return "retry" if box.clickedButton() is b_wait else "cancel"
 
+    def _host_tasks_blocked(self) -> bool:
+        """B2: 退出或整窗重建期间拒绝启动新的设置页后台任务。"""
+        ctl = getattr(self.win, "_ctl", None)
+        if ctl is not None:
+            fn = getattr(ctl, "tasks_blocked", None)
+            if callable(fn):
+                try:
+                    return bool(fn())
+                except Exception:
+                    pass
+            fn = getattr(ctl, "is_shutting_down", None)
+            if callable(fn):
+                try:
+                    if fn():
+                        return True
+                except Exception:
+                    pass
+            fn = getattr(ctl, "is_rebuilding", None)
+            if callable(fn):
+                try:
+                    return bool(fn())
+                except Exception:
+                    pass
+        return False
+
     def _rebuild_window(self):
         """整窗重建(语言/主题切换共用): 新窗构建时按当前设置重新取文案。
 
@@ -1377,16 +1403,49 @@ class SettingsPage(QWidget):
         ctl = getattr(old, "_ctl", None)
         self._last_rebuild_result = {"ok": False, "reason": "not_started"}
         if ctl is not None and hasattr(ctl, "stop_for_rebuild"):
+            try:
+                old.setEnabled(False)   # 等待/重建期间禁止旧窗口触发新任务
+            except Exception:
+                pass
             while True:
                 res = ctl.stop_for_rebuild()
                 self._last_rebuild_result = dict(res or {})
                 if res.get("ok"):
                     break
                 if res.get("reason") == "shutdown_in_progress":
-                    break
+                    # B1: 正式关闭流程已开始：立即终止重建，绝不构造新 MainWindow
+                    try:
+                        old.setEnabled(True)
+                    except Exception:
+                        pass
+                    try:
+                        chip = getattr(old, "status_chip", None)
+                        if chip is not None:
+                            chip.setText(t("正在关闭，已中止窗口重建",
+                                           "Shutting down; window rebuild aborted"))
+                    except Exception:
+                        pass
+                    return False
+                if res.get("reason") == "rebuild_in_progress":
+                    try:
+                        old.setEnabled(True)
+                    except Exception:
+                        pass
+                    return False
                 action = self._ask_rebuild_timeout(res)
                 if action == "retry":
                     continue
+                # B2: 取消重建：解除 rebuilding 状态并恢复旧窗口自动任务状态
+                try:
+                    cancel = getattr(ctl, "cancel_rebuild", None)
+                    if callable(cancel):
+                        cancel()
+                except Exception:
+                    pass
+                try:
+                    old.setEnabled(True)
+                except Exception:
+                    pass
                 # 保留旧窗口，显示失败/等待状态
                 try:
                     chip = getattr(old, "status_chip", None)
@@ -1449,6 +1508,15 @@ class SettingsPage(QWidget):
         try:
             new = MainWindow(old.lib, old.assets)
         except Exception as exc:
+            try:
+                if ctl is not None and callable(getattr(ctl, "cancel_rebuild", None)):
+                    ctl.cancel_rebuild()
+            except Exception:
+                pass
+            try:
+                old.setEnabled(True)
+            except Exception:
+                pass
             try:
                 chip = getattr(old, "status_chip", None)
                 if chip is not None:
@@ -1633,6 +1701,8 @@ class SettingsPage(QWidget):
     def _check_data_update(self):
         """检查更新(后台线程拉远端清单): 无更新/有更新/连不上/清单损坏
         四种结果各有各的人话提示, 不弹堆栈。"""
+        if self._host_tasks_blocked():
+            return
         if self._dp_worker is not None and self._dp_worker.isRunning():
             return
         self._set_dp_busy(True)
@@ -1684,6 +1754,8 @@ class SettingsPage(QWidget):
 
     def _start_data_download(self, remote):
         """下载(进度框可取消)→ 暂存到 <图库>/data_update/pending/。"""
+        if self._host_tasks_blocked():
+            return
         self._dp_progress = QProgressDialog(
             t("正在下载数据包…", "Downloading data pack…"),
             t("取消", "Cancel"), 0, 100, self)
@@ -1740,6 +1812,8 @@ class SettingsPage(QWidget):
 
     def _restore_builtin(self):
         """恢复内置数据：按出厂快照校验并恢复全部受影响文件（事务化）。"""
+        if self._host_tasks_blocked():
+            return
         from PySide6.QtWidgets import QMessageBox
         from ..core import data_pack
         r = QMessageBox.question(
@@ -1790,6 +1864,8 @@ class SettingsPage(QWidget):
         return items
 
     def _run_integrity_check(self):
+        if self._host_tasks_blocked():
+            return
         if self._integrity_worker is not None \
                 and self._integrity_worker.isRunning():
             return

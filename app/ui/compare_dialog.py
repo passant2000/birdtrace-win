@@ -224,7 +224,8 @@ class CompareDialog(QDialog):
             return
         # WP-R: 经 rating_sync 统一入口——开关打开时顺带把星级写进
         # JPEG 的 XMP(rating_writeback, 默认关, 关闭时行为与从前一致)
-        rating_sync.set_rating(self.lib, [f["id"]], n)
+        self._last_writeback_result = rating_sync.set_rating(
+            self.lib, [f["id"]], n)
         f["rating"] = n
         self._refresh_ranking()
         self._render()
@@ -298,7 +299,40 @@ class CompareDialog(QDialog):
                  "ok": t("按 AI 美学×识别把握 排序；A格 ←→ 换帧，1~5 打星，K/P/X 标记",
                          "Sorted by aesthetic×confidence; ←→ to switch A, "
                          "1-5 to rate, K/P/X to mark")}
-        self.hint_lab.setText(hints.get(self.rec_state, ""))
+        fail_msgs = []
+        seen_fail_pids = set()
+        for f in (af, bf):
+            if not f or f["id"] in seen_fail_pids:
+                continue
+            seen_fail_pids.add(f["id"])
+            try:
+                fail = rating_sync.writeback_failure(self.lib, f["id"])
+            except Exception:
+                fail = None
+            if fail:
+                fail_msgs.append(t(
+                    f"文件星级写回失败（{fail.get('reason')}）：{Path(f['path']).name} "
+                    "的库内星级已保存，照片文件可能仍是旧值",
+                    f"Star rating file write-back failed ({fail.get('reason')}): "
+                    f"library rating for {Path(f['path']).name} is saved, but "
+                    "the photo file may still hold the old value"))
+        base_hint = hints.get(self.rec_state, "")
+        if fail_msgs:
+            self.hint_lab.setText(" / ".join(fail_msgs)
+                                  + (" · " + base_hint if base_hint else ""))
+            try:
+                self.hint_lab.setToolTip(t(
+                    "写回失败不撤销你在鸟迹内设置的星级；可稍后重试写回。",
+                    "A failed file write-back does not revert the rating you "
+                    "set in BirdTrace; retry later."))
+            except Exception:
+                pass
+        else:
+            self.hint_lab.setText(base_hint)
+            try:
+                self.hint_lab.setToolTip("")
+            except Exception:
+                pass
 
     # P1-18: 单例复用刷新契约（上下文/回调/显示状态）
     def set_on_closed(self, cb):

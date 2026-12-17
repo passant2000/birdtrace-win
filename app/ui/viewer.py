@@ -293,6 +293,14 @@ class PhotoViewer(QDialog):
         self.info.linkActivated.connect(self._path_clicked)
         pl.addWidget(self.info)
 
+        # C6: 单张星级写回文件失败时的可见状态（库内星级已保存，不回滚）
+        self.wb_lab = QLabel("")
+        self.wb_lab.setWordWrap(True)
+        self.wb_lab.setVisible(False)
+        self.wb_lab.setStyleSheet(
+            f"background:transparent;font-size:12px;color:{theme.ORANGE};")
+        pl.addWidget(self.wb_lab)
+
         pl.addWidget(QLabel(t("识别结果", "Identification results")))
         self.records_box = QVBoxLayout()
         self.records_box.setSpacing(8)
@@ -698,6 +706,7 @@ class PhotoViewer(QDialog):
         rating_sync.set_rating(self.lib, [pid], n)
         self.photo["rating"] = n
         self._sync_pick_ui()
+        self._refresh_writeback_status()
 
     def _pick(self, pick: str):
         if not self.photo:
@@ -723,6 +732,36 @@ class PhotoViewer(QDialog):
         self.lib.set_pick([pid], pick, self.pick_note_edit.text().strip())
         self.photo["pick_note"] = self.pick_note_edit.text().strip()
 
+    def _refresh_writeback_status(self):
+        """C6: 显示当前照片的文件星级写回失败状态（不撤销库内星级）。"""
+        lab = getattr(self, "wb_lab", None)
+        if lab is None:
+            return
+        try:
+            if not self.photo:
+                lab.setVisible(False)
+                return
+            pid = int(self.photo.get("id") or self.ids[self.index])
+            fail = rating_sync.writeback_failure(self.lib, pid)
+            if not fail:
+                lab.setText("")
+                lab.setVisible(False)
+                return
+            reason = str(fail.get("reason") or "")
+            detail = str(fail.get("detail") or "")
+            lab.setText(t(
+                f"文件星级写回失败（{reason}）：库内星级已保存为 "
+                f"{int(self.photo.get('rating') or 0)} 星，照片文件可能仍是旧值。"
+                + (f" 详情：{detail}" if detail else ""),
+                f"Star rating file write-back failed ({reason}): the library "
+                f"rating is saved as {int(self.photo.get('rating') or 0)} star(s), "
+                "but the photo file may still hold the old value."
+                + (f" Detail: {detail}" if detail else "")))
+            lab.setToolTip(str(fail.get("path") or ""))
+            lab.setVisible(True)
+        except Exception:
+            lab.setVisible(False)
+
     def _sync_pick_ui(self):
         rating = int((self.photo or {}).get("rating") or 0)
         pick = (self.photo or {}).get("pick") or ""
@@ -746,6 +785,7 @@ class PhotoViewer(QDialog):
             self.pick_note_edit.setText(
                 (self.photo or {}).get("pick_note") or "")
             self.pick_note_edit.blockSignals(False)
+        self._refresh_writeback_status()
 
     def _sync_tags_lab(self):
         pid = self.ids[self.index]

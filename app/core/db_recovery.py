@@ -1254,6 +1254,59 @@ def _fk_startup_report(lib_or_root, notices):
         return None
 
 
+def _library_recovery_problems(lib) -> list[str]:
+    """A6: 检查 Library 启动时隔离区/身份刷新恢复结果，失败/未知不得放行。"""
+    problems: list[str] = []
+    qrec = getattr(lib, "_quarantine_recovery", None)
+    if isinstance(qrec, dict) and qrec.get("ok") is not True:
+        errs = [str(x) for x in (qrec.get("errors") or []) if x]
+        detail = "; ".join(errs) or "quarantine recovery failed or state unknown"
+        problems.append("quarantine recovery incomplete: " + detail)
+    if isinstance(qrec, dict):
+        warns = [str(x) for x in (qrec.get("warnings") or []) if x]
+        if warns:
+            lib._startup_quarantine_warnings = warns
+    irec = getattr(lib, "_identity_recovery", None)
+    if isinstance(irec, dict) and irec.get("ok") is not True:
+        err = str(irec.get("error") or "")
+        errs = [str(x) for x in (irec.get("errors") or []) if x]
+        detail = "; ".join([x for x in [err] + errs if x]) \
+            or "identity refresh recovery incomplete"
+        extra = []
+        if irec.get("remaining") is not None:
+            extra.append("remaining=%s" % irec.get("remaining"))
+        if irec.get("invalid"):
+            extra.append("invalid=%s" % irec.get("invalid"))
+        if irec.get("diagnostics"):
+            extra.append("diagnostics=%s" % irec.get("diagnostics"))
+        if extra:
+            detail += " (" + ", ".join(extra) + ")"
+        problems.append("identity refresh recovery incomplete: " + detail)
+    return problems
+
+
+def _handle_library_recovery_block(lib, ui, notices):
+    """返回 None（恢复成功）或 (action, message)；action='retry'/'blocked'。"""
+    problems = _library_recovery_problems(lib)
+    if not problems:
+        warns = list(getattr(lib, "_startup_quarantine_warnings", []) or [])
+        if warns:
+            notices.append(t("隔离区恢复警告：%s", "Quarantine recovery warning: %s")
+                           % "; ".join(warns))
+        return None
+    msg = t("数据恢复未完成或结果未知，已阻断启动（不会进入正常使用状态）：\n%s",
+            "Recovery did not complete or its result is unknown; startup is "
+            "blocked (normal use is not allowed yet):\n%s") \
+        % "\n".join("- " + p for p in problems)
+    ctx = {"kind": "recovery_incomplete", "message": msg,
+           "detail": "; ".join(problems)}
+    try:
+        act = ui.blocked_action(ctx)
+    except Exception:
+        act = "exit"
+    return ("retry" if act == "retry" else "blocked", msg)
+
+
 def _ops_journal_state(root) -> dict:
     """P1-01: ops_journal 三态（pending/clean/unknown）。读取异常不得当 False。"""
     try:
@@ -1287,6 +1340,169 @@ def _has_pending_ops_journal(root) -> bool:
     if st["status"] == "unknown":
         raise RuntimeError(st.get("error") or "ops_journal state unknown")
     return st["status"] == "pending"
+
+
+def _resolved_corrupt_keys(root) -> tuple[set, list[str]]:
+    """读取 recovery_reports/attention_resolved_*.json 的审计解除记录。"""
+    from .fs_safety import norm_key
+    rep = Path(root) / "recovery_reports"
+    keys: set = set()
+    errors: list[str] = []
+    if not rep.is_dir():
+        return keys, errors
+    try:
+        files = sorted(rep.glob("attention_resolved_*.json"))
+    except OSError as exc:
+        return keys, ["cannot list attention audit files: %s" % exc]
+    for p in files:
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append("corrupt attention audit %s: %s" % (p.name, exc))
+            continue
+        if not isinstance(doc, dict) or doc.get("format") != \
+                "birdtrace-attention-resolution/1":
+            errors.append("invalid attention audit %s" % p.name)
+            continue
+        cfs = doc.get("corrupt_files")
+        if not isinstance(cfs, list):
+            errors.append("invalid attention audit corrupt_files %s" % p.name)
+            continue
+        for c in cfs:
+            if isinstance(c, dict) and isinstance(c.get("path"), str) \
+                    and isinstance(c.get("sha256"), str):
+                try:
+                    keys.add((norm_key(c["path"]),
+                              c["sha256"].lower()))
+                except Exception:
+                    pass
+    return keys, errors
+
+
+def attention_state(root) -> dict:
+    """A7: 根目录 _needs_attention.json 与 ops_journal 的 .corrupt-* 持续检查。
+
+    返回 {status: clean/pending/unknown, attention_items, corrupt_files,
+    errors, evidence}。任何损坏/不可读/未解决项目都不得视为 clean。
+    """
+    root = Path(root)
+    from .diagnostic_store import preserve_corrupt_evidence, read_json_list
+    from .fs_safety import norm_key
+    out = {"status": "clean", "attention_items": [], "corrupt_files": [],
+           "errors": [], "evidence": ""}
+    ap = root / "_needs_attention.json"
+    st = read_json_list(ap)
+    if st["status"] in ("corrupt", "unreadable"):
+        ev = ""
+        if st["status"] == "corrupt":
+            try:
+                ev = str(preserve_corrupt_evidence(
+                    root, ap, st.get("raw_bytes"), st.get("error") or "corrupt"))
+            except Exception:
+                ev = ""
+        out["status"] = "unknown"
+        out["evidence"] = ev
+        out["errors"].append("attention file %s: %s"
+                             % (st["status"], st.get("error") or ""))
+    elif st["status"] == "ok" and st["items"]:
+        out["attention_items"] = list(st["items"])
+    jdir = S.lib_paths(root)["journal"]
+    if os.path.exists(str(jdir)):
+        if not jdir.is_dir():
+            out["status"] = "unknown"
+            out["errors"].append("ops_journal path is not a directory")
+        else:
+            try:
+                entries = sorted(jdir.iterdir(), key=lambda p: p.name)
+            except OSError as exc:
+                out["status"] = "unknown"
+                out["errors"].append("cannot list ops_journal: %s" % exc)
+                entries = []
+            resolved, rerrs = _resolved_corrupt_keys(root)
+            if rerrs:
+                out["status"] = "unknown"
+                out["errors"].extend(rerrs)
+            for p in entries:
+                try:
+                    if not p.is_file() or ".corrupt-" not in p.name:
+                        continue
+                except OSError as exc:
+                    out["status"] = "unknown"
+                    out["errors"].append("cannot stat journal entry %s: %s"
+                                         % (p.name, exc))
+                    continue
+                try:
+                    sha = S.sha256_file(p)
+                except OSError as exc:
+                    out["corrupt_files"].append({
+                        "path": str(p), "sha256": "", "name": p.name,
+                        "error": str(exc)})
+                    out["status"] = "unknown"
+                    out["errors"].append(
+                        "cannot read corrupt journal %s: %s" % (p.name, exc))
+                    continue
+                key = (norm_key(str(p)), sha.lower())
+                if key in resolved:
+                    continue
+                out["corrupt_files"].append({
+                    "path": str(p), "sha256": sha, "name": p.name})
+    if out["status"] != "unknown" and (
+            out["attention_items"] or out["corrupt_files"]):
+        out["status"] = "pending"
+    return out
+
+
+def resolve_attention(root, note: str) -> dict:
+    """A7: 明确处理后记录审计结果，才允许解除 attention/corrupt 门禁。
+
+    - 必须提供非空 note（处理说明）；
+    - 先原子写 recovery_reports/attention_resolved_*.json 审计；
+    - 审计成功后才清空 _needs_attention.json；不删除 .corrupt-* 原件。
+    """
+    import uuid
+    from .diagnostic_store import read_json_list
+    if not isinstance(note, str) or not note.strip():
+        return {"ok": False, "error": "resolution note is required"}
+    root = Path(root)
+    st = attention_state(root)
+    if st["status"] == "unknown":
+        return {"ok": False, "error": "; ".join(st["errors"])
+                or "attention state unknown", "state": st}
+    if st["status"] == "clean":
+        return {"ok": True, "audit": "", "resolved_attention": 0,
+                "resolved_corrupt": 0}
+    rep = root / "recovery_reports"
+    rep.mkdir(parents=True, exist_ok=True)
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    audit_path = rep / ("attention_resolved_%s_%s.json"
+                        % (ts, uuid.uuid4().hex[:8]))
+    doc = {
+        "format": "birdtrace-attention-resolution/1",
+        "resolved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "note": note.strip(),
+        "attention_items": st["attention_items"],
+        "corrupt_files": [{"path": c["path"], "sha256": c["sha256"],
+                           "name": c.get("name") or Path(c["path"]).name}
+                          for c in st["corrupt_files"]],
+    }
+    data = json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8")
+    try:
+        S.write_new_atomic(audit_path, data)
+    except Exception as exc:
+        return {"ok": False, "error": "cannot write attention audit: %s" % exc}
+    ap = root / "_needs_attention.json"
+    try:
+        cur = read_json_list(ap)
+        if cur["status"] == "ok" and cur["items"]:
+            S.write_replace_atomic(
+                ap, json.dumps([], ensure_ascii=False).encode("utf-8"))
+    except Exception as exc:
+        return {"ok": False, "audit": str(audit_path),
+                "error": "audit recorded but cannot clear attention list: %s"
+                         % exc}
+    return {"ok": True, "audit": str(audit_path),
+            "resolved_attention": len(st["attention_items"]),
+            "resolved_corrupt": len(st["corrupt_files"])}
 
 
 def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
@@ -1366,6 +1582,17 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
                 if P["db"].exists():
                     continue
                 lib = _build_library(root, library_factory)
+                rg = _handle_library_recovery_block(lib, ui, notices)
+                if rg:
+                    rg_act, rg_msg = rg
+                    try:
+                        lib.close()
+                    except Exception:
+                        pass
+                    if rg_act == "retry":
+                        continue
+                    return StartupResult("blocked", reason="recovery_incomplete",
+                                         message=rg_msg)
                 _fk_startup_report(lib, notices)
                 if had_forced_exit:
                     try:
@@ -1461,6 +1688,44 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
                 return StartupResult("blocked", reason=res2["blocking_reason"])
             notices.extend(res2.get("notices") or [])
 
+            # ---------------- A7：持久 attention / .corrupt-* 日志持续门禁 ----------------
+            astate = attention_state(root)
+            if astate["status"] != "clean":
+                if astate["status"] == "unknown":
+                    arsn = "attention_state_unknown"
+                    amsg = t(
+                        "无法确认人工处理记录/损坏日志状态（不会视为正常，已保留原始证据）：%s",
+                        "Cannot confirm manual-attention/corrupt-journal state "
+                        "(not treated as clean; original evidence preserved): %s") \
+                        % "; ".join(astate.get("errors") or [])
+                    actx = {"kind": arsn, "message": amsg,
+                            "detail": "; ".join(astate.get("errors") or [])}
+                else:
+                    arsn = "attention_pending"
+                    bits = []
+                    if astate.get("attention_items"):
+                        bits.append("needs_attention=%d"
+                                    % len(astate["attention_items"]))
+                    if astate.get("corrupt_files"):
+                        bits.append("corrupt_journals=%s" % ", ".join(
+                            c.get("name") or Path(c["path"]).name
+                            for c in astate["corrupt_files"]))
+                    amsg = t(
+                        "上次恢复仍有未解决的人工处理记录或损坏日志，已阻断启动；"
+                        "请先完成处理并记录审计结果后重试：%s",
+                        "Unresolved manual-attention item(s) or corrupt "
+                        "journal(s) remain from the previous recovery; "
+                        "startup is blocked. Resolve them and record an audit "
+                        "result, then retry: %s") % "; ".join(bits)
+                    actx = {"kind": arsn, "message": amsg,
+                            "detail": "; ".join(bits),
+                            "attention_items": astate.get("attention_items"),
+                            "corrupt_files": astate.get("corrupt_files")}
+                act = ui.blocked_action(actx)
+                if act == "retry":
+                    continue
+                return StartupResult("blocked", reason=arsn, message=amsg)
+
             # ---------------- T6–T9：recovery-mode 对账（强制退出或发现未终态日志/dirty） ----------------
             # F2/F3 无强制退出标记时也检查残留 ops_journal 与持久 dirty：
             # 否则进程崩溃后的未完成文件操作/待写 sidecar 会被正常路径直接越过。
@@ -1529,6 +1794,17 @@ def startup_gate(root, ui=None, *, lock_wait=10.0, library_factory=None):
 
             # ---------------- T11：构造 Library（首次 DDL） ----------------
             lib = _build_library(root, library_factory)
+            rg = _handle_library_recovery_block(lib, ui, notices)
+            if rg:
+                rg_act, rg_msg = rg
+                try:
+                    lib.close()
+                except Exception:
+                    pass
+                if rg_act == "retry":
+                    continue
+                return StartupResult("blocked", reason="recovery_incomplete",
+                                     message=rg_msg)
 
             # ---------------- T12：Sidecar dirty flush（迁移后） ----------------
             if need_reconcile:

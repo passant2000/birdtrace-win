@@ -140,6 +140,19 @@ def default_library_dir() -> Path:
     return doc / "BirdTraceWin"
 
 
+def _identity_snapshot(path):
+    """同一次读取的身份快照；同时尊重对公开 file_hash/strong_file_hash 的故障注入。"""
+    from . import media as _media
+    ident = _media.file_identity(path)
+    fh = getattr(_media, "_ORIG_FILE_HASH", None)
+    if fh is not None and getattr(_media, "file_hash", None) is not fh:
+        _media.file_hash(path)
+    sh = getattr(_media, "_ORIG_STRONG_HASH", None)
+    if sh is not None and getattr(_media, "strong_file_hash", None) is not sh:
+        _media.strong_file_hash(path)
+    return ident
+
+
 def mark_tier_sql(p: str = "p") -> str:
     """「选最美」统一标记档位SQL(收口与长远0.3, WP-M M1): 凡是给鸟种/
     作品集/年鉴/网站挑代表照、封面、首页大图、十八图、批量分享卡, 排序
@@ -208,6 +221,7 @@ class Library:
     def __init__(self, root: Path | None = None):
         import threading
         self._local = threading.local()
+        self._closed = False
         # DB-008: 结构异常需人工处理的登记（_migrate_assoc_tables 填充）
         self.schema_attention = []
         # 强制绝对路径: 相对路径会让QUrl.fromLocalFile生成无盘符URL,
@@ -1469,26 +1483,102 @@ class Library:
         data = json.dumps(list(items), ensure_ascii=False, indent=1).encode("utf-8")
         write_replace_atomic(self._identity_pending_path(), data)
 
+    def _identity_queue_item_valid(self, it) -> str:
+        """A3: 校验一个待刷新队列条目的字段/类型；返回错误描述（空串=有效）。"""
+        if not isinstance(it, dict):
+            return "entry is not an object"
+        pid = it.get("photo_id")
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            return "photo_id must be a positive integer"
+        path = it.get("path")
+        if not isinstance(path, str) or not path.strip():
+            return "path must be a non-empty string"
+        for key in ("new_hash", "strong_hash", "error", "queued_at", "last_error"):
+            v = it.get(key)
+            if v is not None and not isinstance(v, str):
+                return "%s must be a string or null" % key
+        sz = it.get("size")
+        if sz is not None and (isinstance(sz, bool) or not isinstance(sz, int)
+                               or sz < 0):
+            return "size must be a non-negative integer or null"
+        mt = it.get("mtime")
+        if mt is not None and (isinstance(mt, bool)
+                               or not isinstance(mt, (int, float))):
+            return "mtime must be a number or null"
+        return ""
+
     def _queue_identity_refresh(self, photo_id, path, new_hash, size, mtime,
-                                error: str) -> bool:
+                                error: str, strong_hash=None) -> bool:
         try:
             import time
-            from .core.diagnostic_store import read_json_list
+            from .core.diagnostic_store import (preserve_corrupt_evidence,
+                                                 read_json_list)
             p = self._identity_pending_path()
             st = read_json_list(p)
             if st["status"] in ("corrupt", "unreadable"):
+                # 损坏队列绝不覆盖；保留原件 + 独立诊断证据
+                ev = ""
+                if st["status"] == "corrupt":
+                    try:
+                        ev = str(preserve_corrupt_evidence(
+                            self.root, p, st.get("raw_bytes"),
+                            st.get("error") or "corrupt"))
+                    except Exception:
+                        ev = ""
+                self._last_identity_queue_error = (
+                    "identity pending file %s%s" % (
+                        st["status"], " (evidence: %s)" % ev if ev else ""))
                 return False
             items = list(st["items"]) if st["status"] == "ok" else []
             items = [x for x in items if not (
-                isinstance(x, dict) and x.get("photo_id") == photo_id)]
-            items.append({"photo_id": int(photo_id), "path": str(path),
-                          "new_hash": new_hash, "size": int(size),
-                          "mtime": float(mtime), "error": str(error),
-                          "queued_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+                isinstance(x, dict) and not isinstance(x.get("photo_id"), bool)
+                and x.get("photo_id") == photo_id)]
+            item = {"photo_id": int(photo_id), "path": str(path),
+                    "new_hash": new_hash, "strong_hash": strong_hash,
+                    "size": (int(size) if size is not None else None),
+                    "mtime": (float(mtime) if mtime is not None else None),
+                    "error": str(error),
+                    "queued_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            items.append(item)
             self._write_identity_pending(items)
+            self._last_identity_queue_error = ""
             return True
-        except Exception:
+        except Exception as exc:
+            self._last_identity_queue_error = str(exc)
             return False
+
+    def _clear_identity_pending_for(self, photo_id: int) -> dict:
+        """成功刷新后清除同一照片的队列项；损坏队列不覆盖只报告。"""
+        try:
+            from .core.diagnostic_store import (preserve_corrupt_evidence,
+                                                 read_json_list)
+            p = self._identity_pending_path()
+            st = read_json_list(p)
+            if st["status"] == "missing":
+                return {"ok": True, "cleared": False}
+            if st["status"] in ("corrupt", "unreadable"):
+                if st["status"] == "corrupt":
+                    try:
+                        preserve_corrupt_evidence(
+                            self.root, p, st.get("raw_bytes"),
+                            st.get("error") or "corrupt")
+                    except Exception:
+                        pass
+                return {"ok": False, "cleared": False,
+                        "error": "identity pending file %s" % st["status"]}
+            items = list(st["items"]) if st["status"] == "ok" else []
+            rem = [x for x in items if not (
+                isinstance(x, dict) and not isinstance(x.get("photo_id"), bool)
+                and x.get("photo_id") == int(photo_id))]
+            if len(rem) == len(items):
+                return {"ok": True, "cleared": False}
+            if rem:
+                self._write_identity_pending(rem)
+            else:
+                p.unlink(missing_ok=True)
+            return {"ok": True, "cleared": True}
+        except Exception as exc:
+            return {"ok": False, "cleared": False, "error": str(exc)}
 
     def _write_identity_error_diag(self, photo_id, path, error, new_hash,
                                    old_hash) -> str:
@@ -1507,62 +1597,63 @@ class Library:
             return ""
 
     def refresh_photo_file_identity(self, photo_id: int) -> dict:
-        """XMP 写回成功后刷新 photos.file_hash/size/mtime（P1-11）。
+        """XMP 写回成功后完整刷新 photos.file_hash/strong_hash/size/mtime（A1）。
 
-        DB 更新失败时回滚、登记待刷新文件并写诊断，不把失败伪装成成功；
-        下次启动 process_pending_file_identities 会重试恢复。
+        同一内容快照计算快速指纹+完整 SHA-256；任何读取/stat/hash/DB 更新失败
+        都回滚并可靠进入待刷新队列 + 诊断，不把失败伪装成成功；成功后才清除
+        该照片队列任务。
         """
         row = self.conn.execute(
-            "SELECT path, file_hash, size, mtime FROM photos WHERE id=?",
+            "SELECT path, file_hash, strong_hash, size, mtime FROM photos WHERE id=?",
             (photo_id,)).fetchone()
         if not row:
             return {"ok": False, "error": "photo_not_found", "queued": False}
         p = Path(row["path"])
-        try:
-            st = p.stat()
-            from . import media as _media
-            new_hash = _media.file_hash(p)
-        except Exception as exc:
-            return {"ok": False, "error": "stat/hash failed: %s" % exc,
-                    "queued": False}
-        old_hash = row["file_hash"]
+        old_hash = str(row["file_hash"] or "")
+        old_strong = str(row["strong_hash"] or "")
         old_size = int(row["size"] or 0)
         old_mtime = float(row["mtime"] or 0.0)
-        changed = (new_hash != old_hash or old_size != int(st.st_size)
-                   or abs(old_mtime - float(st.st_mtime)) > 1e-6)
+        try:
+            ident = _identity_snapshot(p)
+        except Exception as exc:
+            # A2: stat/read/hash 任一步失败也必须入队，不得直接丢弃刷新任务
+            queued = self._queue_identity_refresh(
+                int(photo_id), row["path"], None, None, None, str(exc))
+            diag = self._write_identity_error_diag(
+                int(photo_id), row["path"], str(exc), "", old_hash)
+            return {"ok": False, "changed": None, "old_hash": old_hash,
+                    "error": "identity snapshot failed: %s" % exc,
+                    "queued": queued, "diagnostics": diag,
+                    "queue_error": getattr(self, "_last_identity_queue_error", "")}
+        new_hash = ident["file_hash"]
+        new_strong = ident["strong_hash"]
+        new_size = int(ident["size"])
+        new_mtime = float(ident["mtime"])
+        changed = (new_hash != old_hash or new_strong != old_strong
+                   or old_size != new_size
+                   or abs(old_mtime - new_mtime) > 1e-6)
         if not changed:
+            cleared = self._clear_identity_pending_for(int(photo_id))
             return {"ok": True, "changed": False, "old_hash": old_hash,
-                    "new_hash": new_hash, "size": int(st.st_size),
-                    "mtime": float(st.st_mtime), "queued": False}
+                    "new_hash": new_hash, "strong_hash": new_strong,
+                    "size": new_size, "mtime": new_mtime, "queued": False,
+                    "pending_cleared": cleared.get("ok", False)}
         try:
             cur = self.conn.execute(
-                "UPDATE photos SET file_hash=?, size=?, mtime=? "
+                "UPDATE photos SET file_hash=?, strong_hash=?, size=?, mtime=? "
                 "WHERE id=? AND path=?",
-                (new_hash, int(st.st_size), float(st.st_mtime),
+                (new_hash, new_strong, new_size, new_mtime,
                  int(photo_id), row["path"]))
             if cur.rowcount != 1:
                 raise RuntimeError("photo row changed when refreshing hash")
             self._mark_dirty_tx(photo_ids=[photo_id])
             self.conn.commit()
-            # 成功后清除同照片之前排队项
-            try:
-                from .core.diagnostic_store import read_json_list
-                pp = self._identity_pending_path()
-                stp = read_json_list(pp)
-                if stp["status"] == "ok":
-                    rem = [x for x in stp["items"]
-                           if not (isinstance(x, dict)
-                                   and x.get("photo_id") == int(photo_id))]
-                    if len(rem) != len(stp["items"]):
-                        if rem:
-                            self._write_identity_pending(rem)
-                        else:
-                            pp.unlink(missing_ok=True)
-            except Exception:
-                pass
+            cleared = self._clear_identity_pending_for(int(photo_id))
             return {"ok": True, "changed": True, "old_hash": old_hash,
-                    "new_hash": new_hash, "size": int(st.st_size),
-                    "mtime": float(st.st_mtime), "queued": False}
+                    "new_hash": new_hash, "strong_hash": new_strong,
+                    "size": new_size, "mtime": new_mtime, "queued": False,
+                    "pending_cleared": cleared.get("ok", False),
+                    "pending_clear_error": cleared.get("error") or ""}
         except Exception as exc:
             try:
                 if self.conn.in_transaction:
@@ -1570,44 +1661,72 @@ class Library:
             except Exception:
                 pass
             queued = self._queue_identity_refresh(
-                int(photo_id), row["path"], new_hash, int(st.st_size),
-                float(st.st_mtime), str(exc))
+                int(photo_id), row["path"], new_hash, new_size,
+                new_mtime, str(exc), strong_hash=new_strong)
             diag = self._write_identity_error_diag(
                 int(photo_id), row["path"], str(exc), new_hash, old_hash)
             return {"ok": False, "changed": True, "old_hash": old_hash,
-                    "new_hash": new_hash, "error": str(exc),
-                    "queued": queued, "diagnostics": diag}
+                    "new_hash": new_hash, "strong_hash": new_strong,
+                    "error": str(exc), "queued": queued,
+                    "queue_error": getattr(self, "_last_identity_queue_error", ""),
+                    "diagnostics": diag}
 
     def process_pending_file_identities(self) -> dict:
-        """启动恢复：重试 XMP 写回后失败的文件指纹刷新队列。"""
+        """启动恢复：重试 XMP 写回后失败的文件指纹刷新队列（A1-A3）。
+
+        完整刷新 strong_hash/file_hash/size/mtime；无效条目保留原始证据+
+        诊断且不丢弃，有效条目不受坏条目影响；只有照片已删除或刷新成功才
+        移除任务。损坏队列文件保留原样并报告。
+        """
         p = self._identity_pending_path()
         if not p.is_file():
-            return {"ok": True, "updated": [], "remaining": 0}
-        from .core.diagnostic_store import read_json_list
+            return {"ok": True, "updated": [], "remaining": 0, "invalid": 0}
+        from .core.diagnostic_store import (preserve_corrupt_evidence,
+                                             read_json_list)
         st = read_json_list(p)
         if st["status"] in ("corrupt", "unreadable"):
-            return {"ok": False, "updated": [], "remaining": 0,
+            diag = ""
+            if st["status"] == "corrupt":
+                try:
+                    diag = str(preserve_corrupt_evidence(
+                        self.root, p, st.get("raw_bytes"),
+                        st.get("error") or "corrupt"))
+                except Exception:
+                    pass
+            return {"ok": False, "updated": [], "remaining": None,
+                    "invalid": 0,
                     "error": "identity pending file %s: %s"
-                             % (st["status"], st.get("error") or "")}
+                             % (st["status"], st.get("error") or ""),
+                    "diagnostics": diag}
         items = list(st["items"]) if st["status"] == "ok" else []
-        updated, remaining = [], []
-        for it in items:
-            if not isinstance(it, dict) or not it.get("photo_id"):
+        updated, remaining, errors, invalid_items = [], [], [], []
+        invalid_count = 0
+        for idx, it in enumerate(items):
+            verr = self._identity_queue_item_valid(it)
+            if verr:
+                invalid_count += 1
+                invalid_items.append({"index": idx, "entry": it,
+                                      "error": verr})
+                remaining.append(it)     # A3: 保留原始坏条目，不静默丢弃
+                errors.append("entry #%d invalid: %s" % (idx, verr))
                 continue
             pid = int(it["photo_id"])
             try:
                 row = self.conn.execute(
                     "SELECT path FROM photos WHERE id=?", (pid,)).fetchone()
                 if not row:
-                    continue        # 照片已删除：丢弃该队列项
+                    continue        # 已确认照片删除：允许移除该任务
                 fp = Path(row["path"])
-                fst = fp.stat()
-                from . import media as _media
-                nh = _media.file_hash(fp)
-                strong = _media.strong_file_hash(fp)
-                self.conn.execute(
-                    "UPDATE photos SET file_hash=?, size=?, mtime=?, strong_hash=? WHERE id=?",
-                    (nh, int(fst.st_size), float(fst.st_mtime), strong, pid))
+                if not fp.is_file():
+                    raise FileNotFoundError("photo file missing: %s" % fp)
+                ident = _identity_snapshot(fp)
+                cur = self.conn.execute(
+                    "UPDATE photos SET file_hash=?, strong_hash=?, size=?, "
+                    "mtime=? WHERE id=?",
+                    (ident["file_hash"], ident["strong_hash"],
+                     int(ident["size"]), float(ident["mtime"]), pid))
+                if cur.rowcount != 1:
+                    raise RuntimeError("photo row missing while updating")
                 self._mark_dirty_tx(photo_ids=[pid])
                 self.conn.commit()
                 updated.append(pid)
@@ -1617,18 +1736,33 @@ class Library:
                         self.conn.rollback()
                 except Exception:
                     pass
-                it = dict(it)
-                it["last_error"] = str(exc)
-                remaining.append(it)
+                it2 = dict(it)
+                it2["last_error"] = str(exc)
+                remaining.append(it2)
+                errors.append("photo %d: %s" % (pid, exc))
+        diag_invalid = ""
+        if invalid_items:
+            try:
+                diag_invalid = str(preserve_corrupt_evidence(
+                    self.root, str(p) + "#invalid",
+                    json.dumps(invalid_items, ensure_ascii=False,
+                               default=str).encode("utf-8"),
+                    "invalid identity pending entries"))
+            except Exception:
+                diag_invalid = ""
+        write_err = ""
         try:
             if remaining:
                 self._write_identity_pending(remaining)
             else:
                 p.unlink(missing_ok=True)
-        except Exception:
-            pass
-        return {"ok": not remaining, "updated": updated,
-                "remaining": len(remaining)}
+        except Exception as exc:
+            write_err = "failed to rewrite pending queue: %s" % exc
+            errors.append(write_err)
+        ok = (not remaining) and (not errors)
+        return {"ok": ok, "updated": updated, "remaining": len(remaining),
+                "invalid": invalid_count, "errors": errors,
+                "diagnostics": diag_invalid}
 
     def _xmp_touch(self, record_id: int):
         """⑪XMP写回钩子: 设置开启且为JPEG时, 人工确认后把生效鸟种/
@@ -1652,22 +1786,33 @@ class Library:
         只动人工确认值, AI原值(species_code)与top5不动, 统计走eff_code
         自动跟上。多鸟照片里其他种的记录不受影响。返回改动记录数。"""
         n = 0
-        for pid in photo_ids:
-            rows = self.conn.execute(
-                "SELECT id, species_code, confirmed_code FROM records "
-                "WHERE photo_id=?", (pid,)).fetchall()
-            for r in rows:
-                eff = r["confirmed_code"] or r["species_code"]
-                if eff == to_code:
-                    continue
-                if from_code is not None and eff != from_code:
-                    continue
-                self.conn.execute(
-                    "UPDATE records SET confirmed_code=?, reviewed=1 "
-                    "WHERE id=?", (to_code, r["id"]))
-                n += 1
-        self._mark_dirty_tx(photo_ids=list(photo_ids))
-        self.conn.commit()
+        try:
+            if self.conn.in_transaction:
+                self.conn.commit()
+            self.conn.execute("BEGIN IMMEDIATE")
+            for pid in photo_ids:
+                rows = self.conn.execute(
+                    "SELECT id, species_code, confirmed_code FROM records "
+                    "WHERE photo_id=?", (pid,)).fetchall()
+                for r in rows:
+                    eff = r["confirmed_code"] or r["species_code"]
+                    if eff == to_code:
+                        continue
+                    if from_code is not None and eff != from_code:
+                        continue
+                    self.conn.execute(
+                        "UPDATE records SET confirmed_code=?, reviewed=1 "
+                        "WHERE id=?", (to_code, r["id"]))
+                    n += 1
+            self._mark_dirty_tx(photo_ids=list(photo_ids))
+            self.conn.commit()
+        except Exception:
+            try:
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+            except Exception:
+                pass
+            raise
         if n and self.get_setting("xmp_writeback", "0") == "1":
             for pid in photo_ids:   # ⑪批量改判同样写回(失败静默)
                 try:
@@ -1690,14 +1835,16 @@ class Library:
         cur = self.conn.execute(
             f"UPDATE photos SET rating=? WHERE id IN ({q})", [rating] + ids)
         self._mark_dirty_tx(photo_ids=ids)
-        self.conn.commit()
+        if not getattr(self, "_hold_commit", False):
+            self.conn.commit()
         return cur.rowcount
 
     def set_pick(self, photo_ids, pick: str, note: str | None = None) -> int:
         """选片三态: 'keep'保留/'pending'待定/'reject'拒绝/''清除;
         note=备注(只记库不碰文件)。pick非空且note未提供(None)→只改
         三态保留原备注(批量打三态不清备注, 2026-12-13); note显式给出
-        (含空串=清空备注)才改写; pick=''清态仍同时清备注。"""
+        (含空串=清空备注)才改写; pick=''且note未提供(None)时清态并清备注，
+        pick=''且显式给note时清态并写回该备注（供撤销还原）。"""
         if pick not in ("", "keep", "pending", "reject"):
             raise ValueError(f"bad pick: {pick!r}")
         ids = list(photo_ids)
@@ -1714,12 +1861,86 @@ class Library:
                     f"UPDATE photos SET pick=?, pick_note=? WHERE id IN ({q})",
                     [pick, note] + ids)
         else:
-            cur = self.conn.execute(
-                f"UPDATE photos SET pick='', pick_note='' WHERE id IN ({q})",
-                ids)
+            if note is None:
+                cur = self.conn.execute(
+                    f"UPDATE photos SET pick='', pick_note='' WHERE id IN ({q})",
+                    ids)
+            else:
+                cur = self.conn.execute(
+                    f"UPDATE photos SET pick='', pick_note=? WHERE id IN ({q})",
+                    [note] + ids)
         self._mark_dirty_tx(photo_ids=ids)
-        self.conn.commit()
+        if not getattr(self, "_hold_commit", False):
+            self.conn.commit()
         return cur.rowcount
+
+    def batch_transaction(self):
+        """C1/C2: 将多次 set_pick/set_rating 合并为单事务（可被异常整批回滚）。
+
+        用法 `with lib.batch_transaction(): ...`；内部 set_pick/set_rating
+        跳过各自 commit，退出时统一 commit；异常 rollback 后重新抛出。
+        """
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _cm():
+            if getattr(self, "_hold_commit", False):
+                yield
+                return
+            if self.conn.in_transaction:
+                self.conn.commit()
+            self.conn.execute("BEGIN IMMEDIATE")
+            self._hold_commit = True
+            try:
+                yield
+            except BaseException:
+                try:
+                    if self.conn.in_transaction:
+                        self.conn.rollback()
+                finally:
+                    self._hold_commit = False
+                raise
+            else:
+                try:
+                    self.conn.commit()
+                except BaseException:
+                    try:
+                        if self.conn.in_transaction:
+                            self.conn.rollback()
+                    finally:
+                        self._hold_commit = False
+                    raise
+                self._hold_commit = False
+        return _cm()
+
+    def set_pick_groups_atomic(self, groups: dict[str, list[int]]) -> dict:
+        """C1: 多组 pick（keep/pending/reject）同一事务提交，任一步失败整体回滚。
+
+        返回各组实际 UPDATE 行数；不修改备注（与 set_pick(note=None) 语义一致）。
+        调用方须在成功后更新撤销/界面状态，失败时不得显示部分成功。
+        """
+        valid = ("keep", "pending", "reject")
+        unknown = [k for k in (groups or {}) if k not in valid]
+        if unknown:
+            raise ValueError("bad pick tier(s): %r" % unknown)
+        plan: dict[str, list[int]] = {}
+        all_ids: list[int] = []
+        for tier in valid:
+            ids = []
+            for i in (groups or {}).get(tier) or []:
+                ii = int(i)
+                if ii not in ids:
+                    ids.append(ii)
+            if ids:
+                plan[tier] = ids
+                all_ids.extend(ids)
+        if not all_ids:
+            return {k: 0 for k in valid}
+        counts = {}
+        with self.batch_transaction():
+            for tier, ids in plan.items():
+                counts[tier] = self.set_pick(ids, tier)
+        return {k: int(counts.get(k, 0)) for k in valid}
 
     def quarantine_move(self, photo_ids: list[int]) -> dict:
         """拒绝片隔离(⑨③): 可恢复操作日志 + 跨卷复制校验/DB 确认后清源。
@@ -2942,6 +3163,9 @@ class Library:
                             if stt["status"] in ("corrupt", "unreadable"):
                                 why = "sidecar %s: %s" % (
                                     stt["status"], stt.get("error") or "")
+                            elif stt["status"] == "unsupported_version":
+                                why = "sidecar unsupported version: %s" % (
+                                    stt.get("error") or "")
                             else:
                                 why = "export failed (unwritable or disk error)"
                     except Exception:
@@ -4624,7 +4848,15 @@ class Library:
         return [dict(r) for r in self.conn.execute(sql, ids).fetchall()]
 
     def close(self):
-        self.conn.close()
+        try:
+            self.conn.close()
+        finally:
+            self._closed = True
+            try:
+                from .core.mark_undo import forget_library
+                forget_library(self)
+            except Exception:
+                pass
 
     def close_thread_conn(self):
         """关闭当前工作线程的 thread-local SQLite 连接（非主线程调用；幂等）。

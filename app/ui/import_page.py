@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""导入页: Lightroom式导入。
+"""导入页: 引用 / 复制 / 移动三种导入方式。
 
 来源: 选择图片文件(可多选) 或 文件夹(+子文件夹开关)
 模式: 引用原位置 / 复制到新位置
@@ -316,11 +316,11 @@ class ImportPage(QWidget):
 
         hint = QLabel(t("引用：文件留在原地，鸟迹只做记录（最安全）；"
                         "复制：按 拍摄年月/ 归档副本到目标目录；"
-                        "移动：把文件移入目标目录归档（原位置不再保留，Lightroom式）。",
+                        "移动：把文件移入目标目录归档（原位置不再保留）。",
                         "Reference: files stay in place and BirdTrace only records them "
                         "(safest); Copy: archives copies to the destination folder by "
                         "year/month taken; Move: moves files into the destination folder "
-                        "(originals not kept, Lightroom-style)."))
+                        "(originals not kept)."))
         hint.setObjectName("Hint")
         hint.setWordWrap(True)   # 长说明不换行会把整页撑宽(窄窗口出横向滚动条)
         form2.addWidget(hint)
@@ -821,10 +821,28 @@ class ImportPage(QWidget):
         self.files = scan_sources(paths, self.recursive.isChecked())
         n = len(self.files)
         folder_txt = t(f"文件夹 {paths[0].name}", f"Folder {paths[0].name}") + (t("（含子文件夹）", " (with subfolders)") if folder else "")
-        self.src_label.setText(
+        msg = (
             f"{folder_txt if folder else t(f'{len(paths)} 个文件', f'{len(paths)} files')}"
             + t(f" · 扫描到 {n} 张照片，预览在后台生成，可直接开始导入",
                 f" · {n} photos found, previews build in the background — you can start importing now"))
+        errs = list(getattr(self.files, "errors", []) or [])
+        if errs:
+            first = errs[0]
+            detail = "; ".join("%s: %s" % (e.get("path"), e.get("error"))
+                               for e in errs[:6])
+            msg += t(f" · 扫描不完整：{len(errs)} 个路径/目录无法读取（{first.get('path')}）",
+                     f" · Scan incomplete: {len(errs)} path(s)/folder(s) unreadable ({first.get('path')})")
+            try:
+                self.src_label.setToolTip(detail)
+            except Exception:
+                pass
+            try:
+                self.status.setText(t(
+                    f"扫描不完整：{len(errs)} 个路径/目录无法读取，已找到 {n} 张可用照片",
+                    f"Scan incomplete: {len(errs)} path(s)/folder(s) could not be read; {n} usable photo(s) found"))
+            except Exception:
+                pass
+        self.src_label.setText(msg)
         # 预览只是可视化(hash/已导入角标), 导入流程不依赖它——
         # 立即放开按钮, 大文件夹不必等全量缩略图(用户实测等很久)
         self.go_btn.setEnabled(n > 0)
@@ -859,13 +877,28 @@ class ImportPage(QWidget):
             self._set_sources([Path(f) for f in files])
 
     def _shutdown_blocks_tasks(self) -> bool:
-        """正在退出时禁止新任务入队（V12 §3.9）。"""
+        """正在退出或整窗重建时禁止新任务入队（V12 §3.9 / B2）。"""
         ctl = getattr(self.win, "_ctl", None)
-        if ctl is not None and hasattr(ctl, "is_shutting_down"):
-            try:
-                return bool(ctl.is_shutting_down())
-            except Exception:
-                return False
+        if ctl is not None:
+            fn = getattr(ctl, "tasks_blocked", None)
+            if callable(fn):
+                try:
+                    return bool(fn())
+                except Exception:
+                    pass
+            fn = getattr(ctl, "is_shutting_down", None)
+            if callable(fn):
+                try:
+                    if fn():
+                        return True
+                except Exception:
+                    pass
+            fn = getattr(ctl, "is_rebuilding", None)
+            if callable(fn):
+                try:
+                    return bool(fn())
+                except Exception:
+                    pass
         return False
 
     def request_stop_background(self) -> list[str]:

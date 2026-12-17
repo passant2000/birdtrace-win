@@ -288,16 +288,32 @@ class AutoCullDialog(QDialog):
             return
         plan = plan_auto_cull(self._cands(), keep, reject)
         ids_all = sorted(self._rows)
-        # 整批只入栈一步, 撤销时显示「自动预选」; 旧值快照在改库前
-        MarkUndo.get(self.lib).push_pick(
-            ids_all, "", label=t("自动预选", "Auto preselect"))
+        # C1: keep/pending/reject 三组同一事务原子提交；失败整体回滚且
+        # 撤销记录与成功提交一致（不留下虚假的撤销步）。
         groups: dict[str, list[int]] = {"keep": [], "pending": [],
                                         "reject": []}
         for cid, tier in plan["tiers"].items():
             groups.setdefault(tier, []).append(cid)
-        for tier in ("keep", "pending", "reject"):
-            if groups[tier]:
-                self.lib.set_pick(groups[tier], tier)
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick(ids_all, "", label=t("自动预选", "Auto preselect"))
+        try:
+            if hasattr(self.lib, "set_pick_groups_atomic"):
+                self.lib.set_pick_groups_atomic(groups)
+            else:
+                for tier in ("keep", "pending", "reject"):
+                    if groups[tier]:
+                        self.lib.set_pick(groups[tier], tier)
+        except Exception as exc:
+            mu.discard_last(kind="pick", ids=ids_all)
+            try:
+                self.note_lab.setText(t(
+                    f"应用自动预选失败：{exc}（未修改任何照片）",
+                    f"Failed to apply auto preselect: {exc} "
+                    "(no photo was changed)"))
+                self.note_lab.setVisible(True)
+            except Exception:
+                pass
+            return
         prefs.remember(self.lib, "auto_cull",
                        {"keep": keep, "reject": reject})
         self.plan = plan

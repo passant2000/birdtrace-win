@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -427,26 +428,144 @@ def _recover_restore_entry(lib, op, entry):
     return "rolled_back", [], ""
 
 
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_OP_KINDS = ("move", "restore")
+_ENTRY_STATES = {"planned", "files_ready", "db_committed", "done",
+                 "rolled_back", "failed"}
+_FILE_STATES = {"planned", "dst_ready", "source_cleaned", "source_kept",
+                "source_kept_changed"}
+_FILE_MODES = {"", "same_volume", "cross_volume"}
+_OP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _valid_abs_path(v) -> bool:
+    if not isinstance(v, str) or not v.strip() or "\x00" in v:
+        return False
+    try:
+        return os.path.isabs(v)
+    except Exception:
+        return False
+
+
+def _validate_journal_op(jp: Path, op) -> str:
+    """A5: 严格校验隔离区操作日志顶层与每个 entry/file。返回错误串（空=有效）。"""
+    if not isinstance(op, dict):
+        return "journal root is not an object"
+    fmt = op.get("format")
+    if fmt != "quarantine-op/1":
+        return "unsupported/invalid format: %r" % (fmt,)
+    op_id = op.get("op_id")
+    if not isinstance(op_id, str) or not _OP_ID_RE.match(op_id) \
+            or op_id in (".", ".."):
+        return "invalid op_id"
+    if jp.stem != op_id:
+        return "op_id does not match journal filename"
+    kind = op.get("kind")
+    if kind not in _OP_KINDS:
+        return "unknown operation kind: %r" % (kind,)
+    if "created_at" in op and op.get("created_at") is not None \
+            and not isinstance(op.get("created_at"), str):
+        return "created_at must be string"
+    if "state" in op and op.get("state") is not None:
+        st = op.get("state")
+        if st not in ("running", "planned", "files_ready", "db_committed",
+                      "done", "rolled_back", "failed"):
+            return "invalid op state: %r" % (st,)
+    entries = op.get("entries")
+    if not isinstance(entries, list) or not entries:
+        return "entries must be a non-empty list"
+    seen_idx = set()
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict):
+            return "entries[%d] is not an object" % i
+        idx = e.get("idx")
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0:
+            return "entries[%d].idx invalid" % i
+        if idx in seen_idx:
+            return "duplicate entry idx: %s" % idx
+        seen_idx.add(idx)
+        st = e.get("state")
+        if st not in _ENTRY_STATES:
+            return "entries[%d].state invalid: %r" % (i, st)
+        pid = e.get("photo_id")
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            return "entries[%d].photo_id invalid" % i
+        if kind == "restore":
+            qid = e.get("qid")
+            if isinstance(qid, bool) or not isinstance(qid, int) or qid <= 0:
+                return "entries[%d].qid invalid for restore" % i
+        files = e.get("files")
+        if not isinstance(files, list) or not files:
+            return "entries[%d].files must be a non-empty list" % i
+        roles = []
+        for j, f in enumerate(files):
+            if not isinstance(f, dict):
+                return "entries[%d].files[%d] is not an object" % (i, j)
+            role = f.get("role")
+            if role not in ("main", "raw"):
+                return "entries[%d].files[%d].role invalid: %r" % (i, j, role)
+            roles.append(role)
+            if not _valid_abs_path(f.get("src")):
+                return "entries[%d].files[%d].src invalid path" % (i, j)
+            if not _valid_abs_path(f.get("dst")):
+                return "entries[%d].files[%d].dst invalid path" % (i, j)
+            if norm_key(f["src"]) == norm_key(f["dst"]):
+                return "entries[%d].files[%d] src equals dst" % (i, j)
+            sha = f.get("sha256")
+            if not isinstance(sha, str) or not _SHA_RE.match(sha):
+                return "entries[%d].files[%d].sha256 invalid" % (i, j)
+            size = f.get("size")
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                return "entries[%d].files[%d].size invalid" % (i, j)
+            if f.get("mode") not in _FILE_MODES:
+                return "entries[%d].files[%d].mode invalid: %r" % (
+                    i, j, f.get("mode"))
+            if f.get("state") not in _FILE_STATES:
+                return "entries[%d].files[%d].state invalid: %r" % (
+                    i, j, f.get("state"))
+            tmp = f.get("tmp")
+            if tmp is not None and (not isinstance(tmp, str)
+                                    or not _valid_abs_path(tmp)):
+                return "entries[%d].files[%d].tmp invalid" % (i, j)
+        if roles.count("main") != 1 or roles.count("raw") > 1:
+            return "entries[%d].files role set invalid: %r" % (i, roles)
+    return ""
+
+
 def _recover_locked(lib) -> dict:
     root = Path(lib.root)
     jd = _journal_dir(root)
     out = {"ok": True, "errors": [], "warnings": [], "processed": 0}
     if not jd.is_dir():
         return out
+    try:
+        legacy_corrupt = sorted(
+            p.name for p in jd.iterdir()
+            if p.is_file() and ".corrupt-" in p.name)
+    except OSError as exc:
+        out["ok"] = False
+        out["errors"].append("cannot scan quarantine journal dir: %s" % exc)
+        return out
+    if legacy_corrupt:
+        out["ok"] = False
+        out["errors"].append(
+            "unresolved corrupt quarantine journal(s) preserved: %s"
+            % ", ".join(legacy_corrupt))
     for jp in sorted(jd.glob("*.json")):
         try:
-            op = json.loads(jp.read_text(encoding="utf-8"))
-            if not isinstance(op, dict) or not isinstance(op.get("entries"), list):
-                raise ValueError("journal root invalid")
+            raw = jp.read_text(encoding="utf-8")
+            op = json.loads(raw)
         except Exception as exc:
-            # 保留异常日志原件（改名 .corrupt- 不删）
-            try:
-                dst = jp.with_name(jp.name + ".corrupt-%s" % time.strftime("%Y%m%d-%H%M%S"))
-                os.rename(str(jp), str(dst))
-            except OSError:
-                dst = jp
+            # A5: 损坏日志不跳过、不改名、不删除；保留原件阻断人工处理
             out["ok"] = False
-            out["errors"].append("corrupt quarantine journal %s: %s" % (dst, exc))
+            out["errors"].append(
+                "corrupt quarantine journal %s: %s" % (jp.name, exc))
+            continue
+        verr = _validate_journal_op(jp, op)
+        if verr:
+            out["ok"] = False
+            out["errors"].append(
+                "invalid quarantine journal %s: %s" % (jp.name, verr))
             continue
         changed = False
         for entry in op["entries"]:
@@ -468,7 +587,12 @@ def _recover_locked(lib) -> dict:
                     op.get("op_id"), entry.get("idx"), err))
             changed = True
         if _all_terminal(op):
-            _remove_journal(root, op["op_id"])
+            try:
+                _remove_journal(root, op["op_id"])
+            except OSError as exc:
+                out["ok"] = False
+                out["errors"].append(
+                    "journal delete failed for %s: %s" % (jp.name, exc))
         elif changed:
             try:
                 _write_journal(root, op)
@@ -540,6 +664,7 @@ def quarantine_move(lib, photo_ids: list[int]) -> dict:
         _write_journal(root, op)
         for entry in entries:
             pid = entry["photo_id"]
+            committed = False
             try:
                 for f in entry["files"]:
                     src, dst = Path(f["src"]), Path(f["dst"])
@@ -550,6 +675,7 @@ def quarantine_move(lib, photo_ids: list[int]) -> dict:
                 entry["state"] = "files_ready"
                 _write_journal(root, op)
                 _commit_move_db(lib, op, entry)
+                committed = True
                 entry["state"] = "db_committed"
                 _write_journal(root, op)
                 warns = _cleanup_committed_entry(entry)
@@ -559,21 +685,40 @@ def quarantine_move(lib, photo_ids: list[int]) -> dict:
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (w,))
                 lib.conn.commit()
                 entry["state"] = "done"
-                moved.append(pid)
                 _write_journal(root, op)
+                moved.append(pid)
                 if _all_terminal(op):
                     _remove_journal(root, op["op_id"])
             except Exception as exc:
+                if committed:
+                    # A4: DB 已提交后禁止反向回滚文件；保留恢复证据等待恢复流程收尾
+                    entry["state"] = "db_committed"
+                    entry["last_error"] = str(exc)
+                    try:
+                        _write_journal(root, op)
+                    except Exception:
+                        pass
+                    failed.append((pid, t(
+                        "数据库已提交，但收尾失败（已保留恢复证据，将在下次启动恢复）：%s",
+                        "Database committed but cleanup failed (recovery evidence kept; will recover on next start): %s") % exc))
+                    continue
                 rb_errs = _rollback_entry_files(entry)
                 if rb_errs:
                     entry["state"] = "failed"
-                    _write_journal(root, op)
+                    entry["last_error"] = str(exc)
+                    try:
+                        _write_journal(root, op)
+                    except Exception:
+                        pass
                     failed.append((pid, t("移动失败且回滚失败: %s (%s)",
                                           "Move failed and rollback failed: %s (%s)")
                                    % (exc, "; ".join(rb_errs))))
                 else:
                     entry["state"] = "rolled_back"
-                    _write_journal(root, op)
+                    try:
+                        _write_journal(root, op)
+                    except Exception:
+                        pass
                     failed.append((pid, t("移动失败: %s", "Move failed: %s") % exc))
         if _all_terminal(op):
             _remove_journal(root, op["op_id"])
@@ -674,6 +819,7 @@ def quarantine_restore(lib, qids: list[int]) -> dict:
         _write_journal(root, op)
         for entry in entries:
             qid = entry["qid"]
+            committed = False
             try:
                 for f in entry["files"]:
                     mode = _move_file_verified(Path(f["src"]), Path(f["dst"]),
@@ -684,25 +830,45 @@ def quarantine_restore(lib, qids: list[int]) -> dict:
                 entry["state"] = "files_ready"
                 _write_journal(root, op)
                 _commit_restore_db(lib, op, entry)
+                committed = True
                 entry["state"] = "db_committed"
                 _write_journal(root, op)
                 _cleanup_committed_entry(entry)
                 entry["state"] = "done"
-                restored.append(qid)
                 _write_journal(root, op)
+                restored.append(qid)
                 if _all_terminal(op):
                     _remove_journal(root, op["op_id"])
             except Exception as exc:
+                if committed:
+                    # A4: DB 已提交后禁止反向回滚文件；保留恢复证据等待恢复流程收尾
+                    entry["state"] = "db_committed"
+                    entry["last_error"] = str(exc)
+                    try:
+                        _write_journal(root, op)
+                    except Exception:
+                        pass
+                    failed.append((qid, t(
+                        "数据库已提交，但收尾失败（已保留恢复证据，将在下次启动恢复）：%s",
+                        "Database committed but cleanup failed (recovery evidence kept; will recover on next start): %s") % exc))
+                    continue
                 rb_errs = _rollback_entry_files(entry)
                 if rb_errs:
                     entry["state"] = "failed"
-                    _write_journal(root, op)
+                    entry["last_error"] = str(exc)
+                    try:
+                        _write_journal(root, op)
+                    except Exception:
+                        pass
                     failed.append((qid, t("恢复失败且回滚失败: %s (%s)",
                                           "Restore failed and rollback failed: %s (%s)")
                                    % (exc, "; ".join(rb_errs))))
                 else:
                     entry["state"] = "rolled_back"
-                    _write_journal(root, op)
+                    try:
+                        _write_journal(root, op)
+                    except Exception:
+                        pass
                     failed.append((qid, t("恢复失败: %s", "Restore failed: %s") % exc))
         if _all_terminal(op):
             _remove_journal(root, op["op_id"])

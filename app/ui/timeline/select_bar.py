@@ -29,7 +29,7 @@ class SelectBarMixin:
     标记/星级接入撤销通知弹窗(TL2), 过片入口(TL3)。"""
 
     def _setup_shortcuts(self):
-        """选片快捷键(1.0冲刺①+⑨, Lightroom式): 1~5打星/0清星,
+        """选片快捷键(1.0冲刺①+⑨): 1~5打星/0清星,
         K保留/P待定/X拒绝/U清除, Ctrl+Z撤销上一步(TL2)——只在多选模式
         且有选中时生效(handler自查 _select_mode/_selected/isVisible,
         时间线页无文本输入框, 单键不与任何输入冲突)。"""
@@ -408,7 +408,19 @@ class SelectBarMixin:
         mu = self._mark_undo()
         if mu is not None:
             mu.push_pick(ids, pick)     # 改库之前入栈(TL2)
-        self.lib.set_pick(ids, pick)
+        try:
+            self.lib.set_pick(ids, pick)
+        except Exception as exc:
+            if mu is not None:
+                mu.discard_last(kind="pick", ids=ids)
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, t(
+                    f"标记失败：{exc}（未修改任何记录）",
+                    f"Mark failed: {exc} (nothing changed)"), ms=4000)
+            except Exception:
+                pass
+            return
         self._after_mark(pick=pick)
         if mu is not None:
             self._notify_marked(n=len(ids), pick=pick, mu=mu, hidden=hidden)
@@ -424,7 +436,19 @@ class SelectBarMixin:
         if mu is not None:
             mu.push_rating(ids, n)      # 改库之前入栈(TL2)
         # TL7: 打星统一走 rating_sync(设置里开了写回时顺带写进照片文件)
-        rating_sync.set_rating(self.lib, ids, n)
+        try:
+            rating_sync.set_rating(self.lib, ids, n)
+        except Exception as exc:
+            if mu is not None:
+                mu.discard_last(kind="rating", ids=ids)
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, t(
+                    f"打星失败：{exc}（未修改任何记录）",
+                    f"Rating failed: {exc} (nothing changed)"), ms=4000)
+            except Exception:
+                pass
+            return
         self._after_mark(stars=n)
         if mu is not None:
             self._notify_marked(n=len(ids), stars=n, mu=mu, hidden=hidden)
@@ -1029,9 +1053,10 @@ class SelectBarMixin:
         a_wb = mm.addAction(t("把星级写回照片…", "Write ratings back to photos…"))
         a_wb.setToolTip(t(
             "把库里的人工星级写进照片文件（JPEG 的 XMP Rating，"
-            "Lightroom/资源管理器可见；需先在设置里开启）",
+            "支持 XMP 的第三方软件/资源管理器可见；需先在设置里开启）",
             "Write the manual star ratings into the photo files (JPEG XMP "
-            "Rating, visible in Lightroom/Explorer; enable in Settings first)"))
+            "Rating, visible in XMP-aware third-party software/Explorer; "
+            "enable in Settings first)"))
         a_wb.triggered.connect(self._batch_writeback_ratings)
         # ⑬抽帧识别: 所选视频抽首/中/尾帧喂现有引擎, 不碰识别worker(冻结)
         a_vrec = mm.addAction(t("识别视频帧…", "Identify video frames…"))
@@ -1192,11 +1217,11 @@ class SelectBarMixin:
             box = QMessageBox(self)
             box.setWindowTitle(t("星级写回未开启", "Rating write-back is off"))
             box.setText(t(
-                "把星级写进照片文件（JPEG 的 XMP Rating，Lightroom / "
-                "资源管理器可见）的开关还没打开——先到设置里开启。",
+                "把星级写进照片文件（JPEG 的 XMP Rating，支持 XMP 的第三方"
+                "软件 / 资源管理器可见）的开关还没打开——先到设置里开启。",
                 "The switch for writing star ratings into photo files "
-                "(JPEG XMP Rating, visible in Lightroom/Explorer) is off "
-                "— enable it in Settings first."))
+                "(JPEG XMP Rating, visible in XMP-aware third-party "
+                "software / Explorer) is off — enable it in Settings first."))
             go = box.addButton(t("去设置", "Go to settings"),
                                QMessageBox.AcceptRole)
             box.addButton(t("取消", "Cancel"), QMessageBox.RejectRole)
@@ -1335,7 +1360,19 @@ class SelectBarMixin:
         mu = self._mark_undo() if self._select_mode else None
         if mu is not None:
             mu.push_pick(list(ids), pick)   # 改库之前入栈(TL2)
-        self.lib.set_pick(list(ids), pick)
+        try:
+            self.lib.set_pick(list(ids), pick)
+        except Exception as exc:
+            if mu is not None:
+                mu.discard_last(kind="pick", ids=list(ids))
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, t(
+                    f"标记失败：{exc}（未修改任何记录）",
+                    f"Mark failed: {exc} (nothing changed)"), ms=4000)
+            except Exception:
+                pass
+            return
         self._after_mark(pick=pick, ids=ids)
         if mu is not None:
             self._notify_marked(n=len(ids), pick=pick, mu=mu)
@@ -1348,7 +1385,19 @@ class SelectBarMixin:
         mu = self._mark_undo() if self._select_mode else None
         if mu is not None:
             mu.push_rating(list(ids), n)    # 改库之前入栈(TL2)
-        rating_sync.set_rating(self.lib, list(ids), n)
+        try:
+            rating_sync.set_rating(self.lib, list(ids), n)
+        except Exception as exc:
+            if mu is not None:
+                mu.discard_last(kind="rating", ids=list(ids))
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, t(
+                    f"打星失败：{exc}（未修改任何记录）",
+                    f"Rating failed: {exc} (nothing changed)"), ms=4000)
+            except Exception:
+                pass
+            return
         self._after_mark(stars=n, ids=ids)
         if mu is not None:
             self._notify_marked(n=len(ids), stars=n, mu=mu)
