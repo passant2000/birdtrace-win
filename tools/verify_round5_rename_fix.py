@@ -666,23 +666,59 @@ def test_journal_context_missing_and_legacy_int_api(c):
     src = root.parent / "src"
     pl = make_simple_plan(lib, src, 1)
     res = exporter.execute_plan(pl["ops"], action="rename", lib=lib)
-    bad_op = dict(res["done"][0])
-    bad_op["_journal"] = {"root": str(root), "op_id": "no-such-journal",
-                          "idx": 0}
-    det = exporter.apply_rename_to_db_detailed(lib, [bad_op])
-    row = lib.conn.execute(
-        "SELECT path FROM photos WHERE id=?", (pl["pids"][0],)).fetchone()
-    c.check("R2-context-missing: fail closed、不更新 DB、不报告成功",
-            det["ok"] is False and det["db_updated"] == 0
-            and row["path"] == str(src / "old0.jpg")
-            and any(f.get("stage") == "context" for f in det["failed"]))
-    # 原 journal 仍保留
-    c.check("R2-context-missing: 原 journal 保留", len(journal_logs(root)) == 1)
+    real_op = dict(res["done"][0])
+    real_ctx = dict(real_op["_journal"])
+    old_path = str(src / "old0.jpg")
+
+    def row_path():
+        return lib.conn.execute(
+            "SELECT path FROM photos WHERE id=?",
+            (pl["pids"][0],)).fetchone()["path"]
+
+    def check_ctx_fail(label, bad_op, expect_err=""):
+        det = exporter.apply_rename_to_db_detailed(lib, [bad_op])
+        ctx_failed = [f for f in det.get("failed", [])
+                      if f.get("stage") == "context"]
+        c.check(f"R2-context-{label}: fail closed、不更新 DB、不报告成功",
+                det["ok"] is False and det["db_updated"] == 0
+                and det.get("done") == [] and row_path() == old_path
+                and bool(ctx_failed)
+                and (not expect_err
+                     or expect_err in ctx_failed[0].get("error", "")),
+                str(det.get("failed")))
+        c.check(f"R2-context-{label}: 原 journal 保留",
+                len(journal_logs(root)) == 1)
+
+    # 真正删除 _journal 字段（不是用不存在的 op_id 代替）
+    op_no_ctx = dict(real_op)
+    op_no_ctx.pop("_journal", None)
+    c.check("R2-context-deleted: _journal 字段已真正删除",
+            "_journal" not in op_no_ctx)
+    check_ctx_fail("deleted", op_no_ctx, "journal context missing")
+
+    for drop, err in (("root", "missing/invalid root"),
+                      ("op_id", "missing/invalid op_id"),
+                      ("idx", "missing/invalid idx")):
+        ctx = dict(real_ctx)
+        ctx.pop(drop, None)
+        bad = dict(real_op)
+        bad["_journal"] = ctx
+        check_ctx_fail(f"missing-{drop}", bad, err)
+
+    bad = dict(real_op)
+    bad["_journal"] = dict(real_ctx, op_id="no-such-journal")
+    check_ctx_fail("no-journal", bad, "journal")
+
+    bad = dict(real_op)
+    bad["_journal"] = dict(real_ctx, idx=99)
+    check_ctx_fail("no-entry", bad, "entry missing")
+
     # 真实 journal 仍可恢复；旧整数 API 兼容返回 db_updated
     det2 = exporter.apply_rename_to_db_detailed(lib, res["done"])
-    c.check("R2-context-missing: 原 journal 正常结算后整数包装兼容",
+    c.check("R2-context: 原 journal 正常结算后整数包装兼容",
             det2["ok"] is True and det2["db_updated"] == 1
-            and det2["journal_groups_completed"] == 1)
+            and det2["journal_groups_completed"] == 1
+            and row_path() == str(src / "new0.jpg"))
     # 旧 API：无 lib/root 的 legacy execute_plan + 整数 apply
     root2 = mkroot(os.path.join(BASE, "r2_legacy"), "lib")
     lib2 = Library(root2)
@@ -695,8 +731,22 @@ def test_journal_context_missing_and_legacy_int_api(c):
             and lib2.conn.execute(
                 "SELECT path FROM photos WHERE id=?",
                 (pl2["pids"][0],)).fetchone()["path"] == str(src2 / "new0.jpg"))
+    # 旧兼容路径也可走 detailed（auto 无 journal -> legacy 行为）
+    root3 = mkroot(os.path.join(BASE, "r2_legacy_detailed"), "lib")
+    lib3 = Library(root3)
+    src3 = root3.parent / "src"
+    pl3 = make_simple_plan(lib3, src3, 1)
+    res3 = exporter.execute_plan(pl3["ops"], action="rename")
+    det3 = exporter.apply_rename_to_db_detailed(lib3, res3["done"])
+    c.check("R2-legacy-detailed: 无 journal 旧兼容路径 auto 正常",
+            det3["ok"] is True and det3["db_updated"] == 1
+            and det3["journal_groups_completed"] == 0
+            and lib3.conn.execute(
+                "SELECT path FROM photos WHERE id=?",
+                (pl3["pids"][0],)).fetchone()["path"] == str(src3 / "new0.jpg"))
     lib.close()
     lib2.close()
+    lib3.close()
 
 
 def main():

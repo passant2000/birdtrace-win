@@ -300,11 +300,11 @@ def test_dialog_progress_cancel_and_failures(app, base: Path):
         ed.os.startfile = lambda path: opened.append(path)
     orig_det = exporter.apply_rename_to_db_detailed
 
-    def det_with_missing(lib_, done_):
+    def det_with_missing(lib_, done_, **kw):
         # 模拟 DB 缺行：在文件已改名、apply 之前删除第二行
         lib_.conn.execute("DELETE FROM photos WHERE id=?", (pid2,))
         lib_.conn.commit()
-        return orig_det(lib_, done_)
+        return orig_det(lib_, done_, **kw)
     exporter.apply_rename_to_db_detailed = det_with_missing
     try:
         dlg._run()
@@ -356,12 +356,12 @@ def test_dialog_progress_cancel_and_failures(app, base: Path):
     orig_det = exporter.apply_rename_to_db_detailed
     orig_save = J.save_operation
 
-    def det_with_j_fail(lib_, done_):
+    def det_with_j_fail(lib_, done_, **kw):
         def fail(*a, **k):
             raise J.JournalError("injected UI journal save failure")
         J.save_operation = fail
         try:
-            return orig_det(lib_, done_)
+            return orig_det(lib_, done_, **kw)
         finally:
             J.save_operation = orig_save
     exporter.apply_rename_to_db_detailed = det_with_j_fail

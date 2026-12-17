@@ -128,11 +128,15 @@ def scan_file(path: Path) -> list[tuple[int, str]]:
                     val = m.group(val_idx)
                     if not val or PLACEHOLDER.search(val):
                         continue
-                # SQL 条件中 WHERE/AND 后的 key 列比较（如 settings 表查询）
-                # 匹配的是列名，不是明文凭据赋值。
-                if name == "通用 key/secret/token 赋值":
+                # SQL 条件中 WHERE/AND 后的普通 key 列名比较（如 settings 表
+                # 的 key 列），只豁免字段名恰为 key 的情况；secret/token/password/
+                # api_key/access_key 等实际凭据字段不得豁免。
+                if (name == "通用 key/secret/token 赋值"
+                        and m.group(1).lower() == "key"):
                     _prefix = line[:m.start()]
-                    if re.search(r"\b(?:WHERE|AND)\s+$", _prefix, re.I):
+                    if re.search(
+                            r"\b(?:WHERE|AND)\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?$",
+                            _prefix, re.I):
                         continue
                 hits.append((no, name))
                 break   # 同一行同一模式只报一次

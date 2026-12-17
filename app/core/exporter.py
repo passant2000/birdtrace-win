@@ -339,6 +339,7 @@ def _entry_by_idx(jop, idx):
 def _journal_ctx(op, root, op_id, idx):
     d = dict(op)
     d["_journal"] = {"root": str(root), "op_id": op_id, "idx": idx}
+    d["_journal_mode"] = True
     return d
 
 
@@ -654,12 +655,34 @@ def _rename_db_fail(op, error, *, stage, needs_recovery=True,
             "photo_id": op.get("photo_id")}
 
 
-def apply_rename_to_db_detailed(lib, done: list[dict]) -> dict:
+def _has_active_rename_journal(lib) -> bool:
+    """库根目录是否仍有 rename_batch 日志文件（用于 auto 模式判定）。"""
+    root = getattr(lib, "root", None)
+    if not root:
+        return False
+    try:
+        d = Path(root) / "ops_journal"
+        if not d.is_dir():
+            return False
+        return any(p.is_file() and p.name.startswith("rename-batch-")
+                   and p.suffix == ".json" for p in d.iterdir())
+    except OSError:
+        return False
+
+
+def apply_rename_to_db_detailed(lib, done: list[dict], *,
+                                journal_mode: bool | None = None) -> dict:
     """原地重命名后的 DB/journal 结算，返回结构化结果。
 
     严格区分：文件阶段 done（由 execute_plan 返回）→ DB 实际更新数量 →
     日志 entry/op 终态确认与清理。任何 DB 缺行/hash 不匹配/旧路径不匹配/
     事务失败/日志加载保存终态删除失败都进入 failed，不静默跳过，不伪装成功。
+
+    journal_mode=True：journal 模式，每条 op 必须带完整有效的 `_journal`
+    上下文（root/op_id/idx 且 journal/entry 存在），缺失或无效一律 context
+    fail-closed，不更新 DB、不报告成功；False：旧无 journal 兼容模式。
+    None（默认）自动判定：只要任一 op 带 `_journal`/`_journal_mode`，或该库
+    仍有 rename_batch 日志，即按 journal 模式处理，否则保持旧兼容路径。
     """
     groups = {}
 
@@ -671,29 +694,50 @@ def apply_rename_to_db_detailed(lib, done: list[dict]) -> dict:
             groups[key] = (Path(root), jop, byidx)
         return groups[key]
 
+    if journal_mode is None:
+        journal_mode = (
+            any(isinstance(op, dict)
+                and ("_journal" in op or op.get("_journal_mode") is True)
+                for op in done)
+            or _has_active_rename_journal(lib))
     items = []
     failed = []
     for op in done:
-        ctx = op.get("_journal")
+        ctx = op.get("_journal") if journal_mode else None
         it = {"op": op, "ent": None, "root": None, "jop": None,
               "op_id": None, "ctx": ctx, "ctx_error": "", "failed": False,
               "photo_id": op.get("photo_id")}
-        if ctx:
+        if journal_mode:
             try:
-                root, jop, byidx = _get_journal(ctx["root"], ctx["op_id"])
-                ent = byidx.get(ctx["idx"])
+                if not isinstance(ctx, dict):
+                    raise RuntimeError("journal context missing")
+                root_v, op_id, idx = (ctx.get("root"), ctx.get("op_id"),
+                                      ctx.get("idx"))
+                missing = []
+                if not (isinstance(root_v, (str, os.PathLike))
+                        and str(root_v).strip()):
+                    missing.append("root")
+                if not (isinstance(op_id, str) and op_id.strip()):
+                    missing.append("op_id")
+                if not isinstance(idx, int) or isinstance(idx, bool):
+                    missing.append("idx")
+                if missing:
+                    raise RuntimeError(
+                        "journal context incomplete: missing/invalid %s"
+                        % ",".join(missing))
+                root, jop, byidx = _get_journal(str(root_v), op_id)
+                ent = byidx.get(idx)
                 if ent is None:
                     raise RuntimeError("journal entry missing for idx %r"
-                                       % (ctx.get("idx"),))
-                it.update(root=root, jop=jop, ent=ent,
-                          op_id=ctx["op_id"])
+                                       % (idx,))
+                it.update(root=root, jop=jop, ent=ent, op_id=op_id)
             except Exception as e:
                 it["ctx_error"] = str(e)
-        if it["ctx"] and it["ctx_error"]:
-            failed.append(_rename_db_fail(
-                op, "journal context: %s" % it["ctx_error"],
-                stage="context", needs_recovery=True))
-            it["failed"] = True
+            if it["ctx_error"]:
+                failed.append(_rename_db_fail(
+                    op, "journal context: %s" % it["ctx_error"],
+                    stage="context", needs_recovery=True))
+                it["failed"] = True
         items.append(it)
 
     # 校验并可更新项（有 photo_id）

@@ -82,7 +82,8 @@ class _ExportWorker(QThread):
                                             lib=self.lib)
                 file_done = list(res.get("done", []))
                 file_failed = list(res.get("failed", []))
-                det = exporter.apply_rename_to_db_detailed(self.lib, file_done)
+                det = exporter.apply_rename_to_db_detailed(
+                    self.lib, file_done, journal_mode=True)
                 done_all = list(det.get("done", []))
                 failed = file_failed + list(det.get("failed", []))
                 self.tick.emit(len(self.ops))
