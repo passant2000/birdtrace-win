@@ -24,6 +24,8 @@ from urllib.parse import quote
 
 from ..i18n import t
 from ..paths import assets_dir
+from .fs_safety import (canonical_path, dir_identity, is_reparse_point,
+                        is_root_path, norm_key, path_relation)
 
 # 模板目录: 打包态 assets 在 exe 旁(paths.assets_dir), 开发态=项目 assets
 _TMPL = assets_dir() / "templates" / "site"
@@ -991,6 +993,154 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
     return data, pruned
 
 
+SITE_MARKER_NAME = ".birdtrace-site.json"
+SITE_MARKER_FORMAT = "birdtrace-static-site/1"
+
+
+class SitePathSafetyError(RuntimeError):
+    """输出目录未通过路径安全校验（拒绝任何替换/删除）。"""
+
+
+def _is_managed_site_dir(p: Path) -> bool:
+    """只有带合法 BirdTrace 站点标记的目录才被证明为本程序管理的站点目录。"""
+    p = Path(p)
+    try:
+        if not p.is_dir() or is_reparse_point(p):
+            return False
+        m = p / SITE_MARKER_NAME
+        if not m.is_file() or is_reparse_point(m):
+            return False
+        if m.stat().st_size > 4096:
+            return False
+        doc = json.loads(m.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (isinstance(doc, dict)
+            and doc.get("format") == SITE_MARKER_FORMAT
+            and doc.get("app") == "BirdTrace")
+
+
+def _site_marker_doc() -> dict:
+    return {"format": SITE_MARKER_FORMAT, "app": "BirdTrace",
+            "version": 1,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+
+
+def _protected_site_roots(lib) -> list[tuple[str, Path]]:
+    """图库根目录 + 所有照片所在目录（规范化后）；查询失败一律拒绝。"""
+    roots: list[tuple[str, Path]] = []
+    root = getattr(lib, "root", None)
+    if root is not None:
+        roots.append(("library_root", canonical_path(root)))
+    try:
+        _cur = lib.conn.execute("SELECT path, file_hash FROM photos")
+        try:
+            rows = _cur.fetchall()
+        except AttributeError:
+            rows = list(_cur)
+    except Exception as exc:
+        raise SitePathSafetyError(
+            t("无法读取图库照片路径，拒绝生成站点：%s",
+              "Cannot read library photo paths; refusing to build site: %s")
+            % exc) from exc
+    for row in rows:
+        try:
+            path = row["path"]
+        except Exception:
+            path = None
+        if not path:
+            continue
+        try:
+            d = canonical_path(Path(path).parent)
+        except Exception as exc:
+            raise SitePathSafetyError(
+                t("无法解析照片路径 %s，拒绝生成站点：%s",
+                  "Cannot resolve photo path %s; refusing to build site: %s")
+                % (path, exc)) from exc
+        roots.append(("photo_dir", d))
+    seen = set()
+    out = []
+    for label, r in roots:
+        k = norm_key(r)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append((label, r))
+    return out
+
+
+def _assert_disjoint_from_library(lib, path: Path, what: str = "output"):
+    for label, r in _protected_site_roots(lib):
+        rel = path_relation(path, r)
+        if rel != "disjoint":
+            if rel == "same":
+                reason = t("目标是图库目录或照片目录本身",
+                           "target is the library root or a photo directory")
+            elif rel == "ancestor":
+                reason = t("目标包含图库或照片目录（危险的上级目录）",
+                           "target contains the library or a photo directory "
+                           "(dangerous parent directory)")
+            else:
+                reason = t("目标位于图库或照片目录内部",
+                           "target is inside the library or a photo directory")
+            raise SitePathSafetyError(
+                "%s: %s (%s %s)" % (
+                    t("拒绝使用不安全的站点输出目录", "Refusing unsafe site output folder"),
+                    reason, label, r))
+
+
+def _validate_site_destination(lib, dest, *, require_managed_if_nonempty: bool = True) -> Path:
+    """P0-01：在任何改名/替换/删除前验证输出目录安全性。
+
+    拒绝：图库根/照片目录/其上级/下级、盘符或文件系统根、symlink/junction
+    目标本身、无法证明归属的非空目录。返回规范化后的真实路径。
+    """
+    raw = Path(dest)
+    if not str(raw).strip():
+        raise SitePathSafetyError(
+            t("站点输出目录为空", "Site output folder is empty"))
+    if os.path.lexists(str(raw)) and is_reparse_point(raw):
+        raise SitePathSafetyError(
+            t("站点输出目录不能是符号链接/junction：%s",
+              "Site output folder cannot be a symlink/junction: %s") % raw)
+    dest_p = canonical_path(raw)
+    if is_root_path(dest_p):
+        raise SitePathSafetyError(
+            t("拒绝使用驱动器根目录或文件系统根目录作为站点输出：%s",
+              "Refusing drive root or filesystem root as site output: %s")
+            % dest_p)
+    if os.path.lexists(str(dest_p)) and is_reparse_point(dest_p):
+        raise SitePathSafetyError(
+            t("站点输出目录不能是符号链接/junction：%s",
+              "Site output folder cannot be a symlink/junction: %s") % dest_p)
+    parent = dest_p.parent
+    if not parent.is_dir():
+        raise SitePathSafetyError(
+            t("站点输出目录的上级目录不存在或不可用：%s",
+              "Parent of site output folder does not exist or is unavailable: %s")
+            % parent)
+    _assert_disjoint_from_library(lib, dest_p)
+    # 工作目录/旧目录都必须是 dest.parent 的直接子项；检查 parent 自身与库不重叠、
+    # 且不是文件系统根（dest.parent 可为库的兄弟目录的父目录，这是允许的）。
+    if os.path.lexists(str(dest_p)):
+        if is_reparse_point(dest_p) or not dest_p.is_dir():
+            raise SitePathSafetyError(
+                t("站点输出目标不是普通目录：%s",
+                  "Site output target is not a normal directory: %s") % dest_p)
+        try:
+            nonempty = next(dest_p.iterdir(), None) is not None
+        except OSError as exc:
+            raise SitePathSafetyError(
+                t("无法读取站点输出目录：%s", "Cannot read site output folder: %s")
+                % exc) from exc
+        if nonempty and require_managed_if_nonempty and not _is_managed_site_dir(dest_p):
+            raise SitePathSafetyError(
+                t("目标目录非空且没有 BirdTrace 站点标记，拒绝替换/删除：%s",
+                  "Target folder is non-empty and lacks a BirdTrace site marker; "
+                  "refusing to replace/delete: %s") % dest_p)
+    return dest_p
+
+
 def _stale_swap_dirs(dest: Path) -> list[Path]:
     try:
         return sorted(dest.parent.glob(f".{dest.name}.old-*"),
@@ -1000,36 +1150,220 @@ def _stale_swap_dirs(dest: Path) -> list[Path]:
 
 
 def _recover_interrupted_swap(dest: Path):
-    """上次整体替换在两次 rename 之间中断：dest 缺失而旧目录还在 → 恢复旧站。"""
-    if dest.exists():
-        for stale in _stale_swap_dirs(dest):
-            shutil.rmtree(stale, ignore_errors=True)
+    """恢复上次中断的替换；只恢复/清理带站点标记的 BirdTrace 目录，
+    绝不删除任意用户目录。"""
+    dest = canonical_path(dest)
+    try:
+        if not dest.parent.is_dir():
+            return
+    except OSError:
         return
-    olds = [p for p in _stale_swap_dirs(dest) if p.is_dir()]
-    if olds:
+    olds = _stale_swap_dirs(dest)
+    managed = [p for p in olds
+               if p.is_dir() and not is_reparse_point(p)
+               and _is_managed_site_dir(p)]
+    if os.path.lexists(dest):
+        if not _is_managed_site_dir(dest):
+            return
+        for stale in managed:
+            if norm_key(stale) == norm_key(dest):
+                continue
+            try:
+                shutil.rmtree(stale)
+            except OSError:
+                pass
+        return
+    if managed:
         try:
-            os.rename(olds[-1], dest)
+            os.rename(managed[-1], dest)
         except OSError:
             pass
 
 
-def _swap_site_dir(work: Path, dest: Path):
-    """把完整构建好的 work 目录整体替换 dest（失败恢复旧 dest）。"""
+def _swap_site_dir(work: Path, dest: Path, lib=None, *,
+                   expected_dest_identity=None,
+                   expected_parent_identity=None):
+    """把完整构建好的 work 目录整体替换 dest（失败恢复旧 dest）。
+
+    P0-01：work 必须带站点标记；非空 dest 必须是已证明的 BirdTrace 站点目录
+    （空目录除外）；改名前后核对父目录/目标/工作目录身份与标记；检查后目标
+    被替换时拒绝操作并恢复原状；回滚失败时保留旧目录不删除。
+    """
+    work = canonical_path(work)
+    dest = canonical_path(dest)
+    if is_root_path(dest) or is_root_path(work):
+        raise SitePathSafetyError(
+            t("拒绝在驱动器/文件系统根目录执行站点替换",
+              "Refusing site swap at a drive/filesystem root"))
+    if is_reparse_point(work) or is_reparse_point(dest):
+        raise SitePathSafetyError(
+            t("站点替换源/目标不能是符号链接或 junction",
+              "Site swap source/target cannot be symlink or junction"))
+    if norm_key(work.parent) != norm_key(dest.parent):
+        raise SitePathSafetyError(
+            t("站点临时构建目录必须与目标目录同父目录",
+              "Site temp build folder must share parent with target"))
+    if norm_key(work) == norm_key(dest):
+        raise SitePathSafetyError(
+            t("站点临时构建目录不能与目标目录相同",
+              "Site temp build folder cannot equal target"))
+    if not work.is_dir() or not _is_managed_site_dir(work):
+        raise SitePathSafetyError(
+            t("拒绝替换：临时构建目录缺少有效 BirdTrace 站点标记",
+              "Refusing swap: temp build folder lacks a valid BirdTrace site marker"))
+    if lib is not None:
+        _assert_disjoint_from_library(lib, work, "work")
+        dest = _validate_site_destination(lib, dest)
+
+    parent_ident = dir_identity(dest.parent)
+    if (expected_parent_identity is not None
+            and parent_ident != expected_parent_identity):
+        raise SitePathSafetyError(
+            t("站点输出目录的上级目录在检查后发生变化，已中止",
+              "Parent of site output changed after validation; aborted"))
+
+    dest_exists = os.path.lexists(str(dest))
+    dest_ident = None
+    dest_managed = False
+    dest_empty = False
+    if dest_exists:
+        if is_reparse_point(dest) or not dest.is_dir():
+            raise SitePathSafetyError(
+                t("站点输出目标不是普通目录：%s",
+                  "Site output target is not a normal directory: %s") % dest)
+        dest_ident = dir_identity(dest)
+        dest_managed = _is_managed_site_dir(dest)
+        try:
+            dest_empty = next(dest.iterdir(), None) is None
+        except OSError as exc:
+            raise SitePathSafetyError(
+                t("无法读取站点输出目录：%s", "Cannot read site output folder: %s")
+                % exc) from exc
+        if (not dest_managed and not dest_empty):
+            raise SitePathSafetyError(
+                t("目标目录非空且没有 BirdTrace 站点标记，拒绝替换/删除：%s",
+                  "Target folder is non-empty and lacks a BirdTrace site marker; "
+                  "refusing to replace/delete: %s") % dest)
+        if expected_dest_identity is not None and dest_ident != expected_dest_identity:
+            raise SitePathSafetyError(
+                t("站点输出目标在检查后已被替换，已中止",
+                  "Site output target changed after validation; aborted"))
+    elif expected_dest_identity is not None:
+        raise SitePathSafetyError(
+            t("站点输出目标在检查后发生变化（原目标消失），已中止",
+              "Site output target changed after validation (target disappeared); "
+              "aborted"))
+    work_ident = dir_identity(work)
+
+    def _recheck_before_rename():
+        if dir_identity(dest.parent) != parent_ident:
+            raise SitePathSafetyError(
+                t("站点输出父目录在检查后发生变化，已中止",
+                  "Parent of site output changed after validation; aborted"))
+        if dir_identity(work) != work_ident or is_reparse_point(work) \
+                or not _is_managed_site_dir(work):
+            raise SitePathSafetyError(
+                t("站点临时构建目录在检查后发生变化，已中止",
+                  "Site temp build folder changed after validation; aborted"))
+        if dest_exists:
+            if not os.path.lexists(str(dest)):
+                raise SitePathSafetyError(
+                    t("站点输出目标在检查后消失，已中止",
+                      "Site output target disappeared after validation; aborted"))
+            if dir_identity(dest) != dest_ident or is_reparse_point(dest):
+                raise SitePathSafetyError(
+                    t("站点输出目标在检查后已被替换，已中止",
+                      "Site output target changed after validation; aborted"))
+        elif os.path.lexists(str(dest)):
+            raise SitePathSafetyError(
+                t("站点输出目标在检查后出现，已中止",
+                  "Site output target appeared after validation; aborted"))
+        if lib is not None:
+            _validate_site_destination(lib, dest)
+
+    _recheck_before_rename()
     old = None
-    if dest.exists():
+    if dest_exists:
         old = dest.parent / f".{dest.name}.old-{uuid.uuid4().hex[:8]}"
+        if os.path.lexists(str(old)):
+            raise SitePathSafetyError(
+                t("旧站点备份目录名冲突：%s", "Old site backup path collision: %s") % old)
         os.rename(dest, old)
+        # 改名后立即核对被移走的确实是刚才验证过的那个目录（防 TOCTOU）
+        try:
+            moved_ok = (dir_identity(old) == dest_ident
+                        and not is_reparse_point(old)
+                        and (_is_managed_site_dir(old)
+                             or (dest_empty and next(Path(old).iterdir(), None) is None)))
+        except OSError:
+            moved_ok = False
+        if not moved_ok:
+            try:
+                if not os.path.lexists(str(dest)):
+                    os.rename(old, dest)
+            except OSError as rexc:
+                raise SitePathSafetyError(
+                    t("检测到目标在检查后被替换；恢复原路径失败，现场保留在 %s（%s）",
+                      "Target changed after validation; restoring original path "
+                      "failed; preserved at %s (%s)") % (old, rexc))
+            raise SitePathSafetyError(
+                t("检测到目标在检查后被替换，已恢复原状并中止",
+                  "Target changed after validation; restored and aborted"))
     try:
+        # 最后一道检查紧贴 rename
+        _recheck_before_rename_work_only = (
+            dir_identity(work) == work_ident
+            and not is_reparse_point(work)
+            and _is_managed_site_dir(work))
+        if not _recheck_before_rename_work_only:
+            raise SitePathSafetyError(
+                t("站点临时构建目录在替换前发生变化，已中止",
+                  "Site temp build folder changed before swap; aborted"))
         os.rename(work, dest)
-    except BaseException:
+    except BaseException as exc:
         if old is not None:
             try:
-                os.rename(old, dest)
-            except OSError:
-                pass
+                if not os.path.lexists(str(dest)):
+                    os.rename(old, dest)
+                else:
+                    raise OSError("destination already exists during rollback")
+            except OSError as rexc:
+                raise SitePathSafetyError(
+                    t("站点替换失败且回滚失败：旧站点保留在 %s（%s）；错误：%s",
+                      "Site swap failed and rollback failed: old site kept at %s "
+                      "(%s); error: %s") % (old, rexc, exc)) from exc
         raise
+    # 替换后核对新目录是刚构建的 work 且带标记
+    try:
+        post_ok = (dir_identity(dest) == work_ident
+                   and not is_reparse_point(dest)
+                   and _is_managed_site_dir(dest))
+    except OSError:
+        post_ok = False
+    if not post_ok:
+        raise SitePathSafetyError(
+            t("站点替换后校验失败，已中止（旧目录保留于 %s）",
+              "Post-swap verification failed (old folder preserved at %s)") % old)
     if old is not None:
-        shutil.rmtree(old, ignore_errors=True)
+        # 只有仍能证明是替换前同一个目录且带站点标记（或原为空目录）才清理
+        try:
+            old_ok = (dir_identity(old) == dest_ident
+                      and not is_reparse_point(old)
+                      and (_is_managed_site_dir(old)
+                           or (dest_empty and next(Path(old).iterdir(), None) is None)))
+        except OSError:
+            old_ok = False
+        if old_ok:
+            if dest_managed:
+                try:
+                    shutil.rmtree(old)
+                except OSError:
+                    pass
+            else:
+                try:
+                    os.rmdir(old)
+                except OSError:
+                    pass
 
 
 def _validate_site_tree(dest: Path, *, pages: dict, have: set, have640: set,
@@ -1100,19 +1434,32 @@ def _validate_site_tree(dest: Path, *, pages: dict, have: set, have640: set,
 
 
 def build_site(lib, dest: Path) -> dict:
-    """原子重建静态站：独立临时目录完整构建 → 引用集==文件集校验 →
-    整体替换旧目录（BT-PRIV-001 / V12 §3.5）。旧目录只在构建+校验全通过后
-    才被替换；任一步失败旧站点不变。"""
-    dest = Path(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    """原子重建静态站：路径安全校验 → 独立临时目录完整构建 →
+    引用集==文件集校验 → 整体替换旧目录（BT-PRIV-001 / V12 §3.5）。
+    P0-01：旧目录只在构建+校验全通过后才被替换；任一步失败旧站点不变；
+    任何危险目标（图库/照片目录/其上下级/根目录/无标记非空目录）一律拒绝。"""
+    dest = _validate_site_destination(lib, dest)
     _recover_interrupted_swap(dest)
+    dest = _validate_site_destination(lib, dest)
+    parent_ident = dir_identity(dest.parent)
+    dest_ident = dir_identity(dest) if os.path.lexists(str(dest)) else None
     work = Path(tempfile.mkdtemp(prefix=f".{dest.name}.build-",
                                  dir=str(dest.parent)))
+    work = canonical_path(work)
+    work_ident = dir_identity(work)
     try:
         ret = _build_site_into(lib, work)
-        _swap_site_dir(work, dest)
+        # 构建期间目标可能被替换/创建；_swap_site_dir 内还会再次完整校验
+        _swap_site_dir(work, dest, lib=lib,
+                       expected_dest_identity=dest_ident,
+                       expected_parent_identity=parent_ident)
     except BaseException:
-        shutil.rmtree(work, ignore_errors=True)
+        try:
+            if (os.path.lexists(str(work)) and dir_identity(work) == work_ident
+                    and not is_reparse_point(work)):
+                shutil.rmtree(work, ignore_errors=True)
+        except OSError:
+            pass
         raise
     ret["dest"] = str(dest)
     ret["files"] = sum(1 for x in dest.rglob("*") if x.is_file())
@@ -1502,11 +1849,15 @@ def _build_site_into(lib, dest: Path) -> dict:
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         f"{urls}</urlset>", encoding="utf-8")
     (dest / "_redirects").write_text("# no SPA fallback\n", encoding="utf-8")
+    # P0-01: 站点所有权标记；后续只有带此标记的非空目录才允许被整体替换
+    (dest / SITE_MARKER_NAME).write_text(
+        json.dumps(_site_marker_doc(), ensure_ascii=False), encoding="utf-8")
 
     # ---- 唯一引用集清单校验（BT-PRIV-001）：输出文件集合必须恰等于
     # 「gallery.json 引用到的图片档位 + 页面/固定外壳 + 实际生成的图标」。
     fixed_shell = {"gallery.js", "gallery.json", "manifest.webmanifest",
-                   "sw.js", "robots.txt", "sitemap.xml", "_redirects"}
+                   "sw.js", "robots.txt", "sitemap.xml", "_redirects",
+                   SITE_MARKER_NAME}
     for nm in ("style.css", "app.js"):
         if (_TMPL / nm).is_file():
             fixed_shell.add(nm)

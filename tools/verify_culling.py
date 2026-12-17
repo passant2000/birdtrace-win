@@ -29,8 +29,11 @@ def check(cond, msg):
 
 
 D = Path("data/_culling_check")
+SITE_OUT = Path("data/_culling_check_out")   # P0-01: 输出目录须与图库不相交
 if D.exists():
     shutil.rmtree(D)
+if SITE_OUT.exists():
+    shutil.rmtree(SITE_OUT)
 D.mkdir(parents=True)
 import app.media as media
 from app.db import Library
@@ -829,7 +832,7 @@ check(lib.photo_count() == lib.conn.execute(
 # ---------- [17] 静态图库站(1.0冲刺⑩) ----------
 print("[17] 静态站")
 from app.core.static_site import build_site
-site = D / "site"
+site = SITE_OUT / "site"
 res_s = build_site(lib, site)
 # WP-M M4(2026-12-13): 站点再排除待定与1★/2★低星——本库的kingfisher四张
 # 分别是 已重置识别无记录 / 2★保留 / 拒绝 / 待定, 全部不上站, 只剩未评星

@@ -56,14 +56,18 @@ def main():
     theme.apply_theme(app, "light")
     i18n.set_lang("zh")
 
+    site_out = LIB_DIR.parent / "_marks_value_site"
     if LIB_DIR.exists():
         shutil.rmtree(LIB_DIR)
+    if site_out.exists():
+        shutil.rmtree(site_out)
     LIB_DIR.mkdir(parents=True)
     try:
         run(app)
     finally:
         settle_before_exit()
         shutil.rmtree(LIB_DIR, ignore_errors=True)
+        shutil.rmtree(LIB_DIR.parent / "_marks_value_site", ignore_errors=True)
     print()
     if FAILED["v"]:
         print("FAILED")
@@ -535,7 +539,7 @@ def run(app):
     from app.core.static_site import build_site
     p2x = add(4.50, day=18)
     lib.set_rating([p2x], 2)              # 低星2★: 不上站
-    dest = LIB_DIR / "site"
+    dest = LIB_DIR.parent / "_marks_value_site"
     ret = build_site(lib, dest)
     g = json.loads((dest / "gallery.json").read_text(encoding="utf-8"))
     site_hs = set(g["photos_by_h"])

@@ -45,9 +45,12 @@ def main():
     i18n.set_lang("zh")
 
     D = PROJ / "data/_site_check"
-    if D.exists():
-        shutil.rmtree(D)
+    SITE_OUT = PROJ / "data/_site_check_out"   # P0-01: 站点输出须与图库目录不相交
+    for _d in (D, SITE_OUT):
+        if _d.exists():
+            shutil.rmtree(_d)
     D.mkdir(parents=True)
+    SITE_OUT.mkdir(parents=True)
     from app.db import Library
     import app.media as media
     lib = Library(D)
@@ -143,7 +146,7 @@ def main():
 
     import app.core.static_site as static_site
     from app.core.static_site import build_site
-    dest = D / "site"
+    dest = SITE_OUT / "site"
     rendered_tmpls: set[str] = set()
     _orig_render_body = static_site._render_body
 
@@ -535,7 +538,7 @@ def main():
     # ---------- [10c] 稀有度地区双语 + 英文构建冒烟 ----------
     print("[10c] 稀有度地区双语 + 英文构建冒烟")
     lib.set_setting("default_region", "CN-BJ")
-    dest_bj = D / "site_bj"
+    dest_bj = SITE_OUT / "site_bj"
     build_site(lib, dest_bj)
     g_bj = json.loads((dest_bj / "gallery.json").read_text(encoding="utf-8"))
     gjs_bj = (dest_bj / "gallery.js").read_text(encoding="utf-8")
@@ -546,7 +549,7 @@ def main():
           f"非空 rarity_region 全部覆盖 regions_zh/regions_en ({set(rr_list)})")
     lib.set_setting("default_region", "GLOBAL")
 
-    dest_en = D / "site_en"
+    dest_en = SITE_OUT / "site_en"
     try:
         i18n.set_lang("en")
         build_site(lib, dest_en)
@@ -573,7 +576,7 @@ def main():
     D2.mkdir(parents=True)
     lib2 = Library(D2)
     lib2.fill_species()
-    dest2 = D2 / "site"
+    dest2 = SITE_OUT / "site_empty"
     ret2 = build_site(lib2, dest2)
     idx2 = (dest2 / "index.html").read_text(encoding="utf-8")
     check('<img class="bg"' not in idx2, "空库 Hero 用渐变(不虚构图片)")
@@ -693,7 +696,7 @@ def main():
           "无保留/4★ 时首页不渲染精选作品区块")
     lib.set_pick([pids[1]], "keep")
     lib.set_rating([pids[2]], 4)
-    dest_fw = D / "site_fw"
+    dest_fw = SITE_OUT / "site_fw"
     build_site(lib, dest_fw)
     g_fw = json.loads((dest_fw / "gallery.json").read_text(encoding="utf-8"))
     fw = g_fw.get("featured") or []
@@ -747,7 +750,7 @@ def main():
           "app.js 灯箱一律取 1920 大图(bigSrc)")
     h_p0 = hashes[pids[0]]
     lib.set_pick([pids[0]], "pending")
-    dest_m4 = D / "site_m4"
+    dest_m4 = SITE_OUT / "site_m4"
     ret_m4 = build_site(lib, dest_m4)
     g_m4 = json.loads((dest_m4 / "gallery.json").read_text(encoding="utf-8"))
     check(h_p0 not in set(g_m4["photos_by_h"]), "待定片不出现在站点数据")
@@ -1042,7 +1045,7 @@ def main():
     d_a = next(d for d in sd3["days"] if d["d"] == "2026-03-15")
     check(d_a["n"] == 4 and len(d_a["photos"]) == 2,
           f"日墙同口径: n=4, 墙2张 ({d_a['n']}/{len(d_a['photos'])})")
-    dest3 = D3 / "site"
+    dest3 = SITE_OUT / "site_burst"
     build_site(lib3, dest3)
     tml3 = (dest3 / "timeline.html").read_text(encoding="utf-8")
     mwalls3 = re.findall(r'<div class="mwall" data-list>(.*?)</div>',

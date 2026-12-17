@@ -63,8 +63,11 @@ def main():
     i18n.set_lang("zh")
 
     D = PROJ / "data/_site_offline"
+    SITE_OUT = PROJ / "data/_site_offline_out"
     if D.exists():
         shutil.rmtree(D)
+    if SITE_OUT.exists():
+        shutil.rmtree(SITE_OUT)
     D.mkdir(parents=True)
     srv = None
     page = None
@@ -105,7 +108,7 @@ def main():
         lib.conn.commit()
 
         from app.core.static_site import build_site
-        dest = D / "site"
+        dest = SITE_OUT / "site"
         build_site(lib, dest)
         creator = (lib.copyright_defaults_get() or {}).get("creator") or ""
         want_title = f"{creator} · BirdTrace"

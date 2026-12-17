@@ -229,6 +229,8 @@ def main() -> int:
         work_fail = td / ".inject_work"
         work_fail.mkdir()
         (work_fail / "new.txt").write_text("new", encoding="utf-8")
+        (work_fail / ss.SITE_MARKER_NAME).write_text(
+            json.dumps(ss._site_marker_doc()), encoding="utf-8")
         orig_rename = os.rename
         calls = {"n": 0}
 

@@ -50,7 +50,7 @@ SITE_SHELL_FILES = (
     "about.html", "404.html", "style.css", "app.js", "gallery.js",
     "gallery.json", "manifest.webmanifest", "sw.js", "robots.txt",
     "sitemap.xml", "_redirects", "favicon-32.png", "favicon-180.png",
-    "icon-192.png", "icon-512.png",
+    "icon-192.png", "icon-512.png", ".birdtrace-site.json",
 )
 IMAGE_TIERS = ("256", "640", "1280", "1920")
 
