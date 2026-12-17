@@ -150,6 +150,51 @@ def test_p2_01_fingerprint(base: Path):
     lib3.close()
 
 
+def test_relink_dirty(base: Path):
+    """NA-01: 重链到已移动目录后不得留下不存在的旧目录 dirty（否则退出误报且无法清除）。"""
+    print("\n[1b] 重链 dirty：旧目录不存在不标脏 / 旧目录仍存在仍双向标脏")
+    from app.db import Library
+    import app.media as media
+    work = base / "relink_move"
+    src = work / "orig"
+    src.mkdir(parents=True)
+    f = src / "x.jpg"
+    f.write_bytes(b"\xff\xd8" + b"R" * 300 + b"\xff\xd9")
+    lib = Library(base / "lib_relink_dirty")
+    pid = lib.add_photo(str(f), media.file_hash(f), f.stat().st_size,
+                        f.stat().st_mtime, 10, 10, 0)
+    lib.conn.commit()
+    # 模拟导入时 importer 已把旧目录标为 dirty（verify_relink 的真实路径）
+    lib._mark_dirty_tx(photo_ids=[pid], commit=True)
+    moved = work / "moved"
+    shutil.move(str(src), str(moved))
+    n = lib.relink_photos(moved)
+    dirty = set(lib._sidecar_dirty_load())
+    check(n == 1 and str(src) not in dirty and str(moved) in dirty,
+          f"旧目录已移动不存在：relink_photos 不标旧目录 dirty，只标新目录 ({dirty})")
+    rep = lib.flush_sidecars_detailed()
+    check(rep.get("dirty_left") == 0 and not rep.get("errors"),
+          f"重链后 flush 清除新目录 dirty，无旧目录不存在残留 ({rep})")
+    # 旧目录仍存在（单个文件被移走/重链）：保持双向标脏，兼容 BT-FS-002
+    src2 = work / "old_exists"
+    dst2 = work / "new_exists"
+    src2.mkdir()
+    dst2.mkdir()
+    f2 = src2 / "y.jpg"
+    f2.write_bytes(b"\xff\xd8" + b"S" * 300 + b"\xff\xd9")
+    pid2 = lib.add_photo(str(f2), media.file_hash(f2), f2.stat().st_size,
+                         f2.stat().st_mtime, 10, 10, 0)
+    lib.conn.commit()
+    f2.unlink()
+    g2 = dst2 / "y.jpg"
+    g2.write_bytes(b"\xff\xd8" + b"S" * 300 + b"\xff\xd9")
+    ok = lib.relink_one(pid2, str(g2), media.file_hash(g2))
+    dirty2 = set(lib._sidecar_dirty_load())
+    check(ok == 1 and str(src2) in dirty2 and str(dst2) in dirty2,
+          f"旧目录仍存在：relink_one 继续双向标脏 ({dirty2})")
+    lib.close()
+
+
 def test_p2_02_undo(base: Path):
     print("\n[2] P2-02 批量撤销全有或全无 + 故障注入")
     from app.db import Library
@@ -365,6 +410,7 @@ def main() -> int:
     base = Path(tempfile.mkdtemp(prefix="bt_p2_"))
     try:
         test_p2_01_fingerprint(base)
+        test_relink_dirty(base)
         test_p2_02_undo(base)
         test_p2_05_frontend(base)
         test_p2_06_diag(base)

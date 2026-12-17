@@ -2858,6 +2858,45 @@ class Library:
             self.conn.commit()
         return len(new)
 
+    def _drop_unreferenced_missing_dirty_tx(self, old_dirs):
+        """NA-01: 重链后清理已不存在且无任何照片引用的旧目录 dirty。
+
+        仅删除同时满足“目录已不存在”且“photos.path/raw_path 不再引用该目录”
+        的 dirty 条目；不触碰仍存在目录、驱动离线目录或其他照片仍在引用的目录。
+        """
+        cand = {d for d in (old_dirs or []) if d}
+        if not cand:
+            return
+        try:
+            missing = {d for d in cand if not Path(d).is_dir()}
+        except OSError:
+            return
+        if not missing:
+            return
+        dirty = set(self._sidecar_dirty_load())
+        if not (dirty & missing):
+            return
+        refs = set()
+        for r in self.conn.execute("SELECT path, raw_path FROM photos"):
+            for col in ("path", "raw_path"):
+                p = r[col]
+                if p:
+                    refs.add(os.path.normcase(os.path.normpath(
+                        os.path.dirname(p))))
+        gens = self._sidecar_dirty_gens_load()
+        new_dirty = set()
+        new_gens = dict(gens)
+        changed = False
+        for d in dirty:
+            nd = os.path.normcase(os.path.normpath(d))
+            if d in missing and nd not in refs:
+                new_gens.pop(d, None)
+                changed = True
+                continue
+            new_dirty.add(d)
+        if changed or new_gens != gens:
+            self._sidecar_dirty_save(new_dirty, new_gens)
+
     def _sidecar_touch(self, photo_ids=None, record_id=None, spot_id=None,
                        paths=None):
         """兼容壳：解析受影响目录并持久标记 dirty。内部调用点已改为同事务
@@ -3025,6 +3064,7 @@ class Library:
         relinked = 0
         taken: set[Path] = set()
         touched_dirs: list[str] = []
+        missing_old_dirs: list[str] = []
         rows = self.conn.execute(
             "SELECT id, path, file_hash, size, is_video, raw_path FROM photos"
         ).fetchall()
@@ -3092,10 +3132,23 @@ class Library:
                             break
                     except OSError:
                         continue
-            self._mark_dirty_tx(paths=[old_path, str(target)])
-            touched_dirs.append(str(Path(old_path).parent))
+            # NA-01: 旧目录已被移动/不存在时不再把它标为 dirty（否则退出/启动会
+            # 永久提示 folder missing 且重试无法清除）；旧目录仍存在时维持双向标脏。
+            dirty_paths = [str(target)]
+            old_dir = str(Path(old_path).parent)
+            try:
+                if Path(old_path).parent.is_dir():
+                    dirty_paths.insert(0, old_path)
+                else:
+                    missing_old_dirs.append(old_dir)
+            except OSError:
+                missing_old_dirs.append(old_dir)
+            self._mark_dirty_tx(paths=dirty_paths)
+            touched_dirs.append(old_dir)
             touched_dirs.append(str(target.parent))
             relinked += 1
+        if missing_old_dirs:
+            self._drop_unreferenced_missing_dirty_tx(missing_old_dirs)
         self.conn.commit()
         if relinked:
             self.invalidate_file_status()
@@ -4071,8 +4124,22 @@ class Library:
                 "UPDATE photos SET path=?, missing=0 WHERE id=?",
                 (new_path, photo_id))
         old_path = r["path"]
-        # BT-FS-002: 重链后同步 Sidecar 脏标记（与业务更新同事务提交）
-        self._mark_dirty_tx(paths=[old_path, new_path])
+        # BT-FS-002: 重链后同步 Sidecar 脏标记（与业务更新同事务提交）。
+        # NA-01: 旧目录已不存在时只标新目录，避免残留无法 flush 的 dirty；
+        # 旧目录仍存在时继续双向标脏以更新旧目录 sidecar。
+        dirty_paths = [new_path]
+        old_dir = str(Path(old_path).parent)
+        old_dir_missing = False
+        try:
+            if Path(old_path).parent.is_dir():
+                dirty_paths.insert(0, old_path)
+            else:
+                old_dir_missing = True
+        except OSError:
+            old_dir_missing = True
+        self._mark_dirty_tx(paths=dirty_paths)
+        if old_dir_missing:
+            self._drop_unreferenced_missing_dirty_tx([old_dir])
         self.conn.commit()
         self.invalidate_file_status()
         return 1
