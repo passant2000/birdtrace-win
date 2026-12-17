@@ -41,8 +41,19 @@
 5. 导入期逐张入队每次重写完整待办 JSON（O(N×列表)），2000 条约 353KB；消费侧已按 64 条批量移除。超大单批（>1 万张）的入队总耗时未单独固化进测试。
 6. 未跑 150+ 全量回归（按任务要求只跑受影响回归+静态检查+CI）；未合并 main、未打 tag、未建 Release。
 
-## 五、状态
+## 五、独立复核反馈的定点返修（A4 ref 模式事务闭环）
 
-- 分支 `review/sidecar-consistency-fix` 已推送 origin（tracking 已设）；工作树干净。
-- 未触碰 `D:/tmp2/birdtrace-win` 与任何真实照片库。
-- 等待独立复核与负责人对 1.0 RC 的验收决定。
+独立复核确认 A1/A2/A3/B1/B2 与 A4 主体后，指出一个必须修的缺口：ref 模式（`importer.py` 中 `jop is None`，无 ops_journal 兜底）下，`add_photo` 独立提交、待办另开事务——待办写入异常或两步之间崩溃会留下"已入库但无回填待办"的孤立照片。主代理核实属实后定点返修：
+
+- `app/db.py`：`Library.add_photo` 增加仅限关键字参数 `commit: bool = True`（默认值保持全部既有调用方兼容；app 代码唯一调用方即 importer）。
+- `app/core/importer.py`：ref 路径改为单事务 `BEGIN IMMEDIATE → add_photo(commit=False) → _sidecar_import_pending_add(commit=False) → commit`；任何异常（含 BaseException）回滚后按 `_StageError("db")` 进 `stats["failed"]/failures`（不再只是 warning）；`imported/fr_by_pid/known` 只在提交成功后更新；copy/move 路径原 journal/`pending_ok` 机制分毫未动。
+- 新测试 `tools/verify_ref_import_sidecar_txn.py`（真实 SQLite 磁盘库 + 重启新 Library 实例）：10/0 PASS，覆盖 (a) 正常同事务持久化 (b1) 待办写入异常无照片残留 (b2) 状态 unknown 无残留且保留原值+证据 (c) 插入与待办之间 SimCrash → 重启无孤立 (d) 待办持久化后崩溃 → 重启补回标注 (e) 幂等不重复、不覆盖人工编辑。
+- 返修提交 `639d368181de3d489f1474b142f62905968d98de`；CI run `50182684601` 三 job 全绿（head_sha 核对一致）。
+
+主代理独立复跑确认：`verify_ref_import_sidecar_txn` 10/0、`verify_sidecar_consistency_crash` 32/0（A1–A4 未回退）、`verify_b3_journal_importer`（D: 基目录）24/0（copy/move journal 未削弱）。
+
+## 六、状态
+
+- 分支 `review/sidecar-consistency-fix` 已推送 origin（tracking 已设）；工作树干净；最终代码提交 `639d368181de3d489f1474b142f62905968d98de`。
+- 未触碰 `D:/tmp2/birdtrace-win` 与任何真实照片库；未合并 main、未打 tag、未建 Release。
+- 整改与定点返修全部完成，**暂停，交回独立复核**；不自行宣布 1.0 RC 验收通过。
