@@ -2,7 +2,7 @@
   "branch": "review/sidecar-consistency-fix",
   "runs": [
     {
-      "label": "A1-A4/B1/B2 主整改（最终代码提交 452cd3a）",
+      "label": "主整改轮 CI 对应提交（验证证据文档提交，代码改动已包含在该提交树中）",
       "head_sha": "452cd3aafde0a3d5b274eacefe673a27ebdde478",
       "run_id": 50097593833,
       "event": "push",

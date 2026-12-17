@@ -30,7 +30,7 @@
 
 ## 三、CI
 
-- 主整改轮：代码提交 `452cd3a` run `50097593833`（https://github.com/passant2000/birdtrace-win/actions/runs/50097593833），三 job 全部 success。
+- 主整改轮 CI 对应提交：`452cd3a` run `50097593833`（https://github.com/passant2000/birdtrace-win/actions/runs/50097593833），三 job 全部 success；`452cd3a` 本身是验证证据文档提交，CI 检查的是包含此前 A1–A4/B1/B2 代码改动（`9fa6341`/`b098bab`）的提交树。
 - 返修轮：业务代码返修提交 `639d368` run `50182684601`（https://github.com/passant2000/birdtrace-win/actions/runs/50182684601），三 job 全部 success（head_sha 已逐一核对）。
 - 元数据：`raw/ci_metadata.json`（含两轮 run）。
 
