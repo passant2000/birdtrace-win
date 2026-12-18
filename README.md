@@ -6,30 +6,38 @@
 
 简体中文 | [English](README_EN.md)
 
-**本地优先的拍鸟人工作台——识别准、不动原图、数据跟着照片走、一键成片**。
+**本地优先的拍鸟人工作台——识别准、默认不搬原图、数据跟着照片走、一键成片**。
 A local-first workbench for bird photographers: accurate on-device ID,
-originals untouched, data that travels with your photos, one-click
-polished output.
+reference-in-place import by default, data that travels with your photos,
+one-click polished output.
 
-- **识别准**：识别全程在本机完成、不联网——检测 → 裁剪 → 分类 →
-  地区×月份先验重排；11171 种图鉴配中文名，把握度低自动进**待复核**，
-  从 Top5 候选里确认或纠正。
-- **不动原图**：默认导入方式是「引用原位置（文件不动）」，原始照片
-  不移动、不修改；只有设置页里两个**默认关闭**的写回开关（星级写回、
-  XMP 鸟种写回），首次开启都会弹确认，之后才会改照片文件。
+- **识别准**：识别核心在本机完成，不依赖在线识别服务——检测 → 裁剪 →
+  分类 → 地区×月份先验重排；11171 种图鉴配中文名，把握度低自动进
+  **待复核**，从 Top5 候选里确认或纠正。地图瓦片、迁徙图数据、云端
+  同步、检查更新等联网功能按需访问网络，见下文说明。
+- **默认不搬原图**：默认导入方式是「引用原位置」，导入时不移动原照片；
+  复制模式保留源文件，移动模式会改变原照片位置。只有用户主动开启
+  设置页里两个**默认关闭**的写回开关（星级写回、XMP 鸟种写回；首次
+  开启会弹确认），才会修改照片文件；重命名、移动、隔离区等操作也只在
+  用户主动发起时按所选模式执行。
 - **数据跟着照片走**：确认的鸟种、无鸟标记、星级、鸟点（名+经纬度）
-  存在照片文件夹旁的 `.birdtrace.json` 里，照片文件夹拷到哪标注跟到哪
-  （作品集是库内策展，不随这个文件走）。
+  存在照片文件夹旁的 `.birdtrace.json` 里（SQLite 图库数据库是工作
+  数据源，该文件是随文件夹携带的镜像/同步与恢复机制）；照片文件夹
+  拷到哪，标注副本跟到哪（作品集是库内策展，不随这个文件走）。
 - **一键成片**：单张/批量分享卡、今日收获卡、A4 年度年鉴 PDF、双语
   静态展示站（本地输出，或用你自己的 Cloudflare 凭据同步到云端）、
   照片导出与 eBird 兼容 CSV，都是界面里的现成入口。
 
 **BirdTrace for Windows** is a local-first desktop app for bird photographers:
-offline AI bird species ID, culling with star ratings and
+on-device AI bird species ID, culling with star ratings and
 keep/pending/reject marks, a life list with a year-in-review, share cards,
-a static website exporter and a printable yearbook PDF. Recognition runs
-100% on your machine — photos never leave it unless you explicitly publish
-them. Full English documentation: [README_EN.md](README_EN.md).
+a static website exporter and a printable yearbook PDF. Core recognition
+runs on your machine without an online recognition service; online features
+such as map tiles, migration data, cloud sync and update checks access the
+network when used. Photos are not uploaded automatically; cloud sync or
+manual sharing sends content only when you initiate it — see
+[docs/PRIVACY.md](docs/PRIVACY.md). Full English documentation:
+[README_EN.md](README_EN.md).
 
 ---
 
@@ -40,9 +48,11 @@ them. Full English documentation: [README_EN.md](README_EN.md).
 **保留 / 待定 / 拒绝** 三态标记选出代表作，沉淀成**观鸟生涯**（个人首见、
 年度回顾、年鉴），一键做出**分享卡、个人展示网站和可打印的年度年鉴**。
 
-- 照片和标注全部留在本机，识别不联网、无账号、无遥测；
+- 照片和标注默认存储在本机；核心识别不依赖在线服务，核心功能无需账号。
+  联网功能按需访问网络，数据范围见 [docs/PRIVACY.md](docs/PRIVACY.md)；
 - 中文界面为主（可切英文），11171 种图鉴配中文名/拼音搜索；
-- 绿色便携版，解压即用，原始照片永不移动、修改或删除。
+- 绿色便携版，解压即用；默认引用导入不移动原图，复制/移动与写回、
+  重命名、隔离区等操作按用户主动选择执行。
 
 ## 核心能力
 
@@ -112,9 +122,14 @@ them. Full English documentation: [README_EN.md](README_EN.md).
 
 ## 下载与快速开始
 
-1. 到 [Releases](https://github.com/passant2000/birdtrace-win/releases)
-   下载 **portable zip**（预发布同样出现在列表里，带 Pre-release 标签，
-   认准最新的即可），解压即用——没有安装器，不写注册表。
+1. 推荐当前公开候选版 **[BirdTrace 1.0.0 RC1](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0-rc.1)**
+   （附件 `BirdTrace-1.0.0-rc2-public-portable-win64.zip`）。RC1 是公开候选版
+   （Pre-release），**不是正式稳定版**；使用前请先备份照片库和数据库（见
+   [RC1 发布说明](packaging/发布说明-1.0.0-rc-公开版.md)）。附件名中的 `rc2`
+   是该构建产物沿用至 RC1 Release 的历史构建标识，ZIP 未改名、未重建。
+   历史测试版本（如 test12、test13）仅供追溯，不是新用户首选。到
+   [Releases](https://github.com/passant2000/birdtrace-win/releases)
+   可查看全部版本；下载 portable zip 解压即用——没有安装器，不写注册表。
 2. 系统要求：**Windows 10 / 11，x64**。
 3. 解压到任意**可写**文件夹（例如 `D:\BirdTrace`），别放在 Program Files
    这类需要管理员权限的目录；双击 `鸟迹BirdTrace.exe` 启动。
@@ -122,8 +137,8 @@ them. Full English documentation: [README_EN.md](README_EN.md).
    **首次打开会慢几十秒**，属正常，之后就是秒开；启动后还会后台补算
    缩略图与 AI 美学分，不影响使用。
 5. 照片库默认建在 `文档\BirdTraceWin`（数据库 + 缩略图 + 自动备份），
-   可用启动参数 `--library <照片库目录>` 换位置；导入时选"引用原位置"
-   则原始照片一律不动。
+   可用启动参数 `--library <照片库目录>` 换位置；导入时选「引用原位置」
+   则导入过程不移动原照片；星级/XMP 写回只在手动开启后才会修改文件。
 6. 默认地图是免 Key 的高德栅格瓦片，切到高德 JS 引擎或用地名搜索才需要
    在设置页自填高德 Key（源码与公开构建不内置任何 Key）；网站"同步到云端"
    需自填 Cloudflare 凭据；迁徙地图不用填任何凭据：数据来自
@@ -192,9 +207,10 @@ python -m venv .venv
 
 ## 隐私与数据
 
-识别与美学评分 100% 本地推理，照片不自动上传，无遥测。哪些功能会在
-什么时机访问什么服务、标注数据（含鸟点经纬度）存在哪、把照片文件夹
-打包分享时会带上什么，一页纸说清：见 [docs/PRIVACY.md](docs/PRIVACY.md)。
+识别与美学评分在本机推理，照片不会自动上传，核心功能无需账号。哪些
+功能会在什么时机访问什么服务、标注数据（含鸟点经纬度）存在哪、把
+照片文件夹打包分享时会带上什么，一页纸说清：见
+[docs/PRIVACY.md](docs/PRIVACY.md)。
 
 ## 参与贡献
 

@@ -7,35 +7,46 @@
 [简体中文](README.md) | English
 
 **A local-first workbench for bird photographers — accurate on-device ID,
-originals untouched, data that travels with your photos, one-click polished
-output.**
+reference-in-place import by default, data that travels with your photos,
+one-click polished output.**
 
-- **Accurate ID**: recognition runs entirely on your machine, offline —
-  detect → crop → classify → region-by-month re-ranking; an 11,171-species
-  field guide with Chinese names; low-confidence hits land in the
-  **review queue**, where you confirm or correct them from the Top-5
-  candidates.
-- **Originals untouched**: the default import mode is "reference in place"
-  (files stay where they are). Only two **off-by-default** write-back
-  switches in Settings (star-rating write-back, XMP species write-back)
-  ever modify photo files — both ask for confirmation the first time you
-  turn them on.
+- **Accurate ID**: core recognition runs on your machine without an online
+  recognition service — detect → crop → classify → region-by-month
+  re-ranking; an 11,171-species field guide with Chinese names;
+  low-confidence hits land in the **review queue**, where you confirm or
+  correct them from the Top-5 candidates. Online features such as map
+  tiles, migration data, cloud sync and update checks access the network
+  when used (see below).
+- **Reference-in-place by default**: the default import mode is "reference
+  in place" and does not move originals during import; Copy keeps source
+  files, while Move changes the original's location. Photo files are
+  modified only when you explicitly turn on the two **off-by-default**
+  write-back switches in Settings (star-rating write-back, XMP species
+  write-back; both ask for confirmation the first time); rename, move,
+  quarantine and similar operations run only when you explicitly start
+  them in the chosen mode.
 - **Data travels with your photos**: confirmed species, no-bird marks,
   star ratings and locations (name + coordinates) live in a hidden
-  `.birdtrace.json` next to your photo folders — copy the folder and the
-  annotations come along (portfolios are curated inside the library and
-  don't travel with this file).
+  `.birdtrace.json` next to your photo folders (the SQLite library
+  database is the working data source; this file is a mirror/sync and
+  recovery mechanism carried with the folder) — copy the folder and the
+  annotation copy comes along (portfolios are curated inside the library
+  and don't travel with this file).
 - **One-click output**: single/batch share cards, a "today's haul" card,
   an A4 yearbook PDF, a bilingual static showcase site (local output, or
   publish it to the cloud with your own Cloudflare credentials), photo
   export and eBird-compatible CSV — all one click away in the UI.
 
-BirdTrace for Windows is a local-first desktop app for bird photographers:
-offline AI bird species ID, culling with star ratings and
-keep/pending/reject marks, a life list with a year in review, share cards,
-a static website exporter and a printable yearbook PDF. Recognition runs
-100% on your machine — photos never leave it unless you explicitly publish
-them. 中文文档：[README.md](README.md)。
+BirdTrace for Windows is a local-first Windows desktop app for bird
+photographers: on-device AI bird species identification, culling with star
+ratings and keep/pending/reject marks, a life list with a year in review,
+share cards, a personal static showcase site and a printable yearbook PDF.
+Core recognition runs on your machine without an online recognition service;
+online features such as map tiles, migration data, cloud sync and update
+checks access the network when used. Photos are not uploaded automatically;
+cloud sync or other user-initiated actions such as manual sharing send the
+relevant content, as described in [docs/PRIVACY.md](docs/PRIVACY.md). Chinese
+documentation: [README.md](README.md).
 
 ---
 
@@ -48,12 +59,15 @@ marks, and build up your **birding life list** (first sightings, a year in
 review, a printed yearbook) — then turn it all into **share cards, a
 personal showcase website and a printable yearbook** with one click.
 
-- Photos and annotations stay on your machine: recognition is offline,
-  no account, no telemetry;
+- Photos and annotations are stored locally by default; core recognition
+  does not depend on an online service, and core features need no account.
+  Online features access the network when used — see
+  [docs/PRIVACY.md](docs/PRIVACY.md);
 - Chinese-first UI (English available); the 11,171-species field guide
   supports search by Chinese name, pinyin, scientific name and English name;
-- Portable — unzip and run; your original photos are never moved,
-  modified or deleted.
+- Portable — unzip and run; default reference import leaves originals in
+  place, while copy/move modes and write-back, rename and quarantine
+  operations follow explicit user actions.
 
 ## Core features
 
@@ -141,10 +155,19 @@ click.
 
 ## Download & quick start
 
-1. Grab the **portable zip** from
-   [Releases](https://github.com/passant2000/birdtrace-win/releases)
-   (pre-releases show up in the same list with a Pre-release label — just
-   take the latest one). No installer, nothing written to the registry.
+1. The recommended build is the current public candidate
+   **[BirdTrace 1.0.0 RC1](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0-rc.1)**
+   (asset `BirdTrace-1.0.0-rc2-public-portable-win64.zip`). RC1 is a
+   **pre-release candidate, not a formal stable release**; back up your
+   photo library and database before use (see the
+   [RC1 release notes](packaging/发布说明-1.0.0-rc-公开版.md)). The `rc2`
+   in the asset filename is the historical build identifier retained for
+   the RC1 Release; the ZIP was not renamed or rebuilt. Historical test
+   builds (such as test12 and test13) are for traceability only and are
+   not the first choice for new users. See
+   [Releases](https://github.com/passant2000/birdtrace-win/releases) for
+   all versions; download the portable zip and unzip — no installer, no
+   registry entries.
 2. Requirements: **Windows 10 / 11, x64**.
 3. Unzip into any **writable** folder (for example `D:\BirdTrace`) — not
    Program Files or any other admin-protected location — and double-click
@@ -157,7 +180,8 @@ click.
 5. Your photo library lives at `Documents\BirdTraceWin` by default
    (database + thumbnail cache + automatic backups). Pass
    `--library <folder>` at startup to use a different location. Import
-   with "reference in place" and your originals are never touched.
+   with "reference in place" and the import does not move your originals;
+   star/XMP write-back modifies files only after you explicitly enable it.
 6. The default map uses AMap raster tiles **without a key**. You only need
    your own AMap key (entered in Settings) if you switch to the AMap JS
    map engine or use place-name search — neither the source code nor
@@ -168,7 +192,7 @@ click.
    downloaded per species when you open a migration map (no account, no
    authentication); if the service is unavailable, only the migration
    layer is affected. None of the above is required for identification and
-   other offline features.
+   other local features.
 
 ## Checking for updates
 
@@ -229,8 +253,10 @@ python -m venv .venv
   (excludes the local credentials module; the package contains no keys at
   all), then verify it with
   `.venv/Scripts/python.exe -X utf8 tools/assert_pkg_100.py --public`.
-  Both builds share the same output directory — delete `packaging/dist`
-  before switching from one to the other.
+  The public build output goes to `packaging/dist-public/birdtrace/`
+  (build directory `packaging/build-public/`), separate from the personal
+  build's `packaging/dist/birdtrace/` (build directory `packaging/build/`),
+  so you do not need to delete the personal build output first.
 - **Public builds must never embed credentials**: personal credentials
   live only in the build machine's local `app/core/credentials_local.py`
   (gitignored, never committed). A fresh clone doesn't have the file —
@@ -241,11 +267,11 @@ python -m venv .venv
 
 ## Privacy & data
 
-Identification and aesthetic scoring run 100% locally, photos are never
-uploaded automatically, and there is no telemetry. Which features reach
-out to which services and when, where your annotations (including
-location coordinates) are stored, and what gets bundled when you share a
-zipped photo folder — all explained in one page:
+Identification and aesthetic scoring run locally on your machine; photos
+are not uploaded automatically, and core features need no account. Which
+features reach out to which services and when, where your annotations
+(including location coordinates) are stored, and what gets bundled when
+you share a zipped photo folder — all explained in one page:
 [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Contributing
