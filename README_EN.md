@@ -69,6 +69,8 @@ personal showcase website and a printable yearbook** with one click.
   place, while copy/move modes and write-back, rename and quarantine
   operations follow explicit user actions.
 
+**Product principles**: simplicity first, restraint in adding features. Get the existing core workflows right first; new features need a real user need and are weighed against user value, understanding cost, operating cost and long-term maintenance cost; common features should be easy to find, low-frequency advanced features tucked away; feature count is not a goal. See [project governance](docs/PROJECT_GOVERNANCE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for the full principles, architecture red lines and contribution rules (Chinese documents).
+
 ## Core features
 
 - **On-device identification**: detect → crop → classify → region-by-month

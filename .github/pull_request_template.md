@@ -5,6 +5,7 @@
 - [ ] 三个静态检查无新增命中：`check_undef_names.py` / `check_dead_code.py` / `check_i18n_static.py`
 - [ ] 没有提交密钥、个人数据、真实图库路径（`tools/check_secrets.py` 0 命中）
 - [ ] 未改动识别管线冻结文件（`app/ai/**`、`app/core/worker.py`、`app/core/aesthetic_worker.py`）
+- [ ] 如涉及数据库、Sidecar 或照片文件操作：已在说明里写清影响、验证和恢复方式
 
 ### 说明
 

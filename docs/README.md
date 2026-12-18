@@ -6,10 +6,17 @@
 
 - [README.md](../README.md)（中文主文档）
 - [README_EN.md](../README_EN.md)（English README）
+- [使用说明（包内手册，即《使用指南》）](../packaging/使用说明.txt) · [使用指南](../packaging/使用指南.txt)
 - [BirdTrace 1.0.0 RC1 公开版发布说明](../packaging/发布说明-1.0.0-rc-公开版.md)
+- [BirdTrace 1.0.0-test13 公开版发布说明（历史）](../packaging/发布说明-1.0.0-test13-公开版.md)
 - [更新记录](../packaging/更新记录.txt)
 - [隐私说明](PRIVACY.md)
 - [参与贡献](../CONTRIBUTING.md) · [安全策略](../SECURITY.md) · [许可证](../LICENSE) · [第三方声明](../NOTICE.md)
+
+## 项目治理
+
+- [项目治理规范](PROJECT_GOVERNANCE.md)：项目定位、最高产品原则、架构红线、需求准入、风险分级与执行原则。
+- [发布流程（维护者）](RELEASING.md)：版本号规则、发布检查与发布后处理。
 
 ## 1.0 RC1 发布与验收材料
 
