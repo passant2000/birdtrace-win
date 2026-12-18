@@ -180,8 +180,10 @@ python -m venv .venv
 - 打**公开包**（发布用）：`.venv/Scripts/python.exe -X utf8
   packaging/make_release.py --public`（排除本机凭据模块，包内不含
   任何 Key），发布前必须再跑 `.venv/Scripts/python.exe -X utf8
-  tools/assert_pkg_100.py --public`；两种构建输出目录相同，换打另一种前
-  先删掉 `packaging/dist`。
+  tools/assert_pkg_100.py --public`；公开构建产物在
+  `packaging/dist-public/birdtrace/`（构建目录 `packaging/build-public/`），
+  与个人构建的 `packaging/dist/birdtrace/`（构建目录 `packaging/build/`）
+  相互隔离，不需要先删除个人构建产物。
 - **公开构建不得内嵌凭据**：个人凭据只放在构建机本地的
   `app/core/credentials_local.py`（已 gitignore，不入仓库）；fresh clone
   没有它，默认值为空、构建照常成功。
