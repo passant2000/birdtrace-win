@@ -12,10 +12,10 @@ index 6ecf447..dcff20f 100644
  | Pillow | 13.0.0 | MIT-CMU | requirements.txt |
 diff --git a/app/core/share_video.py b/app/core/share_video.py
 new file mode 100644
-index 0000000..4ef1fd6
+index 0000000..732f886
 --- /dev/null
 +++ b/app/core/share_video.py
-@@ -0,0 +1,1689 @@
+@@ -0,0 +1,1704 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频核心合成 + 编码模块（阶段 2，2026-12-19）。
 +
@@ -45,7 +45,7 @@ index 0000000..4ef1fd6
 +  · 开录后等第一个 readyToSendVideoFrame；按 30fps 节拍送帧；sendVideoFrame
 +    返回 False 时背压重试（超时判失败）；结束先 setVideoFrameInput(None)
 +    再 rec.stop()；worker 内 0ms 延迟清理（不在 stop 回调里同步销毁）；
-+  · 先写同目录 `<output>.part.mp4`，成功后 os.replace 原子落定；取消/失败
++  · 先写同目录 `<output>.part.mp4`，成功后 os.rename 原子不覆盖落定；取消/失败
 +    删除临时文件；取消/就绪/停止/看门狗均有超时兜底；
 +  · 帧按需生成一帧送一帧释放，模糊背景按当前照片缓存（最多 2 张，用完即弃）。
 +
@@ -1273,7 +1273,7 @@ index 0000000..4ef1fd6
 +    def _finalize_output(self) -> tuple[bool, str, bool, str]:
 +        """落定输出文件; 返回 (ok, message, cleanup_complete, tmp_leftover)。
 +
-+        · 成功: os.replace 原子落定, 临时文件随之消失;
++        · 成功: os.rename 原子不覆盖落定, 临时文件随之消失;
 +        · 失败/取消: 删除临时文件, 删除失败明确记录在 errors/message;
 +        · 目标路径已存在时拒绝覆盖(保留原文件, 删除临时文件)。
 +        """
@@ -1318,9 +1318,24 @@ index 0000000..4ef1fd6
 +        if out_exists:
 +            self._message = f"输出文件已存在，拒绝覆盖: {out}"  # i18n:ok
 +            return _fail(self._message, "目标已存在")  # i18n:ok
++        # 真正的不覆盖保证靠 os.rename(Windows MoveFile 语义): 目标在检查后
++        # 出现仍会抛 FileExistsError 且不覆盖; 不能用 os.replace(会覆盖)。
++        # tmp = out + ".part.mp4", 同目录同卷, rename 不跨盘。
 +        try:
-+            os.replace(str(tmp), str(out))
++            os.rename(str(tmp), str(out))
++        except FileExistsError:
++            self._message = f"输出文件已存在，拒绝覆盖: {out}"  # i18n:ok
++            return _fail(self._message, "目标已存在")  # i18n:ok
 +        except Exception as e:
++            if isinstance(e, OSError):
++                try:
++                    appeared = os.path.lexists(str(out))
++                except Exception:
++                    appeared = False
++                if appeared:
++                    self._message = (f"输出文件已存在，拒绝覆盖: "  # i18n:ok
++                                     f"{out}")
++                    return _fail(self._message, "目标已存在")  # i18n:ok
 +            self._message = (f"输出文件落定失败: "  # i18n:ok
 +                             f"{type(e).__name__}: {e}")
 +            return _fail(self._message, "落定失败")  # i18n:ok
@@ -3470,10 +3485,10 @@ index fb4d296..1ecb15c 100644
                  dlgs.append(("export", ExportDialog(lib, win)))
 diff --git a/tools/verify_share_video_compose.py b/tools/verify_share_video_compose.py
 new file mode 100644
-index 0000000..ff42147
+index 0000000..fab01a2
 --- /dev/null
 +++ b/tools/verify_share_video_compose.py
-@@ -0,0 +1,1443 @@
+@@ -0,0 +1,1542 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频阶段2(核心合成 + 编码)验证。
 +
@@ -3497,7 +3512,8 @@ index 0000000..ff42147
 +    ⑪ 停止超时资源处置: Fake 媒体 + 真实 QThread deleteLater, 断言媒体销毁
 +       线程=worker、清理失败记录 cleanup_complete=False/tmp_leftover;
 +       正常完成/取消/watchdog/stop_timeout 四条路径资源生命周期分别断言;
-+    ⑫ 编码输出目标文件已存在时拒绝覆盖(原文件不变/无 .part.mp4 残留)。
++    ⑫ 编码输出目标文件已存在时拒绝覆盖(原文件不变/无 .part.mp4 残留);
++       目标在 lexists 检查后出现时 os.rename 抛 FileExistsError 仍不覆盖。
 +
 +用法:
 +  QT_QPA_PLATFORM=offscreen <venv>/Scripts/python.exe -X utf8 -B \
@@ -4849,6 +4865,104 @@ index 0000000..ff42147
 +    check(res_ow.get("destroyed_in_worker") is True,
 +          "不覆盖用例: 媒体对象仍在 worker 线程销毁")
 +    check_media_destroyed_signal(life_ow, res_ow, "目标已存在拒绝覆盖")
++
++    # ======================================================================
++    print("\n[12] 目标在检查后出现(竞态): lexists 假阴性 → "
++          "os.rename 抛 FileExistsError 且不覆盖")
++    # ======================================================================
++    race_dir = tmp / "check_then_appear"
++    race_dir.mkdir(parents=True, exist_ok=True)
++    race_out = race_dir / "appearing.mp4"
++    race_part = race_out.with_name(race_out.name + sv.PART_SUFFIX)
++    race_original = b"CREATED-BY-OTHER-TASK-AFTER-LEXISTS-CHECK"
++    race_state = {"out": str(race_out), "fabricated": False,
++                  "rename_calls": []}
++    orig_lexists = os.path.lexists
++    orig_rename = os.rename
++
++    def race_lexists(path):
++        p_ = str(path)
++        if p_ == race_state["out"] and not race_state["fabricated"]:
++            race_state["fabricated"] = True
++            # 模拟 lexists(out) 返回 False(检查时不存在)后, 其他任务在
++            # os.rename 之前创建了目标文件
++            race_out.write_bytes(race_original)
++            return False
++        return orig_lexists(path)
++
++    def race_rename(src, dst):
++        try:
++            return orig_rename(src, dst)
++        except Exception as e:
++            race_state["rename_calls"].append(
++                (str(src), str(dst), type(e).__name__,
++                 getattr(e, "winerror", None), getattr(e, "errno", None)))
++            raise
++
++    os.path.lexists = race_lexists
++    os.rename = race_rename
++    enc_race = sv.ShareVideoEncoder()
++    ev_race = {"progress": [], "finished": [], "error": [], "cancelled": []}
++    enc_race.progress.connect(
++        lambda s_, t_: ev_race["progress"].append((s_, t_)))
++    enc_race.finished.connect(lambda p: ev_race["finished"].append(p))
++    enc_race.error.connect(lambda m: ev_race["error"].append(m))
++    enc_race.cancelled.connect(lambda: ev_race["cancelled"].append(True))
++    try:
++        started_race = enc_race.start(
++            enc_mat, race_out, top_species=enc_top)
++        check(started_race, "竞态用例: start 返回 True")
++        got_race = pump_until(
++            app,
++            lambda: (ev_race["finished"] or ev_race["error"]
++                     or ev_race["cancelled"]),
++            30.0)
++    finally:
++        os.path.lexists = orig_lexists
++        os.rename = orig_rename
++    res_race = dict(enc_race.last_result or {})
++    check(race_state["fabricated"] is True,
++          "竞态用例: lexists(out) 检查时返回 False 并立即创建 out(模拟竞态)")
++    check(got_race and ev_race["error"] and not ev_race["finished"]
++          and not ev_race["cancelled"],
++          f"检查后出现→error 信号(非 finished/cancelled): "
++          f"{truncate(ev_race)}")
++    check(res_race.get("ok") is False,
++          f"检查后出现: 编码器返回失败 (ok={res_race.get('ok')})")
++    check(any("已存在" in str(m) and "拒绝覆盖" in str(m)
++              for m in ev_race["error"]),
++          f"检查后出现: 错误信息明确拒绝覆盖: {ev_race['error'][:1]}")
++    check(race_out.read_bytes() == race_original,
++          f"检查后出现: 竞态创建的原文件字节未被覆盖/破坏"
++          f"(大小 {len(race_original)} bytes)")
++    race_left = sorted(p.name for p in race_dir.iterdir())
++    check(not race_part.exists() and race_left == [race_out.name],
++          f"检查后出现: 无 .part.mp4 残留/无伪装成品 (剩余={race_left})")
++    rename_to_out = [c for c in race_state["rename_calls"]
++                     if c[1] == str(race_out)]
++    check(len(rename_to_out) == 1
++          and rename_to_out[0][0] == str(race_part)
++          and rename_to_out[0][2] == "FileExistsError"
++          and rename_to_out[0][3] == 183,
++          f"检查后出现: os.rename(tmp, out) 真实抛 FileExistsError "
++          f"[WinError 183] 且未覆盖: {rename_to_out}")
++    check(bool(rename_to_out)
++          and Path(rename_to_out[0][0]).parent
++          == Path(rename_to_out[0][1]).parent == race_dir,
++          f"检查后出现: tmp 与 out 同目录 (tmp={race_part.name}, "
++          f"out={race_out.name})")
++    check(res_race.get("cleanup_complete") is True
++          and res_race.get("tmp_leftover") == "",
++          f"检查后出现: cleanup_complete=True, tmp_leftover='' "
++          f"({res_race.get('cleanup_complete')}, "
++          f"{res_race.get('tmp_leftover')!r})")
++    check(not enc_race.is_running and enc_race.wait(100),
++          "竞态用例: 编码线程已退出")
++    life_race = wait_lifecycle(app, enc_race)
++    check(res_race.get("destroyed_in_worker") is True,
++          "竞态用例: 媒体对象仍在 worker 线程销毁")
++    check_media_destroyed_signal(life_race, res_race,
++                                 "目标检查后出现拒绝覆盖")
 +
 +
 +def _on_cancel_progress(enc, ev, sent: int, total: int) -> None:
