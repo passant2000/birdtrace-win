@@ -1,9 +1,16 @@
 # -*- coding: utf-8 -*-
-"""从 birdtrace.apk 一次性提取并转换模型/数据资产。
+"""从 birdtrace.apk 一次性提取 APK 内含的模型/数据资产。
 
-产物:
-  assets/models/BirdTraceRecognitionModel.onnx   识别模型 (直接拷贝, 校验SHA256)
-  assets/models/BirdTraceBirdDetector_FP32.onnx  检测模型 (直接拷贝)
+注意: birdtrace.apk 只含识别模型、FP32 检测模型与数据；YOLO11lSeg 检测、
+TOPIQ 美学、CUB-200 关键点等模型不在 APK 内，需按 docs/MODEL_ASSETS.md 用
+tools/export_yolo_models.py / export_aesthetic_onnx.py / export_keypoint_onnx.py
+准备（完整清单与哈希见 tools/model_assets.json 与 docs/MODEL_ASSETS.md）。
+
+APK 内产物:
+  assets/models/BirdTraceRecognitionModel.onnx   识别模型 FastViT-MA36
+      (直接拷贝并校验 APK manifest SHA-256；随后做 DML 兼容修正:
+       Reshape allowzero=1→0，等价表达，与 tools/dml_fix_model.py A 同法)
+  assets/models/BirdTraceBirdDetector_FP32.onnx  检测模型 YOLO11n (直接拷贝, 校验SHA256)
   assets/data/labels.json           10480类 {i, en, code, sci}
   assets/data/species_catalog.json  11171种图鉴 {code, cn, en, sci, order_cn, family_cn, ...}
   assets/data/geo_prior.sqlite      地理先验库 (直接拷贝)
@@ -11,6 +18,7 @@
   assets/data/model_manifest.properties (留档)
 
 用法: python tools/extract_assets.py [apk路径] [输出目录]
+转换依赖: onnx (仅识别模型 allowzero 等价修正需要; pip install onnx)
 """
 import hashlib
 import json
@@ -22,10 +30,41 @@ from pathlib import Path
 PROJ = Path(__file__).resolve().parent.parent
 APK = Path(sys.argv[1]) if len(sys.argv) > 1 else PROJ.parent / "birdtrace.apk"
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else PROJ / "assets"
+MODEL_MANIFEST = Path(__file__).with_name("model_assets.json")
 
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_model_manifest() -> dict:
+    doc = json.loads(MODEL_MANIFEST.read_text(encoding="utf-8"))
+    return {m["id"]: m for m in doc["models"]}
+
+
+def apply_dml_allowzero_fix(dst: Path) -> int:
+    """与 tools/dml_fix_model.py A 相同的等价修正: Reshape allowzero=1→0。"""
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import onnx
+        from dml_fix_model import do_allowzero
+    except ImportError as exc:
+        sys.exit("缺少转换依赖 onnx，无法做识别模型 DML 兼容修正: "
+                 f"{exc}\n请先执行: .venv/Scripts/python.exe -m pip install onnx")
+    model = onnx.load(str(dst))
+    n = do_allowzero(model)
+    onnx.checker.check_model(model, full_check=False)
+    onnx.save(model, str(dst))
+    return n
 
 
 # ---------- class_mapping_v1.bin (BTRCLS01) ----------
@@ -126,36 +165,68 @@ def main():
         dest.write_bytes(read(name))
         print(f"  {name} -> {dest.name} ({dest.stat().st_size:,} bytes)")
 
-    # 1. 模型直接拷贝
-    print("[1/5] models")
-    dump("assets/recognition/BirdTraceRecognitionModel.onnx",
-         OUT / "models" / "BirdTraceRecognitionModel.onnx")
-    dump("assets/detection/BirdTraceBirdDetector_FP32.onnx",
-         OUT / "models" / "BirdTraceBirdDetector_FP32.onnx")
+    models_meta = load_model_manifest()
+
+    # 1. 模型: APK 直接拷贝 + 校验 + 识别模型 DML 兼容修正
+    print("[1/7] models (APK 内含: 识别 + FP32 检测)")
+    rec_meta = models_meta["recognition"]
+    rec_src = "assets/recognition/BirdTraceRecognitionModel.onnx"
+    rec_data = read(rec_src)
+    rec_apk_sha = sha256(rec_data).lower()
+    expected_apk_rec = rec_meta["source_sha256"].lower()
+    print(f"  verify {rec_src}: {rec_apk_sha[:16]}... "
+          f"[{'OK' if rec_apk_sha == expected_apk_rec else 'MISMATCH!'}]")
+    if rec_apk_sha != expected_apk_rec:
+        sys.exit("APK 内识别模型 SHA-256 与 tools/model_assets.json 不符，"
+                 "请确认 APK 版本（期望 model_version=BirdTraceFastViTMA36_E11_FP32）")
+    rec_dst = OUT / "models" / "BirdTraceRecognitionModel.onnx"
+    rec_dst.write_bytes(rec_data)
+    print(f"  {rec_src} -> {rec_dst.name} ({rec_dst.stat().st_size:,} bytes)")
+    n_fix = apply_dml_allowzero_fix(rec_dst)
+    fixed_sha = sha256_file(rec_dst).lower()
+    canonical_rec_sha = rec_meta["files"][0]["sha256"][0].lower()
+    print(f"  allowzero fix: {n_fix} 处; output sha256={fixed_sha[:16]}... "
+          f"[{'OK' if fixed_sha == canonical_rec_sha else 'MISMATCH!'}]")
+    if fixed_sha != canonical_rec_sha:
+        sys.exit(f"识别模型修正后 SHA-256 不符: {fixed_sha} "
+                 f"(期望 {canonical_rec_sha})")
+
+    fp32_meta = models_meta["detector_fp32"]
+    fp32_src = "assets/detection/BirdTraceBirdDetector_FP32.onnx"
+    fp32_data = read(fp32_src)
+    fp32_sha = sha256(fp32_data).lower()
+    expected_fp32 = fp32_meta["files"][0]["sha256"][0].lower()
+    print(f"  verify {fp32_src}: {fp32_sha[:16]}... "
+          f"[{'OK' if fp32_sha == expected_fp32 else 'MISMATCH!'}]")
+    if fp32_sha != expected_fp32:
+        sys.exit(f"APK 内 FP32 检测模型 SHA-256 不符: {fp32_sha}")
+    fp32_dst = OUT / "models" / "BirdTraceBirdDetector_FP32.onnx"
+    fp32_dst.write_bytes(fp32_data)
+    print(f"  {fp32_src} -> {fp32_dst.name} ({fp32_dst.stat().st_size:,} bytes)")
 
     # 2. manifest 留档 (含SHA256与预处理说明)
-    print("[2/5] manifests")
+    print("[2/7] manifests")
     manifest_text = read("assets/recognition/model_manifest.properties").decode("utf-8")
     (OUT / "data" / "model_manifest.properties").write_text(manifest_text, encoding="utf-8")
     print(manifest_text)
-    # 校验识别模型SHA256
     for line in manifest_text.splitlines():
-        if "sha256" in line.lower() and "=" in line:
-            k, v = line.split("=", 1)
-            if "artifact" in k or "model" in k or "weights" in k:
-                actual = sha256(read("assets/recognition/BirdTraceRecognitionModel.onnx"))
-                status = "OK" if actual.strip().lower() == v.strip().lower() else "MISMATCH!"
-                print(f"  verify {k.strip()}={v.strip()[:16]}... [{status}]")
+        if line.strip().lower().startswith("model_sha256="):
+            v = line.split("=", 1)[1].strip().lower()
+            status = "OK" if v == rec_apk_sha else "MISMATCH!"
+            print(f"  verify model_manifest model_sha256={v[:16]}... [{status}]")
+            if v != rec_apk_sha:
+                sys.exit("APK 内 model_manifest.properties 的 model_sha256 "
+                         "与实际模型文件不一致")
 
     # 3. 标签
-    print("[3/5] class mapping -> labels.json")
+    print("[3/7] class mapping -> labels.json")
     labels = parse_class_mapping(read("assets/recognition/class_mapping_v1.bin"))
     (OUT / "data" / "labels.json").write_text(
         json.dumps(labels, ensure_ascii=False, indent=None), encoding="utf-8")
     print(f"  {len(labels)} classes; first={labels[0]}; last={labels[-1]}")
 
     # 4. 图鉴
-    print("[4/5] catalog -> species_catalog.json")
+    print("[4/7] catalog -> species_catalog.json")
     catalog = parse_catalog(read("assets/birddex/catalog_v2.bin"))
     (OUT / "data" / "species_catalog.json").write_text(
         json.dumps(catalog, ensure_ascii=False, indent=None), encoding="utf-8")
@@ -183,6 +254,15 @@ def main():
     print("[7/7] bird culture")
     dump("assets/culture/BirdCulture.sqlite", OUT / "data" / "bird_culture.sqlite")
 
+    print("\nAPK 内资产已提取完成。")
+    print("以下打包必需模型不在 APK 内，请按 docs/MODEL_ASSETS.md 继续准备：")
+    print("  assets/models/BirdTraceBirdDetector_YOLO11lSeg.onnx  <- "
+          "python tools/export_yolo_models.py --model yolo11l-seg --download")
+    print("  assets/models/AestheticTOPIQ_fp16.onnx              <- "
+          "python tools/export_aesthetic_onnx.py --download")
+    print("  assets/models/cub200_keypoint.onnx (+ .data)        <- "
+          "python tools/export_keypoint_onnx.py --download")
+    print("完成后运行: python tools/verify_model_assets.py")
     print("DONE.")
 
 

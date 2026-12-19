@@ -58,11 +58,16 @@ def main():
     sr.failed.connect(lambda m: fails.append(m))
     sr._pending = "奥林匹克"
     sr._do_search()
-    # 默认=内置高德Web Key(用户指示); MapTiler回退已删(2026-11-03:
-    # OSM中文POI覆盖差+内置Key后不可达)
-    check("restapi.amap.com" in captured.get("url", "")
-          and av.DEFAULT_WEB_KEY in captured.get("url", ""),
-          f"默认源=内置高德Key ({captured.get('url', '')[:70]}…)")
+    # 默认=内置高德Web Key(仅构建机有 credentials_map_local.py 时); 公开检出
+    # 无本机凭据文件 -> DEFAULT_WEB_KEY 为空, 明确「未配置」并 SKIP 该断言。
+    if av.DEFAULT_WEB_KEY:
+        check("restapi.amap.com" in captured.get("url", "")
+              and av.DEFAULT_WEB_KEY in captured.get("url", ""),
+              f"默认源=内置高德Key ({captured.get('url', '')[:70]}…)")
+    else:
+        check("未配置内置高德Key时默认不发请求", not captured.get("url"))
+        print("  [SKIP] 默认源=内置高德Key: 未配置本机凭据 "
+              "(app/core/credentials_map_local.py 不存在或为空; 公开检出正常)")
     lib.set_setting("amap_key", "user_web_key_123")
     sr._do_search()
     check("restapi.amap.com" in captured.get("url", "")

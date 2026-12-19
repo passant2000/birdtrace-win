@@ -41,6 +41,12 @@ _STAGE_RANGES = {
 
 _current: "SyncTask | None" = None
 
+# 首次部署/地址变更后最多自动重建重部署的次数（有限，防循环）。
+# 典型场景：部署接口返回自定义域名 alias（首次构建前只知道 pages.dev
+# 子域）→ 用接口确认的正式网址重建一次并重新部署，让站内 canonical/
+# OG/sitemap/robots 与最终网址同源。
+MAX_REDEPLOYS = 1
+
 
 def current_task() -> "SyncTask | None":
     """模块级访问: 当前同步任务(没有/已结束 = None)。
@@ -68,6 +74,101 @@ def _stage_label(stage: str, done: int, total: int) -> str:
     if stage == "deploy":
         return t("正在收尾…", "Finishing…")
     return t("正在同步…", "Syncing…")
+
+
+def _norm_url(u) -> str:
+    return str(u or "").strip().rstrip("/")
+
+
+def _confirmed_url(out: dict) -> str:
+    """部署结果里接口确认的真实网址（aliases/subdomain/deployment_url）；
+    项目名硬拼的 fallback 或缺失一律返回空（未确认）。"""
+    from ..core import site_sync
+    u = _norm_url((out or {}).get("project_url"))
+    src = str((out or {}).get("url_source") or "")
+    if site_sync.is_confirmed_url_source(src) and site_sync._is_valid_http_url(u):
+        return u
+    return ""
+
+
+def run_sync_pipeline(lib, cfg: dict, *, build_progress=None,
+                      deploy_progress=None, cancel_check=None):
+    """一次「同步到云端」的完整流程（后台线程与联调脚本共用）：
+    1) 先准备项目（不存在则创建；重名自动加随机后缀）并取项目信息和
+       初始正式网址（项目 subdomain）；已有自定义网站地址则保留它；
+    2) 用该网址作为构建期覆盖（不写库）建站 → 部署；
+    3) 若部署接口确认的最终网址（如自定义域名 alias）与构建所用网址
+       不同，则用确认后的网址重建并重新部署（最多 MAX_REDEPLOYS 次）；
+    4) 成功后把接口真实网址回写 site_url（自定义域名保留）；fallback/
+       未确认不写。返回 (build_res, deploy_out)。
+    取消语义同 build_site/deploy_folder：cancel_check 返回 True 抛
+    SiteBuildCancelled / SyncCancelled。"""
+    from ..core import site_sync
+    from ..core import static_site as _static_site
+    build_site = _static_site.build_site
+    acc = cfg["account"]
+    token = cfg["token"]
+    requested = cfg["project"]
+    # 1) 项目准备：首次部署也要先知道项目子域，避免先按占位地址/旧地址
+    #    生成 canonical/OG/sitemap/robots 再部署。
+    project, proj_info = site_sync.prepare_project(acc, token, requested)
+    if project != requested:
+        # 项目名被占用已加随机后缀创建：写回设置，下次复用同一项目
+        try:
+            site_sync.save_project(lib, project)
+        except Exception:       # noqa: BLE001 — 写库失败不影响本次同步
+            pass
+    existing = _norm_url(lib.get_setting("site_url", ""))
+    existing_custom = ""
+    if (existing and site_sync._is_valid_http_url(existing)
+            and not site_sync._is_pages_dev_url(existing)):
+        existing_custom = existing
+    build_url = ""
+    if existing_custom:
+        build_url = existing_custom
+    else:
+        pre_url, pre_src = site_sync.project_site_url(proj_info, project)
+        if site_sync.is_confirmed_url_source(pre_src):
+            build_url = _norm_url(pre_url)
+        elif existing and site_sync._is_valid_http_url(existing):
+            build_url = existing
+    tmp = Path(tempfile.mkdtemp(prefix="birdtrace-sync-"))
+    try:
+        res = out = None
+        deploys = 0
+        while True:
+            if build_url:
+                res = build_site(lib, tmp, progress=build_progress,
+                                 cancel_check=cancel_check,
+                                 site_url=build_url)
+            else:
+                res = build_site(lib, tmp, progress=build_progress,
+                                 cancel_check=cancel_check)
+            out = site_sync.deploy_folder(
+                acc, token, project, tmp, progress=deploy_progress,
+                cancel_check=cancel_check, state_dir=lib.root)
+            deploys += 1
+            confirmed = _confirmed_url(out)
+            target = existing_custom or confirmed
+            if (not target or target == _norm_url(build_url)
+                    or deploys > MAX_REDEPLOYS):
+                break
+            # 接口确认的正式网址（如自定义域名 alias）与本次构建地址不一致：
+            # 用确认后的网址重建站点并重新部署，保证站内 SEO 元数据同源。
+            build_url = target
+        out["build_site_url"] = _norm_url(build_url)
+        out["deploy_count"] = deploys
+        out.setdefault("project", project)
+        out.setdefault("requested_project", requested)
+        # 4) 最终部署成功后回写「网站地址」（接口真实网址才写；自定义
+        #    域名保留；fallback/失败不写）。写库失败只记状态不影响部署。
+        try:
+            out["site_url_result"] = site_sync.save_deployed_site_url(lib, out)
+        except Exception as exc:    # noqa: BLE001
+            out["site_url_result"] = f"error: {exc}"
+        return res, out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class SyncTask(QObject):
@@ -177,33 +278,21 @@ class SyncTask(QObject):
     def _run(self):
         from ..core import site_sync
         from ..core import static_site as _static_site
-        build_site = _static_site.build_site
         # 对方模块并行实现中: 名字齐了认 SiteBuildCancelled, 没齐退回
         # SyncCancelled(语义相同 = 用户取消, 无副作用)
         site_cancelled = getattr(_static_site, "SiteBuildCancelled",
                                  site_sync.SyncCancelled)
-        tmp = Path(tempfile.mkdtemp(prefix="birdtrace-sync-"))
         try:
             def build_cb(done, total, stage):
                 self._emit_stage(stage, done, total)
 
-            res = build_site(self.lib, tmp, progress=build_cb,
-                             cancel_check=self._cancel.is_set)
-
             def deploy_cb(stage, done, total, detail=""):
                 self._emit_stage(stage, done, total, detail)
 
-            out = site_sync.deploy_folder(
-                self._cfg["account"], self._cfg["token"],
-                self._cfg["project"], tmp, progress=deploy_cb,
-                cancel_check=self._cancel.is_set, state_dir=self.lib.root)
-            # 同步成功: 把接口返回的真实部署网址写入「网站地址」
-            # (留空或旧 *.pages.dev 才更新, 自定义域名保留; 失败不影响部署)
-            try:
-                out["site_url_result"] = site_sync.save_deployed_site_url(
-                    self.lib, out)
-            except Exception:   # noqa: BLE001
-                pass
+            res, out = run_sync_pipeline(
+                self.lib, self._cfg, build_progress=build_cb,
+                deploy_progress=deploy_cb,
+                cancel_check=self._cancel.is_set)
             self._emit_stage("deploy", 1, 1)
             # 详细汇总(2026-12-19 验收补): 正式网址/本次部署/因待定·拒绝·
             # 低星未上站张数/低置信提示不能丢——延迟导入防循环
@@ -211,7 +300,8 @@ class SyncTask(QObject):
             from .timeline.actions import site_sync_done_text
             body = (f"{t('已同步到云端', 'Synced to cloud')}\n\n"
                     + site_sync_done_text(res, out))
-            self.finished.emit("ok", body, out["project_url"])
+            self.finished.emit("ok", body,
+                               out.get("project_url") or out.get("url") or "")
         except (site_cancelled, site_sync.SyncCancelled) as e:
             # 验收补(2026-12-19): 轮询期间取消带说明文字(如「已停止等待:
             # 部署已提交到云端…」), 非空就照实展示; 空才回落「同步已取消」
@@ -221,7 +311,6 @@ class SyncTask(QObject):
         except Exception as e:       # SyncError 与意外错误同样呈现(含原因)
             self.finished.emit("error", str(e), "")
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
             # 库连接是线程本地的(db.py), 线程收尾自己关; 幂等
             self.lib.close_thread_conn()
 

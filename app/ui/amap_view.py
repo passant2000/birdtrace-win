@@ -37,18 +37,17 @@ _HTML_MAPLIBRE = """<!--# i18n:ok: 页面内嵌中文占位文案, 浏览器渲�
   html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;
     font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;}
   #container{width:100%;height:100%;}
-  :root{--bt-fs-11:__BT_FPX11__px;--bt-fs-14:__BT_FPX14__px;}
   .pin{text-align:center;line-height:1;cursor:pointer;}
   .pin img,.pin .noimg{width:42px;height:42px;border-radius:21px;
     border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.35);object-fit:cover;}
   .pin .noimg{display:inline-block;background:#007AFF;color:#fff;
     font-size:22px;line-height:42px;}
   .pin .nm{display:inline-block;margin-top:3px;padding:1px 7px;border-radius:8px;
-    background:rgba(255,255,255,.93);color:#1C1C1E;font-size:var(--bt-fs-11);font-weight:600;
+    background:rgba(255,255,255,.93);color:#1C1C1E;font-size:11px;font-weight:600;
     max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
     box-shadow:0 1px 3px rgba(0,0,0,.25);}
   .clu{width:44px;height:44px;border-radius:22px;background:rgba(255,149,0,.93);
-    border:3px solid #fff;color:#fff;font-weight:700;font-size:var(--bt-fs-14);
+    border:3px solid #fff;color:#fff;font-weight:700;font-size:14px;
     line-height:44px;text-align:center;box-shadow:0 1px 5px rgba(0,0,0,.35);
     cursor:pointer;}
 __EXTRA_CSS__
@@ -164,18 +163,17 @@ _HTML = """<!--# i18n:ok: 页面内嵌中文占位文案, 浏览器渲染按数�
   html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;
     font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;}
   #container{width:100%;height:100%;}
-  :root{--bt-fs-11:__BT_FPX11__px;--bt-fs-14:__BT_FPX14__px;}
   .pin{text-align:center;line-height:1;}
   .pin img,.pin .noimg{width:42px;height:42px;border-radius:21px;
     border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.35);object-fit:cover;}
   .pin .noimg{display:inline-block;background:#007AFF;color:#fff;
     font-size:22px;line-height:42px;}
   .pin .nm{display:inline-block;margin-top:3px;padding:1px 7px;border-radius:8px;
-    background:rgba(255,255,255,.93);color:#1C1C1E;font-size:var(--bt-fs-11);font-weight:600;
+    background:rgba(255,255,255,.93);color:#1C1C1E;font-size:11px;font-weight:600;
     max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
     box-shadow:0 1px 3px rgba(0,0,0,.25);}
   .clu{width:44px;height:44px;border-radius:22px;background:rgba(255,149,0,.93);
-    border:3px solid #fff;color:#fff;font-weight:700;font-size:var(--bt-fs-14);
+    border:3px solid #fff;color:#fff;font-weight:700;font-size:14px;
     line-height:44px;text-align:center;box-shadow:0 1px 5px rgba(0,0,0,.35);}
 __EXTRA_CSS__
 </style>
@@ -342,8 +340,8 @@ class AmapView(QWidget):
         self.placeholder.setAlignment(Qt.AlignCenter)
         from .. import theme
         # 加载占位的配色随主题(旧版写死浅色底, 深色主题下一块亮灰)
-        theme.set_inline_style(self.placeholder,
-            f"color:{theme.LABEL_2};font-size:{theme.fpx(15)}px;"
+        self.placeholder.setStyleSheet(
+            f"color:{theme.LABEL_2};font-size:15px;"
             f"background:{theme.VIEWER_BG};")
         self.web = QWebEngineView(self)
         st = self.web.settings()
@@ -361,7 +359,6 @@ class AmapView(QWidget):
         self._load_timer.setSingleShot(True)
         self._load_timer.timeout.connect(self._load_timeout)
         self._fitted_visible = False
-        theme.on_font_tier_changed(self._on_font_tier_changed)
         self.load_map()
 
     def showEvent(self, e):
@@ -463,7 +460,6 @@ class AmapView(QWidget):
             self.placeholder.setText(
                 t("地图加载中…（需要联网访问高德服务）",
                   "Loading map… (requires access to Amap services)"))
-        html = theme.resolve_inline_fonts(html)
         html_path.write_text(html, encoding="utf-8")
         self._ready = False
         self._pending_js = []
@@ -515,10 +511,6 @@ class AmapView(QWidget):
             self.web.page().runJavaScript(code)
         else:
             self._pending_js.append(code)
-
-    def _on_font_tier_changed(self, tier=None):
-        from .. import theme
-        self.js(theme.html_font_vars_js((11, 14), tier))
 
     # ---- 对外接口(WGS84) ----
     @property

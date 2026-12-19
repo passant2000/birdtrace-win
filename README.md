@@ -181,15 +181,25 @@ python -m venv .venv
   `tools/avilist_iucn_crosswalk.json`（CC BY 4.0，生成办法见该文件头注
   与 `tools/build_avilist_crosswalk.py`），其余少数用
   `tools/iucn_name_aliases.json` 补充。
-- **模型与数据不在仓库**：`assets/models/**`（识别/检测/美学/关键点等
-  onnx）与大部分 `assets/data/**` 被 gitignore，需要用
-  `python tools/extract_assets.py <birdtrace.apk路径>` 从 **BirdTrace
-  Android 版的 apk** 里提取到 `assets/`；地区名录
+- **模型与数据不在仓库**：`assets/models/**` 与大部分 `assets/data/**`
+  被 gitignore。`python tools/extract_assets.py <birdtrace.apk路径>` 只提取
+  **BirdTrace Android 版 APK 内含**的识别主模型
+  `BirdTraceRecognitionModel.onnx`、FP32 检测模型
+  `BirdTraceBirdDetector_FP32.onnx` 及标签/图鉴/地理先验等数据（同时校验
+  哈希并对识别模型做 DML 兼容修正，需 `pip install onnx`）；APK **不含**
+  其余打包模型，需按 [docs/MODEL_ASSETS.md](docs/MODEL_ASSETS.md) 用对应
+  脚本导出：`tools/export_yolo_models.py`
+  （`BirdTraceBirdDetector_YOLO11lSeg.onnx`）、
+  `tools/export_aesthetic_onnx.py`（`AestheticTOPIQ_fp16.onnx`）、
+  `tools/export_keypoint_onnx.py`（`cub200_keypoint.onnx` + `.data`）。
+  资产清单、来源、转换依赖与 SHA-256 见
+  [docs/MODEL_ASSETS.md](docs/MODEL_ASSETS.md)，准备完运行
+  `tools/verify_model_assets.py` 做完整性+运行时加载校验。地区名录
   `assets/data/sp_regions.json` 与静态站模板在仓库内，仓库里也已有
   `assets/data/help_guide*.txt`（内置说明书）与
-  `assets/data/data_manifest.json`（数据包内置清单）。发布包已含模型，
-  只有从源码构建才需要自己从 APK 提取；没有模型时界面与大部分功能
-  可跑，识别不可用。
+  `assets/data/data_manifest.json`（数据包内置清单）。发布包已含全部模型，
+  只有从源码构建才需要自己准备；没有模型时界面与大部分功能可跑，
+  识别不可用。
 - 打便携包（**个人构建**，仅限自己的构建机）：
   `.venv/Scripts/python.exe -X utf8 packaging/make_release.py`——会把
   构建机本地的凭据模块打进包里（见下），只能自用，**不得公开**；产物在

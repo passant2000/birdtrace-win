@@ -1151,8 +1151,10 @@ class Library:
         cand_json清空(0.2~0.5的低置信已改为写名进待复核, 2026-11-02傍晚,
         旧库残留的候选不再展示)。"""
         self.conn.execute(
-            "UPDATE photos SET rec_fail=3, cand_json=NULL WHERE id=?",
-            (photo_id,))
+            "UPDATE photos SET rec_fail=3, cand_json=NULL, "
+            "eye_vis=NULL, beak_vis=NULL, head_sharpness=NULL, "
+            "crop_aesthetic=NULL, auto_rating=NULL, auto_reason=NULL "
+            "WHERE id=?", (photo_id,))
         self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
 
@@ -1162,8 +1164,10 @@ class Library:
         没鸟的进未识别)。照片仍在时间线, 可随时重新识别/手工标注。"""
         self.conn.execute("DELETE FROM records WHERE photo_id=?", (photo_id,))
         self.conn.execute(
-            "UPDATE photos SET rec_fail=3, cand_json=NULL WHERE id=?",
-            (photo_id,))
+            "UPDATE photos SET rec_fail=3, cand_json=NULL, "
+            "eye_vis=NULL, beak_vis=NULL, head_sharpness=NULL, "
+            "crop_aesthetic=NULL, auto_rating=NULL, auto_reason=NULL "
+            "WHERE id=?", (photo_id,))
         self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
 
@@ -1177,9 +1181,14 @@ class Library:
             ids = [pid for pid in ids if not self._has_human_edit(pid)]
         for pid in ids:
             self.conn.execute("DELETE FROM records WHERE photo_id=?", (pid,))
+            # 识别状态与评星状态一致: 旧评星/指标随识别重置清空(待评队列
+            # 只看 auto_rating IS NULL), 否则旧无鸟/旧星级阻止重评;
+            # 人工星 rating / aesthetic / sharpness 一律不动。
             self.conn.execute(
-                "UPDATE photos SET rec_fail=0, cand_json=NULL WHERE id=?",
-                (pid,))
+                "UPDATE photos SET rec_fail=0, cand_json=NULL, "
+                "eye_vis=NULL, beak_vis=NULL, head_sharpness=NULL, "
+                "crop_aesthetic=NULL, auto_rating=NULL, auto_reason=NULL "
+                "WHERE id=?", (pid,))
         if ids:
             self._mark_dirty_tx(photo_ids=ids)
             self.conn.commit()
@@ -2049,16 +2058,33 @@ class Library:
             out.setdefault(r["code"], set()).add(int(r["pid"]))
         return out
 
-    def last_usable_risks(self, photo_ids, target: str = "reject") -> list[dict]:
-        """对 photo_ids 全部标为不要(reject) 或全部删除后, 哪些鸟种在库里
-        会一张可用照片都不剩。
+    def _all_photo_ids_for_species(self, codes) -> dict[str, set]:
+        """各鸟种当前全部照片(不论 pick, reject 也算)的不同 photo_id 集合。"""
+        cs = sorted({str(c) for c in (codes or []) if c})
+        out: dict[str, set] = {c: set() for c in cs}
+        if not cs:
+            return out
+        q = ",".join("?" * len(cs))
+        rows = self.conn.execute(
+            f"SELECT DISTINCT v.eff_code AS code, v.photo_id AS pid "
+            f"FROM v_records v JOIN photos p ON p.id = v.photo_id "
+            f"WHERE v.rank=1 AND v.eff_code IN ({q})", cs).fetchall()
+        for r in rows:
+            out.setdefault(r["code"], set()).add(int(r["pid"]))
+        return out
 
-        返回 [{"code","cn","en"}...]; 无风险返回 []。
-        · target='reject'(打标): 当前至少有一张可用照片、且其全部可用
-          照片都在 photo_ids 里(标记后可用数从 >0 变成 0)才报风险;
-        · target='delete'(删除): 删后该鸟种一张可用照片都不剩即报风险
-          (包括该鸟种照片此前已全被标 reject、再删记录后彻底没有可用
-          照片的情况; 仍有其它可用照片则不报)。"""
+    def last_usable_risks(self, photo_ids, target: str = "reject") -> list[dict]:
+        """对 photo_ids 全部标为不要(reject) 或全部删除后, 哪些鸟种会
+        触发「最后一张」保护。
+
+        返回 [{"code","cn","en"}...]; 无风险返回 []。两种操作口径不同:
+        · target='reject'(打标): 可用照片口径(pick != 'reject')——当前
+          至少有一张可用照片、且其全部可用照片都在 photo_ids 里(标记后
+          可用数从 >0 变成 0)才报风险; 该种此前已无可用照片(全 reject)
+          则不报;
+        · target='delete'(删除): 照片总数口径——删后该鸟种「一张照片都
+          不剩」(全部现存照片, 不论 pick, reject 也算, 都在 photo_ids
+          里)才报风险; 删后仍有其它照片(哪怕只是 reject 照片)则不报。"""
         if target not in ("reject", "delete"):
             raise ValueError(f"bad target: {target!r}")
         ids = {int(p) for p in (photo_ids or [])}
@@ -2067,11 +2093,12 @@ class Library:
         species = self._photo_rank1_species_rows(ids)
         if not species:
             return []
-        usable = self._usable_photo_ids_for_species(
-            [r["code"] for r in species])
+        codes = [r["code"] for r in species]
         if target == "delete":
+            allp = self._all_photo_ids_for_species(codes)
             return [r for r in species
-                    if not ((usable.get(r["code"]) or set()) - ids)]
+                    if not ((allp.get(r["code"]) or set()) - ids)]
+        usable = self._usable_photo_ids_for_species(codes)
         return [r for r in species
                 if (usable.get(r["code"]) or set())
                 and (usable.get(r["code"]) or set()) <= ids]
@@ -2279,7 +2306,10 @@ class Library:
                 self.conn.execute("UPDATE records SET rank=? WHERE id=?",
                                   (i, r["id"]))
         else:
-            self.conn.execute("UPDATE photos SET rec_fail=3 WHERE id=?", (pid,))
+            self.conn.execute(
+                "UPDATE photos SET rec_fail=3, eye_vis=NULL, beak_vis=NULL, "
+                "head_sharpness=NULL, crop_aesthetic=NULL, auto_rating=NULL, "
+                "auto_reason=NULL WHERE id=?", (pid,))
         self._mark_dirty_tx(photo_ids=[pid])
         self.conn.commit()
 
@@ -2305,6 +2335,13 @@ class Library:
              rec.get("source", "rebox"),
              json.dumps(rec.get("box")), json.dumps(top5, ensure_ascii=False),
              record_id))
+        row = self.conn.execute(
+            "SELECT photo_id FROM records WHERE id=?", (record_id,)).fetchone()
+        if row:
+            self.conn.execute(
+                "UPDATE photos SET eye_vis=NULL, beak_vis=NULL, "
+                "head_sharpness=NULL, crop_aesthetic=NULL, auto_rating=NULL, "
+                "auto_reason=NULL WHERE id=?", (row["photo_id"],))
         self._mark_dirty_tx(record_id=record_id)
         self.conn.commit()
 
@@ -2314,8 +2351,10 @@ class Library:
             "INSERT INTO records(photo_id,species_code,rank,confidence,source,"
             "reviewed,confirmed_code) VALUES(?,?,1,1.0,'manual',1,?)",
             (photo_id, code, code))
-        self.conn.execute("UPDATE photos SET cand_json=NULL WHERE id=?",
-                          (photo_id,))
+        self.conn.execute(
+            "UPDATE photos SET cand_json=NULL, eye_vis=NULL, beak_vis=NULL, "
+            "head_sharpness=NULL, crop_aesthetic=NULL, auto_rating=NULL, "
+            "auto_reason=NULL WHERE id=?", (photo_id,))
         self._mark_dirty_tx(photo_ids=[photo_id])
         self.conn.commit()
         return cur.lastrowid
@@ -2387,7 +2426,9 @@ class Library:
                     (pid, code_s, code_s))
                 record_ids.append(cur.lastrowid)
                 self.conn.execute(
-                    "UPDATE photos SET cand_json=NULL WHERE id=?", (pid,))
+                    "UPDATE photos SET cand_json=NULL, eye_vis=NULL, "
+                    "beak_vis=NULL, head_sharpness=NULL, crop_aesthetic=NULL, "
+                    "auto_rating=NULL, auto_reason=NULL WHERE id=?", (pid,))
             self._mark_dirty_tx(photo_ids=ids)
             self.conn.commit()
         except Exception as e:
@@ -2445,7 +2486,10 @@ class Library:
                             (i, r["id"]))
                 else:
                     self.conn.execute(
-                        "UPDATE photos SET rec_fail=3 WHERE id=?", (pid,))
+                        "UPDATE photos SET rec_fail=3, eye_vis=NULL, "
+                        "beak_vis=NULL, head_sharpness=NULL, "
+                        "crop_aesthetic=NULL, auto_rating=NULL, "
+                        "auto_reason=NULL WHERE id=?", (pid,))
             self._mark_dirty_tx(photo_ids=photo_ids)
             self.conn.commit()
         except Exception as e:
@@ -4220,7 +4264,10 @@ class Library:
         rows = self.conn.execute(
             "SELECT p.id, p.path, p.batch_id, p.rating, p.group_id, "
             "       p.auto_reason, p.missing, p.is_video, p.aesthetic, "
-            "       p.sharpness, e.iso AS iso, "
+            "       p.sharpness, p.rec_fail, "
+            "       (SELECT COUNT(*) FROM records rr "
+            "        WHERE rr.photo_id=p.id) AS n_records, "
+            "       e.iso AS iso, "
             "       COALESCE(e.dt_original, p.added_at) AS taken_at, "
             "       v.eff_code AS species_code, v.confidence AS confidence, "
             "       v.box_json AS box_json "
@@ -4398,10 +4445,10 @@ class Library:
         低星(rating 1★/2★)照片不进公开照片, 没评星没标记的照常上站; 上站
         照片每张都出1920大图。
         featured=精选作品(收口与长远 WP-M M3 + 2026-12-19 第4项多样性):
-        站点口径内星级4+或保留的照片, 先按质量序(-mark_tier,-score), 再在
-        同档质量内做连拍去重(复用 _burst_order, group_id 非空同组只留最前)
-        与同鸟种限量(featured_per_species 默认 2, 初始候选待维护者定稿),
-        不足 featured_limit 时从剩余候选按原质量序补位; 绝不为均衡降档。
+        站点口径内星级4+或保留的照片, 先按质量序(-mark_tier,-score), 再走
+        pick_diverse() 做每鸟种限量(featured_per_species 默认 2) + group_id
+        连拍去重 + dHash 相似构图去重 + 候选不足补位; 不足 featured_limit
+        时从剩余候选按原质量序补位; 绝不为均衡降档。
         隐私: 只出省市(region); 鸟点名/坐标/本地路径/原图/pick_note/
         EXIF artist 绝不进数据(查询不SELECT这些列)。"""
         from .core import regions as _regions
@@ -4445,6 +4492,7 @@ class Library:
                      "_tier": mark_tier(r["r"], r["pk"]),
                      "_ae": r["ae"], "_rid": r["rid"],
                      "_gid": r["gid"] or "",
+                     "_pid": int(r["pid"]),
                      "_code": r["code"], "_cn": r["cn"] or "",
                      "_en": r["en"] or ""}
             code_photos.setdefault(r["code"], []).append(h)
@@ -4682,38 +4730,41 @@ class Library:
         code_cn = {s["code"]: s["cn"] for s in species}
         code_en = {s["code"]: s.get("en") or "" for s in species}
 
-        # ---- 精选作品(WP-M M3「保留就是作品」+ 2026-12-19 第4项):
+        # ---- 精选作品(WP-M M3「保留就是作品」+ 2026-12-19 第4项 + RC2 第4项):
         # 站点口径内(非视频/非拒绝/有指纹, pm 已过门)且 星级4+ 或 保留
-        # 的照片。先按现有质量序 (-mark_tier, -score); 再在同档质量内做
-        # ① 连拍去重(复用 _burst_order, group_id 同组只留最前)② 同鸟种
-        # 限量(可调 featured_per_species, 默认初始候选 2, 待维护者定稿);
-        # ③ 候选不足 featured_limit 时从剩余候选按原质量序补位; 绝不为了
-        # 鸟种均衡把低档位照片提前塞进来(先质量后多样性)。元素走
+        # 的照片。先按现有质量序 (-mark_tier, -score) 排好, 构造含
+        # photo_id/eff_code 的候选行交给 pick_diverse(): 同鸟种限量
+        # (featured_per_species 默认 2) + group_id 连拍去重 + dHash 汉明
+        # 距离相似构图去重 + 候选不足补位(与年度十八图/分享卡同源)。
+        # pick_diverse 返回同种连续、不保全局质量序; 这里按原候选表过滤
+        # 回全局质量序再截 featured_limit; 不足 featured_limit 时仍沿原
+        # 质量序补位(绝不为了鸟种均衡把低档位照片提前塞进来)。元素走
         # _export(与 species.photos 同一套写法, h 指纹进灯箱)。 ----
         feat_hs = [h for h, m in pm.items() if m["r"] >= 4 or m["k"] == 1]
         feat_hs.sort(key=lambda h: (-pm[h]["_tier"], -pm[h]["_score"]))
         feat_limit = max(0, int(featured_limit))
         feat_cap = int(featured_per_species or 0)
-        feat_dedup = _burst_order(feat_hs, lambda h: h, drop=True)
         feat_picked: list[str] = []
-        feat_by_code: dict[str, int] = {}
-        for h in feat_dedup:
-            if len(feat_picked) >= feat_limit:
-                break
-            code = pm[h]["_code"]
-            if feat_cap > 0 and feat_by_code.get(code, 0) >= feat_cap:
-                continue
-            feat_picked.append(h)
-            feat_by_code[code] = feat_by_code.get(code, 0) + 1
-        if len(feat_picked) < feat_limit:
-            chosen = set(feat_picked)
-            for h in feat_hs:
-                if len(feat_picked) >= feat_limit:
-                    break
-                if h in chosen:
-                    continue
-                feat_picked.append(h)
-                chosen.add(h)
+        if feat_limit > 0 and feat_hs:
+            feat_rows = [{"photo_id": pm[h]["_pid"],
+                          "eff_code": pm[h]["_code"], "h": h}
+                         for h in feat_hs]
+            # featured_per_species<=0 旧语义=不限量: 给 pick_diverse 一个
+            # >= 候选数的上限(仍保留连拍/dHash 去重)
+            feat_per = feat_cap if feat_cap > 0 else max(1, len(feat_rows))
+            got = self.pick_diverse(feat_rows, per_species=feat_per)
+            got_hs = {r["h"] for r in got}
+            feat_picked = [h for h in feat_hs
+                           if h in got_hs][:feat_limit]
+            if len(feat_picked) < feat_limit:
+                chosen = set(feat_picked)
+                for h in feat_hs:
+                    if len(feat_picked) >= feat_limit:
+                        break
+                    if h in chosen:
+                        continue
+                    feat_picked.append(h)
+                    chosen.add(h)
         featured = [_export(h) for h in feat_picked]
 
         # ---- 时间轴: 月(墙≤12按score) + 日(≤4) ----

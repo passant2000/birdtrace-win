@@ -68,9 +68,20 @@ class AestheticScorer:
         return self.score_chw(x.transpose(2, 0, 1)[None])
 
     def score_chw(self, batch: "ndarray") -> float | None:
-        """输入NCHW float32(0~1, 未归一化), 图内含归一化, 输出即MOS。"""
+        """输入NCHW float32(0~1, 未归一化), 图内含归一化, 输出即MOS。
+
+        非法输出（NaN/Inf/非数值/超出 1~10 值域/异常结构）按推理失败返回
+        None，绝不 clamp 成看似正常的评分。"""
         try:
-            mos = self.sess.run(None, {self.input_name: batch})[0].flatten()[0]
+            out = self.sess.run(None, {self.input_name: batch})
+            if not isinstance(out, (list, tuple)) or not out:
+                return None
+            flat = self._np.asarray(out[0]).reshape(-1)
+            if flat.size < 1:
+                return None
+            mos = float(flat[0])
         except Exception:
             return None
-        return min(10.0, max(1.0, float(mos)))
+        if not self._np.isfinite(mos) or not (1.0 <= mos <= 10.0):
+            return None
+        return mos

@@ -1149,11 +1149,11 @@ def main():
           "非法 site_url 协议: 回落中性占位(非维护者地址)")
 
     # ---------- [21] 第4项 精选作品多样性 ----------
-    print("[21] 精选作品多样性: 连拍去重 + 同鸟种限量 + 质量补位")
+    print("[21] 精选作品多样性: pick_diverse 连拍/同种限量/dHash 相似去重/补位")
     from collections import Counter
     from app import db as _dbmod
     check(_dbmod.SITE_FEATURED_PER_SPECIES == 2,
-          "精选作品同鸟种限量参数存在(初始候选默认2, 可传参覆盖)")
+          "精选作品同鸟种限量参数存在(默认2, 可传参覆盖)")
     D4 = PROJ / "data/_site_check_featured"
     if D4.exists():
         shutil.rmtree(D4)
@@ -1169,13 +1169,22 @@ def main():
     codes4 = [r["code"] for r in sp4]
     from PIL import Image as _ImgF
 
-    def add_d4(name: str, code: str, dt: str, aest: float,
-               gid: str = "") -> int:
+    def _d4_pattern(pattern: str, base: int = 30, hi: int = 200):
+        """9x8 随机二值图案放大成图: 每张 dHash 稳定且彼此远离(供
+        pick_diverse 的 dHash 相似去重验证); base/hi 可微调亮度得到
+        「构图相同但像素值略不同」的相似图(不同 file_hash)。"""
         import hashlib
+        seed = hashlib.md5(pattern.encode()).digest()
+        raw = (seed * 9)[:72]
+        im9 = _ImgF.new("L", (9, 8))
+        im9.putdata([hi if b & 1 else base for b in raw])
+        return im9.resize((120, 90), _ImgF.Resampling.NEAREST).convert("RGB")
+
+    def add_d4(name: str, code: str, dt: str, aest: float,
+               gid: str = "", pattern: str | None = None,
+               base: int = 30, hi: int = 200) -> int:
         pth = D4 / f"{name}.jpg"
-        seed = hashlib.md5(name.encode()).digest()
-        im = _ImgF.new("RGB", (120 + seed[0] % 17, 90 + seed[1] % 13),
-                       (seed[2], seed[3], seed[4]))
+        im = _d4_pattern(pattern or name, base, hi)
         im.save(pth, quality=80)
         pid = lib4.add_photo(str(pth), media.file_hash(pth),
                              pth.stat().st_size, pth.stat().st_mtime,
@@ -1237,6 +1246,44 @@ def main():
     sd4_lim = lib4.site_data(featured_limit=5, featured_per_species=2)
     check(len(sd4_lim["featured"]) == 5,
           "featured_limit 可调且生效 (5)")
+    # dHash 相似去重(RC2 第4项): x0/x1 构图相同(近同图)但属不同连拍组,
+    # 旧简化版(仅 _burst_order)会两张都选; pick_diverse 按 dHash 汉距
+    # 跳过 x1, 同种第2张让位给构图不同的 x2。
+    x0 = add_d4("x0", codes4[0], "2026-05-01 08:00:00", 9.9, "gx0")
+    x1 = add_d4("x1", codes4[0], "2026-05-01 08:00:01", 9.8, "gx1",
+                pattern="x0", base=35, hi=205)
+    x2 = add_d4("x2", codes4[0], "2026-05-01 08:00:02", 9.7, "gx2")
+    lib4.conn.commit()
+    from app.core.phash import BURST_SAME_MAX, hamming
+    ph0, ph1, ph2 = (lib4.phash_of(x0), lib4.phash_of(x1),
+                     lib4.phash_of(x2))
+    d01, d02 = hamming(ph0, ph1), hamming(ph0, ph2)
+    check(d01 is not None and d01 < BURST_SAME_MAX
+          and d02 is not None and d02 >= BURST_SAME_MAX,
+          f"dHash 夹具: x0/x1 构图相似(汉距 {d01}), "
+          f"x0/x2 构图不同(汉距 {d02})")
+    gid_x = {r["id"]: r["group_id"] for r in lib4.conn.execute(
+        "SELECT id, group_id FROM photos WHERE id IN (?,?,?)",
+        (x0, x1, x2)).fetchall()}
+    check(gid_x[x0] != gid_x[x1],
+          f"dHash 夹具: x0/x1 分属不同连拍组 "
+          f"({gid_x[x0]} != {gid_x[x1]})")
+    hx = {r["pid"]: r["h"] for r in lib4.conn.execute(
+        "SELECT id pid, file_hash h FROM photos WHERE id IN (?,?,?)",
+        (x0, x1, x2)).fetchall()}
+    sd4_dh = lib4.site_data()
+    fh4_dh = [x["h"] for x in sd4_dh["featured"]]
+    check(hx[x0] in fh4_dh and hx[x2] in fh4_dh and hx[x1] not in fh4_dh,
+          "dHash 相似去重: 跨连拍组但构图相似的 x1 被跳过, "
+          "同种第2张由构图不同的 x2 入选")
+    all_by_h4 = {r["h"]: dict(r) for r in lib4.conn.execute(
+        "SELECT p.id pid, p.file_hash h, v.eff_code code, p.group_id gid "
+        "FROM photos p JOIN v_records v ON v.photo_id=p.id AND v.rank=1")}
+    cnt_dh = Counter(all_by_h4[h]["code"] for h in fh4_dh)
+    check(len(fh4_dh) == 24 and len(cnt_dh) == 12
+          and max(cnt_dh.values()) <= 2,
+          f"dHash 去重后仍取满24格、同鸟种不超过 featured_per_species=2 "
+          f"(species={len(cnt_dh)}, max={max(cnt_dh.values())})")
     lib4.close()
 
     # ---------- [22] 第5项 代表照准入 + 占位图 + 链接 ----------

@@ -3,7 +3,8 @@
 
 覆盖:
   [0] 侧栏: _nav()里tools组恰好[临时识别, 查重取舍]且顺序正确;
-      1280×820(100%与150% DPI, 浅/深主题)侧栏允许滚动(不再要求
+      侧栏共 15 项, NavItem 固定 15px(不随窗口宽度/DPI 变化);
+      1280×820(100%与150% DPI, 浅/深主题)侧栏允许滚动(不要求
       verticalScrollBar()==0), NavItem 不截字/不被压扁, 当前选中项完整可见;
       「打开示例库」入口已移除
   [1] Ctrl+V粘贴路径 / ←→移动选择 / Delete移除卡片(真实键事件)
@@ -371,6 +372,16 @@ def main():
     check("sample" not in keys and "sample" not in win._nav_buttons
           and all("示例库" not in b.text() for b in win._nav_buttons.values()),
           "侧栏不再出现「打开示例库」入口")
+    check(len(win._nav_buttons) == 15 and len(keys) == 15,
+          f"侧栏 15 项 ({len(win._nav_buttons)} 个)")
+    nav_px = {k: b.font().pixelSize() for k, b in win._nav_buttons.items()}
+    check(all(px == 15 for px in nav_px.values()),
+          f"1280×820 100%浅色 NavItem 固定 15px "
+          f"(唯一值={sorted(set(nav_px.values()))})")
+    check(win.nav_scroll.verticalScrollBarPolicy()
+          == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+          and win.nav_scroll.widgetResizable(),
+          "侧栏垂直滚动策略允许滚动 (ScrollBarAsNeeded + widgetResizable)")
     from app.i18n import t
     from app.ui import main_window as mw
     check(mw._nav_group_label("tools") == t("工具", "Tools"),
@@ -1337,6 +1348,12 @@ def main():
     pg_d.add_paths([imgs["batch"][0], imgs["plain"][0]])
     wait_terminal(app, pg_d)
     mx, content_h, vis_h = nav_fits(win_d)
+    nav_px_d = {k: b.font().pixelSize() for k, b in win_d._nav_buttons.items()}
+    check(all(px == 15 for px in nav_px_d.values()),
+          f"深色主题 NavItem 固定 15px (唯一值={sorted(set(nav_px_d.values()))})")
+    check(win_d.nav_scroll.verticalScrollBarPolicy()
+          == Qt.ScrollBarPolicy.ScrollBarAsNeeded,
+          "深色主题 侧栏允许滚动 (ScrollBarAsNeeded)")
     check(nav_no_clip(win_d),
           f"深色主题 NavItem 不截字/不压扁 (可滚动: 内容{content_h}/可见{vis_h})")
     check(nav_selected_visible(win_d),
@@ -1490,7 +1507,8 @@ def main():
 
 def segment_dpi150():
     """QT_SCALE_FACTOR=1.5子进程: 1280×820逻辑尺寸下侧栏不截字/选中可见+截图
-    (全局字号自适应后允许侧栏滚动, 不再要求 verticalScrollBar()==0)。"""
+    (NavItem 固定 15px, 允许侧栏滚动, 不要求 verticalScrollBar()==0)。"""
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     app = QApplication(sys.argv)
     print(f"dpr = {app.devicePixelRatio()}")
@@ -1517,6 +1535,13 @@ def segment_dpi150():
     ok = True
     mx, content_h, vis_h = nav_fits(win)
     print(f"LIGHT 150%: max={mx} content={content_h} viewport={vis_h}")
+    nav_px150 = {k: b.font().pixelSize() for k, b in win._nav_buttons.items()}
+    print(f"LIGHT 150% NavItem px: {sorted(set(nav_px150.values()))} "
+          f"count={len(win._nav_buttons)}")
+    ok &= all(px == 15 for px in nav_px150.values())
+    ok &= len(win._nav_buttons) == 15
+    ok &= (win.nav_scroll.verticalScrollBarPolicy()
+           == Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     ok &= nav_no_clip(win)
     ok &= nav_selected_visible(win)
     grab(win, "06_dpi150.png")
@@ -1620,6 +1645,11 @@ def segment_dpi150():
         app.processEvents()
     mx2, _c, _v = nav_fits(win_d)
     print(f"DARK 150%: max={mx2}")
+    nav_px150d = {k: b.font().pixelSize() for k, b in win_d._nav_buttons.items()}
+    ok &= all(px == 15 for px in nav_px150d.values())
+    ok &= len(win_d._nav_buttons) == 15
+    ok &= (win_d.nav_scroll.verticalScrollBarPolicy()
+           == Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     ok &= nav_no_clip(win_d)
     ok &= nav_selected_visible(win_d)
     grab(win_d, "06_dpi150_dark.png")

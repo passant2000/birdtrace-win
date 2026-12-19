@@ -9,7 +9,10 @@
   pct(v) = bisect_left(批内排序池, v) / 池大小; 飞鸟/对焦/曝光加减分首版后置不加;
 - 硬门槛先于排序池(淘汰者不入池、不占配额分母):
   无鸟→-1; 置信度<0.50→0; 眼<0.3 且 喙<0.3→1(angle_poor);
-  head_sharpness<100→0; crop_aesthetic<3.5→0(aesthetic 缺失时不拦);
+  head_sharpness<100→0; crop_aesthetic<3.5→0;
+  crop_aesthetic 缺失(TopIQ 未算/失败/非法)不得伪装成正常评分或按 0 算
+  百分位: 返回 rating=None/reason=incomplete_metrics(未评分、可重试),
+  绝不进入排序池; 正式评分要求指标完整;
 - 配额按鸟种分组(排序仍用全局 Q): 3★=ceil(n×30%), 2★=ceil(n×30%),
   其余 1★; 3★ 需 head_sharpness≥300; 眼<0.5 封顶 2★; 连拍组 3★ 最多 2 张;
   小样本 n=1: 锐度≥300 且眼≥0.5→3★ 否则 2★; n=2: 最多 1 张 3★、另一张 2★(无 1★);
@@ -67,6 +70,52 @@ REASON_MID_QUOTA = "mid_quota"
 REASON_REST_QUOTA = "rest_quota"
 REASON_EYE_CAPPED = "eye_capped"
 REASON_BURST_CAPPED = "burst_capped"
+# 指标/识别未完成状态(auto_rating 保持 NULL, 可重试; 不与正式评分混淆)
+REASON_INCOMPLETE_METRICS = "incomplete_metrics"
+REASON_BATCH_INCOMPLETE = "batch_incomplete"
+REASON_NOT_RECOGNIZED = "not_recognized"
+REASON_RECOGNITION_FAILED = "recognition_failed"
+REASON_RESULT_INCOMPLETE = "result_incomplete"
+
+
+def _num(v) -> Optional[float]:
+    """转 float; None/非数值/NaN/Inf 返回 None。"""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def classify_recognition_state(species, rec_fail=0, n_records=None) -> str:
+    """识别状态判定(自动评星前置, 不把“没 species_code”一律当无鸟)。
+
+    返回:
+      identified          有生效鸟种(可进入评星);
+      no_bird             明确无鸟终态(无记录且 rec_fail>=3, 应用既有语义);
+      recognition_failed  识别失败(无记录, 0<rec_fail<3)—可重试;
+      not_recognized      尚未识别(无记录, rec_fail<=0)—可重试;
+      result_incomplete   有记录但无 rank=1 生效鸟种—结果不完整未知, 可重试。
+    """
+    if species:
+        return "identified"
+    try:
+        rf = int(rec_fail or 0)
+    except (TypeError, ValueError):
+        rf = 0
+    try:
+        nr = int(n_records or 0)
+    except (TypeError, ValueError):
+        nr = 0
+    if nr > 0:
+        return "result_incomplete"
+    if rf >= 3:
+        return "no_bird"
+    if rf > 0:
+        return "recognition_failed"
+    return "not_recognized"
 
 
 def classify_keypoint_state(left_eye_vis, right_eye_vis, beak_vis=None) -> str:
@@ -140,12 +189,14 @@ def compute_q(photo: PhotoMetricsV2, pct_sharp, pct_topiq) -> float:
     """Q = 0.65×pct(head_sharpness) + 0.35×pct(crop_aesthetic)。
 
     首版后置: 飞鸟/对焦/曝光加减分不参与(均为 0)。
-    topiq 为 None 时按 0.0 参与百分位(与 SuperPicky compute_q 一致)。
+    指标缺失不参与排序: gate_photo 已把 crop_aesthetic=None/非法拦下,
+    这里再兜底拒绝, 绝不把缺失按 0 折算成百分位。
     """
-    sharp = float(photo.norm_sharpness) if photo.norm_sharpness is not None else 0.0
-    q = W_SHARP * pct_sharp(sharp)
-    q += W_TOPIQ * pct_topiq(photo.topiq if photo.topiq is not None else 0.0)
-    return q
+    sharp = _num(photo.norm_sharpness)
+    topiq = _num(photo.topiq)
+    if sharp is None or topiq is None:
+        raise ValueError("metrics incomplete: norm_sharpness/crop_aesthetic missing")
+    return W_SHARP * pct_sharp(sharp) + W_TOPIQ * pct_topiq(topiq)
 
 
 def gate_photo(photo: PhotoMetricsV2,
@@ -156,25 +207,36 @@ def gate_photo(photo: PhotoMetricsV2,
         return RatingV2Result(None, reason_key=REASON_DETECTION_FAILED)
     if not photo.detected:
         return RatingV2Result(-1, reason_key=REASON_NO_BIRD)
-    conf = float(photo.confidence) if photo.confidence is not None else 0.0
+    conf = _num(photo.confidence)
+    if conf is None:
+        return RatingV2Result(None, reason_key=REASON_INCOMPLETE_METRICS)
     if conf < min_confidence:
         return RatingV2Result(
             0, reason_key=REASON_LOW_CONFIDENCE,
             reason_args={"confidence": conf,
                          "threshold": min_confidence})
-    best_eye = float(photo.best_eye) if photo.best_eye is not None else 0.0
-    beak_vis = float(photo.beak_vis) if photo.beak_vis is not None else 0.0
+    best_eye = _num(photo.best_eye)
+    beak_vis = _num(photo.beak_vis)
+    if best_eye is None or beak_vis is None:
+        return RatingV2Result(None, reason_key=REASON_INCOMPLETE_METRICS)
     if best_eye < KEYPOINT_VIS_MIN and beak_vis < KEYPOINT_VIS_MIN:
         return RatingV2Result(1, reason_key=REASON_ANGLE_POOR)
-    sharp = float(photo.norm_sharpness) if photo.norm_sharpness is not None else 0.0
+    sharp = _num(photo.norm_sharpness)
+    if sharp is None:
+        return RatingV2Result(None, reason_key=REASON_INCOMPLETE_METRICS)
     if sharp < MIN_SHARPNESS:
         return RatingV2Result(
             0, reason_key=REASON_LOW_SHARPNESS,
             reason_args={"val": sharp, "threshold": MIN_SHARPNESS})
-    if photo.topiq is not None and photo.topiq < MIN_TOPIQ:
+    # 正式评分须指标完整: crop_aesthetic 缺失/非数值/超值域 → 部分结果
+    # (rating=None, 不进排序池、不占配额、可重试), 绝不按 0 参与百分位。
+    topiq = _num(photo.topiq)
+    if topiq is None or not (1.0 <= topiq <= 10.0):
+        return RatingV2Result(None, reason_key=REASON_INCOMPLETE_METRICS)
+    if topiq < MIN_TOPIQ:
         return RatingV2Result(
             0, reason_key=REASON_LOW_AESTHETICS,
-            reason_args={"val": photo.topiq, "threshold": MIN_TOPIQ})
+            reason_args={"val": topiq, "threshold": MIN_TOPIQ})
     return None
 
 
@@ -217,10 +279,9 @@ def assign_ratings(
     if not pool:
         return results
 
-    pct_sharp = _percentile_fn([p.norm_sharpness for p in pool])
-    pct_topiq = _percentile_fn(
-        [(p.topiq if p.topiq is not None else 0.0) for p in pool])
-    # (pool 内 gate 已保证 norm_sharpness/best_eye 为数值非 None)
+    # gate_photo 保证进入 pool 的每张 crop_aesthetic/norm_sharpness 完整有效
+    pct_sharp = _percentile_fn([float(p.norm_sharpness) for p in pool])
+    pct_topiq = _percentile_fn([float(p.topiq) for p in pool])
 
     # 并列: 稳定排序(等键保留输入序) + 小写文件名(去扩展名)靠前者优先
     scored = sorted(

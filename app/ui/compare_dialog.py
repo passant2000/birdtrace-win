@@ -64,7 +64,7 @@ class CompareDialog(QDialog):
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         top.addWidget(self.mode_combo)
         self.hint_lab = QLabel("")
-        theme.set_inline_style(self.hint_lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+        self.hint_lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                     "background:transparent;")
         top.addWidget(self.hint_lab, 1)
         lay.addLayout(top)
@@ -83,7 +83,7 @@ class CompareDialog(QDialog):
             wl.addWidget(v, 1)
             lab = QLabel("")
             lab.setWordWrap(True)
-            theme.set_inline_style(lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+            lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                               "background:transparent;")
             wl.addWidget(lab)
             split.addWidget(w)

@@ -1,0 +1,218 @@
+{
+  "schema": 1,
+  "description": "BirdTrace runtime model asset manifest. Model files are gitignored; preparation, conversion dependencies, integrity hashes and runtime contracts are documented in docs/MODEL_ASSETS.md. Paths are relative to the repository root.",
+  "models": [
+    {
+      "id": "recognition",
+      "label": "BirdTrace FastViT-MA36 鸟种识别模型",
+      "packaged": true,
+      "files": [
+        {
+          "path": "assets/models/BirdTraceRecognitionModel.onnx",
+          "size": 224887731,
+          "sha256": [
+            "318745e9f442012e72ff2747a57af7233ddd491fdd2a268a7143e07718afd090",
+            "a5b8366301e1c55b5a24f848412e7dcc3669a65e601c689a3249e41da52ce692"
+          ]
+        }
+      ],
+      "source": "birdtrace.apk → assets/recognition/BirdTraceRecognitionModel.onnx (BirdTrace Android by WarDen; FastViT-MA36 E11, 10480 classes)",
+      "source_sha256": "f768913b7d7a39be37ca817b52d288e6c69bd5122914547876fcc1041e96f4ed",
+      "source_note": "APK 内 model_manifest.properties 记录的 model_sha256 也是 f768913b…；APK 内版本为 E11。当前构建机 assets/models 下的文件是同一架构 E15 变体经相同 allowzero 修正后的 a5b836…，契约/类别一致，故两哈希均接受。",
+      "acquisition": "python tools/extract_assets.py <birdtrace.apk>",
+      "conversion_script": "tools/extract_assets.py",
+      "conversion": "从 APK 复制后校验 APK 清单 SHA-256，再按 DML 兼容修正 Reshape allowzero=1→0（等价表达；与 tools/dml_fix_model.py A 同法，26 处）。",
+      "conversion_dependencies": [
+        "onnx（仅准备资产时需要；开发环境实测 1.23.2）"
+      ],
+      "probe": {
+        "input": {"name": "image", "shape": [1, 3, 384, 384], "dtype": "float32"},
+        "outputs": [
+          {"name": "visual_logits", "shape": [1, 10480], "dtype": "float32"}
+        ]
+      }
+    },
+    {
+      "id": "detector_fp32",
+      "label": "BirdTrace YOLO11n 鸟类检测模型 (nano/CPU 回退)",
+      "packaged": true,
+      "files": [
+        {
+          "path": "assets/models/BirdTraceBirdDetector_FP32.onnx",
+          "size": 10564959,
+          "sha256": [
+            "ee0c68cbfc36e7f1df9c6567d9a26b951bbc1781b70c1804be854881e4a6dc2a"
+          ]
+        }
+      ],
+      "source": "birdtrace.apk → assets/detection/BirdTraceBirdDetector_FP32.onnx (Ultralytics YOLO11n, wildlife_bird_det, 1 class 'bird')",
+      "source_sha256": "ee0c68cbfc36e7f1df9c6567d9a26b951bbc1781b70c1804be854881e4a6dc2a",
+      "acquisition": "python tools/extract_assets.py <birdtrace.apk>",
+      "conversion_script": "tools/extract_assets.py",
+      "conversion": "直接从 APK 复制并校验 SHA-256。",
+      "conversion_dependencies": [],
+      "probe": {
+        "input": {"name": "images", "shape": [1, 3, 640, 640], "dtype": "float32"},
+        "outputs": [
+          {"name": "output0", "shape": [1, 5, 8400], "dtype": "float32"}
+        ]
+      }
+    },
+    {
+      "id": "detector_yolo11lseg",
+      "label": "BirdTrace YOLO11l-seg 鸟体检测+分割模型 (运行时默认)",
+      "packaged": true,
+      "files": [
+        {
+          "path": "assets/models/BirdTraceBirdDetector_YOLO11lSeg.onnx",
+          "size": 111156308,
+          "sha256": [
+            "758f961efff4c9e51e025fc3218e7158347f8ee14dfefec94eb449f96ac26cab"
+          ]
+        }
+      ],
+      "source": "Ultralytics YOLO11l-seg (COCO, 80 classes; bird = COCO class 14) → yolo11l-seg.onnx; 同 SuperPicky models/yolo11l-seg.onnx (字节一致)",
+      "source_url": "https://huggingface.co/Ultralytics/YOLO11/resolve/main/yolo11l-seg.pt",
+      "source_filename": "yolo11l-seg.pt",
+      "source_sha256": "cabe90049795dfc9a370b7934d6dec7f6b9e44a20e573b0ff81b7e205512c872",
+      "source_size": 56096965,
+      "acquisition": "python tools/export_yolo_models.py --model yolo11l-seg --download（或 --pt 指向已下载的 yolo11l-seg.pt）",
+      "conversion_script": "tools/export_yolo_models.py",
+      "conversion": "ultralytics YOLO(pt).export(format='onnx', imgsz=1024, opset=18, dynamic=False, simplify=False, half=False, batch=1)；保留 output0/output1 双输出。",
+      "conversion_dependencies": [
+        "torch（开发环境实测 2.14.1）",
+        "ultralytics（开发环境实测 8.4.191）",
+        "onnx",
+        "onnxruntime",
+        "numpy"
+      ],
+      "hash_note": "参考产物 sha256 含导出时间戳 metadata；重新导出时可能字节不同，运行时契约与数值等价校验通过即可。",
+      "probe": {
+        "input": {"name": "images", "shape": [1, 3, 1024, 1024], "dtype": "float32"},
+        "outputs": [
+          {"name": "output0", "shape": [1, 116, 21504], "dtype": "float32"},
+          {"name": "output1", "shape": [1, 32, 256, 256], "dtype": "float32"}
+        ]
+      }
+    },
+    {
+      "id": "detector_yolo11m",
+      "label": "BirdTrace YOLO11m 鸟类检测模型 (旧包回退；可选，不随发布包)",
+      "packaged": false,
+      "optional": true,
+      "files": [
+        {
+          "path": "assets/models/BirdTraceBirdDetector_YOLO11m.onnx",
+          "size": 80622620,
+          "sha256": [
+            "215f8544ce581693a462efa66634e8c3f66c08b5365ff842fc08d833c9eacbe6"
+          ]
+        }
+      ],
+      "source": "Ultralytics YOLO11m (COCO, 80 classes) → 切出 4 框 + COCO class 14 (bird) 通道 → [1,5,8400]",
+      "source_url": "https://huggingface.co/Ultralytics/YOLO11/resolve/main/yolo11m.pt",
+      "source_filename": "yolo11m.pt",
+      "source_sha256": "d5ffc1a674953a08e11a8d21e022781b1b23a19b730afc309290bd9fb5305b95",
+      "source_size": 40684120,
+      "acquisition": "python tools/export_yolo_models.py --model yolo11m --download（或 --pt 指向已下载的 yolo11m.pt）",
+      "conversion_script": "tools/export_yolo_models.py",
+      "conversion": "ultralytics YOLO(pt).export(format='onnx', imgsz=640, opset=18, dynamic=False, simplify=False, half=False, batch=1)，再用 onnx Slice/Concat 保留通道 0..3 与 18:19，输出 sliced_out [1,5,8400]。",
+      "conversion_dependencies": [
+        "torch（开发环境实测 2.14.1）",
+        "ultralytics（开发环境实测 8.4.191）",
+        "onnx",
+        "onnxruntime",
+        "numpy"
+      ],
+      "hash_note": "仅用于旧包回退/对照；packaging/make_release.py 不拷贝，runtime_resources.json 不要求。",
+      "probe": {
+        "input": {"name": "images", "shape": [1, 3, 640, 640], "dtype": "float32"},
+        "outputs": [
+          {"name": "sliced_out", "shape": [1, 5, 8400], "dtype": "float32"}
+        ]
+      }
+    },
+    {
+      "id": "aesthetic_topiq",
+      "label": "AestheticTOPIQ 美学评分模型 (TOPIQ-IAA, 1-10 MOS)",
+      "packaged": true,
+      "files": [
+        {
+          "path": "assets/models/AestheticTOPIQ_fp16.onnx",
+          "size": 140472297,
+          "sha256": [
+            "305b6c8be5efb22916bfb31e7e315c19edd9cd21affeb30d8945a3d23866adb1"
+          ]
+        }
+      ],
+      "source": "IQA-PyTorch cfanet_iaa_ava_res50-3cd62bb3.pth (TOPIQ-IAA, AVA trained, HF chaofengc/IQA-PyTorch-Weights)",
+      "source_url": "https://huggingface.co/chaofengc/IQA-PyTorch-Weights/resolve/main/cfanet_iaa_ava_res50-3cd62bb3.pth",
+      "source_filename": "cfanet_iaa_ava_res50-3cd62bb3.pth",
+      "source_sha256": "3cd62bb33f9933ed7c6e3d5e79129e81c898eba78b7a2af516a0b0b974616975",
+      "source_size": 293931049,
+      "acquisition": "python tools/export_aesthetic_onnx.py --download（或 --pth 指向已下载的 .pth）",
+      "conversion_script": "tools/export_aesthetic_onnx.py",
+      "conversion": "pyiqa.create_metric('topiq_iaa_res50') → torch.onnx.export(opset=17, dynamic batch, fp32) → onnxconverter_common float16 (keep_io_types=True) → AestheticTOPIQ_fp16.onnx。",
+      "conversion_dependencies": [
+        "torch（开发环境实测 2.14.1+cpu）",
+        "pyiqa",
+        "onnx",
+        "onnxconverter_common",
+        "onnxruntime",
+        "numpy",
+        "Pillow"
+      ],
+      "hash_note": "许可为 CC BY-NC-SA 4.0（非商业）；详见 NOTICE.md 与 packaging/make_release.py 的 verify_model_attributions 门禁。",
+      "probe": {
+        "input": {"name": "input", "shape": [1, 3, 384, 384], "dtype": "float32"},
+        "outputs": [
+          {"name": "mos", "shape": [1, 1], "dtype": "float32"}
+        ]
+      }
+    },
+    {
+      "id": "keypoint_cub200",
+      "label": "CUB-200 眼点/喙关键点模型 (ResNet-50 + MLP head; coords/vis)",
+      "packaged": true,
+      "files": [
+        {
+          "path": "assets/models/cub200_keypoint.onnx",
+          "size": 267739,
+          "sha256": [
+            "ff30ec10fe7d99ddfb91f3f09948dbe89d79ee9cf0167daf634b7e59995a4454"
+          ]
+        },
+        {
+          "path": "assets/models/cub200_keypoint.onnx.data",
+          "size": 98654976,
+          "sha256": [
+            "985060179ab0b7eeea6b3d350a9cee8b591c1c32c8996a6b0103ec249e66ba36"
+          ]
+        }
+      ],
+      "source": "SuperPicky cub200_keypoint_resnet50_slim.pth (HF jamesphotography/SuperPicky-models; architecture from SuperPicky core/keypoint_detector.py PartLocalizer; trained on CUB-200 per upstream notes)",
+      "source_url": "https://huggingface.co/jamesphotography/SuperPicky-models/resolve/main/cub200_keypoint_resnet50_slim.pth",
+      "source_filename": "cub200_keypoint_resnet50_slim.pth",
+      "source_sha256": "25bee11a4846e9065185bf22512e0ce4f81a62da79aece8f1683209f375904a6",
+      "source_size": 99098270,
+      "acquisition": "python tools/export_keypoint_onnx.py --download（或 --pth 指向已下载的 .pth）",
+      "conversion_script": "tools/export_keypoint_onnx.py",
+      "conversion": "PartLocalizer(eval) → torch.onnx.export(opset=18, input 'input' [batch,3,416,416], outputs coords/vis, dynamic batch) → onnx.save_model(save_as_external_data=True, location='cub200_keypoint.onnx.data', size_threshold=1024)。.onnx 与 .onnx.data 必须成对使用。",
+      "conversion_dependencies": [
+        "torch（开发环境实测 2.14.1+cpu）",
+        "torchvision",
+        "onnx（开发环境实测 1.23.2）",
+        "onnxruntime（开发环境实测 1.24.4）",
+        "numpy"
+      ],
+      "hash_note": "源权重与模型许可存在不确定性，详见 NOTICE.md「CUB-200 关键点模型」；发布包只含 .onnx/.onnx.data，不含 .pth。",
+      "probe": {
+        "input": {"name": "input", "shape": [1, 3, 416, 416], "dtype": "float32"},
+        "outputs": [
+          {"name": "coords", "shape": [1, 3, 2], "dtype": "float32"},
+          {"name": "vis", "shape": [1, 3], "dtype": "float32"}
+        ]
+      }
+    }
+  ]
+}

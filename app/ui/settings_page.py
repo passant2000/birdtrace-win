@@ -1689,18 +1689,39 @@ class SettingsPage(QWidget):
                                 str(e))
             self.cf_proj_edit.setText(
                 self.lib.get_setting("cf_pages_project", "") or "birdtrace")
+            return False
+        except Exception as e:  # noqa: BLE001 — 写库异常: 保留输入, 不假成功
+            QMessageBox.warning(
+                self, t("项目名保存失败", "Could not save project name"),
+                t(f"项目名未保存：{e}", f"Project name was not saved: {e}"))
+            return False
+        return True
 
     def _cf_check_connection(self):
         from ..core import site_sync
         # 先把没失焦的输入落库(editingFinished在点按钮时可能还没触发)
-        self._save_cf_account()
-        self._save_cf_token()
+        # 保存失败时绝不能用旧凭据继续检查连接（要先明确提示保存失败）。
+        acc_saved = self._save_cf_account()
+        tok_saved = self._save_cf_token()
+        if not acc_saved or not tok_saved:
+            self.cf_status.setText(
+                "✗ " + t("凭据保存失败，未检查连接",
+                         "Could not save credentials; connection not checked"))
+            return
         try:
             site_sync.save_project(self.lib, self.cf_proj_edit.text())
         except site_sync.SyncError as e:
             self.cf_status.setText(f"✗ {e}")
             return
-        ok, msg = site_sync.connection_status(self.lib)
+        except Exception as e:  # noqa: BLE001 — 写库异常
+            self.cf_status.setText(
+                "✗ " + t(f"项目名保存失败：{e}",
+                         f"Could not save project name: {e}"))
+            return
+        try:
+            ok, msg = site_sync.connection_status(self.lib)
+        except Exception as e:  # noqa: BLE001 — 未预期异常也别让界面崩
+            ok, msg = False, str(e)
         self.cf_status.setText(("✓ " if ok else "✗ ") + msg)
 
     # ---- 数据与更新(WP-G3) ----

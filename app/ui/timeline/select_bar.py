@@ -984,12 +984,12 @@ class SelectBarMixin:
         sb.setContentsMargins(16, 10, 16, 10)
         sb.setSpacing(8)
         self.sel_count = QLabel(t("已选 0 张", "0 selected"))
-        theme.set_inline_style(self.sel_count,
-            f"font-size:{theme.fpx(14)}px;font-weight:700;color:{theme.BLUE};background:transparent;")
+        self.sel_count.setStyleSheet(
+            f"font-size:14px;font-weight:700;color:{theme.BLUE};background:transparent;")
         sb.addWidget(self.sel_count)
         self.sel_hidden_lbl = QLabel("")
-        theme.set_inline_style(self.sel_hidden_lbl,
-            f"font-size:{theme.fpx(13)}px;color:{theme.ORANGE};background:transparent;")
+        self.sel_hidden_lbl.setStyleSheet(
+            f"font-size:13px;color:{theme.ORANGE};background:transparent;")
         self.sel_hidden_lbl.setVisible(False)
         sb.addWidget(self.sel_hidden_lbl)
         self.all_btn = QPushButton(t("全选", "Select all"))

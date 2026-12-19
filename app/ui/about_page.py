@@ -34,7 +34,7 @@ def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
 def _body(text: str) -> QLabel:
     lb = QLabel(text.replace("\n", "<br>"))
     lb.setWordWrap(True)
-    theme.set_inline_style(lb, f"font-size:{theme.fpx(14)}px;color:{theme.LABEL_2};background:transparent;")
+    lb.setStyleSheet(f"font-size:14px;color:{theme.LABEL_2};background:transparent;")
     lb.setTextFormat(Qt.RichText)
     return lb
 
@@ -123,9 +123,9 @@ class _UpdateResultDialog(QDialog):
         if info.get("prerelease"):
             chip = QLabel(t("预发布版", "Pre-release"))
             chip.setAlignment(Qt.AlignCenter)
-            theme.set_inline_style(chip, f"color:{theme.CHIP_FG};"
+            chip.setStyleSheet(f"color:{theme.CHIP_FG};"
                                f"background:{theme.CHIP_BG};"
-                               f"border-radius:9px;font-size:{theme.fpx(12)}px;"
+                               "border-radius:9px;font-size:12px;"
                                "font-weight:700;padding:2px 8px;")
             head.addWidget(chip)
         head.addStretch(1)
@@ -136,7 +136,7 @@ class _UpdateResultDialog(QDialog):
                         "Portable app: download and unzip the new build to "
                         "run it — your photo library stays untouched."))
         note.setWordWrap(True)
-        theme.set_inline_style(note, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+        note.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                            "background:transparent;")
         v.addWidget(note)
 
@@ -149,17 +149,17 @@ class _UpdateResultDialog(QDialog):
             asset = QLabel(t(f"下载文件：{asset_name}（{mb:.1f} MB）",
                              f"Download: {asset_name} ({mb:.1f} MB)"))
             asset.setWordWrap(True)
-            theme.set_inline_style(asset, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};"
+            asset.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
                                 "background:transparent;")
             v.addWidget(asset)
 
         self.notes = QTextBrowser()
         self.notes.setReadOnly(True)
         self.notes.setOpenExternalLinks(True)
-        theme.set_inline_style(self.notes,
+        self.notes.setStyleSheet(
             f"QTextBrowser {{ background:{theme.CARD}; color:{theme.LABEL}; "
             f"border:1px solid {theme.CARD_BORDER}; border-radius:10px; "
-            f"font-size:{theme.fpx(13.5)}px; }}"
+            f"font-size:13.5px; }}"
         )
         self.notes.document().setDocumentMargin(14)
         self.notes.setMarkdown(_notes_text(str(info.get("notes") or "")))
@@ -234,7 +234,7 @@ class AboutPage(QWidget):
                        f"Version {VERSION} · Portable · "
                        "A Windows shelter for your bird photos"))
         ver.setAlignment(Qt.AlignHCenter)
-        theme.set_inline_style(ver, f"font-size:{theme.fpx(13)}px;color:{theme.BLUE};font-weight:600;"
+        ver.setStyleSheet(f"font-size:13px;color:{theme.BLUE};font-weight:600;"
                           "background:transparent;")
         hv.addWidget(ver)
         # 使用指南(WP-Q4): 与导航「帮助」/F1 开同一个对话框(主窗口复用);
@@ -256,8 +256,8 @@ class AboutPage(QWidget):
         self.update_status = QLabel("")
         self.update_status.setAlignment(Qt.AlignHCenter)
         self.update_status.setWordWrap(True)
-        theme.set_inline_style(self.update_status,
-            f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};background:transparent;")
+        self.update_status.setStyleSheet(
+            f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
         self.update_status.hide()
         hv.addWidget(self.update_status)
         cv.addWidget(head)
@@ -402,7 +402,7 @@ class AboutPage(QWidget):
                         "© 2026 BirdTrace for Windows · Free to use · "
                         "Make yourself at home"))
         tail.setAlignment(Qt.AlignHCenter)
-        theme.set_inline_style(tail, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};background:transparent;"
+        tail.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;"
                            "padding:6px;")
         cv.addWidget(tail)
         cv.addStretch(1)

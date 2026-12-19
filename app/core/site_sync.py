@@ -29,6 +29,7 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import tempfile
 import time
 import uuid
@@ -55,6 +56,9 @@ DEPLOY_MAX_PAGES = 500                   # 分页硬上限（防异常服务端�
 # 间隔约 3 秒、总上限 5 秒 × 60 = 300 秒；超时按「部署结果未知」处理。
 DEPLOY_POLL_INTERVAL_S = 3.0             # 轮询间隔（秒）
 DEPLOY_POLL_TIMEOUT_S = 300.0            # 轮询总上限（秒）
+# 项目名冲突处理（Cloudflare Pages 项目名/子域全局唯一）：POST 创建遇
+# 「已被占用」时，最多再用随机后缀重试这么多次（有限次数，避免死循环）。
+PROJECT_NAME_RETRIES = 5
 # 部署阶段顺序（2026-12-19 真实接口实测直传部署为 queued → initialize →
 # clone_repo → build → deploy，官方文档另列 finalize 为收尾阶段；实测
 # 不存在 upload 阶段）。成功终态 = status=="success" 且阶段不早于
@@ -395,13 +399,123 @@ def get_project(acc: str, token: str, project: str):
         raise
 
 
+# 2026-12-20 真实接口实测：同名 POST /pages/projects 返回
+# status=409, errors[0].code=8000002「A project with this name already
+# exists. Choose a different project name.」
+CF_PROJECT_NAME_TAKEN = 8000002
+_NAME_TAKEN_HINTS = (
+    "already exists", "already taken", "already in use", "name is taken",
+    "name taken", "not available", "project name", "duplicate",
+    "已被占用", "被占用", "已存在", "重名")
+
+
+def _is_name_taken_error(exc: SyncError) -> bool:
+    """创建项目失败是否属于「项目名已被占用」（可加随机后缀重试）。"""
+    if not isinstance(exc, SyncError):
+        return False
+    if exc.cf_code == CF_PROJECT_NAME_TAKEN or exc.status == 409:
+        return True
+    msg = str(exc).lower()
+    if exc.status not in (400, 409, 422):
+        return False
+    if any(h in msg for h in _NAME_TAKEN_HINTS):
+        # 排除 token/权限/参数校验类错误被误判
+        if "token" in msg or "permission" in msg or "invalid" in msg:
+            return False
+        return True
+    return False
+
+
+def _suffixed_project_name(project: str) -> str:
+    """项目名加 4 位随机十六进制后缀（总长 ≤32，保持合法字符集）。"""
+    suffix = secrets.token_hex(2)
+    room = 32 - 1 - len(suffix)
+    base = project[:room].rstrip("-") or "site"
+    return f"{base}-{suffix}"
+
+
 def ensure_project(acc: str, token: str, project: str) -> dict:
-    """项目不存在则创建（production_branch=main），返回项目 dict。"""
+    """项目不存在则创建（production_branch=main），返回项目 dict。
+
+    项目名被占用（Cloudflare Pages 项目名/子域全局唯一）：对原请求名
+    的 POST 创建遇「name already exists / 409」时，自动给项目名加随机
+    后缀再试，最多重试 PROJECT_NAME_RETRIES 次；返回的项目 dict 的
+    name 即实际创建成功的项目名（调用方必须按它继续后续接口）。非冲突
+    错误（权限/参数/网络等）原样上抛，不重试。"""
     p = get_project(acc, token, project)
     if p is not None:
         return p
-    return _api("POST", f"/accounts/{acc}/pages/projects", token,
-                json_body={"name": project, "production_branch": "main"})
+    try:
+        return _api("POST", f"/accounts/{acc}/pages/projects", token,
+                    json_body={"name": project, "production_branch": "main"})
+    except SyncError as exc:
+        if not _is_name_taken_error(exc):
+            raise
+        last = exc
+        for _ in range(PROJECT_NAME_RETRIES):
+            cand = _suffixed_project_name(project)
+            try:
+                return _api(
+                    "POST", f"/accounts/{acc}/pages/projects", token,
+                    json_body={"name": cand, "production_branch": "main"})
+            except SyncError as exc2:
+                if not _is_name_taken_error(exc2):
+                    raise
+                last = exc2
+        raise SyncError(
+            t(f"项目名「{project}」已被占用，自动加随机后缀重试 "
+              f"{PROJECT_NAME_RETRIES} 次仍失败：{last}",
+              f"Project name \"{project}\" is taken; retried "
+              f"{PROJECT_NAME_RETRIES} times with random suffixes and "
+              f"still failed: {last}"),
+            status=last.status, cf_code=last.cf_code) from last
+
+
+def prepare_project(acc: str, token: str, requested: str) -> tuple[str, dict]:
+    """部署前项目准备：ensure_project + 校验返回的 name。
+
+    返回 (实际项目名, 项目信息 dict)。项目名被占用时 ensure_project 会
+    自动加随机后缀创建，实际名允许等于请求名、以「请求名-」开头（长名
+    截断到 27 字符再加「-xxxx」）；其余不一致一律中止（未上传任何文件）。
+    返回的实际名用于后续所有接口路径与网址解析（fallback 兜底也按实际名）。"""
+    try:
+        proj_info = ensure_project(acc, token, requested)
+    except SyncError as exc:
+        raise SyncError(
+            t(f"项目创建失败，未上传任何文件：{exc}",
+              f"Project creation failed; nothing was uploaded: {exc}"),
+            status=exc.status, cf_code=exc.cf_code) from exc
+    actual = ""
+    if isinstance(proj_info, dict):
+        actual = str(proj_info.get("name") or "").strip()
+    # 允许重名后缀名：base 与 _suffixed_project_name 的截断口径一致
+    # （长项目名会截到 32-1-4=27 字符再拼 "-xxxx"）。
+    suffix_base = requested[:27].rstrip("-") or "site"
+    name_ok = bool(actual) and valid_project_name(actual) and (
+        actual == requested
+        or actual.startswith(requested + "-")
+        or actual.startswith(suffix_base + "-"))
+    if not name_ok:
+        raise SyncError(t(
+            "项目创建失败，未上传任何文件：接口返回的项目信息缺少 name 或与"
+            f"请求的项目名（{requested}）不一致",
+            "Project creation failed; nothing was uploaded: the API response "
+            "has no project name or does not match the requested project "
+            f"({requested})"))
+    return actual, proj_info
+
+
+def project_site_url(proj_info, project: str) -> tuple[str, str]:
+    """只依据项目信息（尚未部署时）求初始站点网址与来源：
+    项目 subdomain 合法 → (https://<subdomain>, "subdomain")；
+    否则回退 (https://<project>.pages.dev, "fallback")。
+    与 _resolve_project_url 同口径，供首次部署前预解析正式网址。"""
+    return _resolve_project_url({}, proj_info, project)
+
+
+def is_confirmed_url_source(source) -> bool:
+    """url_source 是否为接口返回的真实来源（非项目名硬拼兜底）。"""
+    return str(source or "") in ("aliases", "subdomain", "deployment_url")
 
 
 def verify_token(acc: str, token: str) -> str:
@@ -1068,21 +1182,11 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
     manifest, files = build_manifest(folder, progress=_tick)
     _tick("missing", 0, 1, t("查询云端已有内容…", "Querying existing assets…"))
 
-    # 0) 项目不存在先创建（首次同步；创建失败则中止，未上传任何文件）
-    try:
-        proj_info = ensure_project(acc, token, project)
-    except SyncError as exc:
-        raise SyncError(t(
-            f"项目创建失败，未上传任何文件：{exc}",
-            f"Project creation failed; nothing was uploaded: {exc}")) from exc
-    if (not isinstance(proj_info, dict)
-            or str(proj_info.get("name") or "").strip() != project):
-        raise SyncError(t(
-            "项目创建失败，未上传任何文件：接口返回的项目信息缺少 name 或与"
-            f"请求的项目名（{project}）不一致",
-            "Project creation failed; nothing was uploaded: the API response "
-            "has no project name or does not match the requested project "
-            f"({project})"))
+    # 0) 项目不存在先创建（首次同步；创建失败则中止，未上传任何文件）。
+    #    项目名被占用时 ensure_project 会自动加随机后缀，后续所有接口
+    #    都按实际项目名（prepare_project 返回）走，兜底网址也按实际名。
+    requested_project = project
+    project, proj_info = prepare_project(acc, token, project)
 
     def _jwt() -> str:
         r = _api("GET",
@@ -1208,6 +1312,8 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
         "aliases": dep.get("aliases", []),
         "project_url": project_url,
         "url_source": url_source,
+        "project": project,
+        "requested_project": requested_project,
         "cleanup": cleanup_res,
         "removed_assets": removed_assets,
     }
@@ -1235,6 +1341,14 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
     if state_error:
         out["state_error"] = state_error
     if lib is not None:
+        if project != requested_project:
+            # 项目名被占用 → 实际名带随机后缀；写回设置以便下次同步复用
+            # 同一项目（避免每次又新建一个后缀项目）。写库失败不影响部署。
+            try:
+                save_project(lib, project)
+                out["project_name_result"] = "updated"
+            except Exception as exc:  # noqa: BLE001
+                out["project_name_result"] = f"error: {exc}"
         try:
             out["site_url_result"] = save_deployed_site_url(lib, out)
         except Exception as exc:  # noqa: BLE001 — 设置回写失败不影响部署

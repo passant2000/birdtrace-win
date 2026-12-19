@@ -20,9 +20,59 @@
   SuperPicky `core/keypoint_detector.py` 与 `core/iso_sharpness.py`。
 - **许可**：AGPL-3.0（仓库 LICENSE 原文，GitHub 已归档，归档不影响许可效力）。
   本项目对其衍生（管线移植部分）因此以 AGPL-3.0 发布；分发须保留许可与来源声明。
-- **落实方式**：本文件与「关于」对话框署名；随包的 `cub200_keypoint.onnx` 在其来源处
-  注明出处与许可。
-- 来源： https://github.com/superpickyapp/SuperPicky （LICENSE：AGPL-3.0）
+- **落实方式**：本文件与「关于」对话框署名；随包 `cub200_keypoint.onnx` /
+  `.onnx.data` 的来源、权重来源与许可不确定性见下文「CUB-200 关键点模型」。
+- 来源： https://github.com/superpickyapp/SuperPicky 、
+  https://github.com/jamesphotography/SuperPicky （核对版本 `v4.6.4-rc12` @
+  `9aa383d52841629ebc4034e3aa78276b92f677be`；LICENSE：AGPL-3.0）
+
+### CUB-200 关键点模型（`cub200_keypoint.onnx` + `.onnx.data`）
+- **用到的部分**：`assets/models/cub200_keypoint.onnx` 与
+  `assets/models/cub200_keypoint.onnx.data`（眼点/喙关键点检测，供
+  `app/ai/keypoints.py` 的眼锚定取景与自动评星头部锐度使用；随发布包分发）。
+  二者由 `cub200_keypoint_resnet50_slim.pth` 经 `tools/export_keypoint_onnx.py`
+  转换为 ONNX（opset 18，权重外置为同目录 `.data`），转换流程与完整性校验见
+  [docs/MODEL_ASSETS.md](docs/MODEL_ASSETS.md)。
+- **来源 / 权重来源**：
+  - 源权重 `cub200_keypoint_resnet50_slim.pth` 来自 SuperPicky 的 Hugging Face
+    模型仓库 `https://huggingface.co/jamesphotography/SuperPicky-models`
+    （文件 SHA-256 `25bee11a4846e9065185bf22512e0ce4f81a62da79aece8f1683209f375904a6`）；
+    网络结构来自 SuperPicky `core/keypoint_detector.py` 的 `PartLocalizer`
+    （ResNet-50 backbone + MLP head）。
+  - 上游项目说明该模型使用 **CUB-200**（Caltech-UCSD Birds）数据训练；
+    门禁核实按 **CUB-200-2011** 数据集条款评估，记录见
+    [docs/GATE_10_SUPERPICKY.md](docs/GATE_10_SUPERPICKY.md)。
+  - 本仓库与发布包均**不包含** `.pth` 源权重；发布包只包含转换后的
+    `cub200_keypoint.onnx` 与 `cub200_keypoint.onnx.data`。
+- **已知许可条件**：
+  - SuperPicky 代码仓库的 LICENSE 为 **AGPL-3.0**；其模型文件的 Hugging Face
+    仓库页面标注的许可为 **gpl-3.0**（截至 2026-12-19 门禁核对时）；SuperPicky
+    公开发布版随软件公开分发该权重。
+  - CUB-200 / CUB-200-2011 数据集官方页面说明：数据集创作者不拥有这些图像的
+    版权，图像的使用**限于非商业研究与教育用途**
+    （"Their use is restricted to non-commercial research and educational purposes"）。
+  - 上游未提供独立的模型权重许可全文，也未提供训练数据授权证明。
+- **许可不确定之处（如实披露）**：
+  - Hugging Face 的 `gpl-3.0` 标签与 SuperPicky 的 AGPL-3.0 代码许可是否、
+    以及如何适用于模型权重本身，上游没有单独说明；模型权重的许可条件在
+    法律上并不清晰。
+  - CUB-200 数据集仅限非商业研究/教育使用，图像版权归原拍摄者；训练数据的
+    完整授权链，以及“模型权重是否构成数据集的衍生作品”，在法律上均无定论。
+  - 上游 SuperPicky 曾公开分发该权重，不构成对下游使用者的额外再许可或
+    权利瑕疵担保。
+  - 因此本项目**不声称**已取得该模型权重的完整许可，也不声称相关许可风险
+    已消除；维护者在知悉上述风险后于 2026-12-19 决定维持随包分发现状
+    （见 `docs/GATE_10_SUPERPICKY.md`），本说明不构成法律意见。
+- **分发与使用限制**：
+  - 该模型仅随本项目用于**非商业、研究/教育**用途；不得用于商业目的，
+    不得假定可以再分发、再许可或用于商业模型训练。
+  - 再分发包含该模型的本项目发布包时，必须保留本 NOTICE 的出处、许可说明
+    与不确定性披露，不得改写成“已完全获得许可”的表述。
+  - 如需商业使用或需要明确权属，请自行取得相关权利人的许可，或替换/移除
+    `cub200_keypoint.onnx` 与 `cub200_keypoint.onnx.data`（届时依赖关键点的
+    功能将降级）。
+  - 本项目不随包分发 CUB-200 数据集或其图像；该模型按“现状”提供，不附带
+    任何明示或默示担保。
 
 ### BirdTrace（Android 版，by WarDen）
 - **用到的部分**：`birdtrace.apk` 内的识别主模型 FastViT-MA36（10480 类）、
@@ -259,7 +309,8 @@ https://pypi.org/project/PySide6/ 。
 ## 未随包分发的内容
 
 - `assets/models/**` 与大部分 `assets/data/**`、`assets/map/china_provinces.json`：
-  由构建者自备（见 README「从源码构建」），发布包外置于 `assets/`。
+  由构建者自备（见 README「从源码构建」与 [docs/MODEL_ASSETS.md](docs/MODEL_ASSETS.md)），
+  发布包外置于 `assets/`。
   其中 `assets/data/iucn_status.json`（IUCN 等级码）随发布包分发，
   来源与引用见上文 IUCN 条目；
   `china_provinces.json`（DataV/高德边界数据）随包分发、条款状态已如实披露。

@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,68 @@ KEYPOINT_INPUT = 416
 KEYPOINT_MODEL = "cub200_keypoint.onnx"
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
+
+
+def model_asset_files(model_path: str | Path) -> list[Path]:
+    """模型运行时实际依赖的文件列表。
+
+    ONNX 可能把权重放在同名外部数据文件 `<name>.onnx.data`（本项目的
+    cub200_keypoint.onnx 即如此）：只拷 .onnx 不带 .data 时文件“存在”
+    但 InferenceSession 初始化必失败。这里按模型内实际引用的外部数据
+    文件名补全依赖；小模型直接扫元数据，大文件仅当同名 .data 已存在
+    或为本项目已知外部权重模型时纳入。
+    """
+    p = Path(model_path)
+    files = [p]
+    if p.suffix.lower() != ".onnx":
+        return files
+    data = p.with_name(p.name + ".data")
+    need = False
+    try:
+        if data.is_file():
+            need = True
+        elif p.is_file():
+            size = p.stat().st_size
+            if size <= 8 * 1024 * 1024:
+                need = data.name.encode("utf-8") in p.read_bytes()
+            elif p.name == KEYPOINT_MODEL:
+                need = True
+    except OSError:
+        need = True
+    if need:
+        files.append(data)
+    return files
+
+
+def missing_model_assets(model_path: str | Path) -> list[str]:
+    """返回缺失/空文件的运行时模型资产列表（空列表=齐全）。"""
+    missing: list[str] = []
+    for f in model_asset_files(model_path):
+        try:
+            if not f.is_file() or f.stat().st_size <= 0:
+                missing.append(str(f))
+        except OSError:
+            missing.append(str(f))
+    return missing
+
+
+def _validated_keypoint_arrays(coords, vis):
+    """校验模型原始输出: 形状 (3,2)/(3,)、全部有限、坐标与可见度∈[0,1]。"""
+    try:
+        c = np.asarray(coords, dtype=np.float64)
+        v = np.asarray(vis, dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    if c.shape != (3, 2) or v.shape != (3,):
+        return None
+    if not np.all(np.isfinite(c)) or not np.all(np.isfinite(v)):
+        return None
+    tol = 1e-4
+    if np.any(c < -tol) or np.any(c > 1.0 + tol):
+        return None
+    if np.any(v < -tol) or np.any(v > 1.0 + tol):
+        return None
+    return np.clip(c, 0.0, 1.0), np.clip(v, 0.0, 1.0)
 
 
 class KeyPointDetector:
@@ -33,17 +96,29 @@ class KeyPointDetector:
     def __init__(self, model_path: str | Path, use_gpu: bool = True):
         self.model_path = str(model_path)
         self.session = None
+        self._load_lock = threading.Lock()
 
     def available(self) -> bool:
-        return Path(self.model_path).exists()
+        """运行时资产齐全（ONNX + 可能的外部 .data 权重，且非空）。"""
+        return not missing_model_assets(self.model_path)
+
+    def missing_assets(self) -> list[str]:
+        return missing_model_assets(self.model_path)
 
     def _load(self):
+        """线程安全懒加载: 多线程首次访问只建一个 InferenceSession。"""
         if self.session is not None:
             return
-        import onnxruntime as ort
+        with self._load_lock:
+            if self.session is not None:
+                return
+            missing = missing_model_assets(self.model_path)
+            if missing:
+                raise FileNotFoundError(", ".join(missing))
+            import onnxruntime as ort
 
-        self.session = ort.InferenceSession(
-            self.model_path, providers=["CPUExecutionProvider"])
+            self.session = ort.InferenceSession(
+                self.model_path, providers=["CPUExecutionProvider"])
 
     def detect(self, crop_rgb: np.ndarray) -> tuple | None:
         """crop_rgb: 框内裁剪(HxWx3 RGB)。返回(eye=(x,y)归一化, vis, beak|None)
@@ -56,8 +131,17 @@ class KeyPointDetector:
                 (KEYPOINT_INPUT, KEYPOINT_INPUT), Image.BILINEAR)
             x = np.asarray(pil, dtype=np.float32).transpose(2, 0, 1) / 255.0
             x = (x - _MEAN) / _STD
-            coords, vis = self.session.run(None, {"input": x[None]})
+            raw = self.session.run(None, {"input": x[None]})
+            if not isinstance(raw, (list, tuple)) or len(raw) < 2:
+                return None
+            coords, vis = np.asarray(raw[0]), np.asarray(raw[1])
+            if coords.ndim != 3 or vis.ndim != 2:
+                return None
             coords, vis = coords[0], vis[0]          # (3,2) (3,)
+            checked = _validated_keypoint_arrays(coords, vis)
+            if checked is None:
+                return None
+            coords, vis = checked
             lv, rv, bv = (float(v) for v in vis)
             if lv < VISIBILITY_THRESHOLD and rv < VISIBILITY_THRESHOLD:
                 return None
@@ -86,8 +170,17 @@ class KeyPointDetector:
             (KEYPOINT_INPUT, KEYPOINT_INPUT), Image.BILINEAR)
         x = np.asarray(pil, dtype=np.float32).transpose(2, 0, 1) / 255.0
         x = (x - _MEAN) / _STD
-        coords, vis = self.session.run(None, {"input": x[None]})
+        raw = self.session.run(None, {"input": x[None]})
+        if not isinstance(raw, (list, tuple)) or len(raw) < 2:
+            raise ValueError("invalid keypoint model output structure")
+        coords, vis = np.asarray(raw[0]), np.asarray(raw[1])
+        if coords.ndim != 3 or vis.ndim != 2:
+            raise ValueError("invalid keypoint model output shape")
         coords, vis = coords[0], vis[0]          # (3,2) (3,)
+        checked = _validated_keypoint_arrays(coords, vis)
+        if checked is None:
+            raise ValueError("invalid keypoint output values")
+        coords, vis = checked
         return {
             "left_eye": (float(coords[0][0]), float(coords[0][1])),
             "right_eye": (float(coords[1][0]), float(coords[1][1])),

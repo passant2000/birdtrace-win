@@ -16,12 +16,56 @@ from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
                               make_menu)
 
 
+def _url_source_note(source) -> str:
+    """url_source 的人话来源（未确认/兜底不当作正式网址）。"""
+    src = str(source or "")
+    if src == "aliases":
+        return t("接口返回的部署别名", "deployment alias returned by the API")
+    if src == "subdomain":
+        return t("接口返回的项目子域", "project subdomain returned by the API")
+    if src == "deployment_url":
+        return t("接口返回的部署地址", "deployment URL returned by the API")
+    if src == "fallback":
+        return t("项目名拼接的兜底地址，未经接口确认",
+                 "fallback built from the project name, not confirmed by the API")
+    return t("来源未知，未经接口确认", "unknown source, not confirmed by the API")
+
+
+def _site_url_result_note(out: dict) -> str:
+    """site_url_result 的人话回写状态（成功/保留/未写/失败分开）。"""
+    result = str((out or {}).get("site_url_result") or "")
+    if result == "updated":
+        return t("成功（已写入「网站地址」设置）",
+                 "succeeded (saved to Site URL settings)")
+    if result == "unchanged":
+        return t("无需修改（「网站地址」已是该网址）",
+                 "no change needed (Site URL already matches)")
+    if result == "preserved_custom_domain":
+        return t("保留已设置的自定义网站地址，未覆盖",
+                 "kept the existing custom Site URL (not overwritten)")
+    if result == "skipped_no_real_url":
+        return t("未写入（未取得接口确认的真实网址）",
+                 "not written (no API-confirmed URL)")
+    if result == "no_lib" or not result:
+        return t("未执行（未提供设置库）", "not performed (no settings store)")
+    if result.startswith("error:"):
+        return t(f"失败：{result[6:].strip()}",
+                 f"failed: {result[6:].strip()}")
+    return result
+
+
 def site_sync_done_text(res: dict, out: dict) -> str:
     """同步完成弹窗正文(纯函数, 便于单测)。
     TL10(2026-12-13): 低置信鸟种数之后补上 WP-M build_site 的三个排除数
     (因待定/拒绝/1~2星未上站的照片张数, 为0的项不显示)。
     WP-WEB(2026-12-13): 正式网址/本次部署两行之后、低置信句之前加固定
-    提示——站内含生涯清单页, 手机「添加到主屏幕」后已打开的页面可离线看。"""
+    提示——站内含生涯清单页, 手机「添加到主屏幕」后已打开的页面可离线看。
+    2026-12-20 RC2: 不再忽略 url_source / site_url_result：只有接口真实
+    来源(aliases/subdomain/deployment_url)才显示「正式网址（已确认）」；
+    fallback/缺失明确标「未确认」，且分开列出部署成功、正式网址确认、
+    「网站地址」数据库回写三种状态。"""
+    out = out or {}
+    res = res or {}
     exc = res.get("excluded_species") or 0
     exc_note = ""
     if exc:
@@ -54,36 +98,63 @@ def site_sync_done_text(res: dict, out: dict) -> str:
     if out.get("cleanup"):
         from ...core.site_sync import cleanup_summary_text
         cleanup_note = "\n\n" + cleanup_summary_text(out)
+
+    project_url = str(out.get("project_url") or "").strip()
+    dep_url = str(out.get("url") or "").strip() or project_url
+    source = str(out.get("url_source") or "")
+    from ...core.site_sync import is_confirmed_url_source
+    confirmed = (is_confirmed_url_source(source)
+                 and bool(project_url)
+                 and project_url.lower().startswith(("http://", "https://")))
+    source_note = _url_source_note(source)
+    writeback_note = _site_url_result_note(out)
+
+    if confirmed:
+        url_block_zh = (f"正式网址：{project_url}（已确认：{source_note}）\n"  # i18n:ok
+                        f"本次部署：{dep_url or '—'}")  # i18n:ok
+        url_block_en = (f"Site URL: {project_url} (confirmed: {source_note})\n"
+                        f"This deployment: {dep_url or '—'}")
+    else:
+        ref = project_url or "—"
+        url_block_zh = (f"正式网址：未确认（{source_note}；接口未返回可确认的"  # i18n:ok
+                        f"正式网址）\n参考地址：{ref}\n"  # i18n:ok
+                        f"本次部署：{dep_url or '—'}")  # i18n:ok
+        url_block_en = (f"Site URL: unconfirmed ({source_note}; the API did "
+                        f"not return a confirmable URL)\nReference URL: {ref}\n"
+                        f"This deployment: {dep_url or '—'}")
+
     return t(
-        f"已部署 {res['species']} 个鸟种 / {res['thumb']} 张图。\n\n"
-        f"正式网址：{out['project_url']}\n"
-        f"本次部署：{out['url'] or out['project_url']}"
+        f"已部署 {res.get('species', 0)} 个鸟种 / "
+        f"{res.get('thumb', 0)} 张图。\n"
+        "部署结果：成功\n\n" + url_block_zh +  # i18n:ok
+        f"\n网站地址回写：{writeback_note}"  # i18n:ok
         + cleanup_note + tip + exc_note + extra,
-        f"Deployed {res['species']} species / "
-        f"{res['thumb']} images.\n\nSite: "
-        f"{out['project_url']}\nThis deployment: "
-        f"{out['url'] or out['project_url']}" + cleanup_note + tip + exc_note + extra)
+        f"Deployed {res.get('species', 0)} species / "
+        f"{res.get('thumb', 0)} images.\n"
+        "Deployment: succeeded\n\n" + url_block_en +
+        f"\nSite URL writeback: {writeback_note}"
+        + cleanup_note + tip + exc_note + extra)
 
 
 class ActionsMixin:
-    """ActionsMixin(c8自timeline_page纯搬家, 方法体零改动)。"""
+    """ActionsMixin(c8自timeline_page纯搬家, 方法体零改动)。"""  # i18n:ok
 
     def _batch_share(self):
-        """批量分享卡导出(0.8-⑥): 日期范围+可选鸟种 → 每鸟种一张最美。
-        0.8.6: 默认日期=时间线当前选中节点(年/月/日), 没点过=今天。"""
+        """批量分享卡导出(0.8-⑥): 日期范围+可选鸟种 → 每鸟种一张最美。  # i18n:ok
+        0.8.6: 默认日期=时间线当前选中节点(年/月/日), 没点过=今天。"""  # i18n:ok
         from ..batch_share_dialog import BatchShareDialog
         BatchShareDialog(self.lib, self.win,
                          preset=self._sel_date_range()).exec()
 
     def _export_wizard(self):
-        """导出向导(0.8-④): 复制到新位置 / 原地重命名。"""
+        """导出向导(0.8-④): 复制到新位置 / 原地重命名。"""  # i18n:ok
         from ..export_dialog import ExportDialog
         ExportDialog(self.lib, self.win).exec()
 
     def _open_dups(self):
-        """查重取舍(WP-DUPCULL, 2026-12-15 重做): 画面相近的照片一组一组
-        并排比较并快速取舍——标「不要」= 选片里的拒绝(立即写库可撤销,
-        原始文件绝不动); 关闭后整页强刷。"""
+        """查重取舍(WP-DUPCULL, 2026-12-15 重做): 画面相近的照片一组一组  # i18n:ok
+        并排比较并快速取舍——标「不要」= 选片里的拒绝(立即写库可撤销,  # i18n:ok
+        原始文件绝不动); 关闭后整页强刷。"""  # i18n:ok
         from ..dup_dialog import open_dup_dialog
 
         def _after(r=0):
@@ -95,16 +166,16 @@ class ActionsMixin:
         open_dup_dialog(self.lib, self.win, owner=self.win, on_closed=_after)
 
     def _open_birdreport(self):
-        """观鸟记录中心导出(1.0冲刺④): CSV上报行+最美照归集。"""
+        """观鸟记录中心导出(1.0冲刺④): CSV上报行+最美照归集。"""  # i18n:ok
         from ..birdreport_dialog import BirdReportDialog
         BirdReportDialog(self.lib, self.win).exec()
 
     def _open_site(self):
-        """静态图库站(1.0冲刺⑩): 一键生成纯静态站。"""
+        """静态图库站(1.0冲刺⑩): 一键生成纯静态站。"""  # i18n:ok
         from PySide6.QtWidgets import QFileDialog, QProgressDialog
-        # WP-P: 起始=上次站点输出目录, 没有才落图片目录
+        # WP-P: 起始=上次站点输出目录, 没有才落图片目录  # i18n:ok
         dest = QFileDialog.getExistingDirectory(
-            self, t("选择站点输出文件夹（建议空目录）",
+            self, t("选择站点输出文件夹（建议空目录）",  # i18n:ok
                     "Choose output folder (empty recommended)"),
             str(prefs.last_dir(self.lib, "static_site",
                                Path.home() / "Pictures")))
@@ -112,60 +183,60 @@ class ActionsMixin:
             return
         prefs.set_last_dir(self.lib, "static_site", dest)
         from ...core.static_site import build_site
-        pd = QProgressDialog(t("正在生成站点…", "Building site…"),
-                             t("取消", "Cancel"), 0, 0, self)
+        pd = QProgressDialog(t("正在生成站点…", "Building site…"),  # i18n:ok
+                             t("取消", "Cancel"), 0, 0, self)  # i18n:ok
         pd.setWindowModality(Qt.WindowModal)
         pd.setMinimumDuration(300)
         try:
             res = build_site(self.lib, Path(dest))
         except Exception as e:
             pd.cancel()
-            QMessageBox.warning(self, t("生成失败", "Build failed"), str(e))
+            QMessageBox.warning(self, t("生成失败", "Build failed"), str(e))  # i18n:ok
             return
         pd.cancel()
-        # TL10(2026-12-13): 完成提示补上因待定/拒绝/低星未上站的张数(0不显示)
+        # TL10(2026-12-13): 完成提示补上因待定/拒绝/低星未上站的张数(0不显示)  # i18n:ok
         lines = []
         for key, zh_t, en_t in (
-                ("excluded_pending", "因标记为待定未上站 {n} 张",
+                ("excluded_pending", "因标记为待定未上站 {n} 张",  # i18n:ok
                  "{n} photo(s) not published: marked pending"),
-                ("excluded_reject", "因标记为拒绝未上站 {n} 张",
+                ("excluded_reject", "因标记为拒绝未上站 {n} 张",  # i18n:ok
                  "{n} photo(s) not published: marked reject"),
-                ("excluded_low_star", "因星级只有 1~2 星未上站 {n} 张",
+                ("excluded_low_star", "因星级只有 1~2 星未上站 {n} 张",  # i18n:ok
                  "{n} photo(s) not published: rating only 1~2 stars")):
             n = res.get(key) or 0
             if n:
                 lines.append(t(zh_t.format(n=n), en_t.format(n=n)))
         excl_note = ("\n\n" + "\n".join(lines)) if lines else ""
         QMessageBox.information(
-            self, t("静态站已生成", "Site built"),
-            t(f"已生成 {res['species']} 个鸟种 / {res['thumb']} 张缩略图 到\n"
-              f"{res['dest']}\n\n把该文件夹拖到 Cloudflare Pages（免费）"
-              "即可上线；index.html 双击本地也能看。",
+            self, t("静态站已生成", "Site built"),  # i18n:ok
+            t(f"已生成 {res['species']} 个鸟种 / {res['thumb']} 张缩略图 到\n"  # i18n:ok
+              f"{res['dest']}\n\n把该文件夹拖到 Cloudflare Pages（免费）"  # i18n:ok
+              "即可上线；index.html 双击本地也能看。",  # i18n:ok
               f"Built {res['species']} species / {res['thumb']} thumbs at\n"
               f"{res['dest']}\n\nDrag the folder to Cloudflare Pages to "
               "publish; index.html also opens locally.") + excl_note)
 
     def _sync_site_cloud(self):
-        """同步到云端(2026-12-01): 静态站直传 Cloudflare Pages,
-        wrangler同款直传+增量(check-missing只补缺)。
-        2026-12-19(RC1 反馈): 模态进度框改为非模态独立进度小窗+侧栏
-        状态条(app/ui/sync_ui.py), 任务纳管/取消/退出编排见
-        app/ui/sync_task.py——同步期间主窗口照常可用; 确认对话框保持
-        原样, 结果一律走非模态通知(不再弹模态 QMessageBox)。"""
+        """同步到云端(2026-12-01): 静态站直传 Cloudflare Pages,  # i18n:ok
+        wrangler同款直传+增量(check-missing只补缺)。  # i18n:ok
+        2026-12-19(RC1 反馈): 模态进度框改为非模态独立进度小窗+侧栏  # i18n:ok
+        状态条(app/ui/sync_ui.py), 任务纳管/取消/退出编排见  # i18n:ok
+        app/ui/sync_task.py——同步期间主窗口照常可用; 确认对话框保持  # i18n:ok
+        原样, 结果一律走非模态通知(不再弹模态 QMessageBox)。"""  # i18n:ok
         from ...core import site_sync
         cfg = site_sync.read_config(self.lib)
         if not cfg["account"] or not cfg["token"]:
             QMessageBox.information(
-                self, t("先配置同步", "Set up sync first"),
-                t("请先到 设置 → 同步到云端（静态站）填写 Account ID 与 "
+                self, t("先配置同步", "Set up sync first"),  # i18n:ok
+                t("请先到 设置 → 同步到云端（静态站）填写 Account ID 与 "  # i18n:ok
                   "API Token。",
                   "Fill in the Account ID and API token under Settings → "
                   "Cloud sync (static site) first."))
             return
         if QMessageBox.question(
-                self, t("同步到云端", "Sync to cloud"),
-                t(f"重建静态站并部署到 https://{cfg['project']}.pages.dev ？\n"
-                  "增量上传：云端已有内容自动跳过；首次部署自动创建项目。",
+                self, t("同步到云端", "Sync to cloud"),  # i18n:ok
+                t(f"重建静态站并部署到 https://{cfg['project']}.pages.dev ？\n"  # i18n:ok
+                  "增量上传：云端已有内容自动跳过；首次部署自动创建项目。",  # i18n:ok
                   f"Rebuild the site and deploy to "
                   f"https://{cfg['project']}.pages.dev?\n"
                   "Incremental: existing assets are skipped; the project is "
@@ -176,25 +247,25 @@ class ActionsMixin:
         SyncTask.start(self.lib, self.win, self)
 
     def _read_file_ratings(self):
-        """从照片文件读取星级(2026-12-13): 把其他软件(支持 XMP/EXIF 分级的软件/资源管理器等)
-        写进照片文件的星级带入鸟迹——给已导入但还没评星的照片补星。
-        只填还没有评星的照片, 已评过星的不改动; 只读文件, 绝不写回。
-        照 _sync_site_cloud 范式: 后台线程只逐张 read_rating(不碰数据库),
-        扫完回界面线程确认+一次性写库。"""
+        """从照片文件读取星级(2026-12-13): 把其他软件(支持 XMP/EXIF 分级的软件/资源管理器等)  # i18n:ok
+        写进照片文件的星级带入鸟迹——给已导入但还没评星的照片补星。  # i18n:ok
+        只填还没有评星的照片, 已评过星的不改动; 只读文件, 绝不写回。  # i18n:ok
+        照 _sync_site_cloud 范式: 后台线程只逐张 read_rating(不碰数据库),  # i18n:ok
+        扫完回界面线程确认+一次性写库。"""  # i18n:ok
         from ...core.importer import (apply_file_ratings,
                                       collect_file_ratings,
                                       file_rating_candidates)
         if getattr(self, "_file_rating_busy", False):
             QMessageBox.information(
-                self, t("正在读取", "Scan in progress"),
-                t("上一次读取还在后台进行，请等它结束。",
+                self, t("正在读取", "Scan in progress"),  # i18n:ok
+                t("上一次读取还在后台进行，请等它结束。",  # i18n:ok
                   "The previous scan is still running; please wait."))
             return
         from PySide6.QtCore import QObject
         from PySide6.QtCore import Signal as QSignal
         from PySide6.QtWidgets import QProgressDialog
 
-        candidates = file_rating_candidates(self.lib)   # 界面线程查库
+        candidates = file_rating_candidates(self.lib)   # 界面线程查库  # i18n:ok
 
         class _Worker(QObject):
             progress = QSignal(int, int)
@@ -216,9 +287,9 @@ class ActionsMixin:
 
         self._file_rating_busy = True
         w = self._file_rating_worker = _Worker(candidates)
-        pd = QProgressDialog(t("正在读取照片文件里的星级…",
+        pd = QProgressDialog(t("正在读取照片文件里的星级…",  # i18n:ok
                                "Reading star ratings from files…"),
-                             t("取消", "Cancel"), 0, max(len(candidates), 1),
+                             t("取消", "Cancel"), 0, max(len(candidates), 1),  # i18n:ok
                              self)
         pd.setWindowModality(Qt.WindowModal)
         pd.setMinimumDuration(300)
@@ -235,31 +306,31 @@ class ActionsMixin:
             m = len(found)
             if not m:
                 QMessageBox.information(
-                    self, t("从照片文件读取星级", "Read star ratings from files"),
-                    t("没有发现文件里带星级且尚未评星的照片",
+                    self, t("从照片文件读取星级", "Read star ratings from files"),  # i18n:ok
+                    t("没有发现文件里带星级且尚未评星的照片",  # i18n:ok
                       "No unrated photos with star ratings in their files "
                       "were found"))
                 return
             if QMessageBox.question(
-                    self, t("从照片文件读取星级", "Read star ratings from files"),
-                    t(f"库里有 {len(candidates)} 张尚未评星的照片，其中 {m} 张的"
-                      f"文件里带有星级。带入这 {m} 张？（在鸟迹里已评过星的"
-                      "照片不会改动）",
+                    self, t("从照片文件读取星级", "Read star ratings from files"),  # i18n:ok
+                    t(f"库里有 {len(candidates)} 张尚未评星的照片，其中 {m} 张的"  # i18n:ok
+                      f"文件里带有星级。带入这 {m} 张？（在鸟迹里已评过星的"  # i18n:ok
+                      "照片不会改动）",  # i18n:ok
                       f"{len(candidates)} photos in the library have no star "
                       f"rating yet, and {m} of them carry a rating inside "
                       f"their file. Apply these {m}? (Photos already rated "
                       "in BirdTrace are not touched)"),
                     ) != QMessageBox.Yes:
                 return
-            n = apply_file_ratings(self.lib, found)   # 界面线程一次性写库
+            n = apply_file_ratings(self.lib, found)   # 界面线程一次性写库  # i18n:ok
             self.lib._mark_dirty_tx(photo_ids=[pid for pid, _s in found])
             self.lib.conn.commit()
             self.refresh(force=True)
             if hasattr(self.win, "library_changed"):
                 self.win.library_changed.emit()
             QMessageBox.information(
-                self, t("从照片文件读取星级", "Read star ratings from files"),
-                t(f"已带入 {n} 张星级",
+                self, t("从照片文件读取星级", "Read star ratings from files"),  # i18n:ok
+                t(f"已带入 {n} 张星级",  # i18n:ok
                   f"Applied star ratings to {n} photos"))
 
         w.progress.connect(on_prog)
@@ -267,16 +338,16 @@ class ActionsMixin:
         pd.canceled.connect(w.cancel)
         threading.Thread(target=w.run, daemon=True).start()
 
-    # ---------- 标签/作品集(1.0冲刺⑭⑮) ----------
+    # ---------- 标签/作品集(1.0冲刺⑭⑮) ----------  # i18n:ok
 
     def _build_tools_button(self):
-        """「工具」菜单按钮(UI重设计c8): 低频工具降级收纳——导出/查重/
-        记录中心/静态站收进菜单, 头部只留高频(选择/批量分享/连拍折叠/档位)。
-        右侧箭头由全局QSS(QToolButton#ToolsBtn + ::menu-indicator)用主题色
-        自绘——旧版文字里带「▾」且 QToolButton 没有任何全局样式, 深色主题下
-        是白底原生外观。
-        WP-P(2026-12-13): 菜单按用途分三组(导出/发布/整理), 组间加分隔,
-        组名用 QMenu.addSection; 各项的槽与提示文字不变。"""
+        """「工具」菜单按钮(UI重设计c8): 低频工具降级收纳——导出/查重/  # i18n:ok
+        记录中心/静态站收进菜单, 头部只留高频(选择/批量分享/连拍折叠/档位)。  # i18n:ok
+        右侧箭头由全局QSS(QToolButton#ToolsBtn + ::menu-indicator)用主题色  # i18n:ok
+        自绘——旧版文字里带「▾」且 QToolButton 没有任何全局样式, 深色主题下  # i18n:ok
+        是白底原生外观。  # i18n:ok
+        WP-P(2026-12-13): 菜单按用途分三组(导出/发布/整理), 组间加分隔,  # i18n:ok
+        组名用 QMenu.addSection; 各项的槽与提示文字不变。"""  # i18n:ok
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QToolButton
         btn = QToolButton()

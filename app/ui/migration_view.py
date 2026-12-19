@@ -88,10 +88,9 @@ _HTML = """<!doctype html>
   html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;
     font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;}
   #container{width:100%;height:100%;}
-  :root{--bt-fs-13:__BT_FPX13__px;}
   #nodata{position:absolute;top:42%;left:50%;transform:translate(-50%,-50%);
     display:none;z-index:9;background:rgba(28,28,30,.85);color:#fff;
-    font-size:var(--bt-fs-13);padding:8px 16px;border-radius:10px;white-space:nowrap;}
+    font-size:13px;padding:8px 16px;border-radius:10px;white-space:nowrap;}
 </style>
 <script src="maplibre-gl.js"></script>
 <script>__QWEBCHANNEL__</script>
@@ -523,7 +522,7 @@ class MigrationMapDialog(QDialog):
             dot.setFixedSize(10, 10)
             dot.setStyleSheet(f"background:{color};border-radius:4px;")
             lb = QLabel(t(*pair))
-            theme.set_inline_style(lb, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+            lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                              "background:transparent;")
             lb.setObjectName(f"phaselegend_{key}")
             lrow.addWidget(dot)
@@ -545,7 +544,7 @@ class MigrationMapDialog(QDialog):
             f"background:{theme.FILL};"
             f"border:2px solid {theme.LABEL};border-radius:4px;")
         res_lb = QLabel(t("全年常驻", "Year-round resident"))
-        theme.set_inline_style(res_lb, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        res_lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                              "background:transparent;")
         lrow.addWidget(res_dot)
         lrow.addWidget(res_lb)
@@ -556,7 +555,7 @@ class MigrationMapDialog(QDialog):
                         "Hue = season · Depth = relative abundance that week · "
                         "Dark outline = year-round range · Modeled seasonal "
                         "population distribution · Data: eBird Status and Trends"))
-        theme.set_inline_style(hint, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
+        hint.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
                            "background:transparent;")
         hint.setAlignment(Qt.AlignCenter)
         v.addWidget(hint)
@@ -569,13 +568,12 @@ class MigrationMapDialog(QDialog):
                           "This material uses data from the eBird Status and "
                           "Trends Project at the Cornell Lab of Ornithology, "
                           "eBird.org."))
-        theme.set_inline_style(attrib, f"color:{theme.LABEL_3};font-size:{theme.fpx(11)}px;"
+        attrib.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;"
                              "background:transparent;")
         attrib.setAlignment(Qt.AlignCenter)
         attrib.setWordWrap(True)
         v.addWidget(attrib)
 
-        theme.on_font_tier_changed(self._on_font_tier_changed)
         self._write_html_and_load()
         self._start_download()
 
@@ -589,7 +587,6 @@ class MigrationMapDialog(QDialog):
                 .replace('href="maplibre-gl.css"', f'href="{map_css}"')
                 .replace('src="maplibre-gl.js"', f'src="{map_js}"'))
         html_path = self.lib.root / "migration_map.html"
-        html = theme.resolve_inline_fonts(html)
         html_path.write_text(html, encoding="utf-8")
         self.web.load(QUrl.fromLocalFile(str(html_path)))
 
@@ -598,9 +595,6 @@ class MigrationMapDialog(QDialog):
             self.web.page().runJavaScript(expr)
         else:
             self._js.append(expr)
-
-    def _on_font_tier_changed(self, tier=None):
-        self.js(theme.html_font_vars_js((13,), tier))
 
     def _on_map_ready(self):
         self._ready = True

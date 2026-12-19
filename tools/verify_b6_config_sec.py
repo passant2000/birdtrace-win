@@ -56,13 +56,20 @@ def main() -> int:
               or "非加密" in sync_src[max(0, p - 20):p + 20]
               for p in pos),
           f"site_sync 未把混淆宣称为加密({len(pos)} 处否定语境)")
-    try:
-        from app.core import site_sync
-        check(site_sync.DEFAULT_CF_ACCOUNT == ""
-              and site_sync.DEFAULT_CF_TOKEN == "",
-              "工作树无内置 CF 凭据（开源/公开树默认空）")
-    except Exception as exc:  # noqa: BLE001
-        check(False, f"导入 site_sync 失败: {exc}")
+    cred_file = PROJ / "app" / "core" / "credentials_local.py"
+    if cred_file.is_file():
+        # 构建机本地凭据(已 gitignore, 不入库): 默认值非空属预期, 跳过空默认断言;
+        # 公开检出没有该文件时才要求默认为空(见下)。
+        print("  [SKIP] 工作树存在本地 credentials_local.py（构建机凭据，"
+              "gitignored），默认空断言不适用")
+    else:
+        try:
+            from app.core import site_sync
+            check(site_sync.DEFAULT_CF_ACCOUNT == ""
+                  and site_sync.DEFAULT_CF_TOKEN == "",
+                  "工作树无内置 CF 凭据（开源/公开树默认空）")
+        except Exception as exc:  # noqa: BLE001
+            check(False, f"导入 site_sync 失败: {exc}")
 
     print("[4] 公开构建 spec 排除凭据模块")
     spec = (PROJ / "packaging" / "birdtrace.spec").read_text(encoding="utf-8")

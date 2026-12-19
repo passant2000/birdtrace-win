@@ -19,6 +19,10 @@
   「标为不要」按钮(R5) · 每个标记一步的撤销栈 · [9c] 两张组可对比(R3) ·
   [9d] 对比中换组即退出且状态清空(R1) · 换组后 X/回车/D 只作用当前组
   (R2) · 换组后 X/回车/D/V/C 整串无异常(残留态回归保护)。
+  2026-12-20 GPT终审整改(5.1/5.2): [5]/[8]/[9d]/[10] 状态变化后列表重建、
+  已处理组移出未取舍列表、下一未取舍组按最新状态查找(含列表头部回绕) ·
+  [12] 新增照片按重扫前后成员 PID 差集判定 · [12b] 初次部分标记用
+  中性文案(不误报「本组有新加入的照片」)。
 
 自包含: 临时库与照片放 data/_accept/_dup_cull_check/, 结束整个删除。
 真实窗口平台跑(过程中会短暂弹窗)。不跑模型。
@@ -493,6 +497,12 @@ def run(app, win, emitted):
     check(dlg._cur_group() is not None
           and set(dlg._cur_group()["ids"]) != {U, U2},
           "回车后跳到下一个未取舍组")
+    check({U, U2} not in [set(g["ids"]) for g in dlg._visible]
+          and len(dlg._rows) == len(dlg._visible)
+          and all(not r._decided for r in dlg._rows)
+          and 0 <= dlg._cur < len(dlg._rows)
+          and dlg._rows[dlg._cur]._active,
+          "5.1: 回车提交后列表重建, 已处理组移出未取舍, 选中项同步")
     check("未取舍 3 组 · 已处理 1 组" in dlg.stat_lab.text(),
           "页脚统计随取舍更新")
     # 跨文件夹 exact 对也按建议落库(恢复确定性: 后续 PgDn 从 s → m)
@@ -640,15 +650,29 @@ def run(app, win, emitted):
     app.processEvents()
     check(dlg._cmp_on is False and dlg.gv.stack.currentIndex() == 0,
           "回车: 结束对比回到网格")
-    check(dlg._eff_keep(dlg._cur_group()) == MS[2],
+    check(dlg._eff_keep(g_m) == MS[2],
           "冠军 m4 成为本组建议保留(戴皇冠)")
     check(all(pick_of(lib, p) == "keep" for p in MS[:8])
           and pick_of(lib, MS[8]) == "reject" and pick_of(lib, M48) == "",
           "回车=本组未标记全写 keep(冠军也在内), 已标不要的(m16)保持 reject")
+    m_ids = set(MS)
+    check(m_ids not in [set(g["ids"]) for g in dlg._visible],
+          "5.1: 对比回车提交后 m 组移出未取舍列表")
+    check(dlg._cur_group() is not None
+          and set(dlg._cur_group()["ids"]) == S_SET,
+          "5.1: 提交最后一组后从列表头部定位到未取舍组(s 组)")
+    # 已处理视图里确认冠军皇冠落在 m 组块上
+    dlg.seg_stage.buttons[1].click()
+    app.processEvents()
+    g_m_proc = next(g for g in dlg._visible if set(g["ids"]) == m_ids)
+    select_group(dlg, g_m_proc)
+    app.processEvents()
     idx_crown = [i for i, tl in enumerate(dlg._tiles)
                  if tl.sugg_keep and not tl.is_drop]
     check(len(idx_crown) == 1 and dlg._tiles[idx_crown[0]].pid == MS[2],
           "皇冠在冠军块上")
+    dlg.seg_stage.buttons[0].click()
+    app.processEvents()
     check("按 D 只留最优" in dlg.status_lab.text(),
           "结束提示: 按 D 只留最优, 其余标「不要」")
 
@@ -848,9 +872,9 @@ def run(app, win, emitted):
     app.processEvents()
     snap_d = tuple(mu._steps)
     # ⑦ 整串 X/回车/D/V/C: 旧代码残留态会 KeyError(_cmp_load 的
-    # g["rows"][pid])或把上一组照片误标「不要」。m 是 visible 最后一组
-    # → 回车收尾后无处可跳, D 仍作用在当前组(m); 上一组(s, 对比发生地)
-    # 必须完全不变。
+    # g["rows"][pid])或把上一组照片误标「不要」。m 是 visible 最后一组,
+    # 回车提交后列表重建并回绕到头部未取舍组(U 对); 后续 D/V/C 作用于
+    # 新的当前组, 上一组(s, 对比发生地)必须完全不变。
     errs = []
     qt_fatal = []
     old_hook = sys.excepthook
@@ -871,6 +895,10 @@ def run(app, win, emitted):
               "② 换组后按 X: 对比发生过的上一组没有写入任何 reject")
         QTest.keyClick(dlg, Qt.Key_Return)
         app.processEvents()
+        check(dlg._cur_group() is not None
+              and set(dlg._cur_group()["ids"]) == {U, U2}
+              and m_ids not in [set(g["ids"]) for g in dlg._visible],
+              "5.1: 提交最后一组(m)后列表重建, 回绕选中头部未取舍组(U 对)")
         QTest.keyClick(dlg, Qt.Key_D)
         app.processEvents()
         QTest.keyClick(dlg, Qt.Key_V)
@@ -883,17 +911,21 @@ def run(app, win, emitted):
     check(not errs and not qt_fatal,
           f"⑦ 换组后 X/回车/D/V/C 整串无异常 "
           f"(异常={errs[:2]} Qt严重消息={qt_fatal[:2]})")
-    check(pick_of(lib, MS[0]) == "keep"
-          and all(pick_of(lib, p) == "reject" for p in MS[1:])
+    check(all(pick_of(lib, p) == "keep" for p in MS)
+          and pick_of(lib, U) == "" and pick_of(lib, U2) == "reject"
           and all(pick_of(lib, p) == "" for p in S_SET),
-          "② 当前组(m)的回车/D 与非对比模式既有语义一致; 上一组(s)完全不变")
-    for _ in range(9):      # 回车 1 步 + D 对其余 8 张各 1 步
+          "② 回车提交 m 后回绕当前组=U 对; D 作用于 U 对(U2 reject), "
+          "上一组(s)完全不变")
+    check(VStub.last is not None and VStub.last[0] == U
+          and set(VStub.last[1]) == {U, U2},
+          "② V/C 作用于回绕后的当前组(U 对)")
+    for _ in range(2):      # 回车提交 m(1 步) + D 标 U2(1 步)
         QTest.keyClick(dlg, Qt.Key_Z, Qt.ControlModifier)
         app.processEvents()
-    dropped_d = max(0, len(snap_d) + 9 - 20)
+    dropped_d = max(0, len(snap_d) + 2 - 20)
     check(list(mu._steps) == list(snap_d)[dropped_d:]
-          and all(pick_of(lib, p) == "" for p in MS),
-          "⑦ 清理: Ctrl+Z ×9 把整串操作(回车 1 步 + D 8 步)逐步撤销干净")
+          and all(pick_of(lib, p) == "" for p in S_SET | m_ids | {U, U2}),
+          "⑦ 清理: Ctrl+Z ×2 把整串操作(回车 1 步 + D 1 步)逐步撤销干净")
 
     # ---------- [10] 跨会话(S8): 标记+回车 → 关掉重开 ----------
     print("[10] 跨会话: 已取舍判定来自库里标记")
@@ -911,6 +943,12 @@ def run(app, win, emitted):
           and pick_of(lib, M48) == "",
           "s 组按建议落库(s1 keep, 其余 reject); m 族回车=全写 keep"
           "(m48 在标准档不在组里, 未动)")
+    check(dlg._cur_group() is not None
+          and set(dlg._cur_group()["ids"]) == {U, U2}
+          and len(dlg._rows) == len(dlg._visible)
+          and not any(set(g["ids"]) in (S_SET, set(MS))
+                      for g in dlg._visible),
+          "5.1: 回车提交最后一组后列表重建, 从头部定位到未取舍组(U 对)")
     dlg.close()
     app.processEvents()
     check(emitted["n"] == 1, f"关闭对话框(有改动)→ library_changed 发出 1 次 "
@@ -986,12 +1024,35 @@ def run(app, win, emitted):
           "旧标记保持不动")
     check(dlg2._is_decided(g_new) is True,
           "并入未标记新照片后, 旧标记仍在 → 组仍属已处理")
+    check(set(g_new.get("new_ids") or ()) == {an1},
+          f"5.2: 重扫前后成员 PID 差集恰为新并入照片 "
+          f"({sorted(g_new.get('new_ids') or ())})")
     dlg2.seg_stage.buttons[1].click()   # 已处理视图里查看该组
     app.processEvents()
     select_group(dlg2, g_new)
     app.processEvents()
     check("本组有新加入" in dlg2.gv.hint_lab.text(),
           f"组头提示「本组有新加入的照片」 ({dlg2.gv.hint_lab.text()})")
+
+    # ---------- [12b] 初次部分标记: 无重扫基线, 不能误报「新加入」 ----------
+    print("[12b] 初次部分标记: 中性文案(不误报新加入)")
+    dlg_p = DupDialog(lib, win)
+    # 不 show(避免抢 dlg2 的活动窗口焦点/抽屉尺寸干扰); 只验证组头提示语义
+    dlg_p._auto_collapsed = True
+    dlg_p._set_left_visible(True)
+    check(wait_scan(app, dlg_p), "5.2: 初次部分标记实例扫描完成")
+    dlg_p.seg_stage.buttons[1].click()      # 已处理视图里查看该组
+    app.processEvents()
+    g_part = group_with(dlg_p, an1)
+    select_group(dlg_p, g_part)
+    app.processEvents()
+    h_part = dlg_p.gv.hint_lab.text()
+    check(set(g_part.get("new_ids") or ()) == set()
+          and "新加入" not in h_part and "New photos" not in h_part
+          and "部分" in h_part and "已标记" in h_part,
+          f"5.2: 初次就部分标记 → 不报新增, 用中性文案 ({h_part})")
+    dlg_p.close()
+    app.processEvents()
 
     # ---------- [13] 隔离区入口 + 移除记录(只删会话标不要的, 原文件仍在) ----------
     print("[13] 隔离区/移除记录")

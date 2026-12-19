@@ -11,6 +11,7 @@
 - [BirdTrace 1.0.0-test13 公开版发布说明（历史）](../packaging/发布说明-1.0.0-test13-公开版.md)
 - [更新记录](../packaging/更新记录.txt)
 - [隐私说明](PRIVACY.md)
+- [模型资产准备与校验（从源码构建）](MODEL_ASSETS.md)
 - [参与贡献](../CONTRIBUTING.md) · [安全策略](../SECURITY.md) · [许可证](../LICENSE) · [第三方声明](../NOTICE.md)
 
 ## 项目治理

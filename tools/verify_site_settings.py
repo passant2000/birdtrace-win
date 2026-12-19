@@ -327,6 +327,166 @@ def main():
           and ph6 == saved_ph,
           "Account ID 留空保持已存值(不清空)")
 
+    print("[10] 检查连接: 凭据/项目名保存失败时不用旧凭据检查")
+    from PySide6.QtWidgets import QMessageBox
+    from app.core import site_sync as ss_mod
+    old_conn = ss_mod.connection_status
+    old_save_proj = ss_mod.save_project
+    old_warn = QMessageBox.warning
+    warnings = []
+    QMessageBox.warning = staticmethod(
+        lambda parent, title, text, *a, **k: warnings.append(
+            (str(title), str(text))) or QMessageBox.StandardButton.Ok)
+    conn_calls = []
+    ss_mod.connection_status = lambda lib_obj: (
+        conn_calls.append(1), (True, "连接正常"))[1]
+    try:
+        # 10a: Account ID 写库失败 → 不检查连接, 状态提示保存失败
+        lib10 = FakeLib()
+        lib10.fail_keys = {"cf_account_id"}
+        sp10 = SettingsPage(lib10, None)
+        sp10.cf_acc_edit.setText("new-acc")
+        sp10.cf_tok_edit.setText("new-tok")
+        sp10._cf_check_connection()
+        st10 = sp10.cf_status.text()
+        check(st10.startswith("✗ ") and "保存失败" in st10
+              and "未检查连接" in st10 and conn_calls == []
+              and sp10.cf_acc_edit.text() == "new-acc",
+              f"Account 保存失败: 不检查连接、保留输入 ({st10!r})")
+
+        # 10b: Token 写库失败 → 同样不检查连接
+        lib10b = FakeLib()
+        lib10b.fail_keys = {"cf_pages_token"}
+        sp10b = SettingsPage(lib10b, None)
+        sp10b.cf_acc_edit.setText("new-acc")
+        sp10b.cf_tok_edit.setText("new-tok")
+        sp10b._cf_check_connection()
+        st10b = sp10b.cf_status.text()
+        check(st10b.startswith("✗ ") and "保存失败" in st10b
+              and conn_calls == []
+              and sp10b.cf_tok_edit.text() == "new-tok",
+              f"Token 保存失败: 不检查连接、保留输入 ({st10b!r})")
+
+        # 10c: 项目名写库异常 → 不检查连接, 状态显示项目名保存失败
+        lib10c = FakeLib()
+        lib10c.fail_keys = {"cf_pages_project"}
+        sp10c = SettingsPage(lib10c, None)
+        sp10c.cf_proj_edit.setText("my-proj")
+        sp10c._cf_check_connection()
+        st10c = sp10c.cf_status.text()
+        check(st10c.startswith("✗ ") and "项目名保存失败" in st10c
+              and conn_calls == [] and sp10c.cf_proj_edit.text() == "my-proj",
+              f"项目名写库异常: 不检查连接、保留输入 ({st10c!r})")
+
+        # 10d: 全部保存成功 → 正常检查连接
+        lib10d = FakeLib()
+        sp10d = SettingsPage(lib10d, None)
+        sp10d.cf_acc_edit.setText("acc-ok")
+        sp10d.cf_tok_edit.setText("tok-ok")
+        sp10d.cf_proj_edit.setText("proj-ok")
+        sp10d._cf_check_connection()
+        st10d = sp10d.cf_status.text()
+        check(st10d == "✓ 连接正常" and len(conn_calls) == 1
+              and lib10d.get_setting("cf_account_id") == "acc-ok"
+              and lib10d.get_setting("cf_pages_project") == "proj-ok",
+              f"保存成功才检查连接 ({st10d!r}, calls={len(conn_calls)})")
+
+        # 11a: _save_cf_project 写库异常(非 SyncError) → 捕获、保留输入、不误重置
+        lib11 = FakeLib()
+        lib11.store["cf_pages_project"] = "old-proj"
+        lib11.fail_keys = {"cf_pages_project"}
+        sp11 = SettingsPage(lib11, None)
+        warnings.clear()
+        sp11.cf_proj_edit.setText("new-proj")
+        ok11 = sp11._save_cf_project()
+        check(ok11 is False
+              and sp11.cf_proj_edit.text() == "new-proj"
+              and lib11.get_setting("cf_pages_project") == "old-proj"
+              and any("项目名保存失败" in w[0] for w in warnings),
+              f"写库异常: 返回 False/保留输入/提示保存失败 ({warnings})")
+
+        # 11b: 非法项目名(SyncError) → 仍提示不合法并回填旧值
+        lib11b = FakeLib()
+        lib11b.store["cf_pages_project"] = "old-proj"
+        sp11b = SettingsPage(lib11b, None)
+        warnings.clear()
+        sp11b.cf_proj_edit.setText("Bad_Name!")
+        ok11b = sp11b._save_cf_project()
+        check(ok11b is False
+              and sp11b.cf_proj_edit.text() == "old-proj"
+              and any("项目名不合法" in w[0] for w in warnings),
+              f"非法项目名: 提示不合法并回填旧值 ({warnings})")
+    finally:
+        ss_mod.connection_status = old_conn
+        ss_mod.save_project = old_save_proj
+        QMessageBox.warning = old_warn
+
+    print("[12] site_sync_done_text: url_source / site_url_result 分列")
+    from app.ui.timeline.actions import site_sync_done_text
+    old_lang = i18n.lang()
+    try:
+        i18n.set_lang("zh")
+        base_res = {"species": 2, "thumb": 5}
+        # 12a: 接口确认(subdomain) + 回写成功
+        t12a = site_sync_done_text(base_res, {
+            "project_url": "https://x.pages.dev",
+            "url": "https://dep.x.pages.dev",
+            "url_source": "subdomain", "site_url_result": "updated"})
+        check("正式网址：https://x.pages.dev（已确认：" in t12a
+              and "部署结果：成功" in t12a
+              and "网站地址回写：成功（已写入「网站地址」设置）" in t12a,
+              f"确认网址+回写成功 ({t12a[:120]!r})")
+        # 12b: fallback 未确认 → 不显示「正式网址：<fallback>」; 注明未写入
+        t12b = site_sync_done_text(base_res, {
+            "project_url": "https://birdtrace.pages.dev",
+            "url": "", "url_source": "fallback",
+            "site_url_result": "skipped_no_real_url"})
+        check("正式网址：未确认" in t12b
+              and "正式网址：https://birdtrace.pages.dev" not in t12b
+              and "参考地址：https://birdtrace.pages.dev" in t12b
+              and "网站地址回写：未写入" in t12b,
+              f"fallback 标未确认不误称正式网址 ({t12b[:160]!r})")
+        # 12c: 缺少 url_source(旧调用/未知) → 也按未确认处理
+        t12c = site_sync_done_text(base_res, {
+            "project_url": "https://x.pages.dev", "url": ""})
+        check("正式网址：未确认" in t12c
+              and "正式网址：https://x.pages.dev" not in t12c
+              and "网站地址回写：未执行" in t12c,
+              f"缺 url_source 按未确认 ({t12c[:140]!r})")
+        # 12d: 保留自定义域名 + 回写失败
+        t12d = site_sync_done_text(base_res, {
+            "project_url": "https://x.pages.dev",
+            "url": "https://dep.x.pages.dev",
+            "url_source": "aliases",
+            "site_url_result": "preserved_custom_domain"})
+        check("已确认：接口返回的部署别名" in t12d
+              and "保留已设置的自定义网站地址" in t12d,
+              f"保留自定义域名状态 ({t12d[:160]!r})")
+        t12e = site_sync_done_text(base_res, {
+            "project_url": "https://x.pages.dev", "url": "",
+            "url_source": "deployment_url",
+            "site_url_result": "error: disk full"})
+        check("已确认：接口返回的部署地址" in t12e
+              and "网站地址回写：失败：disk full" in t12e,
+              f"回写失败如实显示 ({t12e[:160]!r})")
+        # 12f: 英文同口径
+        i18n.set_lang("en")
+        t12f = site_sync_done_text(base_res, {
+            "project_url": "https://birdtrace.pages.dev", "url": "",
+            "url_source": "fallback", "site_url_result": "skipped_no_real_url"})
+        check("Site URL: unconfirmed" in t12f
+              and "Site URL: https://birdtrace.pages.dev" not in t12f
+              and "Site URL writeback: not written" in t12f,
+              f"英文未确认/未写入 ({t12f[:160]!r})")
+        t12g = site_sync_done_text(base_res, {
+            "project_url": "https://x.pages.dev", "url": "",
+            "url_source": "subdomain", "site_url_result": "updated"})
+        check("Site URL: https://x.pages.dev (confirmed:" in t12g
+              and "Site URL writeback: succeeded" in t12g,
+              f"英文确认+回写成功 ({t12g[:160]!r})")
+    finally:
+        i18n.set_lang(old_lang or "zh")
+
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0
 

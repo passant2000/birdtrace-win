@@ -3,6 +3,8 @@
 · 口径: 可用照片 = pick != 'reject'(keep/pending/未标记 均可用; reject
   不可用); 鸟种取 v_records.rank=1 的 eff_code; 按不同 photo_id 去重
   (不数 records 行); 一张照片关联多鸟种分别判断;
+· reject(打标) 判断「可用照片归零」; delete(删除) 判断「该鸟种照片
+  总数归零」(删后仍有 reject 照片不触发; 全部照片都删才触发);
 · 主动打标入口(只 reject 触发; pending/keep 不触发):
   PhotoViewer._pick / _note_commit、CullDialog._set_pick、
   CompareDialog._pick、Timeline SelectBar._mark_apply / _apply_mark_ids、
@@ -192,9 +194,22 @@ def run(app, win):
     check(codes([a1], "delete") == set(), "删除 a1 后 a2 仍可用 → 不报")
     check(codes([b1], "delete") == {"UB"}, "删除唯一可用照片 → 报 UB")
     check(codes([d1]) == {"UF"}, "d2 已 reject(不可用), d1 成最后一张 → 报")
+    check(codes([d1], "delete") == set(),
+          "delete 但有 reject 照片仍在库: 删除 d1 后 UF 仍有 d2(reject) "
+          "→ 不报(delete 口径=照片总数归零, 非可用归零)")
+    # 该种所有照片都已 reject: 删其中一张不触发保护; 全部删光才触发
+    lib.set_pick([d1], "reject")
+    check(codes([d1]) == set(),
+          "UF 已无可用照片(全 reject): 再 reject d1 不报"
+          "(reject 口径=可用照片从 >0 归零)")
+    check(codes([d1], "delete") == set(),
+          "UF 全 reject 且删一张后仍有 d2(reject) → delete 不报")
+    check(codes([d1, d2], "delete") == {"UF"},
+          "UF 全部照片 d1+d2 都删 → 删后一张照片都不剩 → 报 UF")
+    lib.set_pick([d1], "")
     lib.set_pick([c1], "reject")
     check(codes([c1], "delete") == {"UC"},
-          "删除已 reject 的唯一照片(删后无可用) → 报")
+          "删除已 reject 的唯一照片(删后该种一张照片都不剩) → 报")
     lib.set_pick([c1], "")
 
     # ---------- [1] PhotoViewer 主动打标 ----------
@@ -455,8 +470,10 @@ def run(app, win):
     with mock_question(QMessageBox.No, rec):
         dlg._remove_dropped()
     check(exists(lib, d1) and len(rec) == 1
-          and "最后一张可用照片" in rec[0][1] and "鸟F" in rec[0][1],
-          "_remove_dropped 唯一照片取消 → 不删且弹提醒")
+          and "最后一张可用照片" not in rec[0][1]
+          and "移除这些记录" in rec[0][1],
+          f"_remove_dropped 删已 reject 的 d1 但同种仍有 reject 照片 d2: "
+          f"不弹最后一张提醒(走普通确认) rec={rec[:1]}")
     dlg.close()
     app.processEvents()
 
@@ -527,10 +544,11 @@ def run(app, win):
                      "species_code='UZ'", (a1,))
     lib.conn.commit()
     lib.set_pick([a2], "reject")
-    res2 = lib.remove_photos_checked([a1], confirmed_risks=set())
+    res2 = lib.remove_photos_checked([a1, a2], confirmed_risks=set())
     check(res2.get("ok") is False and bool(res2.get("blocked"))
-          and exists(lib, a1),
-          f"删除事务内复核中止: 未确认风险不删 (res={res2})")
+          and exists(lib, a1) and exists(lib, a2),
+          f"删除事务内复核中止: 删后 UA 一张照片都不剩且未确认 → 不删 "
+          f"(res={res2})")
     lib.set_pick([a2], "")
 
     lib.close()

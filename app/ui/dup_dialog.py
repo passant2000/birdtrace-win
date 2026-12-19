@@ -18,7 +18,8 @@
   本次会话开始前的值(上次会话留下的 reject 恢复成 '');
   双击只打开查看器(R4, 2026-12-19 用户拍板);
 · 回车 = 本组还没标记的照片全部写成 pick='keep'(MarkUndo.push_pick +
-  lib.set_pick, 与写 reject 同一条路), 然后跳到下一个未取舍组;
+  lib.set_pick, 与写 reject 同一条路), 重建列表/筛选排序后跳到下一
+  个未取舍组(按最新状态查找, 尾部没有则从列表头部重新定位);
   仅 PgUp/PgDn/点列表切组不写任何标记;
 · 择优对比(≥2 张可用, C 键): 左「当前最优」右「挑战者」两两比,
   →/K 挑战者更好、X 挑战者不要、空格跳过、←回退、回车=冠军成
@@ -36,7 +37,9 @@
 · 左列表(S6): 第一行 全部/完全相同/画面相似, 第二行 未取舍/已处理
   (默认未取舍); 未取舍组永远排在已处理组前面; 已处理组可二次取舍;
   未取舍视图为空 → 「没有需要取舍的相似照片」+「查看已处理的 N 组」;
-  组里有标记又有未标记(S7 新照片并入) → 组头提示「本组有新加入的照片」;
+  重扫前后成员 PID 差集非空且组里有标记又有未标记(S7 新照片并入) →
+  组头提示「本组有新加入的照片」; 初次就部分标记等无新增基线的情况
+  用中性文案（不把「有标记也有未标记」误报成新增）;
 · 次要动作: 移入隔离区(QuarantineDialog)/从库中移除记录(沿用旧确认
   文案与 remove_photo, 只删记录与缩略图, 原始文件绝不动);
 · 窗口尺寸/最大化/列表收起/同步缩放用 prefs 记忆(键 dup_dialog),
@@ -528,27 +531,27 @@ class GroupView(QWidget):
         head = QHBoxLayout()
         head.setSpacing(10)
         self.pos_lab = QLabel("")
-        theme.set_inline_style(self.pos_lab, f"font-size:{theme.fpx(15)}px;font-weight:700;"
+        self.pos_lab.setStyleSheet(f"font-size:15px;font-weight:700;"
                                    "background:transparent;")
         head.addWidget(self.pos_lab)
         self.sp_lab = QLabel("")
-        theme.set_inline_style(self.sp_lab, f"font-size:{theme.fpx(15)}px;font-weight:700;"
+        self.sp_lab.setStyleSheet(f"font-size:15px;font-weight:700;"
                                   f"color:{theme.LABEL};"
                                   "background:transparent;")
         head.addWidget(self.sp_lab)
         self.range_lab = QLabel("")
-        theme.set_inline_style(self.range_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
+        self.range_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
                                      "background:transparent;")
         head.addWidget(self.range_lab)
         self.badge_lab = QLabel("")
         head.addWidget(self.badge_lab)
         self.hint_lab = QLabel("")
-        theme.set_inline_style(self.hint_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        self.hint_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                     "background:transparent;")
         head.addWidget(self.hint_lab)
         head.addStretch(1)
         self.folder_lab = QLabel("")
-        theme.set_inline_style(self.folder_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        self.folder_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                       "background:transparent;")
         head.addWidget(self.folder_lab)
         v.addLayout(head)
@@ -576,7 +579,7 @@ class GroupView(QWidget):
         self.next_btn.clicked.connect(lambda: dlg._flip_page(1))
         pager.addWidget(self.next_btn)
         self.page_lab = QLabel("")
-        theme.set_inline_style(self.page_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        self.page_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                     "background:transparent;")
         pager.addWidget(self.page_lab)
         self.page_sum = QLabel("")
@@ -593,7 +596,7 @@ class GroupView(QWidget):
         cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(6)
         self.cmp_prog = QLabel("")
-        theme.set_inline_style(self.cmp_prog, f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;"
+        self.cmp_prog.setStyleSheet(f"color:{theme.LABEL};font-size:13px;"
                                     "font-weight:600;background:transparent;")
         cv.addWidget(self.cmp_prog)
         body = QHBoxLayout()
@@ -601,12 +604,12 @@ class GroupView(QWidget):
         self.view_l = SyncView()
         self.view_l.setMinimumSize(280, 240)
         self.info_l = QLabel("")
-        theme.set_inline_style(self.info_l, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        self.info_l.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                   "background:transparent;")
         self.view_r = SyncView()
         self.view_r.setMinimumSize(280, 240)
         self.info_r = QLabel("")
-        theme.set_inline_style(self.info_r, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        self.info_r.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                   "background:transparent;")
         for view, info in ((self.view_l, self.info_l),
                            (self.view_r, self.info_r)):
@@ -652,9 +655,9 @@ class GroupView(QWidget):
         else:
             txt, col = t("画面相似", "Similar"), theme.BLUE
         self.badge_lab.setText(txt)
-        theme.set_inline_style(self.badge_lab,
+        self.badge_lab.setStyleSheet(
             f"color:white;background:{col};border-radius:9px;"
-            f"font-size:{theme.fpx(12)}px;font-weight:700;padding:2px 10px;")
+            f"font-size:12px;font-weight:700;padding:2px 10px;")
 
     def set_header(self, g, pos: int, total: int):
         self.pos_lab.setText(t(f"第 {pos + 1} / {total} 组",
@@ -690,26 +693,44 @@ class GroupView(QWidget):
         if dlg._collapsed:
             self.hint_lab.setText(t("列表已收起：按 Tab 或 » 展开",
                                     "List hidden: Tab or » to show it"))
-            theme.set_inline_style(self.hint_lab,
-                f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;background:transparent;")
+            self.hint_lab.setStyleSheet(
+                f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
             return
         g = dlg._cur_group()
         if g is not None and len(g["ids"]) > PAGE and not dlg._cmp_on:
             self.hint_lab.setText(t(
                 f"这组有 {len(g['ids'])} 张，按 C 两两择优",
                 f"{len(g['ids'])} photos here — press C to compare pairwise"))
-            theme.set_inline_style(self.hint_lab,
-                f"color:{theme.ORANGE};font-size:{theme.fpx(12)}px;background:transparent;")
+            self.hint_lab.setStyleSheet(
+                f"color:{theme.ORANGE};font-size:12px;background:transparent;")
             return
         if g is not None:
+            n = len(g["ids"])
             marked = sum(1 for p in g["ids"]
                          if dlg._pick_now(p) in PICKS_MARKED)
-            if marked and marked < len(g["ids"]):
+            added = set(g.get("new_ids") or ())
+            if added:
+                # 5.2: 只有重扫前后真实成员 PID 差集非空才提示「新加入」,
+                # 不能把「有标记也有未标记」误当新增成员。
+                if 0 < marked < n:
+                    self.hint_lab.setText(t(
+                        "本组有新加入的照片（有标记也有未标记）",
+                        "New photos joined this group (some marked, some not)"))
+                else:
+                    self.hint_lab.setText(t(
+                        "本组有新加入的照片",
+                        "New photos joined this group"))
+                self.hint_lab.setStyleSheet(
+                    f"color:{theme.ORANGE};font-size:12px;"
+                    "background:transparent;")
+                return
+            if 0 < marked < n:
+                # 初次打开就已部分标记 / 重扫无新增时, 用语义准确的中性文案
                 self.hint_lab.setText(t(
-                    "本组有新加入的照片（有标记也有未标记）",
-                    "New photos joined this group (some marked, some not)"))
-                theme.set_inline_style(self.hint_lab,
-                    f"color:{theme.ORANGE};font-size:{theme.fpx(12)}px;"
+                    "本组部分照片已标记，仍有未标记的照片",
+                    "Some photos in this group are marked, some are not"))
+                self.hint_lab.setStyleSheet(
+                    f"color:{theme.LABEL_2};font-size:12px;"
                     "background:transparent;")
                 return
         self.hint_lab.setText("")
@@ -727,13 +748,13 @@ class _EmptyState(QWidget):
         v.addStretch(2)
         self.big = QLabel("")
         self.big.setAlignment(Qt.AlignCenter)
-        theme.set_inline_style(self.big, f"font-size:{theme.fpx(18)}px;font-weight:700;"
+        self.big.setStyleSheet(f"font-size:18px;font-weight:700;"
                                "background:transparent;")
         v.addWidget(self.big)
         self.sub = QLabel("")
         self.sub.setAlignment(Qt.AlignCenter)
         self.sub.setWordWrap(True)
-        theme.set_inline_style(self.sub, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
+        self.sub.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
                                "background:transparent;")
         v.addWidget(self.sub)
         row = QHBoxLayout()
@@ -795,6 +816,7 @@ class DupDialog(QDialog):
         self._res = {"exact": [], "similar": [], "scanned": 0}
         self._scan_err = ""
         self._groups = []          # 全部组(未过滤)
+        self._prev_members = None  # 上次扫描各组 pid 集合(5.2 新增成员差集)
         self._visible = []         # 过滤+排序后的组(S6: 未取舍在前)
         self._cur = -1             # 在 _visible 里的位置
         self._rows: list[GroupRow] = []
@@ -882,7 +904,7 @@ class DupDialog(QDialog):
         top = QHBoxLayout()
         top.setSpacing(10)
         self.summary = ElideLabel("")
-        theme.set_inline_style(self.summary, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+        self.summary.setStyleSheet(f"font-size:14px;font-weight:700;"
                                    f"color:{theme.LABEL};"
                                    "background:transparent;")
         top.addWidget(self.summary, 1)
@@ -909,7 +931,7 @@ class DupDialog(QDialog):
             "close perceptual hash within a month. Similar is not duplicate "
             "— decide group by group. Removing deletes the BirdTrace record "
             "only; originals are never touched."))
-        theme.set_inline_style(self.hint, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+        self.hint.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                 "background:transparent;")
         root.addWidget(self.hint)
         # 主体: 左列表(可收起) + 右侧主栈
@@ -970,7 +992,7 @@ class DupDialog(QDialog):
         stat = QHBoxLayout()
         stat.setSpacing(10)
         self.group_lab = QLabel("")
-        theme.set_inline_style(self.group_lab, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};"
+        self.group_lab.setStyleSheet(f"font-size:13px;color:{theme.LABEL};"
                                      "background:transparent;")
         stat.addWidget(self.group_lab)
         self.stat_lab = QLabel("")
@@ -1051,7 +1073,7 @@ class DupDialog(QDialog):
             "Double-click/V viewer · C pairwise · D keep suggested · "
             "K restore this group · Enter keep-all & next · PgUp/PgDn "
             "group · Tab list · Ctrl+Z undo · Esc close"))
-        theme.set_inline_style(self.keys_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        self.keys_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                     "background:transparent;")
         root.addWidget(self.keys_lab)
 
@@ -1118,6 +1140,13 @@ class DupDialog(QDialog):
         # 「建议保留」都在 core/dup_rules.py, 与过片自动预选共用;
         # 窗口只补 UI 专用字段(R4)并做会话记账。
         groups = load_duplicate_groups(self.lib, self._res)
+        # 5.2: 重扫前后真实成员 PID 集合对比 —— 只有上次扫描已出现过的
+        # 分组快照存在时才计算新增成员; 初次扫描没有基线 → 全部视为未知
+        # (不能把「本来就有部分标记」误报成「新加入的照片」)。
+        prev_all = set()
+        if self._prev_members is not None:
+            for s in self._prev_members:
+                prev_all |= s
         for g in groups:
             # R4: 组内照片所在文件夹(跨多个文件夹时每块显示相对路径)
             rows = g["rows"]
@@ -1132,7 +1161,12 @@ class DupDialog(QDialog):
                 common = ""       # 跨盘等算不出公共目录
             g["dirs"], g["common"] = dirs, common
             g["multi_dir"] = len(dirs) > 1
+            g["new_ids"] = (set(g["ids"]) - prev_all
+                            if self._prev_members is not None else set())
         self._groups = groups
+        if not self._scan_err:
+            # 扫描失败时保留上次成功快照(下次成功重扫仍能正确算新增成员)
+            self._prev_members = [set(g["ids"]) for g in groups]
         self._fh_map = {}
         for g in self._groups:
             for p in g["ids"]:
@@ -1235,7 +1269,10 @@ class DupDialog(QDialog):
                 "tip": f"{title} · {(g['ts'] or '')[:10]} · {status}",
                 "thumb_pids": g["ids"][:3]}
 
-    def _rebuild_list(self, keep_ids: set | None = None):
+    def _rebuild_list(self, keep_ids: set | None = None, *,
+                      fallback_pos: int | None = None,
+                      prefer_undecided: bool = False,
+                      wrap: bool = True):
         while self.list_lay.count() > 1:      # 末尾是 stretch
             it = self.list_lay.takeAt(0)
             w = it.widget()
@@ -1264,8 +1301,10 @@ class DupDialog(QDialog):
         self.list_scroll.verticalScrollBar().setValue(0)
         # R1a: 行小图只请求可视行(±2 行), 滚动时经 valueChanged 再补
         self._request_visible_row_thumbs()
-        # 恢复选中: 与旧组重叠最多的新组
+        # 恢复选中: 与旧组重叠最多的新组; 旧组已移出筛选时按旧位置找
+        # 下一个未取舍组(必要时从列表头部回绕定位, 5.1)
         pos = 0
+        matched = False
         if keep_ids and self._visible:
             best_ov, bi = 0, -1
             for i, g in enumerate(self._visible):
@@ -1273,9 +1312,33 @@ class DupDialog(QDialog):
                 if ov > best_ov:
                     best_ov, bi = ov, i
             if bi >= 0:
-                pos = bi
+                pos, matched = bi, True
+        if self._visible and not matched and prefer_undecided:
+            start = self._cur if fallback_pos is None else fallback_pos
+            np = self._next_undecided_pos(start, wrap=wrap)
+            if np is not None:
+                pos = np
+            elif fallback_pos is not None:
+                pos = max(0, min(int(fallback_pos), len(self._visible) - 1))
+        elif self._visible and not matched and fallback_pos is not None:
+            pos = max(0, min(int(fallback_pos), len(self._visible) - 1))
         self._cur = -1
         self._select(pos if self._visible else -1)
+
+    def _next_undecided_pos(self, start: int, wrap: bool = True):
+        """按最新 _visible/标记状态找 start 起最近的未取舍组;
+        wrap=True 时尾部找不到从列表头部重新定位。"""
+        n = len(self._visible)
+        if n <= 0:
+            return None
+        start = max(0, min(int(start), n))
+        order = list(range(start, n))
+        if wrap:
+            order += list(range(0, min(start, n)))
+        for i in order:
+            if not self._is_decided(self._visible[i]):
+                return i
+        return None
 
     def _refilter(self):
         self._rebuild_list(
@@ -1699,6 +1762,8 @@ class DupDialog(QDialog):
         g = self._cur_group()
         if g is None:
             return
+        old_ids = set(g["ids"])
+        old_pos = self._cur
         todo = [pid for pid in g["ids"] if self._pick_now(pid) == ""]
         if todo:
             mu = MarkUndo.get(self.lib)
@@ -1713,23 +1778,53 @@ class DupDialog(QDialog):
             for pid in todo:
                 self._marks[pid] = "keep"
             self._ever_dirty = True
-            self._after_change()
-        self._jump_next_undecided()
+        self._jump_next_undecided(after_ids=old_ids, after_pos=old_pos)
 
-    def _jump_next_undecided(self):
-        pos = self._cur
-        for j in range(pos + 1, len(self._visible)):
-            if not self._is_decided(self._visible[j]):
-                self._select(j)
-                return
-        self.set_status(t("后面没有未取舍的组了", "No undecided groups left"))
+    def _jump_next_undecided(self, after_ids: set | None = None,
+                             after_pos: int | None = None,
+                             wrap: bool = True):
+        """按最新状态重建列表/筛选排序并更新选中项, 选下一个未取舍组;
+        旧组已被移出筛选时按旧位置向后找, 找不到从列表头部重新定位。"""
+        g = self._cur_group()
+        if after_ids is None:
+            after_ids = set(g["ids"]) if g is not None else None
+        if after_pos is None:
+            after_pos = self._cur
+        self._after_change(rebuild=True, keep_ids=after_ids,
+                           fallback_pos=after_pos, prefer_undecided=True,
+                           wrap=wrap)
+        cur = self._cur_group()
+        # 若调用时旧组本身仍是未取舍(非提交路径), 未匹配移出时应继续往后找
+        if cur is not None and not self._is_decided(cur) and after_ids \
+                and set(cur["ids"]) == set(after_ids):
+            np = self._next_undecided_pos(self._cur + 1, wrap=wrap)
+            if np is not None and np != self._cur:
+                self._select(np)
+                cur = self._cur_group()
+        if cur is None or self._is_decided(cur) or (
+                after_ids and set(cur["ids"]) == set(after_ids)):
+            self.set_status(t("后面没有未取舍的组了",
+                              "No undecided groups left"))
 
-    def _after_change(self):
-        self._sync_tiles()
-        for row in self._rows:
-            info = self._row_info(row.g)
-            row.set_status(info["status"], info["decided"])
-            row.setToolTip(info["tip"])
+    def _after_change(self, *, rebuild: bool = False,
+                      keep_ids: set | None = None,
+                      fallback_pos: int | None = None,
+                      prefer_undecided: bool = False,
+                      wrap: bool = True):
+        if rebuild:
+            if keep_ids is None:
+                g = self._cur_group()
+                keep_ids = set(g["ids"]) if g is not None else None
+            if fallback_pos is None:
+                fallback_pos = self._cur
+            self._rebuild_list(keep_ids=keep_ids, fallback_pos=fallback_pos,
+                               prefer_undecided=prefer_undecided, wrap=wrap)
+        else:
+            self._sync_tiles()
+            for row in self._rows:
+                info = self._row_info(row.g)
+                row.set_status(info["status"], info["decided"])
+                row.setToolTip(info["tip"])
         self._refresh_pager()
         self._refresh_summary()
         self._sync_status()
@@ -1752,7 +1847,7 @@ class DupDialog(QDialog):
                     "SELECT pick FROM photos WHERE id=?", (pid,)).fetchone()
                 if r is not None:
                     self._marks[pid] = r["pick"] or ""
-        self._after_change()
+        self._after_change(rebuild=True, prefer_undecided=True)
         self.set_status(t("已撤销", "Undone"))
 
     def _undo_all(self):
@@ -1794,7 +1889,7 @@ class DupDialog(QDialog):
             self._marks[pid] = old[pid]["pick"]
         self._user_keep.clear()
         self._ever_dirty = True
-        self._after_change()
+        self._after_change(rebuild=True, prefer_undecided=True)
         self.set_status(t("已撤销本次全部", "Undone all this session"))
 
     # ---------- 建议与批量动作 ----------
@@ -1830,7 +1925,7 @@ class DupDialog(QDialog):
         for pid in ids:
             self._marks[pid] = "reject"
         self._ever_dirty = True
-        self._after_change()
+        self._after_change(rebuild=True, prefer_undecided=True)
 
     def _adopt_all(self):
         todo = []
@@ -1880,7 +1975,7 @@ class DupDialog(QDialog):
         for pid in ids_all:
             self._marks[pid] = "reject"
         self._ever_dirty = True
-        self._after_change()
+        self._after_change(rebuild=True, prefer_undecided=True)
         self.set_status(t(f"已应用建议：标记 {len(ids_all)} 张为不要",
                           f"Applied suggestions: {len(ids_all)} marked drop"))
 

@@ -183,7 +183,7 @@ class _ThumbView(QFrame):
         self.img = QLabel(self)
         self.img.setGeometry(0, 0, self.W, self.H)
         self.img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        theme.set_inline_style(self.img, f"color:{theme.LABEL_3};font-size:{theme.fpx(11)}px;"
+        self.img.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;"
                                "background:transparent;border:none;")
         self.img.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -209,9 +209,9 @@ class _ThumbView(QFrame):
 
     def set_badge(self, text: str, bg: str, fg: str):
         self.badge.setText(text)
-        theme.set_inline_style(self.badge,
+        self.badge.setStyleSheet(
             f"background:{bg};color:{fg};border-radius:7px;"
-            f"padding:2px 6px;font-size:{theme.fpx(11)}px;font-weight:600;"
+            f"padding:2px 6px;font-size:11px;font-weight:600;"
             "border:none;")
         self.badge.adjustSize()
         self.badge.show()
@@ -252,8 +252,8 @@ class _AutoCullTile(QFrame):
         self.name_lab = QLabel(shown, self)
         self.name_lab.setToolTip(str(self.meta.get("path") or ""))
         self.name_lab.setFixedWidth(168)
-        theme.set_inline_style(self.name_lab,
-            f"color:{theme.LABEL};font-size:{theme.fpx(12)}px;background:transparent;"
+        self.name_lab.setStyleSheet(
+            f"color:{theme.LABEL};font-size:12px;background:transparent;"
             "border:none;")
         lay.addWidget(self.name_lab, 0, Qt.AlignmentFlag.AlignHCenter)
         extra = []
@@ -265,8 +265,8 @@ class _AutoCullTile(QFrame):
             extra.append(str(sp))
         self.info_lab = QLabel(" · ".join(extra), self)
         self.info_lab.setFixedWidth(168)
-        theme.set_inline_style(self.info_lab,
-            f"color:{theme.LABEL_2};font-size:{theme.fpx(11)}px;background:transparent;"
+        self.info_lab.setStyleSheet(
+            f"color:{theme.LABEL_2};font-size:11px;background:transparent;"
             "border:none;")
         self.info_lab.setVisible(bool(extra))
         lay.addWidget(self.info_lab, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -288,8 +288,8 @@ class _AutoCullTile(QFrame):
             self.lock_lab = QLabel("", self)
             self.lock_lab.setFixedWidth(168)
             self.lock_lab.setWordWrap(True)
-            theme.set_inline_style(self.lock_lab,
-                f"color:{theme.LABEL_2};font-size:{theme.fpx(11)}px;"
+            self.lock_lab.setStyleSheet(
+                f"color:{theme.LABEL_2};font-size:11px;"
                 "background:transparent;border:none;")
             lay.addWidget(self.lock_lab, 0, Qt.AlignmentFlag.AlignHCenter)
 
@@ -341,8 +341,8 @@ class _GroupCard(QFrame):
         lay.setSpacing(8)
         self.header_lab = QLabel(header, self)
         self.header_lab.setWordWrap(True)
-        theme.set_inline_style(self.header_lab,
-            f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;font-weight:600;"
+        self.header_lab.setStyleSheet(
+            f"color:{theme.LABEL};font-size:13px;font-weight:600;"
             "background:transparent;border:none;")
         lay.addWidget(self.header_lab)
         self.grid_host = QWidget(self)
@@ -419,8 +419,8 @@ class AutoCullDialog(QDialog):
         # ① 说明行: 参与候选 N 张(含已评星/人工标记), 其余不动
         self.desc_lab = QLabel("")
         self.desc_lab.setWordWrap(True)
-        theme.set_inline_style(self.desc_lab,
-            f"font-size:{theme.fpx(14)}px;font-weight:600;color:{theme.LABEL};"
+        self.desc_lab.setStyleSheet(
+            f"font-size:14px;font-weight:600;color:{theme.LABEL};"
             "background:transparent;")
         root.addWidget(self.desc_lab)
         self.hint_lab = QLabel(t(
@@ -437,8 +437,8 @@ class AutoCullDialog(QDialog):
             "keep/reject/pending/leave (your choice wins; original star "
             "ratings and manual marks are never overwritten)."))
         self.hint_lab.setWordWrap(True)
-        theme.set_inline_style(self.hint_lab,
-            f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
+        self.hint_lab.setStyleSheet(
+            f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
         root.addWidget(self.hint_lab)
 
         sep = QFrame()
@@ -449,14 +449,14 @@ class AutoCullDialog(QDialog):
 
         # ② 等待态
         self.busy_lab = QLabel(t("正在查找重复组…", "Finding duplicate groups…"))
-        theme.set_inline_style(self.busy_lab, f"font-size:{theme.fpx(13)}px;background:transparent;")
+        self.busy_lab.setStyleSheet(f"font-size:13px;background:transparent;")
         root.addWidget(self.busy_lab)
 
         # ③ 分区预览(数量为 0 的行隐藏; 文案在 _refresh 里按数字重写)
         self.grp_lab = QLabel("")
         self.grp_lab.setWordWrap(True)
-        theme.set_inline_style(self.grp_lab,
-            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
+        self.grp_lab.setStyleSheet(
+            f"font-size:13px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.grp_lab)
 
         self.dup_chk = QCheckBox("")
@@ -466,14 +466,14 @@ class AutoCullDialog(QDialog):
 
         self.sim_lab = QLabel("")
         self.sim_lab.setWordWrap(True)
-        theme.set_inline_style(self.sim_lab,
-            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
+        self.sim_lab.setStyleSheet(
+            f"font-size:13px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.sim_lab)
 
         self.unrec_lab = QLabel("")
         self.unrec_lab.setWordWrap(True)
-        theme.set_inline_style(self.unrec_lab,
-            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
+        self.unrec_lab.setStyleSheet(
+            f"font-size:13px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.unrec_lab)
         self.unrec_row = QWidget(self)      # 下拉行整行随数量显隐
         ur = QHBoxLayout(self.unrec_row)
@@ -492,14 +492,14 @@ class AutoCullDialog(QDialog):
 
         self.manual_lab = QLabel("")
         self.manual_lab.setWordWrap(True)
-        theme.set_inline_style(self.manual_lab,
-            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
+        self.manual_lab.setStyleSheet(
+            f"font-size:13px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.manual_lab)
 
         self.singles_lab = QLabel("")
         self.singles_lab.setWordWrap(True)
-        theme.set_inline_style(self.singles_lab,
-            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
+        self.singles_lab.setStyleSheet(
+            f"font-size:13px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.singles_lab)
 
         self.note_lab = QLabel("")
@@ -512,8 +512,8 @@ class AutoCullDialog(QDialog):
             "Nothing to apply yet (choose keep/reject/pending below a "
             "thumbnail)."))
         self.empty_lab.setWordWrap(True)
-        theme.set_inline_style(self.empty_lab, f"color:{theme.ORANGE};"
-                                     f"font-size:{theme.fpx(13)}px;background:transparent;")
+        self.empty_lab.setStyleSheet(f"color:{theme.ORANGE};"
+                                     f"font-size:13px;background:transparent;")
         self.empty_lab.setVisible(False)
         root.addWidget(self.empty_lab)
 

@@ -38,7 +38,7 @@
 在触发同步之前完成), 绝不联网、绝不触发真实上传; 临时库与夹具图放系统
 临时目录, 结束删除。界面语言中文, 不设 QT_QPA_PLATFORM(真窗口)。
 本脚本不用嵌套事件循环: 等待一律 pump(processEvents)+QTest/QTimer。
-用法: D:/tmp2/_impl_41/.venv/Scripts/python.exe -X utf8 tools/verify_sync_bg.py
+用法: .venv/Scripts/python.exe -X utf8 tools/verify_sync_bg.py
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ BUILD_STEP = 0.06        # 假建站每张图的间隔(秒) → 建站阶段约 
 UPLOAD_BUCKETS = 12      # 假上传的桶数(每桶 0.25s → 约 3s)
 
 REC = {"prog": [], "open_urls": [], "deploy_calls": 0, "build_calls": 0,
-       "build_cancel_seen": False, "upload_ticks": 0}
+       "build_cancel_seen": False, "upload_ticks": 0, "build_site_urls": []}
 MODE = {"kind": "ok"}   # ok / fail
 BOXES: list[str] = []      # 被拦下的 QMessageBox 调用(不应出现)
 UNCAUGHT: list[str] = []   # sys/threading excepthook 收集
@@ -238,11 +238,18 @@ def install_fakes():
             class SiteBuildCancelled(site_sync.SyncCancelled):
                 pass
 
-    def fake_build_site(lib, dest, progress=None, cancel_check=None):
-        """契约签名 (lib, dest, progress, cancel_check);
+    def fake_prepare_project(acc, token, requested):
+        """预检项目(联调用替身): 返回 (实际项目名, 项目信息)。"""
+        return requested, {"name": requested,
+                           "subdomain": "fake-site.example"}
+
+    def fake_build_site(lib, dest, progress=None, cancel_check=None,
+                        *, site_url=None):
+        """契约签名 (lib, dest, progress, cancel_check, *, site_url);
         progress(done, total, stage); cancel_check()=True → 抛
         SiteBuildCancelled。"""
         REC["build_calls"] += 1
+        REC["build_site_urls"].append(site_url)
         if progress:
             progress(0, 1, "collect")
         time.sleep(0.1)
@@ -298,8 +305,10 @@ def install_fakes():
             raise site_sync.SyncError("模拟失败")
         return {"id": "x", "url": "https://x.pages.dev", "aliases": [],
                 "project_url": "https://fake-site.example/",
+                "url_source": "subdomain", "project": project,
                 "cleanup": None, "removed_assets": []}
 
+    site_sync.prepare_project = fake_prepare_project
     if not REAL_BUILD:
         # 联调模式(SYNCBG_REAL_BUILD=1)用真实 build_site, 不替换
         static_site_mod.build_site = fake_build_site
@@ -447,9 +456,16 @@ def run_light(app, win):
               "⑤b 结果窗 WindowModality == NonModal")
         txt = rw._lab.text()
         check(txt.startswith("已同步到云端"), "⑤b 结果窗首行=已同步到云端")
-        check("正式网址：https://fake-site.example/" in txt,
-              "⑤b 结果窗含「正式网址」行")
+        check("正式网址：https://fake-site.example/" in txt
+              and "已确认" in txt,
+              "⑤b 结果窗含「正式网址（已确认）」行")
         check("本次部署：" in txt, "⑤b 结果窗含「本次部署」行")
+        check("部署结果：成功" in txt and "网站地址回写：成功" in txt,
+              "⑤b 结果窗区分部署成功/网站地址回写成功")
+        if fake_build:
+            check(REC["build_site_urls"][-1] == "https://fake-site.example"
+                  and REC["build_calls"] >= 1,
+                  "⑤b 首次建站使用预解析正式网址(非占位地址)")
         if fake_build:   # 排除项计数来自假 build_site 的 res
             check("因标记为待定未上站 2 张" in txt,
                   "⑤b 结果窗含「因标记为待定未上站 2 张」")
@@ -643,8 +659,9 @@ def run_dark(app, win):
               "深色: 结果窗非模态")
         txt = rw._lab.text()
         check(txt.startswith("已同步到云端"), "深色: 结果窗首行=已同步到云端")
-        check("正式网址：https://fake-site.example/" in txt,
-              "深色: 结果窗含「正式网址」行")
+        check("正式网址：https://fake-site.example/" in txt
+              and "已确认" in txt,
+              "深色: 结果窗含「正式网址（已确认）」行")
         if os.environ.get("SYNCBG_REAL_BUILD") != "1":
             check("因标记为待定未上站 2 张" in txt,
                   "深色: 结果窗含「因标记为待定未上站 2 张」")
@@ -746,8 +763,9 @@ def run_real_build(app, win):
     if rws:
         txt = rws[0]._lab.text()
         check(txt.startswith("已同步到云端"), "联调: 结果窗首行=已同步到云端")
-        check("正式网址：https://fake-site.example/" in txt,
-              "联调: 结果窗含「正式网址」行(真实 res 喂 done 文案)")
+        check("正式网址：https://fake-site.example/" in txt
+              and "已确认" in txt,
+              "联调: 结果窗含「正式网址（已确认）」行(真实 res 喂 done 文案)")
     close_result_windows()
     clear_popups()
     print("  -- 联调: 真实 build_site 中途取消 --")

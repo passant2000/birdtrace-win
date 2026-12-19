@@ -1624,7 +1624,8 @@ class SiteBuildCancelled(Exception):
     """用户取消站点构建（临时工作目录已清理，目标目录保持原状）。"""
 
 
-def build_site(lib, dest: Path, progress=None, cancel_check=None) -> dict:
+def build_site(lib, dest: Path, progress=None, cancel_check=None, *,
+               site_url: str | None = None) -> dict:
     """原子重建静态站：路径安全校验 → 独立临时目录完整构建 →
     引用集==文件集校验 → 整体替换旧目录（BT-PRIV-001 / V12 §3.5）。
     P0-01：旧目录只在构建+校验全通过后才被替换；任一步失败旧站点不变；
@@ -1633,7 +1634,9 @@ def build_site(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     done/total 为阶段内计数（images 按张数真实报进度；collect/render
     各报一次起止）；cancel_check() 仅在图片主循环边界调用，返回 True
     抛 SiteBuildCancelled（临时目录随即清理、目标目录保持原状）；
-    目录替换(_swap_site_dir)内绝不检查取消、绝不中断。"""
+    目录替换(_swap_site_dir)内绝不检查取消、绝不中断。
+    site_url: 可选覆盖本次构建使用的站点地址（不写库、仅供本次
+    canonical/OG/sitemap/robots 使用）；None 时按库里的 site_url 设置。"""
     dest = _validate_site_destination(lib, dest)
     _recover_interrupted_swap(dest)
     dest = _validate_site_destination(lib, dest)
@@ -1646,11 +1649,12 @@ def build_site(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     try:
         # 不传新参数时保持旧的两参调用形状（兼容既有测试对
         # _build_site_into 的替换桩），行为完全不变
-        if progress is None and cancel_check is None:
+        if progress is None and cancel_check is None and site_url is None:
             ret = _build_site_into(lib, work)
         else:
             ret = _build_site_into(lib, work, progress=progress,
-                                   cancel_check=cancel_check)
+                                   cancel_check=cancel_check,
+                                   site_url=site_url)
         # 构建期间目标可能被替换/创建；_swap_site_dir 内还会再次完整校验
         _swap_site_dir(work, dest, lib=lib,
                        expected_dest_identity=dest_ident,
@@ -1669,13 +1673,16 @@ def build_site(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     return ret
 
 
-def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
+def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
+                     site_url: str | None = None) -> dict:
     """生成多页静态站到指定目录(调用方 build_site 已提供干净临时目录)。
     返回统计(verify 用)。
     progress(done, total, stage): collect=site_data 取数与引用集合计算,
     images=图片输出主循环(按张数真实报进度), render=之后的页面/数据
     文件渲染; cancel_check 仅在图片主循环边界调用, 返回 True 抛
-    SiteBuildCancelled。"""
+    SiteBuildCancelled。
+    site_url: 非 None 时覆盖本次构建的站点地址（不写库）；空/非法按
+    库里的 site_url 回退，仍为空则用中性占位。"""
     from urllib.parse import quote
     from ..media import ensure_thumbnail
 
@@ -1694,8 +1701,11 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
 
     # ---- 站点设置(Step5 才有设置界面; get_setting 空默认即可用) ----
     # 留空/非法时用中性占位，不再回退到维护者站点；canonical/OG/sitemap/
-    # robots 全部从这里这一个 site_url 取值。
-    site_url = (_normalize_site_url(lib.get_setting("site_url", ""))
+    # robots 全部从这里这一个 site_url 取值。构建期覆盖(同步首次部署已知
+    # 正式网址)优先于库设置，但不写库（确认部署成功后才由 site_sync 回写）。
+    override_url = _normalize_site_url(site_url) if site_url is not None else ""
+    site_url = (override_url
+                or _normalize_site_url(lib.get_setting("site_url", ""))
                 or SITE_URL_PLACEHOLDER)
     hero = data["meta"].get("hero")
     hero_h = (hero or {}).get("h") or ""

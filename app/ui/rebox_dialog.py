@@ -72,7 +72,7 @@ class ReboxDialog(QDialog):
                              "Box as many as you like. Scroll to zoom / drag empty "
                              "space to pan."))
         self.hint.setWordWrap(True)
-        theme.set_inline_style(self.hint, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+        self.hint.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                                 "background:transparent;")
         pl.addWidget(self.hint)
 
@@ -180,7 +180,7 @@ class ReboxDialog(QDialog):
         self._clear_result()
         lab = QLabel(text)
         lab.setWordWrap(True)
-        theme.set_inline_style(lab, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};")
+        lab.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};")
         self.result_box.addWidget(lab)
 
     def _show_result(self):

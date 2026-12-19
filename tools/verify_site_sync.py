@@ -361,13 +361,27 @@ def main():
     except ss.SyncError:
         check("[8d] 非法项目名拒绝", True)
 
-    # [8e] 空库回落内置凭据(2026-12-01用户指示内置, 换机零配置)
+    # [8e] 空库回落内置凭据(仅构建机配置了 app/core/credentials_local.py 时适用;
+    # 该文件已 gitignore, 公开检出/CI 没有它 -> 默认为空, 明确标注「未配置」并 SKIP,
+    # 不得为了测试通过把凭据写进源码)
     fl2 = FakeLib()
     cfg2 = ss.read_config(fl2)
-    check("[8e] 空库回落内置Account", len(cfg2["account"]) >= 16,
-          f"len={len(cfg2['account'])}")
-    check("[8f] 空库回落内置Token", len(cfg2["token"]) >= 20,
-          f"len={len(cfg2['token'])}")
+    if ss.DEFAULT_CF_ACCOUNT:
+        check("[8e] 空库回落内置Account", len(cfg2["account"]) >= 16,
+              f"len={len(cfg2['account'])}")
+    else:
+        check("[8e] 未配置内置Account时回落空串", cfg2["account"] == "",
+              f"got={'non-empty' if cfg2['account'] else 'empty'}")
+        print("  [SKIP] [8e] 空库回落内置Account: 未配置本机凭据 "
+              "(app/core/credentials_local.py 不存在或为空; 公开检出正常)")
+    if ss.DEFAULT_CF_TOKEN:
+        check("[8f] 空库回落内置Token", len(cfg2["token"]) >= 20,
+              f"len={len(cfg2['token'])}")
+    else:
+        check("[8f] 未配置内置Token时回落空串", cfg2["token"] == "",
+              f"got={'non-empty' if cfg2['token'] else 'empty'}")
+        print("  [SKIP] [8f] 空库回落内置Token: 未配置本机凭据 "
+              "(app/core/credentials_local.py 不存在或为空; 公开检出正常)")
     check("[8g] 内置凭据未明文落库", "cf_pages_token" not in fl2.store)
 
     # [9] check-missing分片
@@ -1099,6 +1113,201 @@ def main():
           err25h is None
           and fl25h.store.get("site_url") == "https://birdtrace-xyz.pages.dev",
           f"({fl25h.store.get('site_url')})")
+
+    # [26] ensure_project 项目名冲突: 有限次随机后缀重试
+    print("[26] ensure_project 重名冲突: 随机后缀重试(有限次)")
+    import types
+
+    orig_suffix_fn = ss._suffixed_project_name
+    orig_secrets = ss.secrets
+    try:
+        names26 = ["birdtrace-a1b1", "birdtrace-c2c2"]
+        seq26 = iter(names26)
+        ss._suffixed_project_name = lambda p: next(seq26)
+        r26 = Router()
+        r26.add("GET", f"/pages/projects/{proj}",
+                ss.SyncError("not found", status=404))
+        created26 = []
+
+        def create26(method, path, kw):
+            nm = (kw.get("json_body") or {}).get("name")
+            created26.append(nm)
+            if len(created26) == 1:
+                raise ss.SyncError(
+                    "A project with this name already exists", status=400,
+                    cf_code=8000005)
+            return {"name": nm, "subdomain": nm + ".pages.dev",
+                    "production_branch": "main"}
+
+        r26.add("POST", "/pages/projects", create26)
+        ss._api = r26
+        p26 = ss.ensure_project(acc, tok, proj)
+        check("[26a] 冲突后自动加随机后缀创建成功",
+              p26.get("name") == "birdtrace-a1b1"
+              and created26 == [proj, "birdtrace-a1b1"],
+              f'{p26.get("name")} / {created26}')
+        check("[26a2] 后缀项目名合法且 ≤32 字符",
+              ss.valid_project_name(p26["name"])
+              and len(p26["name"]) <= 32
+              and p26.get("subdomain") == "birdtrace-a1b1.pages.dev")
+
+        # 冲突重试耗尽 → 有限次数后明确报错
+        r26b = Router()
+        r26b.add("GET", f"/pages/projects/{proj}",
+                 ss.SyncError("not found", status=404))
+        r26b.add("POST", "/pages/projects",
+                 ss.SyncError("A project with this name already exists",
+                              status=409))
+        ss._api = r26b
+        seq26b = iter(["birdtrace-0001", "birdtrace-0002", "birdtrace-0003",
+                       "birdtrace-0004", "birdtrace-0005",
+                       "birdtrace-0006", "birdtrace-0007"])
+        ss._suffixed_project_name = lambda p: next(seq26b)
+        try:
+            ss.ensure_project(acc, tok, proj)
+            check("[26b] 冲突重试耗尽应抛 SyncError", False)
+        except ss.SyncError as e:
+            posts26b = [c for c in r26b.calls if c[0] == "POST"]
+            check("[26b] 冲突重试耗尽: 有限次数后报错",
+                  "已被占用" in str(e)
+                  and f"{ss.PROJECT_NAME_RETRIES}" in str(e)
+                  and len(posts26b) == 1 + ss.PROJECT_NAME_RETRIES,
+                  f"{str(e)[:80]} / posts={len(posts26b)}")
+
+        # 非冲突错误不重试
+        r26c = Router()
+        r26c.add("GET", f"/pages/projects/{proj}",
+                 ss.SyncError("not found", status=404))
+        r26c.add("POST", "/pages/projects",
+                 ss.SyncError("Token 无效或已过期", status=401))
+        ss._api = r26c
+        try:
+            ss.ensure_project(acc, tok, proj)
+            check("[26c] 非冲突错误应原样上抛", False)
+        except ss.SyncError as e:
+            check("[26c] 非冲突错误(401)不重试且原样上抛",
+                  "Token 无效" in str(e)
+                  and len([c for c in r26c.calls
+                           if c[0] == "POST"]) == 1,
+                  str(e))
+
+        # 最长 32 字项目名加后缀仍合法
+        ss._suffixed_project_name = orig_suffix_fn
+        ss.secrets = types.SimpleNamespace(token_hex=lambda n: "ab12")
+        cand26 = ss._suffixed_project_name("x" * 32)
+        check("[26d] 32 字符项目名加后缀仍合法(≤32)",
+              ss.valid_project_name(cand26) and len(cand26) <= 32
+              and cand26.endswith("-ab12"), cand26)
+    finally:
+        ss._suffixed_project_name = orig_suffix_fn
+        ss.secrets = orig_secrets
+
+    # [27] deploy_folder 项目名冲突: 后续接口/网址/设置全按实际项目名
+    print("[27] deploy_folder 项目名冲突: 全链按实际后缀项目名")
+    orig_suffix_fn = ss._suffixed_project_name
+    try:
+        ss._suffixed_project_name = lambda p: "birdtrace-ab12"
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "a.html").write_text("<html>A</html>",
+                                             encoding="utf-8")
+            r27 = Router()
+            r27.add("GET", f"/pages/projects/{proj}",
+                    ss.SyncError("not found", status=404))
+            post27 = []
+
+            def create27(method, path, kw):
+                nm = (kw.get("json_body") or {}).get("name")
+                post27.append(nm)
+                if nm == proj:
+                    raise ss.SyncError(
+                        "A project with this name already exists",
+                        status=400)
+                return {"name": nm, "subdomain": nm + ".pages.dev"}
+
+            r27.add("POST", "/pages/projects", create27)
+            r27.add("GET", "/upload-token", {"jwt": "J27"})
+            r27.add("POST", "/check-missing", [])
+            r27.add("POST", "/upsert-hashes", {})
+            r27.add("POST", "/birdtrace-ab12/deployments",
+                    {"id": "d27", "url": "u27", "aliases": []})
+            r27.add("GET", "/deployments/d27",
+                    {"id": "d27",
+                     "latest_stage": {"name": "deploy",
+                                      "status": "success"}})
+            ss._api = r27
+            lib27 = SiteLib()
+            with fast_poll():
+                out27 = ss.deploy_folder(acc, tok, proj, Path(td),
+                                         cleanup=False, lib=lib27)
+            paths27 = [p for _m, p, _kw in r27.calls]
+            check("[27a] 冲突后缀后 upload/deploy 全用实际项目名",
+                  post27 == [proj, "birdtrace-ab12"]
+                  and all("/birdtrace-ab12/" in p
+                          or p.endswith("/pages/projects")
+                          or "/pages/assets/" in p
+                          for p in paths27[1:]),
+                  str(paths27))
+            check("[27b] 返回实际项目名/subdomain 真实网址",
+                  out27.get("project") == "birdtrace-ab12"
+                  and out27.get("requested_project") == proj
+                  and out27.get("project_url")
+                  == "https://birdtrace-ab12.pages.dev"
+                  and out27.get("url_source") == "subdomain",
+                  f'{out27.get("project_url")}/{out27.get("url_source")}')
+            check("[27c] 实际项目名写回设置并回写 site_url",
+                  lib27.store.get("cf_pages_project") == "birdtrace-ab12"
+                  and lib27.store.get("site_url")
+                  == "https://birdtrace-ab12.pages.dev",
+                  str(lib27.store))
+
+        # 返回名既非请求名也非「请求名-」前缀 → 仍中止
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "a.html").write_text("<html>A</html>",
+                                             encoding="utf-8")
+            r27d = Router()
+            r27d.add("GET", f"/pages/projects/{proj}",
+                     ss.SyncError("not found", status=404))
+            r27d.add("POST", "/pages/projects",
+                     {"name": "totally-other"})
+            ss._api = r27d
+            try:
+                ss.deploy_folder(acc, tok, proj, Path(td))
+                check("[27d] 项目名异常不一致应中止", False)
+            except ss.SyncError as e:
+                check("[27d] 项目名异常不一致仍中止(未上传)",
+                      "不一致" in str(e) and "未上传任何文件" in str(e),
+                      str(e))
+                check("[27d2] 未调用 upload-token",
+                      not any("upload-token" in p
+                              for _m, p, _kw in r27d.calls))
+
+        # 长项目名(32 字符)加后缀截断后仍被认可
+        long_name = "a" * 32
+        long_cand = long_name[:27] + "-ab12"
+        ss._suffixed_project_name = lambda p: long_cand
+        r27e = Router()
+        r27e.add("GET", f"/pages/projects/{long_name}",
+                 ss.SyncError("not found", status=404))
+        seen27e = []
+
+        def create27e(m, pth, kw):
+            nm = (kw.get("json_body") or {}).get("name")
+            seen27e.append(nm)
+            if nm == long_name:
+                raise ss.SyncError(
+                    "A project with this name already exists", status=409)
+            return {"name": nm, "subdomain": nm + ".pages.dev"}
+
+        r27e.add("POST", "/pages/projects", create27e)
+        ss._api = r27e
+        actual27e, info27e = ss.prepare_project(acc, tok, long_name)
+        check("[27e] 32 字符项目名冲突后缀被 prepare_project 认可",
+              actual27e == long_cand and len(actual27e) == 32
+              and info27e.get("name") == long_cand
+              and seen27e == [long_name, long_cand],
+              f"{actual27e} / {seen27e}")
+    finally:
+        ss._suffixed_project_name = orig_suffix_fn
 
     # 汇总
     print()

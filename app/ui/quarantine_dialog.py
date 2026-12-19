@@ -45,7 +45,7 @@ class QuarantineDialog(QDialog):
             "puts the original mark back. No permanent delete — decide "
             "that yourself in Explorer."))
         hint.setWordWrap(True)
-        theme.set_inline_style(hint, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+        hint.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                            "background:transparent;")
         lay.addWidget(hint)
 
@@ -58,7 +58,7 @@ class QuarantineDialog(QDialog):
                            "（源文件缺失或已在隔离区的自动跳过）",
                            f"Moving {len(rows)} / {len(self.selected)} "
                            "(missing or already quarantined skipped)"))
-            theme.set_inline_style(lab, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+            lab.setStyleSheet(f"font-size:14px;font-weight:700;"
                               f"color:{theme.LABEL};background:transparent;")
             lay.addWidget(lab)
             self.preview_tree = QTreeWidget()
@@ -85,7 +85,7 @@ class QuarantineDialog(QDialog):
 
         # 已隔离清单
         lab2 = QLabel(t("已隔离（可恢复）", "Quarantined (restorable)"))
-        theme.set_inline_style(lab2, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+        lab2.setStyleSheet(f"font-size:14px;font-weight:700;"
                            f"color:{theme.LABEL};background:transparent;")
         lay.addWidget(lab2)
         self.tree = QTreeWidget()

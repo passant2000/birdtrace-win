@@ -236,16 +236,28 @@ python -m venv .venv
   and `tools/build_avilist_crosswalk.py` for how to regenerate it), with
   a few GBIF-verified name aliases from `tools/iucn_name_aliases.json`.
 - **Models and most data files are not in the repository**:
-  `assets/models/**` (recognition / detection / aesthetic / keypoint onnx
-  models) and most of `assets/data/**` are gitignored — extract them from
-  a **BirdTrace Android apk** into `assets/` with
-  `python tools/extract_assets.py <path to birdtrace.apk>`. The regional
-  species lists (`assets/data/sp_regions.json`) and the static-site
-  templates are in the repository, as are `assets/data/help_guide*.txt`
-  (the built-in manual) and `assets/data/data_manifest.json` (the built-in
-  data-pack manifest). Release packages already contain the models — you
-  only need the APK extraction when building from source. Without models,
-  the UI and most features still run; identification does not.
+  `assets/models/**` and most of `assets/data/**` are gitignored.
+  `python tools/extract_assets.py <path to birdtrace.apk>` extracts only
+  what the **BirdTrace Android apk** contains: the recognition model
+  `BirdTraceRecognitionModel.onnx`, the FP32 detector
+  `BirdTraceBirdDetector_FP32.onnx`, and labels/catalog/geo-prior data
+  (it verifies hashes and applies the DML-compatible `allowzero` fix to
+  the recognition model; requires `pip install onnx`). The apk does **not**
+  contain the other packaged models; export them as described in
+  [docs/MODEL_ASSETS.md](docs/MODEL_ASSETS.md) with
+  `tools/export_yolo_models.py` (`BirdTraceBirdDetector_YOLO11lSeg.onnx`),
+  `tools/export_aesthetic_onnx.py` (`AestheticTOPIQ_fp16.onnx`), and
+  `tools/export_keypoint_onnx.py` (`cub200_keypoint.onnx` + `.data`).
+  Sources, conversion dependencies and SHA-256 hashes are listed in
+  [docs/MODEL_ASSETS.md](docs/MODEL_ASSETS.md); run
+  `tools/verify_model_assets.py` afterwards to check integrity and runtime
+  loading. The regional species lists (`assets/data/sp_regions.json`) and
+  the static-site templates are in the repository, as are
+  `assets/data/help_guide*.txt` (the built-in manual) and
+  `assets/data/data_manifest.json` (the built-in data-pack manifest).
+  Release packages already contain all models — you only need to prepare
+  them when building from source. Without models, the UI and most
+  features still run; identification does not.
 - Build a portable package for **personal use** (your own build machine
   only): `.venv/Scripts/python.exe -X utf8 packaging/make_release.py` —
   this embeds the build machine's local credentials module (see below),

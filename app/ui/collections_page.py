@@ -154,7 +154,7 @@ class CollectionsPage(QWidget):
             ev.setSpacing(10)
             big = QLabel(t("还没有作品集", "No collections yet"))
             big.setAlignment(Qt.AlignHCenter)
-            theme.set_inline_style(big, f"font-size:{theme.fpx(17)}px;font-weight:700;"
+            big.setStyleSheet(f"font-size:17px;font-weight:700;"
                               f"color:{theme.LABEL};background:transparent;")
             ev.addWidget(big)
             hint = QLabel(t(
@@ -216,7 +216,7 @@ class CollectionsPage(QWidget):
         v.addWidget(cover)
         name = QLabel(c["name"])
         name.setWordWrap(True)
-        theme.set_inline_style(name, f"font-size:{theme.fpx(15)}px;font-weight:700;"
+        name.setStyleSheet(f"font-size:15px;font-weight:700;"
                            f"color:{theme.LABEL};background:transparent;")
         v.addWidget(name)
         st = self.lib.collection_stats(cid)
@@ -273,7 +273,7 @@ class CollectionsPage(QWidget):
         h.setContentsMargins(2, 2, 2, 2)
         h.setSpacing(10)
         cap = QLabel(t("智能视图", "Smart views"))
-        theme.set_inline_style(cap, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+        cap.setStyleSheet(f"font-size:14px;font-weight:700;"
                           f"color:{theme.LABEL};background:transparent;")
         h.addWidget(cap)
         h.addSpacing(4)
@@ -383,8 +383,8 @@ class CollectionsPage(QWidget):
         sb.setContentsMargins(16, 10, 16, 10)
         sb.setSpacing(8)
         self.sel_count = QLabel(t("已选 0 张", "0 selected"))
-        theme.set_inline_style(self.sel_count,
-            f"font-size:{theme.fpx(14)}px;font-weight:700;color:{theme.BLUE};"
+        self.sel_count.setStyleSheet(
+            f"font-size:14px;font-weight:700;color:{theme.BLUE};"
             "background:transparent;")
         sb.addWidget(self.sel_count)
         sb.addStretch(1)

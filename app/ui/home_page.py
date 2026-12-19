@@ -213,11 +213,11 @@ def daily_bird_card(lib, win) -> QFrame | None:
     info = QVBoxLayout()
     info.setSpacing(2)
     tag = QLabel(t("每日一鸟 · 文化故事", "Bird of the day · Culture story"))
-    theme.set_inline_style(tag, f"color:{theme.OLIVE};font-size:{theme.fpx(12)}px;font-weight:700;"
+    tag.setStyleSheet(f"color:{theme.OLIVE};font-size:12px;font-weight:700;"
                       "background:transparent;")
     info.addWidget(tag)
     name = QLabel(sname(sp["cn"], sp["en"]))
-    theme.set_inline_style(name, f"font-size:{theme.fpx(17)}px;font-weight:800;color:{theme.LABEL};"
+    name.setStyleSheet(f"font-size:17px;font-weight:800;color:{theme.LABEL};"
                        "background:transparent;")
     info.addWidget(name)
     if story:
@@ -227,19 +227,19 @@ def daily_bird_card(lib, win) -> QFrame | None:
         if snippet and title and snippet.startswith(title[:min(len(title), 12)]):
             snippet = ""
         line = QLabel(title + ("　" + snippet if snippet else ""))
-        theme.set_inline_style(line, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+        line.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                            "background:transparent;")
         line.setWordWrap(True)
         info.addWidget(line)
     else:
         sci = QLabel(sp["sci"])
-        theme.set_inline_style(sci, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+        sci.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                           "background:transparent;")
         info.addWidget(sci)
     h.addLayout(info, 1)
 
     go = QLabel(t("查看 ›", "View ›"))
-    theme.set_inline_style(go, f"color:{theme.BLUE};font-size:{theme.fpx(14)}px;font-weight:600;"
+    go.setStyleSheet(f"color:{theme.BLUE};font-size:14px;font-weight:600;"
                      "background:transparent;")
     h.addWidget(go, 0, Qt.AlignmentFlag.AlignVCenter)
     card.mousePressEvent = lambda e: win.open_species(code)
@@ -330,7 +330,7 @@ class HomePage(QWidget):
         # 两栏长文铺在首屏, 像一张更新日志
         detail = QLabel()
         detail.setWordWrap(True)
-        theme.set_inline_style(detail, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+        detail.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                              "background:transparent;")
         detail.setTextFormat(Qt.TextFormat.RichText)
         chips = FlowLayout(spacing=8, compact_hint=True)
@@ -418,13 +418,13 @@ class HomePage(QWidget):
             row = QHBoxLayout()
             row.setSpacing(10)
             mark = QLabel("✓" if ok else str(i))
-            theme.set_inline_style(mark,
-                f"font-size:{theme.fpx(17)}px;font-weight:800;color:{theme.OLIVE if ok else theme.LABEL_3};"
+            mark.setStyleSheet(
+                f"font-size:17px;font-weight:800;color:{theme.OLIVE if ok else theme.LABEL_3};"
                 "min-width:22px;background:transparent;")
             mark.setAlignment(Qt.AlignCenter)
             row.addWidget(mark)
             lab = QLabel(label)
-            theme.set_inline_style(lab, f"font-size:{theme.fpx(14)}px;color:{theme.LABEL};"
+            lab.setStyleSheet(f"font-size:14px;color:{theme.LABEL};"
                               "background:transparent;")
             row.addWidget(lab)
             row.addStretch(1)
@@ -481,7 +481,7 @@ class HomePage(QWidget):
                               "background:transparent;")
             row.addWidget(num)
             lab = QLabel(label)
-            theme.set_inline_style(lab, f"font-size:{theme.fpx(14)}px;color:{theme.LABEL};"
+            lab.setStyleSheet(f"font-size:14px;color:{theme.LABEL};"
                               "background:transparent;")
             row.addWidget(lab)
             row.addStretch(1)

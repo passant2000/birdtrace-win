@@ -44,9 +44,8 @@ _HTML = """<!doctype html>
   html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;
     font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;}
   #container{width:100%;height:100%;}
-  :root{--bt-fs-12:__BT_FPX12__px;}
   #tip{position:absolute;pointer-events:none;display:none;z-index:9;
-    background:rgba(28,28,30,.92);color:#fff;font-size:var(--bt-fs-12);
+    background:rgba(28,28,30,.92);color:#fff;font-size:12px;
     padding:4px 9px;border-radius:8px;white-space:nowrap;}
 </style>
 <script src="maplibre-gl.js"></script>
@@ -193,14 +192,13 @@ class DistributionMapDialog(QDialog):
         # 说明条
         hint = QLabel(t("颜色越深=越常见 · 悬浮省份看详情",
                         "Darker = more common · hover a province for details"))
-        theme.set_inline_style(hint, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
+        hint.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                            "background:transparent;")
         hint.setAlignment(Qt.AlignCenter)
         v.addWidget(hint)
 
         self._js: list[str] = []          # map就绪前积压的js调用
         self._ready = False
-        theme.on_font_tier_changed(self._on_font_tier_changed)
         self._write_html_and_load()
 
     # ---- 页面装载 ----
@@ -216,7 +214,6 @@ class DistributionMapDialog(QDialog):
                 .replace('href="maplibre-gl.css"', f'href="{map_css}"')
                 .replace('src="maplibre-gl.js"', f'src="{map_js}"'))
         html_path = self.lib.root / "distribution_map.html"
-        html = theme.resolve_inline_fonts(html)
         html_path.write_text(html, encoding="utf-8")
         self.web.load(QUrl.fromLocalFile(str(html_path)))
 
@@ -239,9 +236,6 @@ class DistributionMapDialog(QDialog):
             self.web.page().runJavaScript(expr)
         else:
             self._js.append(expr)
-
-    def _on_font_tier_changed(self, tier=None):
-        self.js(theme.html_font_vars_js((12,), tier))
 
     def _on_map_ready(self):
         self._ready = True

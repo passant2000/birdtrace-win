@@ -134,8 +134,9 @@ class AppController(QObject):
     # (信号本体仍在 MainWindow, controller 经 win.library_changed.emit 触发)
     # 一轮识别收尾且导入已结束(WP-T T4): 导入页据此弹导入小结
     recognition_finished = Signal()
-    # 自动评星收尾(batch_id): 导入小结等自动评星写回后再弹
-    auto_rating_finished = Signal(int)
+    # 自动评星收尾(batch_id, 批次完整结果): 导入小结据此区分完整成功/
+    # 部分成功/未完成/模型不可用/失败, 并在写回后再弹
+    auto_rating_finished = Signal(int, object)
     # V12 §3.9 统一退出流程
     shutdown_progress = Signal(str, list, float)  # 状态文案, 剩余项名称, 已等待秒
     shutdown_timeout = Signal(list, float)        # 超时: 剩余项名称, 已等待秒
@@ -149,6 +150,8 @@ class AppController(QObject):
         self.burst_worker = None
         self.auto_rating_worker = None
         self._auto_rating_batch = None
+        self._auto_rating_queue = []
+        self._auto_rating_results = {}
         self._regroup_pending = False   # 识别刚完成: 新照片待分组
         self._regroup_unify = False     # 该次分组是否附带鸟种统一
         # V12 §3.9 退出统一停止状态机（可配置超时；默认单线程 5s / 总 15s）
@@ -415,8 +418,17 @@ class AppController(QObject):
         # 导入仍在进行(并行识别的一波结束): 静默收尾, 不抢导入的状态显示,
         # 文件丢失弹窗也等导入结束后由最后一波给出
         imp = self.win.pages.get("import")
-        importing = imp is not None and imp.import_thread is not None \
-            and imp.import_thread.isRunning()
+        importing = False
+        if imp is not None:
+            fn = getattr(imp, "has_running_import", None)
+            if callable(fn):
+                try:
+                    importing = bool(fn())
+                except Exception:
+                    importing = False
+            if not importing:
+                importing = (imp.import_thread is not None
+                             and imp.import_thread.isRunning())
         if importing:
             return
         self._rec_done_at = time.time()
@@ -496,18 +508,93 @@ class AppController(QObject):
         self._skipped_pages = set()
 
     # ---------- 自动评星(SuperPicky V2, D8 新增字段) ----------
+    def _pending_auto_rating_batch_ids(self, imp) -> list[int]:
+        """导入页里尚未完成自动评星的批次(batch_id 列表, 按登记顺序)。"""
+        fn = getattr(imp, "pending_auto_rating_batches", None)
+        if callable(fn):
+            try:
+                return [int(b) for b in (fn() or []) if b is not None]
+            except Exception:
+                pass
+        bid = getattr(imp, "_pending_summary_batch", None)
+        return [int(bid)] if bid is not None else []
+
+    def _mark_auto_rating_started(self, imp, bid: int):
+        fn = getattr(imp, "mark_auto_rating_started", None)
+        if callable(fn):
+            try:
+                fn(int(bid))
+            except Exception:
+                pass
+
     def _maybe_start_auto_rating(self):
-        """识别收尾后: 对导入页待小结的导入批启动自动评星(没有则跳过)。"""
+        """识别收尾后: 对导入页所有待小结导入批排队启动自动评星。
+
+        多个导入并发时按 batch_id 各自走完整生命周期, 顺序执行不覆盖旧批。"""
         imp = self.win.pages.get("import")
         if imp is None:
             return
-        bid = getattr(imp, "_pending_summary_batch", None)
-        if bid is None:
+        from .core.auto_rating_worker import empty_batch_result
+        for bid in self._pending_auto_rating_batch_ids(imp):
+            if bid in self._auto_rating_queue:
+                continue
+            if self.auto_rating_worker is not None and \
+                    self._auto_rating_batch == bid:
+                try:
+                    if self.auto_rating_worker.isRunning():
+                        continue
+                except Exception:
+                    pass
+            try:
+                rows = self.win.lib.pending_auto_rating(bid)
+            except Exception:
+                rows = []
+            if not rows:
+                # 没有待评照片(例如全是视频): 仍回传空结果, 让小结结束等待
+                res = empty_batch_result(bid)
+                self._auto_rating_results[bid] = res
+                try:
+                    self.auto_rating_finished.emit(int(bid), res)
+                except Exception:
+                    pass
+                continue
+            self._mark_auto_rating_started(imp, bid)
+            self._auto_rating_queue.append(bid)
+        self._start_next_auto_rating()
+
+    def _start_next_auto_rating(self):
+        """按队列顺序启动下一个批次的自动评星(一次只跑一个 worker)。"""
+        if self._tasks_blocked():
             return
-        try:
-            self.start_auto_rating(int(bid))
-        except Exception:
-            pass
+        if self.auto_rating_worker is not None:
+            try:
+                if self.auto_rating_worker.isRunning():
+                    return
+            except Exception:
+                pass
+        from .core.auto_rating_worker import empty_batch_result
+        while self._auto_rating_queue:
+            bid = int(self._auto_rating_queue.pop(0))
+            if self._tasks_blocked():
+                return
+            try:
+                rows = self.win.lib.pending_auto_rating(bid)
+            except Exception:
+                rows = []
+            if not rows:
+                res = empty_batch_result(bid)
+                self._auto_rating_results[bid] = res
+                try:
+                    self.auto_rating_finished.emit(bid, res)
+                except Exception:
+                    pass
+                continue
+            try:
+                w = self.start_auto_rating(bid)
+            except Exception:
+                w = None
+            if w is not None:
+                return
 
     def start_auto_rating(self, batch_id: int):
         """后台对指定导入批跑 V2 自动评星(auto_rating IS NULL 的照片)。"""
@@ -555,6 +642,18 @@ class AppController(QObject):
         except Exception:
             return False
 
+    def is_auto_rating_pending_for(self, batch_id) -> bool:
+        """该批自动评星是否仍在运行或排队(并发多批时小结据此等待该批)。"""
+        if batch_id is None:
+            return False
+        try:
+            bid = int(batch_id)
+        except (TypeError, ValueError):
+            return False
+        if bid in getattr(self, "_auto_rating_queue", []):
+            return True
+        return self.is_auto_rating_running_for(bid)
+
     def _auto_rating_progress(self, done: int, total: int):
         if self._tasks_blocked():
             return
@@ -569,16 +668,23 @@ class AppController(QObject):
         if bid is None:
             bid = self._auto_rating_batch
         self._auto_rating_batch = None
-        if self._tasks_blocked():
-            return
-        self.win.library_changed.emit()
-        self._refresh_skipped()
-        self._update_status()
-        if bid is not None:
+        if isinstance(res, dict) and bid is not None:
             try:
-                self.auto_rating_finished.emit(int(bid))
+                self._auto_rating_results[int(bid)] = res
             except Exception:
                 pass
+        if not self._tasks_blocked():
+            self.win.library_changed.emit()
+            self._refresh_skipped()
+            self._update_status()
+            if bid is not None:
+                try:
+                    self.auto_rating_finished.emit(
+                        int(bid), res if isinstance(res, dict) else None)
+                except Exception:
+                    pass
+            # 并发多批: 本批完成后再启动队列中的下一批
+            self._start_next_auto_rating()
 
     # ---------- 美学评分回填(自 main_window 纯搬家) ----------
     def start_aesthetic_backfill(self):
@@ -1290,8 +1396,17 @@ class AppController(QObject):
     # ---------- 状态文案(自 main_window 纯搬家) ----------
     def _update_status(self):
         imp = self.win.pages.get("import")
-        importing = imp is not None and imp.import_thread is not None \
-            and imp.import_thread.isRunning()
+        importing = False
+        if imp is not None:
+            fn = getattr(imp, "has_running_import", None)
+            if callable(fn):
+                try:
+                    importing = bool(fn())
+                except Exception:
+                    importing = False
+            if not importing:
+                importing = (imp.import_thread is not None
+                             and imp.import_thread.isRunning())
         # 导入与识别并行: 双计数同时显示(导入x/y · 已识别N), 不互相抢
         if importing:
             idone, itotal = getattr(self, "_imp_prog", (0, 0))

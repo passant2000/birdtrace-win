@@ -127,7 +127,7 @@ class SpotSearchList(QWidget):
         v.addWidget(self.listw, 1)
 
         self.status = QLabel("")
-        theme.set_inline_style(self.status, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
+        self.status.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
                                   "background:transparent;")
         v.addWidget(self.status)
 
@@ -322,7 +322,7 @@ class SpotPickDialog(QDialog):
         cur_txt = cur or t("未挂载", "Not attached")
         self.cur_label = QLabel(t(f"当前鸟点：{cur_txt}",
                                   f"Current spot: {cur_txt}"))
-        theme.set_inline_style(self.cur_label, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+        self.cur_label.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                                      "background:transparent;")
         v.addWidget(self.cur_label)
 
@@ -374,7 +374,7 @@ class SpotPickDialog(QDialog):
                        "selecting one creates a spot there. For a precise "
                        "location, use \"Pick on map to create…\"."))
         tip.setWordWrap(True)
-        theme.set_inline_style(tip, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;background:transparent;")
+        tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
         v.addWidget(tip)
 
         for b in (self.attach_btn, self.detach_btn, self.new_btn, self.map_btn):
@@ -537,21 +537,21 @@ class BatchSpotDialog(QDialog):
                       if self._multi else
                       t(f"为这 {n} 张照片设置同一个鸟点？",
                         f"Set the same spot for these {n} photos?"))
-        theme.set_inline_style(head, f"font-size:{theme.fpx(16)}px;font-weight:700;color:{theme.LABEL};"
+        head.setStyleSheet(f"font-size:16px;font-weight:700;color:{theme.LABEL};"
                            "background:transparent;")
         v.addWidget(head)
         if note:
             tip = QLabel(note)
             tip.setWordWrap(True)
-            theme.set_inline_style(tip, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
+            tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
                               "background:transparent;")
             v.addWidget(tip)
 
         # GPS推荐(只有选中的段里有GPS照片时才出现, 见 _update_gps_hint)
         self.gps_hint = QLabel("")
         self.gps_hint.setWordWrap(True)
-        theme.set_inline_style(self.gps_hint,
-            f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;background:transparent;")
+        self.gps_hint.setStyleSheet(
+            f"color:{theme.LABEL_2};font-size:13px;background:transparent;")
         self.gps_hint.setVisible(False)
         v.addWidget(self.gps_hint)
 
@@ -637,7 +637,7 @@ class BatchSpotDialog(QDialog):
                 "its own spot; already mounted photos stay put.")
         tip = QLabel(tip_txt)
         tip.setWordWrap(True)
-        theme.set_inline_style(tip, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;background:transparent;")
+        tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
         v.addWidget(tip)
 
         # 应用按钮可用性跟随搜索列表当前项(防误挂: 只有可应用项才点亮)
@@ -658,7 +658,7 @@ class BatchSpotDialog(QDialog):
             "Split by capture time: a new segment starts on a date change or "
             "a gap longer than the chosen interval. Select segments to mount:"))
         desc.setWordWrap(True)
-        theme.set_inline_style(desc, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
+        desc.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
                            "background:transparent;")
         v.addWidget(desc)
         row = QHBoxLayout()

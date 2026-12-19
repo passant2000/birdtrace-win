@@ -18,9 +18,11 @@
 · amap_view 凭据回写痕迹(2026-12-13): def _dec 解码函数、
   DEFAULT_(WEB|JS)_(KEY|SECRET) = _dec(...) 混淆常量赋值
 
-结构守卫(2026-12-13, 地图凭据迁移): app/core/credentials_local.py 与
-app/core/credentials_map_local.py 是本机密钥文件, 一旦出现在 git 追踪
-清单即报(只报文件名)——它们只许存在于构建机/打包机。
+结构守卫(2026-12-13, 地图凭据迁移; 2026-12-20 增加 .gitignore 校验):
+app/core/credentials_local.py 与 app/core/credentials_map_local.py 是本机
+密钥文件, 一旦出现在 git 追踪清单即报(只报文件名); 同时要求二者仍被
+.gitignore 精确忽略(git check-ignore), 防止规则被误删后本地凭据进 git。
+它们只许存在于构建机/打包机。
 
 豁免: 占位符值(含 your/example/__XX__ 等)、超过 2MB 的文件、二进制文件
 (含 NUL 或 utf-8/gbk 都解不开); 行尾带 `# secrets:ok` 的行整行豁免——
@@ -81,6 +83,10 @@ PLACEHOLDER = re.compile(
 EXEMPT_MARK = "# secrets:ok"
 
 
+LOCAL_CRED_FILES = ("app/core/credentials_local.py",
+                    "app/core/credentials_map_local.py")
+
+
 def git_files(args: list[str]) -> list[Path]:
     """跑只读的 git ls-files, 返回相对 PROJ 的路径列表; git 不可用则退化为空。"""
     try:
@@ -93,6 +99,20 @@ def git_files(args: list[str]) -> list[Path]:
         if chunk:
             out.append(PROJ / chunk.decode("utf-8", "surrogateescape"))
     return out
+
+
+def git_ignored(relpath: str) -> bool | None:
+    """本机凭据路径是否被 .gitignore 忽略; git 不可用返回 None。"""
+    try:
+        p = subprocess.run(["git", "check-ignore", "-q", "--", relpath],
+                           cwd=PROJ, timeout=10)
+    except Exception:
+        return None
+    if p.returncode == 0:
+        return True
+    if p.returncode == 1:
+        return False
+    return None
 
 
 def decode_text(raw: bytes) -> str | None:
@@ -183,10 +203,20 @@ def main(argv: list[str]) -> int:
         scanned += 1
     # 结构守卫: 本机凭据文件被 git 追踪 = 红线命中(与内容扫描合并计数,
     # 只报文件名, 不涉及内容)。
-    for p in git_files(["--", "app/core/credentials_local.py",
-                        "app/core/credentials_map_local.py"]):
+    tracked_creds = set()
+    for p in git_files(["--", *LOCAL_CRED_FILES]):
+        tracked_creds.add(rel(p))
         print(f"{rel(p)}: 1: 本机凭据文件被git追踪")
         total += 1
+    # 规则守卫: 两个本机凭据路径必须仍被 .gitignore 精确忽略(路径不存在时
+    # git check-ignore 也能判断规则); git 不可用时跳过。
+    for relpath in LOCAL_CRED_FILES:
+        if relpath in tracked_creds:
+            continue
+        ignored = git_ignored(relpath)
+        if ignored is False:
+            print(f"{relpath}: 1: 本机凭据文件未被.gitignore忽略")
+            total += 1
     print(f"SECRET_HITS={total} FILES={scanned}")
     return 1 if total else 0
 

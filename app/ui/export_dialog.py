@@ -325,8 +325,8 @@ class ExportDialog(QDialog):
         mc.addLayout(tpl_row)
         self.warn_lab = QLabel()
         self.warn_lab.setWordWrap(True)
-        theme.set_inline_style(self.warn_lab,
-            f"font-size:{theme.fpx(12)}px;color:{theme.ORANGE};background:transparent;")
+        self.warn_lab.setStyleSheet(
+            f"font-size:12px;color:{theme.ORANGE};background:transparent;")
         mc.addWidget(self.warn_lab)
         lay.addWidget(mode_card)
 

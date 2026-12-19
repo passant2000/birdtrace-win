@@ -174,7 +174,7 @@ def _number_card(num, label: str, color: str) -> QFrame:
     n = QLabel(f"{num}")
     n.setStyleSheet(f"font-size:34px;font-weight:800;color:{color};background:transparent;")
     l = QLabel(label)
-    theme.set_inline_style(l, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
+    l.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
     v.addWidget(n)
     v.addWidget(l)
     return card
@@ -564,7 +564,7 @@ class LifePage(QWidget):
                 cap = QLabel(lab_txt)
                 cap.setObjectName("Hint")
                 nm = QLabel(sname(li["cn"], li["en"]))
-                theme.set_inline_style(nm, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+                nm.setStyleSheet(f"font-size:14px;font-weight:700;"
                                  f"color:{theme.BLUE};background:transparent;")
                 nm.setCursor(Qt.PointingHandCursor)
                 code = li["code"]
@@ -605,7 +605,7 @@ class LifePage(QWidget):
                             "CardTitle")
         mv.addWidget(m_lab)
         m_val = QLabel(m_txt)
-        theme.set_inline_style(m_val, f"font-size:{theme.fpx(15)}px;font-weight:600;color:{theme.LABEL};"
+        m_val.setStyleSheet(f"font-size:15px;font-weight:600;color:{theme.LABEL};"
                             "background:transparent;")
         mv.addWidget(m_val)
         from PySide6.QtWidgets import QProgressBar
@@ -653,7 +653,7 @@ class LifePage(QWidget):
                 bv = QVBoxLayout(box)
                 bv.setContentsMargins(12, 8, 12, 8)
                 ybig = QLabel(y)
-                theme.set_inline_style(ybig, f"font-size:{theme.fpx(18)}px;font-weight:800;"
+                ybig.setStyleSheet(f"font-size:18px;font-weight:800;"
                                    f"color:{theme.LABEL};background:transparent;")
                 bv.addWidget(ybig)
                 ymeta = QLabel(t(f"{ysummary['new']} 新种 · {total} 张",
@@ -825,7 +825,7 @@ class LifePage(QWidget):
                           f"{_html.escape(val)}</span>")
             rowt.setTextFormat(Qt.TextFormat.RichText)
             rowt.setWordWrap(True)
-            theme.set_inline_style(rowt, f"background:transparent;font-size:{theme.fpx(13)}px;")
+            rowt.setStyleSheet("background:transparent;font-size:13px;")
             kv.addWidget(rowt)
         body.addLayout(kv, 1)
         v.addLayout(body)
@@ -842,8 +842,8 @@ class LifePage(QWidget):
             (icons.markup("target", "🎯", theme.ORANGE, 16) + " "
              + _html.escape(m_txt)) if icons.available() else f"🎯 {m_txt}")
         banner.setTextFormat(Qt.TextFormat.RichText)
-        theme.set_inline_style(banner, f"background:{theme.FILL};border-radius:10px;"
-                             f"padding:10px 14px;font-size:{theme.fpx(13)}px;font-weight:600;"
+        banner.setStyleSheet(f"background:{theme.FILL};border-radius:10px;"
+                             f"padding:10px 14px;font-size:13px;font-weight:600;"
                              f"color:{theme.LABEL_2};")
         cv.addWidget(banner)
 
@@ -1017,9 +1017,9 @@ class LifePage(QWidget):
         flow.setContentsMargins(0, 0, 0, 0)
         for it in v["species"][:40]:
             chip = QLabel(f"{sname(it['cn'], it['en'])} ×{it['n']}")
-            theme.set_inline_style(chip,
+            chip.setStyleSheet(
                 f"background:{theme.FILL};border-radius:10px;"
-                f"padding:3px 10px;font-size:{theme.fpx(12)}px;"
+                "padding:3px 10px;font-size:12px;"
                 f"color:{theme.LABEL};")
             chip.setCursor(Qt.PointingHandCursor)
             code = it["code"]
@@ -1053,7 +1053,7 @@ class LifePage(QWidget):
             line = QLabel(t(
                 f"{r['d']} · {r['spot_name'] or '未挂鸟点'}（点击查看）",
                 f"{r['d']} · {r['spot_name'] or 'no spot'} (click to view)"))
-            theme.set_inline_style(line, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+            line.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                                "background:transparent;padding:1px 0;")
             line.setCursor(Qt.PointingHandCursor)
             pid = r["pid"]
@@ -1079,7 +1079,7 @@ class LifePage(QWidget):
         h.setContentsMargins(12, 8, 14, 8)
         h.setSpacing(12)
         no = QLabel(f"#{li['no']}")
-        theme.set_inline_style(no, f"font-size:{theme.fpx(16)}px;font-weight:800;color:{theme.ORANGE};"
+        no.setStyleSheet(f"font-size:16px;font-weight:800;color:{theme.ORANGE};"
                          "background:transparent;min-width:44px;")
         h.addWidget(no)
         pic = QLabel()
@@ -1105,7 +1105,7 @@ class LifePage(QWidget):
         name = QLabel(f"{sname(li['cn'], li['en'])}  "
                       f"<span style='color:{theme.LABEL_3};font-style:italic'>"
                       f"{_html.escape(li['sci'] or '')}</span>")
-        theme.set_inline_style(name, f"font-size:{theme.fpx(15)}px;font-weight:700;color:{theme.LABEL};"
+        name.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
                            "background:transparent;")
         mid.addWidget(name)
         place = li["spot_name"] or li["region"] or \
@@ -1145,7 +1145,7 @@ class LifePage(QWidget):
                 f"{years} 个年份",
                 f"Footprints: {n_prov} provinces · {len(spots)} spots · "
                 f"{years} years"))
-            theme.set_inline_style(summary, f"font-size:{theme.fpx(15)}px;font-weight:600;"
+            summary.setStyleSheet(f"font-size:15px;font-weight:600;"
                                   f"color:{theme.LABEL};background:transparent;")
             cv.addWidget(summary)
             empty = QLabel(t("还没有鸟点——在时间线给照片挂点，或地图页新建",
@@ -1224,14 +1224,14 @@ class LifePage(QWidget):
             f"足迹：{n_prov} 个省级地区 · {len(spots)} 个鸟点 · {years} 个年份",
             f"Footprints: {n_prov} provinces · {len(spots)} spots · "
             f"{years} years"))
-        theme.set_inline_style(self._fp_summary,
-            f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
+        self._fp_summary.setStyleSheet(
+            f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
         self._fp_summary.setWordWrap(True)
         rcol.addWidget(self._fp_summary)
         bar = QHBoxLayout()
         self._fp_title = QLabel("")
-        theme.set_inline_style(self._fp_title,
-            f"font-size:{theme.fpx(13)}px;font-weight:700;color:{theme.LABEL};"
+        self._fp_title.setStyleSheet(
+            f"font-size:13px;font-weight:700;color:{theme.LABEL};"
             "background:transparent;")
         bar.addWidget(self._fp_title, 1)
         self._fp_clear = QPushButton(t("显示全部", "Show all"))
@@ -1358,7 +1358,7 @@ class LifePage(QWidget):
         v.setContentsMargins(14, 12, 14, 12)
         v.setSpacing(4)
         nm = QLabel(sp["name"])
-        theme.set_inline_style(nm, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+        nm.setStyleSheet(f"font-size:14px;font-weight:700;"
                          f"color:{theme.LABEL};background:transparent;")
         nm.setWordWrap(True)
         v.addWidget(nm)
@@ -1491,7 +1491,7 @@ class LifePage(QWidget):
                     t("（暂无该类数据）", "(no data)")
                 gl2 = QLabel(f"<b>{lab_key}</b><br>{txt}")
                 gl2.setWordWrap(True)
-                theme.set_inline_style(gl2, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+                gl2.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                                   "background:transparent;")
                 grow.addWidget(gl2, 1)
             glay.addLayout(grow)

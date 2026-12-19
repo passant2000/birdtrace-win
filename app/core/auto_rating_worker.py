@@ -3,19 +3,30 @@
 · 指标采集: 用现有识别框 box_json 裁剪鸟区 → CUB-200 关键点(眼/喙 + 可见度)
   → 头部锐度(SuperPicky keypoint_detector + iso_sharpness, 含低可见度 ×0.8)
   + 鸟裁剪区 TOPIQ(复用现有美学模型, 写 crop_aesthetic, 不覆盖整图 aesthetic);
+· 识别状态前置: 没有 species_code ≠ 确认无鸟; 区分明确无鸟(rec_fail>=3 且
+  无记录, 终态 -1)/尚未识别(rec_fail=0)/识别失败(0<rec_fail<3)/结果不完整
+  (有记录但无 rank=1 鸟种/无框等未知), 后三者不写 -1、保持可重试;
 · 三态: detection_failed(模型缺失/输入为空/推理异常/超时) → 不评分、可重试,
   绝不折算成 0 可见度或 angle_poor; low_visibility(双眼<0.3) → 头部锐度
   ×0.8 兜底; visible(≥0.3) → 正常;
-· 批内定星: `assign_ratings` 纯函数; 结果写 photos.auto_rating/auto_reason/
-  eye_vis/beak_vis/head_sharpness/crop_aesthetic; 不碰 rating/aesthetic/sharpness;
-· 快照不可变: 只处理 auto_rating IS NULL 的行(新导入批或未评分重试), 已有
-  auto_rating 的旧照片不重算。
+· 指标完整性: crop_aesthetic 缺失/非法不得伪装成正常评分(不得按 0 算百分位);
+  auto_rating 保持 NULL、auto_reason=incomplete_metrics, 指标补齐后可重算;
+· 批内定星: `assign_ratings` 纯函数; 正式评分须指标完整; 批次内只要有指标
+  不完整的候选(或停止未处理完), 池内评分暂不冻结(auto_reason=batch_incomplete),
+  重试时按完整候选集合统一计算, 配额不因重试子集变化; 终局硬门槛(无鸟/低置信/
+  角度/锐度/美学淘汰)可独立写入; 已有 auto_rating 的旧照片不重算(快照不可变);
+· 结果完整回传: status=complete/partial/incomplete/model_unavailable/failed/
+  empty 与 missing_model/missing_aesthetic/model_error/aesthetic_error 等字段,
+  供导入小结区分完整成功/部分成功/未完成/模型不可用/失败。
 """
 from __future__ import annotations
 
 import json
+import math
+import queue
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -23,8 +34,11 @@ from PySide6.QtCore import QThread, Signal
 from ..db import Library
 from .auto_rating import (
     MIN_CONFIDENCE, PhotoMetricsV2, STATE_DETECTION_FAILED,
-    STATE_VISIBLE, assign_ratings, classify_keypoint_state,
-    REASON_DETECTION_FAILED,
+    STATE_VISIBLE, REASON_NO_BIRD, REASON_DETECTION_FAILED,
+    REASON_INCOMPLETE_METRICS, REASON_BATCH_INCOMPLETE,
+    REASON_NOT_RECOGNIZED, REASON_RECOGNITION_FAILED,
+    REASON_RESULT_INCOMPLETE, assign_ratings, classify_keypoint_state,
+    classify_recognition_state, gate_photo,
 )
 from .sharpness import PAD_RATIO, head_sharpness_full, iso_sharpness_factor
 
@@ -33,6 +47,7 @@ AESTHETIC_MODEL_FILE = "AestheticTOPIQ_fp16.onnx"
 KEYPOINT_TIMEOUT_S = 30.0     # 关键点单张推理超时 → detection_failed
 MAX_WORKERS = 4               # 解码 + CPU 推理并行度(onnxruntime 释放 GIL)
 PROGRESS_EVERY = 5
+STOP_POLL_S = 0.02
 _UNSET = object()
 
 
@@ -55,6 +70,8 @@ def parse_box(box_json):
         x1, y1, x2, y2 = (float(obj[0]), float(obj[1]),
                           float(obj[2]), float(obj[3]))
     except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
         return None
     if x2 <= x1 or y2 <= y1:
         return None
@@ -84,13 +101,168 @@ def bird_crop(img, box, pad_ratio: float = PAD_RATIO):
     return img[cy1:cy2, cx1:cx2]
 
 
-def detect_keypoints(detector, crop_rgb, timeout_s: float = KEYPOINT_TIMEOUT_S):
+# ---------------------------------------------------------------- 有界推理池
+class _DetectTask:
+    __slots__ = ("fn", "cancel", "done", "result", "error")
+
+    def __init__(self, fn):
+        self.fn = fn
+        self.cancel = threading.Event()
+        self.done = threading.Event()
+        self.result = None
+        self.error = None
+
+
+class _BoundedDaemonPool:
+    """固定线程数的守护线程池: 超时任务不累积新线程、不阻塞进程退出。
+
+    提交前先占一个槽位(并发上限=max_workers); 超时/停止只置 cancel 并
+    返回, 运行中的 C 扩展推理无法强杀, 但它继续占槽, 后续提交不会无限
+    新建线程; 排队未开始的任务会在轮到时直接跳过并释放槽位。
+    """
+
+    def __init__(self, max_workers: int):
+        self.max_workers = max(1, int(max_workers))
+        self._q: queue.Queue = queue.Queue()
+        self._slots = threading.Semaphore(self.max_workers)
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._started = False
+
+    def _ensure_threads(self):
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+            for i in range(self.max_workers):
+                th = threading.Thread(
+                    target=self._worker, daemon=True,
+                    name=f"bt-keypoint-{i}")
+                th.start()
+                self._threads.append(th)
+
+    def _worker(self):
+        while True:
+            task = self._q.get()
+            try:
+                if task is None:
+                    return
+                if task.cancel.is_set():
+                    task.done.set()
+                    continue
+                try:
+                    task.result = task.fn()
+                except BaseException as exc:   # noqa: BLE001
+                    task.error = exc
+                finally:
+                    task.done.set()
+            finally:
+                self._q.task_done()
+                if task is not None:
+                    self._slots.release()
+
+    def run(self, fn, timeout_s=None, stop_cb=None):
+        """返回 (status, value): ok/error/timeout/cancelled。"""
+        self._ensure_threads()
+        deadline = None
+        if timeout_s is not None:
+            try:
+                ts = float(timeout_s)
+            except (TypeError, ValueError):
+                ts = 0.0
+            if ts > 0:
+                deadline = time.monotonic() + ts
+
+        def _stopped():
+            if stop_cb is None:
+                return False
+            try:
+                return bool(stop_cb())
+            except Exception:
+                return False
+
+        while not self._slots.acquire(timeout=STOP_POLL_S):
+            if _stopped():
+                return "cancelled", None
+            if deadline is not None and time.monotonic() >= deadline:
+                return "timeout", None
+        if _stopped():
+            self._slots.release()
+            return "cancelled", None
+        task = _DetectTask(fn)
+        self._q.put(task)
+        while True:
+            if task.done.wait(STOP_POLL_S):
+                if task.error is not None:
+                    return "error", task.error
+                return "ok", task.result
+            if _stopped():
+                task.cancel.set()
+                return "cancelled", None
+            if deadline is not None and time.monotonic() >= deadline:
+                task.cancel.set()
+                return "timeout", None
+
+
+_KEYPOINT_POOL = None
+_KEYPOINT_POOL_LOCK = threading.Lock()
+
+
+def _get_keypoint_pool() -> _BoundedDaemonPool:
+    global _KEYPOINT_POOL
+    if _KEYPOINT_POOL is None:
+        with _KEYPOINT_POOL_LOCK:
+            if _KEYPOINT_POOL is None:
+                _KEYPOINT_POOL = _BoundedDaemonPool(MAX_WORKERS)
+    return _KEYPOINT_POOL
+
+
+def _validate_keypoint_dict(kp):
+    """校验关键点输出结构/类型/数值范围; 异常返回 None(=推理失败)。"""
+    if not isinstance(kp, dict):
+        return None
+    tol = 1e-4
+    out: dict = {}
+    try:
+        for name in ("left_eye", "right_eye", "beak"):
+            pt = kp[name]
+            if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                return None
+            x, y = float(pt[0]), float(pt[1])
+            if not (math.isfinite(x) and math.isfinite(y)):
+                return None
+            if not (-tol <= x <= 1.0 + tol) or not (-tol <= y <= 1.0 + tol):
+                return None
+            out[name] = (min(1.0, max(0.0, x)), min(1.0, max(0.0, y)))
+        for name in ("left_eye_vis", "right_eye_vis", "beak_vis"):
+            v = kp[name]
+            if isinstance(v, bool):
+                return None
+            v = float(v)
+            if not math.isfinite(v) or not (-tol <= v <= 1.0 + tol):
+                return None
+            out[name] = min(1.0, max(0.0, v))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return out
+
+
+def detect_keypoints(detector, crop_rgb, timeout_s: float = KEYPOINT_TIMEOUT_S,
+                     stop_cb=None):
     """关键点推理三态(仅返回并分类, 不把失败折算成可见度 0)。
 
     返回 (state, kp_dict|None):
-    · detection_failed: detector 缺失/模型未加载/输入为空/推理异常/超时;
+    · detection_failed: detector 缺失/模型未加载/输入为空/推理异常/超时/
+      输出结构或数值非法;
     · visible / low_visibility: 按 classify_keypoint_state 分类。
+    推理在有界守护线程池中执行, 超时不新建/累积线程; stop_cb 可中断等待。
     """
+    if stop_cb is not None:
+        try:
+            if stop_cb():
+                return STATE_DETECTION_FAILED, None
+        except Exception:
+            pass
     if crop_rgb is None or getattr(crop_rgb, "size", 0) == 0:
         return STATE_DETECTION_FAILED, None
     if detector is None:
@@ -102,61 +274,80 @@ def detect_keypoints(detector, crop_rgb, timeout_s: float = KEYPOINT_TIMEOUT_S):
     except Exception:
         return STATE_DETECTION_FAILED, None
     try:
-        if timeout_s and float(timeout_s) > 0:
-            box = {}
-
-            def _work():
-                try:
-                    box["kp"] = detector.detect_full(crop_rgb)
-                except BaseException as exc:   # noqa: BLE001 - 任何异常都标记失败
-                    box["err"] = exc
-
-            th = threading.Thread(target=_work, daemon=True,
-                                  name="bt-keypoint-detect")
-            th.start()
-            th.join(float(timeout_s))
-            if th.is_alive() or "err" in box or "kp" not in box:
-                return STATE_DETECTION_FAILED, None
-            kp = box["kp"]
-        else:
-            kp = detector.detect_full(crop_rgb)
+        status, val = _get_keypoint_pool().run(
+            lambda: detector.detect_full(crop_rgb),
+            timeout_s=timeout_s, stop_cb=stop_cb)
     except Exception:
         return STATE_DETECTION_FAILED, None
-    if not isinstance(kp, dict):
+    if status != "ok":
         return STATE_DETECTION_FAILED, None
-    try:
-        lv = float(kp["left_eye_vis"])
-        rv = float(kp["right_eye_vis"])
-        bv = float(kp["beak_vis"])
-        # 坐标存在性校验(缺字段/类型错 = 推理结果异常)
-        _ = kp["left_eye"], kp["right_eye"], kp["beak"]
-    except (KeyError, TypeError, ValueError):
+    kp = _validate_keypoint_dict(val)
+    if kp is None:
         return STATE_DETECTION_FAILED, None
-    return classify_keypoint_state(lv, rv, bv), kp
+    return (classify_keypoint_state(
+        kp["left_eye_vis"], kp["right_eye_vis"], kp["beak_vis"]), kp)
 
 
 def _failed_row(pid: int, filename: str, species, conf: float,
-                crop_aesthetic=None) -> dict:
+                crop_aesthetic=None, *, reason=None, state=None,
+                needs_metrics: bool = True, cancelled: bool = False) -> dict:
+    reason = reason or REASON_DETECTION_FAILED
     return {
         "photo_id": pid,
         "metrics": PhotoMetricsV2(
             key=pid, filename=filename, detected=True, confidence=conf,
-            species=species, detection_ok=False,
+            species=species, detection_ok=False, topiq=crop_aesthetic,
             keypoint_state=STATE_DETECTION_FAILED),
         "eye_vis": None, "beak_vis": None, "head_sharpness": None,
         "crop_aesthetic": crop_aesthetic,
-        "state": STATE_DETECTION_FAILED,
+        "state": state or STATE_DETECTION_FAILED,
+        "reason": reason,
+        "needs_metrics": bool(needs_metrics),
+        "incomplete": True,
+        "cancelled": bool(cancelled),
     }
 
 
+def _score_crop(scorer, crop):
+    """鸟裁剪区 TOPIQ: None/异常/非数值/NaN/Inf/超 1~10 值域 → None。"""
+    if scorer is None:
+        return None
+    try:
+        val = scorer.score_rgb(crop)
+    except Exception:
+        return None
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        x = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(x) or not (1.0 <= x <= 10.0):
+        return None
+    return x
+
+
+def _row_needs_image(row: dict) -> bool:
+    if not row.get("species_code"):
+        return False
+    conf_raw = row.get("confidence")
+    try:
+        conf = float(conf_raw) if conf_raw is not None else 0.0
+    except (TypeError, ValueError):
+        conf = 0.0
+    return conf >= MIN_CONFIDENCE
+
+
 def compute_row_metrics(row: dict, detector, scorer,
-                        timeout_s: float = KEYPOINT_TIMEOUT_S) -> dict:
+                        timeout_s: float = KEYPOINT_TIMEOUT_S,
+                        stop_cb=None) -> dict:
     """单张照片采集 V2 指标。
 
     row: pending_auto_rating() 的行字段; detector/scorer 需提供
     available()/detect_full(crop) 与 score_rgb(crop) 接口(可为 None)。
     返回 {photo_id, metrics: PhotoMetricsV2, eye_vis, beak_vis,
-          head_sharpness, crop_aesthetic, state}。
+          head_sharpness, crop_aesthetic, state, reason,
+          needs_metrics, incomplete, cancelled}。
     """
     pid = int(row["id"])
     path = str(row.get("path") or "")
@@ -167,27 +358,78 @@ def compute_row_metrics(row: dict, detector, scorer,
         conf = float(conf_raw) if conf_raw is not None else 0.0
     except (TypeError, ValueError):
         conf = 0.0
+    conf_invalid = not math.isfinite(conf)
+    if conf_invalid:
+        conf = 0.0
 
-    # 硬门槛不需要图像分析: 无鸟 / 低置信度直接给出终局指标
+    # ---- 识别状态前置: 没有 species_code 不等于确认无鸟 ----
     if not species:
-        return {
-            "photo_id": pid,
-            "metrics": PhotoMetricsV2(
+        rec_state = classify_recognition_state(
+            species, row.get("rec_fail"), row.get("n_records"))
+        if rec_state == "no_bird":
+            metrics = PhotoMetricsV2(
                 key=pid, filename=filename, detected=False, confidence=0.0,
-                species=None),
-            "eye_vis": None, "beak_vis": None, "head_sharpness": None,
-            "crop_aesthetic": None, "state": STATE_VISIBLE,
-        }
-    if conf_raw is None or conf < MIN_CONFIDENCE:
+                species=None, detection_ok=True, keypoint_state=STATE_VISIBLE)
+            return {
+                "photo_id": pid, "metrics": metrics,
+                "eye_vis": None, "beak_vis": None, "head_sharpness": None,
+                "crop_aesthetic": None, "state": STATE_VISIBLE,
+                "reason": REASON_NO_BIRD, "needs_metrics": False,
+                "incomplete": False, "cancelled": False,
+            }
+        reason = {
+            "not_recognized": REASON_NOT_RECOGNIZED,
+            "recognition_failed": REASON_RECOGNITION_FAILED,
+            "result_incomplete": REASON_RESULT_INCOMPLETE,
+        }.get(rec_state, REASON_RESULT_INCOMPLETE)
+        metrics = PhotoMetricsV2(
+            key=pid, filename=filename, detected=True, confidence=conf,
+            species=None, detection_ok=False,
+            keypoint_state=STATE_DETECTION_FAILED)
         return {
-            "photo_id": pid,
-            "metrics": PhotoMetricsV2(
-                key=pid, filename=filename, detected=True, confidence=conf,
-                species=species, detection_ok=True,
-                keypoint_state=STATE_VISIBLE),
+            "photo_id": pid, "metrics": metrics,
+            "eye_vis": None, "beak_vis": None, "head_sharpness": None,
+            "crop_aesthetic": None, "state": rec_state,
+            "reason": reason, "needs_metrics": False,
+            "incomplete": True, "cancelled": False,
+        }
+
+    # H: 置信度缺失/非数值是“指标不完整未知”, 不伪装成正常评分
+    if conf_raw is not None and conf_invalid:
+        metrics = PhotoMetricsV2(
+            key=pid, filename=filename, detected=True, confidence=0.0,
+            species=species, detection_ok=False,
+            keypoint_state=STATE_DETECTION_FAILED)
+        return {
+            "photo_id": pid, "metrics": metrics,
+            "eye_vis": None, "beak_vis": None, "head_sharpness": None,
+            "crop_aesthetic": None, "state": "incomplete_metrics",
+            "reason": REASON_INCOMPLETE_METRICS, "needs_metrics": False,
+            "incomplete": True, "cancelled": False,
+        }
+
+    # 低置信度硬门槛不需要图像分析
+    if conf_raw is None or conf < MIN_CONFIDENCE:
+        metrics = PhotoMetricsV2(
+            key=pid, filename=filename, detected=True, confidence=conf,
+            species=species, detection_ok=True,
+            keypoint_state=STATE_VISIBLE)
+        return {
+            "photo_id": pid, "metrics": metrics,
             "eye_vis": None, "beak_vis": None, "head_sharpness": None,
             "crop_aesthetic": None, "state": STATE_VISIBLE,
+            "reason": "",
+            "needs_metrics": False, "incomplete": False,
+            "cancelled": False,
         }
+
+    def _cos():
+        if stop_cb is None:
+            return False
+        try:
+            return bool(stop_cb())
+        except Exception:
+            return False
 
     box = parse_box(row.get("box_json"))
     if box is None:
@@ -202,20 +444,20 @@ def compute_row_metrics(row: dict, detector, scorer,
     except Exception:
         return _failed_row(pid, filename, species, conf)
 
-    state, kp = detect_keypoints(detector, crop, timeout_s=timeout_s)
+    if _cos():
+        return _failed_row(pid, filename, species, conf,
+                           reason=REASON_BATCH_INCOMPLETE,
+                           cancelled=True)
+
+    state, kp = detect_keypoints(detector, crop, timeout_s=timeout_s,
+                                 stop_cb=stop_cb)
+    if _cos():
+        return _failed_row(pid, filename, species, conf,
+                           reason=REASON_BATCH_INCOMPLETE,
+                           cancelled=True)
 
     # 鸟裁剪区 TOPIQ 独立于关键点三态(模型在就尽量算; 失败保持 NULL)
-    crop_aest = None
-    if scorer is not None:
-        try:
-            crop_aest = scorer.score_rgb(crop)
-        except Exception:
-            crop_aest = None
-    if crop_aest is not None:
-        try:
-            crop_aest = min(10.0, max(1.0, float(crop_aest)))
-        except (TypeError, ValueError):
-            crop_aest = None
+    crop_aest = _score_crop(scorer, crop)
 
     if state == STATE_DETECTION_FAILED or kp is None:
         return _failed_row(pid, filename, species, conf,
@@ -225,53 +467,139 @@ def compute_row_metrics(row: dict, detector, scorer,
     rv = float(kp["right_eye_vis"])
     bv = float(kp["beak_vis"])
     best_eye = max(lv, rv)
-    raw_hs = head_sharpness_full(
-        crop, kp["left_eye"], kp["right_eye"], kp["beak"],
-        lv, rv, bv, box_size=int(max(box[2] - box[0], box[3] - box[1])))
+    try:
+        raw_hs = head_sharpness_full(
+            crop, kp["left_eye"], kp["right_eye"], kp["beak"],
+            lv, rv, bv, box_size=int(max(box[2] - box[0], box[3] - box[1])))
+    except Exception:
+        raw_hs = None
     if raw_hs is None:
-        raw_hs = 0.0
+        return _failed_row(pid, filename, species, conf,
+                           crop_aesthetic=crop_aest,
+                           reason=REASON_INCOMPLETE_METRICS)
+    try:
+        raw_hs = float(raw_hs)
+    except (TypeError, ValueError):
+        raw_hs = float("nan")
+    if not math.isfinite(raw_hs) or raw_hs < 0:
+        return _failed_row(pid, filename, species, conf,
+                           crop_aesthetic=crop_aest,
+                           reason=REASON_INCOMPLETE_METRICS)
     try:
         iso_factor = iso_sharpness_factor(row.get("iso"))
     except Exception:
         iso_factor = 1.0
-    head_sharpness = float(raw_hs) * float(iso_factor)
+    try:
+        iso_factor = float(iso_factor)
+    except (TypeError, ValueError):
+        iso_factor = 1.0
+    if not math.isfinite(iso_factor) or iso_factor <= 0:
+        iso_factor = 1.0
+    head_sharpness = raw_hs * iso_factor
     burst_id = row.get("group_id") or None
     metrics = PhotoMetricsV2(
         key=pid, filename=filename, detected=True, confidence=conf,
         norm_sharpness=head_sharpness, topiq=crop_aest, best_eye=best_eye,
         beak_vis=bv, burst_id=burst_id, species=species,
         detection_ok=True, keypoint_state=state)
+    if crop_aest is None:
+        # 指标不完整: 保留已算出的部分指标, 但不写正式评分; 指标补齐可重算
+        return {
+            "photo_id": pid, "metrics": metrics,
+            "eye_vis": best_eye, "beak_vis": bv,
+            "head_sharpness": head_sharpness,
+            "crop_aesthetic": None, "state": state,
+            "reason": REASON_INCOMPLETE_METRICS,
+            "needs_metrics": True, "incomplete": True,
+            "cancelled": False,
+        }
     return {
         "photo_id": pid, "metrics": metrics,
         "eye_vis": best_eye, "beak_vis": bv,
         "head_sharpness": head_sharpness,
         "crop_aesthetic": crop_aest, "state": state,
+        "reason": "", "needs_metrics": True,
+        "incomplete": False, "cancelled": False,
     }
 
 
+def _model_asset_info(model_path: Path):
+    from ..ai.keypoints import missing_model_assets
+    missing = missing_model_assets(model_path)
+    if missing:
+        return {"missing": True, "error": "", "missing_files": missing}
+    return {"missing": False, "error": "", "missing_files": []}
+
+
 def _make_detector(assets_dir: Path):
+    """返回 (detector, info); info 区分模型缺失与加载失败。"""
     model = Path(assets_dir) / "models" / KEYPOINT_MODEL_FILE
-    if not model.exists():
-        return None, True
+    info = _model_asset_info(model)
+    if info["missing"]:
+        return None, info
     try:
         from ..ai.keypoints import KeyPointDetector
         det = KeyPointDetector(model, use_gpu=False)
         if not det.available():
-            return None, True
-        return det, False
-    except Exception:
-        return None, True
+            info = {"missing": True, "error": "",
+                    "missing_files": det.missing_assets()}
+            return None, info
+        det._load()   # 验证真正能加载(区分“缺失”与“加载失败”)
+        return det, info
+    except Exception as exc:
+        return None, {"missing": False,
+                      "error": f"{type(exc).__name__}: {exc}",
+                      "missing_files": []}
 
 
 def _make_scorer(assets_dir: Path):
+    """返回 (scorer, info); info 区分模型缺失与加载失败。"""
     model = Path(assets_dir) / "models" / AESTHETIC_MODEL_FILE
-    if not model.exists():
-        return None, True
+    info = _model_asset_info(model)
+    if info["missing"]:
+        return None, info
     try:
         from ..ai.aesthetic import AestheticScorer
-        return AestheticScorer(model), False
-    except Exception:
-        return None, True
+        return AestheticScorer(model), info
+    except Exception as exc:
+        return None, {"missing": False,
+                      "error": f"{type(exc).__name__}: {exc}",
+                      "missing_files": []}
+
+
+def _base_result(batch_id: int) -> dict:
+    return {
+        "batch_id": int(batch_id), "done": 0, "ok": 0, "failed": 0,
+        "detection_failed": 0, "incomplete_metrics": 0,
+        "not_recognized": 0, "recognition_failed": 0,
+        "result_incomplete": 0, "deferred": 0,
+        "missing_model": False, "missing_aesthetic": False,
+        "model_error": "", "aesthetic_error": "",
+        "missing_model_files": [], "missing_aesthetic_files": [],
+        "image_required": 0, "total": 0, "stopped": False,
+        "frozen": False, "status": "empty", "error": "",
+    }
+
+
+def empty_batch_result(batch_id: int) -> dict:
+    return _base_result(batch_id)
+
+
+def _error_batch_result(batch_id: int, exc) -> dict:
+    res = _base_result(batch_id)
+    res["error"] = str(exc)
+    res["status"] = "failed"
+    return res
+
+
+def _write_result(lib: Library, o: dict, rating, reason: str):
+    lib.set_auto_rating_result(
+        int(o["photo_id"]),
+        eye_vis=o.get("eye_vis"), beak_vis=o.get("beak_vis"),
+        head_sharpness=o.get("head_sharpness"),
+        crop_aesthetic=o.get("crop_aesthetic"),
+        auto_rating=(int(rating) if rating is not None else None),
+        auto_reason=reason)
 
 
 def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
@@ -280,48 +608,76 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
                           progress_cb=None, stop_cb=None) -> dict:
     """对导入批执行一次自动评星(同步, 供 worker/测试调用)。
 
-    只处理批内 auto_rating IS NULL 的照片(新导入批, 或 detection_failed
-    未评分照片重试); 已有 auto_rating 的旧照片不动(快照不可变)。
+    只处理批内 auto_rating IS NULL 的照片(新导入批, 或未评分/指标不完整
+    照片重试); 指标不完整或批次未处理完时不冻结池内最终评分, 重试时按
+    完整候选集合统一计算; 已有 auto_rating 的旧照片不动(快照不可变)。
     """
     rows = lib.pending_auto_rating(int(batch_id))
     total = len(rows)
-    out = {"batch_id": int(batch_id), "done": 0, "ok": 0, "failed": 0,
-           "detection_failed": 0, "missing_model": False,
-           "missing_aesthetic": False, "total": total}
+    out = _base_result(batch_id)
+    out["total"] = total
     if not rows:
         return out
 
+    def _stopped():
+        if stop_cb is None:
+            return False
+        try:
+            return bool(stop_cb())
+        except Exception:
+            return False
+
+    # ---- 模型资产准备: 区分缺失 / 加载失败 ----
     if detector is _UNSET:
-        detector, out["missing_model"] = _make_detector(Path(assets_dir))
+        detector, det_info = _make_detector(Path(assets_dir))
     elif detector is None:
-        out["missing_model"] = True
-    if scorer is _UNSET:
-        scorer, out["missing_aesthetic"] = _make_scorer(Path(assets_dir))
-    elif scorer is None:
-        out["missing_aesthetic"] = True
-    # 预热关键点 session(与 SharpnessWorker 同法: 避免线程池首波并发
-    # 同时 _load 各建一个 session); 加载失败按模型缺失处理。
-    if detector is not None:
+        det_info = {"missing": True, "error": "", "missing_files": []}
+    else:
+        det_info = {"missing": False, "error": "", "missing_files": []}
         _load = getattr(detector, "_load", None)
         if callable(_load):
             try:
                 _load()
-            except Exception:
+            except Exception as exc:
                 detector = None
-                out["missing_model"] = True
+                det_info = {"missing": False,
+                            "error": f"{type(exc).__name__}: {exc}",
+                            "missing_files": []}
+    out["missing_model"] = bool(det_info["missing"])
+    out["model_error"] = det_info["error"]
+    out["missing_model_files"] = list(det_info.get("missing_files") or [])
+
+    if scorer is _UNSET:
+        scorer, sc_info = _make_scorer(Path(assets_dir))
+    elif scorer is None:
+        sc_info = {"missing": True, "error": "", "missing_files": []}
+    else:
+        sc_info = {"missing": False, "error": "", "missing_files": []}
+    out["missing_aesthetic"] = bool(sc_info["missing"])
+    out["aesthetic_error"] = sc_info["error"]
+    out["missing_aesthetic_files"] = list(sc_info.get("missing_files") or [])
+
+    out["image_required"] = sum(1 for r in rows if _row_needs_image(r))
 
     # 连拍组: 本批新照片 group_id 可能尚未由 BurstWorker 写入, 在批内用
     # 现成 core.burst.group_bursts 算一份本地分组(只读时间/鸟种/dHash,
     # 不写 group_id), 让 V2 的「连拍组 3★ 最多 2 张」导入后立即生效。
-    if any(not r.get("group_id") for r in rows):
+    if any(not r.get("group_id") for r in rows) and not _stopped():
         try:
             from .burst import group_bursts
             batch_rows = [{"id": int(r["id"]),
                            "taken_at": r.get("taken_at"),
                            "code": r.get("species_code")}
                           for r in rows if r.get("species_code")]
-            local_bursts = group_bursts(batch_rows, lambda pid: lib.phash_of(pid))
+
+            def _phash(pid):
+                # 停止时不再做逐张 phash 计算, 保证停止响应
+                return None if _stopped() else lib.phash_of(pid)
+
+            local_bursts = group_bursts(batch_rows, _phash)
             for r in rows:
+                if _stopped():
+                    break
                 if not r.get("group_id"):
                     gid = local_bursts.get(int(r["id"]))
                     if gid:
@@ -332,7 +688,7 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
     def one(row):
         try:
             return compute_row_metrics(row, detector, scorer,
-                                       timeout_s=timeout_s)
+                                       timeout_s=timeout_s, stop_cb=stop_cb)
         except Exception:
             # 单张异常也按检测失败记录, 不拖垮整批
             pid = int(row.get("id") or 0)
@@ -340,53 +696,199 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
             return _failed_row(
                 pid, Path(path.replace("\\", "/")).name if path else "",
                 row.get("species_code"),
-                float(row.get("confidence") or 0.0))
+                float(row.get("confidence") or 0.0),
+                needs_metrics=_row_needs_image(row))
 
+    # ---- 有界并发执行 + 快速停止(不按大块等待) ----
     outputs: list[dict] = []
-    pos = 0
-    chunk_size = MAX_WORKERS * 16
-    while pos < total and not (stop_cb is not None and stop_cb()):
-        chunk = rows[pos:pos + chunk_size]
-        pos += len(chunk)
-        with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(chunk))) as pool:
-            for item in pool.map(one, chunk):
-                outputs.append(item)
-                if progress_cb is not None and len(outputs) % PROGRESS_EVERY == 0:
-                    progress_cb(len(outputs), total)
+    stopped = False
+    executor = ThreadPoolExecutor(
+        max_workers=max(1, min(MAX_WORKERS, total)))
+    futs = {}
+    row_iter = iter(rows)
+    exhausted = False
 
-    # 整批统一分配(快照内配额/小样本/并列/连拍封顶由纯函数决定)
-    metrics_list = [o["metrics"] for o in outputs]
-    results = assign_ratings(metrics_list) if metrics_list else {}
+    def submit_next():
+        nonlocal exhausted
+        if exhausted:
+            return False
+        try:
+            row = next(row_iter)
+        except StopIteration:
+            exhausted = True
+            return False
+        futs[executor.submit(one, row)] = row
+        return True
 
+    try:
+        while len(futs) < MAX_WORKERS and not exhausted and not _stopped():
+            if not submit_next():
+                break
+        while futs:
+            if _stopped():
+                stopped = True
+                for f in list(futs):
+                    f.cancel()
+                break
+            done, _ = wait(list(futs), timeout=STOP_POLL_S,
+                           return_when=FIRST_COMPLETED)
+            if not done:
+                continue
+            for f in done:
+                row = futs.pop(f)
+                if f.cancelled():
+                    continue
+                try:
+                    outputs.append(f.result())
+                except Exception:
+                    pid = int(row.get("id") or 0)
+                    path = str(row.get("path") or "")
+                    outputs.append(_failed_row(
+                        pid, Path(path.replace("\\", "/")).name if path else "",
+                        row.get("species_code"),
+                        float(row.get("confidence") or 0.0),
+                        needs_metrics=_row_needs_image(row)))
+                if progress_cb is not None and \
+                        len(outputs) % PROGRESS_EVERY == 0:
+                    try:
+                        progress_cb(min(len(outputs), total), total)
+                    except Exception:
+                        pass
+            while (len(futs) < MAX_WORKERS and not exhausted
+                   and not _stopped()):
+                if not submit_next():
+                    break
+        if _stopped():
+            stopped = True
+    finally:
+        if stopped:
+            executor.shutdown(wait=False, cancel_futures=True)
+        else:
+            executor.shutdown(wait=True)
+    out["stopped"] = stopped
+
+    # ---- 逐行分类: pending(未完成) / terminal(独立硬门槛终局) / pool(待定星) ----
+    classified: list[tuple[dict, str, object]] = []
     for o in outputs:
+        metrics = o.get("metrics")
+        reason = str(o.get("reason") or "")
+        if o.get("cancelled"):
+            classified.append((o, "pending", REASON_BATCH_INCOMPLETE))
+            continue
+        if o.get("incomplete") or reason in (
+                REASON_NOT_RECOGNIZED, REASON_RECOGNITION_FAILED,
+                REASON_RESULT_INCOMPLETE, REASON_INCOMPLETE_METRICS,
+                REASON_DETECTION_FAILED):
+            if not reason:
+                reason = REASON_DETECTION_FAILED
+            classified.append((o, "pending", reason))
+            continue
+        if metrics is None:
+            classified.append((o, "pending", REASON_DETECTION_FAILED))
+            continue
+        if reason == REASON_NO_BIRD or not metrics.detected:
+            gated = gate_photo(metrics)
+            if gated is not None and gated.rating is not None:
+                classified.append((o, "terminal", gated))
+            else:
+                classified.append((o, "pending",
+                                   gated.reason_key if gated else
+                                   REASON_INCOMPLETE_METRICS))
+            continue
+        if not o.get("needs_metrics"):
+            gated = gate_photo(metrics)
+            if gated is not None and gated.rating is not None:
+                classified.append((o, "terminal", gated))
+            else:
+                classified.append((o, "pending",
+                                   gated.reason_key if gated else
+                                   REASON_INCOMPLETE_METRICS))
+            continue
+        gated = gate_photo(metrics)
+        if gated is None:
+            classified.append((o, "pool", None))
+        elif gated.rating is not None:
+            classified.append((o, "terminal", gated))
+        else:
+            classified.append((o, "pending",
+                               gated.reason_key or REASON_INCOMPLETE_METRICS))
+
+    # 有任一候选/行未完成(含停止后尚未处理的行) → 池内最终评分暂不冻结
+    incomplete_n = sum(1 for _, kind, _ in classified if kind == "pending")
+    unprocessed = total - len(outputs)
+    has_blocker = bool(stopped or incomplete_n > 0 or unprocessed > 0)
+
+    assignment = {}
+    if not has_blocker:
+        pool_metrics = [o["metrics"] for o, kind, _ in classified
+                        if kind == "pool" and o.get("metrics") is not None]
+        if pool_metrics:
+            assignment = assign_ratings(pool_metrics)
+
+    done = 0
+    for o, kind, payload in classified:
         pid = int(o["photo_id"])
-        res = results.get(pid)
-        if res is None:
-            res_rating = None
-            reason = REASON_DETECTION_FAILED
-        else:
-            res_rating = res.rating
-            reason = res.reason_key
-        if res_rating is None:
-            # detection_failed: 未评分、可重试; 不写 0 可见度
-            lib.set_auto_rating_result(
-                pid, eye_vis=o.get("eye_vis"), beak_vis=o.get("beak_vis"),
-                head_sharpness=o.get("head_sharpness"),
-                crop_aesthetic=o.get("crop_aesthetic"),
-                auto_rating=None,
-                auto_reason=reason or REASON_DETECTION_FAILED)
+        if kind == "pending":
+            _write_result(lib, o, None, str(payload))
             out["failed"] += 1
-            out["detection_failed"] += 1
-        else:
-            lib.set_auto_rating_result(
-                pid, eye_vis=o.get("eye_vis"), beak_vis=o.get("beak_vis"),
-                head_sharpness=o.get("head_sharpness"),
-                crop_aesthetic=o.get("crop_aesthetic"),
-                auto_rating=int(res_rating), auto_reason=reason)
+            if payload == REASON_DETECTION_FAILED:
+                out["detection_failed"] += 1
+            elif payload == REASON_INCOMPLETE_METRICS:
+                out["incomplete_metrics"] += 1
+            elif payload == REASON_NOT_RECOGNIZED:
+                out["not_recognized"] += 1
+            elif payload == REASON_RECOGNITION_FAILED:
+                out["recognition_failed"] += 1
+            elif payload == REASON_RESULT_INCOMPLETE:
+                out["result_incomplete"] += 1
+            # batch_incomplete 等其它 pending 计入 failed 不细分
+        elif kind == "terminal":
+            res = payload
+            _write_result(lib, o, int(res.rating), res.reason_key)
             out["ok"] += 1
-        out["done"] += 1
+        else:   # pool
+            if has_blocker:
+                _write_result(lib, o, None, REASON_BATCH_INCOMPLETE)
+                out["deferred"] += 1
+            else:
+                res = assignment.get(pid)
+                if res is not None and res.rating is not None:
+                    _write_result(lib, o, int(res.rating), res.reason_key)
+                    out["ok"] += 1
+                else:
+                    _write_result(lib, o, None, REASON_INCOMPLETE_METRICS)
+                    out["failed"] += 1
+                    out["incomplete_metrics"] += 1
+        done += 1
+        out["done"] = done
         if progress_cb is not None:
-            progress_cb(out["done"], total)
+            try:
+                progress_cb(done, total)
+            except Exception:
+                pass
+
+    # 停止时尚未处理的照片: 未写任何结果, 留在待评队列(可重试)
+    ok = out["ok"]
+    model_issue = (out["image_required"] > 0 and (
+        out["missing_model"] or out["missing_aesthetic"]
+        or bool(out["model_error"]) or bool(out["aesthetic_error"])))
+    remaining = total - ok
+    if total == 0:
+        status = "empty"
+    elif out["stopped"]:
+        status = "partial" if ok > 0 else "incomplete"
+    elif model_issue and ok == 0:
+        status = "model_unavailable"
+    elif remaining == 0 and not model_issue:
+        status = "complete"
+    elif remaining == 0 and model_issue:
+        status = "partial"
+    elif ok > 0:
+        status = "partial"
+    else:
+        status = "incomplete"
+    out["status"] = status
+    out["frozen"] = (status == "complete")
     return out
 
 
@@ -416,16 +918,13 @@ class AutoRatingWorker(QThread):
                 progress_cb=lambda d, n: self.progress.emit(d, n),
                 stop_cb=lambda: self._stop)
         except Exception as exc:
-            res = {"batch_id": self.batch_id, "done": 0, "ok": 0,
-                   "failed": 0, "detection_failed": 0, "total": 0,
-                   "missing_model": False, "missing_aesthetic": False,
-                   "error": str(exc)}
+            res = _error_batch_result(self.batch_id, exc)
         finally:
             try:
                 self.lib.close_thread_conn()
             except Exception:
                 pass
         try:
-            self.finished_all.emit(res or {"batch_id": self.batch_id})
+            self.finished_all.emit(res or empty_batch_result(self.batch_id))
         except RuntimeError:
             pass

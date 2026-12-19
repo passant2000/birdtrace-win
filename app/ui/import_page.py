@@ -154,20 +154,121 @@ class ImportPage(QWidget):
         self.files: list[Path] = []
         self.existing: set[str] = set()   # 已在库中的内容hash
         self.import_thread = None
+        self._import_threads: list = []   # 并发导入时保留全部活动线程引用
         self.preview_thread = None
         self._known_hashes: dict = {}     # Path -> hash(预览线程回传)
-        # WP-T T4 导入小结: 有新入库的批次等识别收尾信号来了再弹(每批一次)
-        self._pending_summary = None
-        self._pending_summary_batch = None
+        # WP-T T4 导入小结 + L: 按 batch_id 管理完整批次生命周期(并发导入
+        # 不覆盖旧批; 每批各自等识别/自动评星/弹小结)。旧单槽属性
+        # _pending_summary/_pending_summary_batch 保留为兼容视图。
+        self._pending_batches: dict = {}
+        self._pending_current_batch = None
+        self._pending_legacy_ids = None
         self._last_import_stats = None
         self.setAcceptDrops(True)   # WP-T T2: 文件/文件夹拖进导入页
         self._build_ui()
         # WP-T T4: 识别收尾(controller信号)→有待小结批次就弹导入小结
         ctl = getattr(self.win, "_ctl", None)
         if ctl is not None and hasattr(ctl, "recognition_finished"):
-            ctl.recognition_finished.connect(self._maybe_show_summary)
+            ctl.recognition_finished.connect(self._on_recognition_finished)
         if ctl is not None and hasattr(ctl, "auto_rating_finished"):
             ctl.auto_rating_finished.connect(self._on_auto_rating_finished)
+
+    # ---------- 待小结批次生命周期(按 batch_id, 并发导入安全) ----------
+    def _register_pending_batch(self, batch_id, new_ids, stats=None):
+        bid = int(batch_id)
+        rec = self._pending_batches.get(bid)
+        if rec is None:
+            rec = {
+                "batch_id": bid, "new_ids": [], "stats": None,
+                "recognition_done": False,
+                "auto_rating_started": False,
+                "auto_rating_done": False,
+                "auto_rating_result": None,
+            }
+            self._pending_batches[bid] = rec
+        if new_ids is not None:
+            rec["new_ids"] = [int(x) for x in new_ids]
+        if stats is not None:
+            rec["stats"] = dict(stats)
+        self._pending_current_batch = bid
+        return rec
+
+    def has_running_import(self) -> bool:
+        """是否有导入线程仍在运行(并发导入时检查全部活动线程)。"""
+        cands = list(getattr(self, "_import_threads", []) or [])
+        if self.import_thread is not None:
+            cands.append(self.import_thread)
+        for th in cands:
+            try:
+                fn = getattr(th, "isRunning", None)
+                if callable(fn) and fn():
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def pending_auto_rating_batches(self) -> list[int]:
+        """尚未启动/完成自动评星的待小结批次(按登记顺序)。"""
+        out = []
+        for bid, rec in self._pending_batches.items():
+            if rec.get("auto_rating_done") or rec.get("auto_rating_started"):
+                continue
+            out.append(int(bid))
+        return out
+
+    def mark_auto_rating_started(self, batch_id):
+        rec = self._pending_batches.get(int(batch_id))
+        if rec is not None:
+            rec["auto_rating_started"] = True
+
+    @property
+    def _pending_summary(self):
+        """兼容旧单槽视图: 当前/最近待小结批次的 new_ids; None=无待小结。"""
+        if self._pending_legacy_ids is not None:
+            return list(self._pending_legacy_ids)
+        if not self._pending_batches:
+            return None
+        bid = self._pending_current_batch
+        if bid is not None and bid in self._pending_batches:
+            return list(self._pending_batches[bid]["new_ids"])
+        last = next(reversed(self._pending_batches))
+        return list(self._pending_batches[last]["new_ids"])
+
+    @_pending_summary.setter
+    def _pending_summary(self, value):
+        if value is None:
+            self._pending_batches.clear()
+            self._pending_legacy_ids = None
+            self._pending_current_batch = None
+            return
+        # 旧单槽用法: 先登记 ids、再设 _pending_summary_batch 时落到对应
+        # batch_id 条目; 始终暂存, 避免并发直接设置时覆盖上一批
+        self._pending_legacy_ids = [int(x) for x in list(value)]
+
+    @property
+    def _pending_summary_batch(self):
+        """兼容旧单槽视图: 当前/最近待小结 batch_id。"""
+        if self._pending_legacy_ids is not None and \
+                self._pending_current_batch is None:
+            return None
+        if self._pending_current_batch is not None:
+            return self._pending_current_batch
+        if self._pending_batches:
+            return next(reversed(self._pending_batches))
+        return None
+
+    @_pending_summary_batch.setter
+    def _pending_summary_batch(self, value):
+        if value is None:
+            self._pending_current_batch = None
+            return
+        bid = int(value)
+        ids = self._pending_legacy_ids
+        self._pending_legacy_ids = None
+        if ids is not None:
+            self._register_pending_batch(bid, ids, None)
+        else:
+            self._pending_current_batch = bid
 
     def _build_ui(self):
         # 整页可滚动: 卡片多时不再撑大窗口最小高度(窗口可自由缩小)
@@ -920,8 +1021,26 @@ class ImportPage(QWidget):
     def request_stop_background(self) -> list[str]:
         """请求停止导入页后台线程（统一退出流程调用/诊断用）。"""
         names = []
-        if self.import_thread is not None and self.import_thread.isRunning():
-            self.import_thread.request_stop()
+        stopped_one = False
+        seen = set()
+        for th in list(self._import_threads) + [self.import_thread]:
+            if th is None or id(th) in seen:
+                continue
+            seen.add(id(th))
+            try:
+                running = th.isRunning()
+            except Exception:
+                running = False
+            if running:
+                try:
+                    th.request_stop()
+                except Exception:
+                    try:
+                        th.stop()
+                    except Exception:
+                        pass
+                stopped_one = True
+        if stopped_one:
             names.append("import")
         if self.preview_thread is not None and self.preview_thread.isRunning():
             self.preview_thread.stop()
@@ -1026,11 +1145,26 @@ class ImportPage(QWidget):
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.status.setText(t("导入中…", "Importing…"))
+        # 并发导入: 保留每个活动线程引用(防 GC)且各自 done 携带 batch_id
+        active = []
+        for th in self._import_threads:
+            if th is None:
+                continue
+            running = getattr(th, "isRunning", None)
+            if callable(running):
+                try:
+                    if not running():
+                        continue
+                except Exception:
+                    pass
+            active.append(th)
+        self._import_threads = active
         self.import_thread = ImportThread(self.lib, list(files), mode,
                                           Path(dest) if dest else None, region,
                                           spot_id=spot_id, auto_spot=auto_spot)
         self.import_thread.progress.connect(self._import_progress)
         self.import_thread.done.connect(self._import_done)
+        self._import_threads.append(self.import_thread)
         self.import_thread.start()
 
     def _cancel_import(self):
@@ -1154,9 +1288,8 @@ class ImportPage(QWidget):
         # WP-T T4 导入小结: 本次有新入库才登记待小结批次
         # (全为重复跳过时 new_ids 为空, 不登记也就不弹)
         new_ids = stats.get("new_ids") or []
-        if new_ids:
-            self._pending_summary = list(new_ids)
-            self._pending_summary_batch = stats["batch_id"]
+        if new_ids and stats.get("batch_id") is not None:
+            self._register_pending_batch(stats["batch_id"], new_ids, stats)
 
         # 导入后批量挂鸟点: 选了"不挂"或"自动但没有任何GPS可归组"时询问
         added_ids = [r["id"] for r in self.lib.conn.execute(
@@ -1273,36 +1406,82 @@ class ImportPage(QWidget):
         return txt
 
     # ---------- 导入小结(WP-T T4) ----------
-    def _on_auto_rating_finished(self, batch_id):
-        """自动评星写回完成 → 若该批小结还在等, 继续走弹窗流程。"""
-        if getattr(self, "_pending_summary", None):
-            if batch_id is None or self._pending_summary_batch in (None, batch_id):
-                QTimer.singleShot(0, self._maybe_show_summary)
+    def _on_recognition_finished(self, *_args):
+        """识别收尾: 所有待小结批次标记识别完成, 再尝试弹小结。"""
+        for rec in self._pending_batches.values():
+            rec["recognition_done"] = True
+        self._maybe_show_summary()
 
-    def _maybe_show_summary(self):
-        """识别收尾(controller.recognition_finished): 还有待小结的批次时
-        弹 ImportSummaryDialog。每批只弹一次(先清登记); 挂点询问等模态
-        还开着时稍后重试, 不叠着弹。导入批自动评星尚未写回时先等
-        auto_rating_finished, 保证小结里的「已自动评定星级」与建议星已就绪。"""
-        if not getattr(self, "_pending_summary", None):
+    def _on_auto_rating_finished(self, batch_id, res=None, *_args):
+        """自动评星写回完成(带完整结果) → 记录到对应批次并继续小结流程。"""
+        if batch_id is None:
             return
+        try:
+            bid = int(batch_id)
+        except (TypeError, ValueError):
+            return
+        rec = self._pending_batches.get(bid)
+        if rec is not None:
+            rec["auto_rating_done"] = True
+            rec["auto_rating_result"] = (dict(res)
+                                         if isinstance(res, dict) else None)
+        elif getattr(self, "_pending_legacy_ids", None) is not None and \
+                self._pending_current_batch == bid:
+            rec = self._register_pending_batch(
+                bid, list(self._pending_legacy_ids), None)
+            self._pending_legacy_ids = None
+            rec["auto_rating_done"] = True
+            rec["auto_rating_result"] = (dict(res)
+                                         if isinstance(res, dict) else None)
+        QTimer.singleShot(0, self._maybe_show_summary)
+
+    def _auto_rating_waiting_for(self, bid: int) -> bool:
         ctl = getattr(self.win, "_ctl", None)
-        bid_check = getattr(self, "_pending_summary_batch", None)
-        if ctl is not None and bid_check is not None:
-            fn = getattr(ctl, "is_auto_rating_running_for", None)
+        if ctl is None:
+            return False
+        for fname in ("is_auto_rating_pending_for",
+                      "is_auto_rating_running_for"):
+            fn = getattr(ctl, fname, None)
             if callable(fn):
                 try:
-                    if fn(bid_check):
-                        return   # auto_rating_finished 会再次调用
+                    if fn(bid):
+                        return True
                 except Exception:
                     pass
+        return False
+
+    def _maybe_show_summary(self, *_args):
+        """识别收尾/自动评星写回: 对按 batch_id 管理的待小结批次逐批弹
+        ImportSummaryDialog(每批只弹一次); 挂点询问等模态还开着时稍后
+        重试不叠弹; 该批自动评星尚未写回时等 auto_rating_finished。"""
+        if not self._pending_batches:
+            return
+        chosen_bid = None
+        for bid, rec in list(self._pending_batches.items()):
+            if not rec.get("recognition_done"):
+                continue
+            if not rec.get("auto_rating_done") and                     self._auto_rating_waiting_for(bid):
+                continue
+            chosen_bid = bid
+            break
+        if chosen_bid is None:
+            return
         from PySide6.QtWidgets import QApplication
         if QApplication.activeModalWidget() is not None:
             QTimer.singleShot(400, self._maybe_show_summary)
             return
-        batch_id = self._pending_summary_batch
-        new_ids = self._pending_summary
-        self._pending_summary = None   # 先清: 每批只弹一次
+        rec = self._pending_batches.pop(chosen_bid, None)
+        if rec is None:
+            return
+        if self._pending_current_batch == chosen_bid:
+            self._pending_current_batch = (
+                next(reversed(self._pending_batches))
+                if self._pending_batches else None)
+        self._pending_legacy_ids = None
+        batch_id = chosen_bid
+        new_ids = list(rec.get("new_ids") or [])
+        stats = rec.get("stats")
+        rating_result = rec.get("auto_rating_result")
         # 勾了「导入识别完成后直接进入过片」: 不弹小结, 直接对本批过片
         if self.lib.get_setting("auto_cull_after_import", "0") == "1":
             ids = list(new_ids) or [r["id"] for r in self.lib.conn.execute(
@@ -1310,9 +1489,13 @@ class ImportPage(QWidget):
                 (batch_id,)).fetchall()]
             if ids:
                 self._open_cull_ids(ids)
+                if self._pending_batches:
+                    QTimer.singleShot(0, self._maybe_show_summary)
                 return
         from .import_summary import ImportSummaryDialog
         dlg = ImportSummaryDialog(self.lib, batch_id, new_ids,
                                   win=self.win, parent=self.win,
-                                  stats=getattr(self, "_last_import_stats", None))
+                                  stats=stats, rating_result=rating_result)
         dlg.exec()
+        if self._pending_batches:
+            QTimer.singleShot(0, self._maybe_show_summary)

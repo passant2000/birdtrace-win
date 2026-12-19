@@ -114,7 +114,7 @@ class ZoomableView(QGraphicsView):
             ov = QLabel(self.viewport())
             ov.setWordWrap(True)
             ov.setAlignment(Qt.AlignCenter)
-            theme.set_inline_style(ov, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
+            ov.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
                              f"background:{theme.CARD};border-radius:10px;"
                              "padding:20px;")
             self._overlay = ov
@@ -288,7 +288,7 @@ class PhotoViewer(QDialog):
         self.info = QLabel("")
         self.info.setWordWrap(True)
         self.info.setTextFormat(Qt.RichText)
-        theme.set_inline_style(self.info, f"background:transparent;font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};")
+        self.info.setStyleSheet(f"background:transparent;font-size:13px;color:{theme.LABEL_2};")
         self.info.setOpenExternalLinks(False)
         self.info.linkActivated.connect(self._path_clicked)
         pl.addWidget(self.info)
@@ -297,8 +297,8 @@ class PhotoViewer(QDialog):
         self.wb_lab = QLabel("")
         self.wb_lab.setWordWrap(True)
         self.wb_lab.setVisible(False)
-        theme.set_inline_style(self.wb_lab,
-            f"background:transparent;font-size:{theme.fpx(12)}px;color:{theme.ORANGE};")
+        self.wb_lab.setStyleSheet(
+            f"background:transparent;font-size:12px;color:{theme.ORANGE};")
         pl.addWidget(self.wb_lab)
 
         pl.addWidget(QLabel(t("识别结果", "Identification results")))
@@ -334,9 +334,8 @@ class PhotoViewer(QDialog):
         # 自动评星建议星(SuperPicky V2, D8): 星级旁灰色显示, 不写入 rating;
         # 一键采纳只把 1–3★ 写进人工星, -1/0 不写
         self.auto_star_lab = QLabel("")
-        theme.set_inline_style(
-            self.auto_star_lab,
-            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_3};"
+        self.auto_star_lab.setStyleSheet(
+            f"font-size:13px;color:{theme.LABEL_3};"
             "background:transparent;")
         star_row.addWidget(self.auto_star_lab)
         self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
@@ -381,7 +380,7 @@ class PhotoViewer(QDialog):
         tag_row = QHBoxLayout()
         self.tags_lab = QLabel("")
         self.tags_lab.setWordWrap(True)
-        theme.set_inline_style(self.tags_lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+        self.tags_lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                     "background:transparent;")
         tag_row.addWidget(self.tags_lab, 1)
         self.tag_edit_btn = QPushButton(t("标签/作品集…", "Tags…"))
@@ -398,7 +397,7 @@ class PhotoViewer(QDialog):
         cp_row = QHBoxLayout()
         self.cp_lab = QLabel("")
         self.cp_lab.setWordWrap(True)
-        theme.set_inline_style(self.cp_lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+        self.cp_lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                   "background:transparent;")
         cp_row.addWidget(self.cp_lab, 1)
         self.cp_btn = QPushButton(t("版权…", "Copyright…"))
@@ -668,7 +667,7 @@ class PhotoViewer(QDialog):
         from ..theme import icons
         open_link = (icons.markup("folder", "📂", theme.LABEL_3, 16)
                      if icons.available() else t("打开位置", "Show in folder"))
-        head = (f"<span style='font-size:{theme.scaled_font_px(15)}px;font-weight:700'>"
+        head = (f"<span style='font-size:15px;font-weight:700'>"
                 f"{_html.escape(fname)}</span>　"
                 f"<a href='open-path' style='text-decoration:none'>"
                 f"{open_link}</a>")
@@ -1007,7 +1006,7 @@ class PhotoViewer(QDialog):
                 else:
                     main_btn = QPushButton(t("设为主鸟", "Set as main bird"))
                     main_btn.setCursor(Qt.PointingHandCursor)
-                    theme.set_inline_style(main_btn, f"QPushButton{{font-size:{theme.fpx(12)}px;padding:3px 9px;}}")
+                    main_btn.setStyleSheet(f"QPushButton{{font-size:12px;padding:3px 9px;}}")
                     main_btn.clicked.connect(
                         lambda _=False, rid=rec["record_id"]: self._set_main(rid))
                     head.addWidget(main_btn)
@@ -1019,15 +1018,15 @@ class PhotoViewer(QDialog):
             head.addWidget(title, 1)
             fix = QPushButton(t("改鸟种…", "Change species…"))
             fix.setCursor(Qt.PointingHandCursor)
-            theme.set_inline_style(fix, f"QPushButton{{font-size:{theme.fpx(12)}px;padding:3px 9px;}}")
+            fix.setStyleSheet(f"QPushButton{{font-size:12px;padding:3px 9px;}}")
             fix.clicked.connect(lambda _=False, rid=rec["record_id"]:
                                 self._pick_species(rid))
             head.addWidget(fix)
             # 单条删除: 清掉误识的次要鸟(如同种鸟只拍到屁股被认成别的种)
             dele = QPushButton(t("删除", "Delete"))
             dele.setCursor(Qt.PointingHandCursor)
-            theme.set_inline_style(dele,
-                f"QPushButton{{font-size:{theme.fpx(12)}px;padding:3px 9px;color:{theme.RED};}}")
+            dele.setStyleSheet(
+                f"QPushButton{{font-size:12px;padding:3px 9px;color:{theme.RED};}}")
             dele.setToolTip(
                 t("删除这条识别记录（鸟种库同步去掉该鸟种）\n"
                   "适合清掉误识的次要鸟；主鸟用「设为主鸟」调整",

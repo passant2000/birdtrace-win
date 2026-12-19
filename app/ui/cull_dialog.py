@@ -92,15 +92,15 @@ class CullDialog(QDialog):
         top = QHBoxLayout()
         top.setSpacing(12)
         self.pos_lab = QLabel("")
-        theme.set_inline_style(self.pos_lab, f"font-size:{theme.fpx(15)}px;font-weight:600;"
+        self.pos_lab.setStyleSheet(f"font-size:15px;font-weight:600;"
                                    "background:transparent;")
         top.addWidget(self.pos_lab)
         self.sp_lab = QLabel("")
-        theme.set_inline_style(self.sp_lab, f"color:{theme.LABEL};font-size:{theme.fpx(15)}px;"
+        self.sp_lab.setStyleSheet(f"color:{theme.LABEL};font-size:15px;"
                                   "font-weight:600;background:transparent;")
         top.addWidget(self.sp_lab)
         self.conf_lab = QLabel("")
-        theme.set_inline_style(self.conf_lab, f"color:{theme.LABEL_3};font-size:{theme.fpx(13)}px;"
+        self.conf_lab.setStyleSheet(f"color:{theme.LABEL_3};font-size:13px;"
                                     "background:transparent;")
         top.addWidget(self.conf_lab)
         top.addStretch(1)
@@ -192,9 +192,8 @@ class CullDialog(QDialog):
         act_row.addWidget(self.star_clear)
         # 建议星(SuperPicky V2, D8): 星级旁灰色, 不写 rating; 采纳只写 1–3★
         self.auto_star_lab = QLabel("")
-        theme.set_inline_style(
-            self.auto_star_lab,
-            f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};"
+        self.auto_star_lab.setStyleSheet(
+            f"font-size:12px;color:{theme.LABEL_3};"
             "background:transparent;")
         act_row.addWidget(self.auto_star_lab)
         self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
@@ -254,12 +253,12 @@ class CullDialog(QDialog):
         v.setContentsMargins(48, 32, 48, 32)
         v.setSpacing(16)
         title = QLabel(t("过片结束", "Culling finished"))
-        theme.set_inline_style(title, f"font-size:{theme.fpx(18)}px;font-weight:700;"
+        title.setStyleSheet(f"font-size:18px;font-weight:700;"
                             "background:transparent;")
         v.addWidget(title)
         self.sum_lab = QLabel("")
         self.sum_lab.setWordWrap(True)
-        theme.set_inline_style(self.sum_lab, f"font-size:{theme.fpx(14)}px;background:transparent;")
+        self.sum_lab.setStyleSheet(f"font-size:14px;background:transparent;")
         v.addWidget(self.sum_lab)
         v.addStretch(1)
         grid = QGridLayout()

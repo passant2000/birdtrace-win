@@ -60,11 +60,6 @@ def _nav_group_label(group: str) -> str:
     }.get(group, "")
 
 
-# 全局字号自适应: 窗口 resize 后防抖再评估档位(120–200ms 区间取 150ms),
-# 避免拖动过程中反复重刷 QSS; 滞回阈值/系数见 theme.FONT_TIER_*。
-FONT_TIER_DEBOUNCE_MS = 150
-
-
 def _sample_library_dir() -> Path | None:
     """随包示例库目录(WP-SAMPLE): 便携包=exe旁「示例库/」; 源码运行兼容
     packaging/dist/sample_library(构建产物名, 打包时整个拷成「示例库/」)。
@@ -101,14 +96,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(t("鸟迹 · 鸟类照片管理", "BirdTrace · Bird photo manager"))
         self.setWindowIcon(QIcon(str(assets_dir / "brand" / "logo.png")))
         self.setMinimumSize(860, 540)
-        # 全局字号自适应(分档+滞回): 档位由窗口逻辑宽度(self.width(), Qt6
-        # 高 DPI 下已是逻辑 px, 不再除 devicePixelRatio)决定; resize 后
-        # 150ms 防抖再评估, 档位变化才重刷 QSS(不整窗重建)。
-        self._font_tier: str | None = None
-        self._font_tier_timer = QTimer(self)
-        self._font_tier_timer.setSingleShot(True)
-        self._font_tier_timer.setInterval(FONT_TIER_DEBOUNCE_MS)
-        self._font_tier_timer.timeout.connect(self._evaluate_font_tier)
+        # 字号固定不随窗口宽度变化; 系统 DPI 缩放由 Qt 自动处理。
         self.resize(1280, 820)
         self._build_ui()
         # 拖拽转发(WP-Q5): 整窗接受图片/视频/文件夹, dropEvent转给导入页
@@ -134,40 +122,6 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(8000, self.start_aesthetic_backfill)
         from PySide6.QtGui import QGuiApplication
         QGuiApplication.instance().aboutToQuit.connect(self._on_about_to_quit)
-
-    def showEvent(self, event):
-        """首次显示后跑一次档位评估(初始宽度可能来自 restoreGeometry)。"""
-        super().showEvent(event)
-        if self._font_tier is None:
-            self._evaluate_font_tier()
-
-    def resizeEvent(self, event):
-        """窗口尺寸变化: 150ms 防抖后按逻辑宽度评估档位(带滞回)。"""
-        super().resizeEvent(event)
-        timer = getattr(self, "_font_tier_timer", None)
-        if timer is not None:
-            timer.start()      # 重新计时; 拖动过程中不逐帧重刷 QSS
-
-    def _evaluate_font_tier(self):
-        """按当前窗口逻辑宽度算档位; 仅档位变化时重刷全局 QSS。"""
-        width = self.width()   # 逻辑像素; 不除 devicePixelRatio(Qt6 高 DPI)
-        tier = theme.tier_for_width(width, self._font_tier)
-        if tier == self._font_tier:
-            return
-        self._font_tier = tier
-        theme.set_font_tier(tier)
-        # 重刷 QSS 后 NavItem 高度/侧栏内容高度会变, 让当前选中项保持完整可见
-        QTimer.singleShot(0, self._ensure_current_nav_visible)
-
-    def _ensure_current_nav_visible(self):
-        """把当前选中的导航项滚入可视区(侧栏允许滚动, 不保证全部同时可见)。"""
-        try:
-            cur = next((b for b in self._nav_buttons.values() if b.isChecked()),
-                       None)
-            if cur is not None:
-                self.nav_scroll.ensureWidgetVisible(cur, 0, 8)
-        except Exception:
-            pass
 
     def eventFilter(self, obj, ev):
         # 侧边栏导航按钮拖动重排(2026-11-06重做): 光标拖到哪就插到哪——
@@ -399,9 +353,8 @@ class MainWindow(QMainWindow):
 
         # 导航区可滚动(2026-11-30审视): 导航项+组标题自然高超窗口最小高
         # 时按钮会被压扁、文字切成一条条, 所以放不下就在导航区内部滚动。
-        # 全局字号自适应后 NavItem 随档位增大(14/15/17px), 1280×820 中档
-        # 也可能需要滚动——放弃「强制不滚动」, 改为保证 NavItem 不截字/
-        # 不被压扁(min-height 30 保留, 允许自然增高)且选中项完整可见;
+        # NavItem 固定 15px(不随窗口宽度分档), 仍保留允许滚动语义:
+        # 保证 NavItem 不截字/不被压扁且选中项完整可见;
         # 断言在 tools/verify_temp_id_page.py 与 tools/verify_font_tiers.py。
         from PySide6.QtWidgets import QScrollArea
         self.nav_scroll = QScrollArea()
@@ -463,7 +416,7 @@ class MainWindow(QMainWindow):
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
                 # 最小高 30 保留(不许被布局压到比一行文字还矮); 不设固定高,
-                # 宽档 17px 字体时允许按 sizeHint 自然增高, 由导航区滚动承接
+                # 允许按 sizeHint 自然增高, 放不下时由导航区滚动承接
                 b.setMinimumHeight(30)
                 b.clicked.connect(lambda _=False, k=key: self._nav_click(k))
                 nlay.addWidget(b)
@@ -949,9 +902,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         """V12 §3.9: 先拦截关闭，全部后台 worker 停止后才 flush/关库放行。"""
-        timer = getattr(self, "_font_tier_timer", None)
-        if timer is not None:
-            timer.stop()
         if self._allow_close:
             self._close_sync_windows()
             super().closeEvent(e)

@@ -78,7 +78,7 @@ class NotifyPopup(QWidget):
         lab.setWordWrap(True)
         lab.setTextFormat(Qt.TextFormat.PlainText)
         lab.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        theme.set_inline_style(lab, f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;"
+        lab.setStyleSheet(f"color:{theme.LABEL};font-size:13px;"
                           "background:transparent;")
         lab.setMaximumWidth(POPUP_W)
         lay.addWidget(lab)
@@ -89,9 +89,9 @@ class NotifyPopup(QWidget):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setAutoDefault(False)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            theme.set_inline_style(btn,
+            btn.setStyleSheet(
                 f"QPushButton{{background:{theme.BLUE};color:white;border:none;"
-                f"border-radius:8px;padding:5px 16px;font-size:{theme.fpx(13)}px;"
+                "border-radius:8px;padding:5px 16px;font-size:13px;"
                 "font-weight:600;}"
                 f"QPushButton:hover{{background:{theme.BLUE};}}")
             btn.clicked.connect(self._action_clicked)

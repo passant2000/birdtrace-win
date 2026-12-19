@@ -24,12 +24,15 @@ class ImportSummaryDialog(QDialog):
     """数字卡 + 生涯新种列表(中文名/首见日期/缩略图); 按钮按需出现。"""
 
     def __init__(self, lib, batch_id: int, new_ids=None, win=None,
-                 parent=None, stats: dict | None = None):
+                 parent=None, stats: dict | None = None,
+                 rating_result: dict | None = None):
         super().__init__(parent or win)
         self.lib = lib
         self.win = win
         self.batch_id = batch_id
         self.stats = dict(stats or {})
+        self.rating_result = (dict(rating_result)
+                              if isinstance(rating_result, dict) else None)
         # WP-CARD: 「生成今日收获卡」用的这批照片 id(调用方没给就按批次兜底)
         self.new_ids = list(new_ids) if new_ids else []
         self.day_card_date = self._latest_day()
@@ -48,6 +51,7 @@ class ImportSummaryDialog(QDialog):
         self.b_review = None
         self.b_cull = None
         self.adoptable_n = self._adoptable_count()
+        self.auto_status, self.auto_hint_text = self._auto_rating_status()
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
@@ -60,7 +64,7 @@ class ImportSummaryDialog(QDialog):
                 f"Congratulations — this batch added {len(self.lifers)} "
                 "life species."))
             self.cheer.setWordWrap(True)
-            theme.set_inline_style(self.cheer, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+            self.cheer.setStyleSheet(f"font-size:14px;font-weight:700;"
                                      f"color:{theme.LABEL};background:transparent;")
             lay.addWidget(self.cheer)
 
@@ -79,21 +83,19 @@ class ImportSummaryDialog(QDialog):
         ]
         for i, (lab, val) in enumerate(rows):
             l1 = QLabel(lab)
-            theme.set_inline_style(l1, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+            l1.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                              "background:transparent;")
             l2 = QLabel(str(val))
-            theme.set_inline_style(l2, f"font-size:{theme.fpx(18)}px;font-weight:700;"
+            l2.setStyleSheet(f"font-size:18px;font-weight:700;"
                              f"color:{theme.LABEL};background:transparent;")
             g.addWidget(l1, i // 2, (i % 2) * 2)
             g.addWidget(l2, i // 2, (i % 2) * 2 + 1)
         lay.addWidget(card)
 
-        # 自动评星(SuperPicky V2, D8): 导入批已写入建议星(auto_rating),
-        # 提示用户自行确认修改; 不覆盖人工星 rating, 采纳只写 1–3★
-        self.auto_hint = QLabel(t(
-            "已自动评定星级，请自行确认修改",
-            "Star ratings were assigned automatically — please review and "
-            "adjust"))
+        # 自动评星(SuperPicky V2, D8): 按批次完整结果区分完整成功/部分成功/
+        # 未完成/模型不可用/失败, 模型缺失或部分失败绝不显示「全部成功」;
+        # 不覆盖人工星 rating, 采纳只写 1–3★
+        self.auto_hint = QLabel(self.auto_hint_text)
         self.auto_hint.setObjectName("Hint")
         self.auto_hint.setWordWrap(True)
         lay.addWidget(self.auto_hint)
@@ -128,7 +130,7 @@ class ImportSummaryDialog(QDialog):
 
         # 生涯新种
         lab = QLabel(t("生涯新种", "Life species"))
-        theme.set_inline_style(lab, f"font-size:{theme.fpx(14)}px;font-weight:700;"
+        lab.setStyleSheet(f"font-size:14px;font-weight:700;"
                           f"color:{theme.LABEL};background:transparent;")
         lay.addWidget(lab)
         if self.lifers:
@@ -137,7 +139,7 @@ class ImportSummaryDialog(QDialog):
         else:
             empty = QLabel(t("这次没有新的生涯鸟种",
                              "No new life species this time"))
-            theme.set_inline_style(empty, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
+            empty.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
                                 "background:transparent;")
             lay.addWidget(empty)
         lay.addStretch(1)
@@ -205,7 +207,167 @@ class ImportSummaryDialog(QDialog):
                     max(440, hint.height() + 8))
         self.setMinimumWidth(430)
 
-    # ---------- 自动评星(建议星 / 一键采纳) ----------
+    # ---------- 自动评星(建议星 / 一键采纳 / 批次状态) ----------
+    def _batch_rating_counts(self) -> tuple[int, int]:
+        """本批非视频照片总数 / 已写入 auto_rating 的张数(DB 兜底口径)。"""
+        try:
+            if self.batch_id:
+                row = self.lib.conn.execute(
+                    "SELECT COUNT(*) AS total, "
+                    "SUM(CASE WHEN auto_rating IS NOT NULL THEN 1 ELSE 0 END) "
+                    "AS rated FROM photos WHERE batch_id=? "
+                    "AND IFNULL(is_video,0)=0", (self.batch_id,)).fetchone()
+            elif self.new_ids:
+                marks = ",".join("?" * len(self.new_ids))
+                row = self.lib.conn.execute(
+                    "SELECT COUNT(*) AS total, "
+                    "SUM(CASE WHEN auto_rating IS NOT NULL THEN 1 ELSE 0 END) "
+                    f"AS rated FROM photos WHERE id IN ({marks}) "
+                    "AND IFNULL(is_video,0)=0", list(self.new_ids)).fetchone()
+            else:
+                return 0, 0
+            if not row:
+                return 0, 0
+            return int(row["total"] or 0), int(row["rated"] or 0)
+        except Exception:
+            return 0, 0
+
+    @staticmethod
+    def _rating_detail(res: dict) -> str:
+        """把批次结果里的失败/未完成原因拼成短文案。"""
+        if not isinstance(res, dict):
+            return ""
+        parts: list[str] = []
+        if res.get("missing_model"):
+            parts.append(t("关键点模型缺失或不完整",
+                           "keypoint model missing/incomplete"))
+        if res.get("model_error"):
+            parts.append(t(f"关键点模型加载失败：{res['model_error']}",
+                           f"keypoint model failed to load: "
+                           f"{res['model_error']}"))
+        if res.get("missing_aesthetic"):
+            parts.append(t("美学模型缺失或不完整",
+                           "aesthetic model missing/incomplete"))
+        if res.get("aesthetic_error"):
+            parts.append(t(f"美学模型加载失败：{res['aesthetic_error']}",
+                           f"aesthetic model failed to load: "
+                           f"{res['aesthetic_error']}"))
+        for key, zh, en in (
+                ("detection_failed", "关键点/图像推理失败",
+                 "keypoint/image inference failure"),
+                ("incomplete_metrics", "指标不完整",
+                 "incomplete metrics"),
+                ("not_recognized", "尚未完成识别",
+                 "recognition not finished"),
+                ("recognition_failed", "识别失败",
+                 "recognition failed"),
+                ("result_incomplete", "识别结果不完整",
+                 "incomplete recognition result"),
+                ("deferred", "等待批次指标补齐后再定星",
+                 "awaiting complete batch metrics")):
+            try:
+                n = int(res.get(key) or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if n:
+                parts.append(t(f"{zh} {n} 张", f"{en}: {n}"))
+        if res.get("stopped"):
+            parts.append(t("已停止", "stopped"))
+        return "；".join(parts)
+
+    def _auto_rating_status(self) -> tuple[str, str]:
+        """返回 (状态码, 提示文案): complete/partial/incomplete/
+        model_unavailable/failed/empty; 模型缺失或部分失败不报全部成功。"""
+        res = self.rating_result
+        total_db, rated_db = self._batch_rating_counts()
+        complete_text = t(
+            "已自动评定星级，请自行确认修改",
+            "Star ratings were assigned automatically — please review and "
+            "adjust")
+        if res is not None:
+            status = str(res.get("status") or "")
+            err = str(res.get("error") or "")
+            if status == "failed" or err:
+                return "failed", t(
+                    f"自动评星失败：{err or '未知错误'}（未写入正式星级）",
+                    f"Auto-rating failed: {err or 'unknown error'} "
+                    "(no formal ratings were written)")
+            if status == "empty" and total_db == 0:
+                return "empty", t(
+                    "本批没有需要自动评星的照片",
+                    "No photos in this batch need auto-rating")
+            try:
+                total_r = int(res.get("total") or 0)
+            except (TypeError, ValueError):
+                total_r = 0
+            try:
+                ok_run = int(res.get("ok") or 0)
+            except (TypeError, ValueError):
+                ok_run = 0
+            # 正常路径以 DB 为准; 纯 UI/结果直传(DB 尚未写入)时回退结果计数
+            total = total_db if total_db > 0 else total_r
+            rated = rated_db if rated_db > 0 else ok_run
+            detail = self._rating_detail(res)
+            model_issue = bool(
+                res.get("missing_model") or res.get("missing_aesthetic")
+                or res.get("model_error") or res.get("aesthetic_error"))
+            if status == "complete" and not model_issue and \
+                    (total == 0 or rated >= total):
+                return "complete", complete_text
+            remaining = max(0, total - rated)
+            if rated > 0 and remaining > 0:
+                extra = t(f"（{detail}）", f" ({detail})") if detail else ""
+                return "partial", t(
+                    f"部分照片已自动评定星级：{rated}/{total} 张已写入"
+                    f"建议星，{remaining} 张未完成{extra}；未完成的可稍后重试",
+                    f"Some photos were auto-rated: {rated}/{total} "
+                    f"done, {remaining} not completed{extra}; you can retry "
+                    "later")
+            if model_issue and rated == 0:
+                why = detail or t("模型不可用", "model unavailable")
+                return "model_unavailable", t(
+                    f"自动评星未完成：模型不可用（{why}），未写入正式星级；"
+                    "请检查模型文件后重试",
+                    f"Auto-rating incomplete: model unavailable ({why}); no "
+                    "formal ratings were written — check the model files and "
+                    "retry")
+            if rated > 0 and remaining == 0:
+                if model_issue:
+                    why = detail or t("模型不可用", "model unavailable")
+                    return "partial", t(
+                        f"已写入建议星 {rated}/{total} 张，但模型不可用"
+                        f"（{why}），请检查模型文件",
+                        f"Suggested stars were written for {rated}/"
+                        f"{total} photos, but the model is unavailable "
+                        f"({why}); check the model files")
+                return "complete", complete_text
+            if res.get("stopped"):
+                extra = t(f"（{detail}）", f" ({detail})") if detail else ""
+                return "incomplete", t(
+                    f"自动评星已停止{extra}，暂未写入正式星级，可稍后重试",
+                    f"Auto-rating stopped{extra}; no formal ratings were "
+                    "written — you can retry later")
+            why = detail or t("存在未完成照片", "some photos incomplete")
+            return "incomplete", t(
+                f"自动评星未完成（{why}）：暂未冻结最终评分，可稍后重试",
+                f"Auto-rating incomplete ({why}); final ratings are not "
+                "frozen yet — you can retry later")
+        # 旧调用/未传批次结果: 按 DB 状态判断, 不无条件报全部成功
+        if total_db == 0:
+            return "empty", complete_text
+        if rated_db >= total_db:
+            return "complete", complete_text
+        if rated_db > 0:
+            return "partial", t(
+                f"部分照片已自动评定星级：{rated_db}/{total_db} 张已完成，"
+                f"{total_db - rated_db} 张未完成；可稍后重试",
+                f"Some photos were auto-rated: {rated_db}/{total_db} done, "
+                f"{total_db - rated_db} not completed; you can retry later")
+        return "incomplete", t(
+            "自动评星未完成：暂未写入正式星级，可稍后重试",
+            "Auto-rating incomplete: no formal ratings were written yet — "
+            "you can retry later")
+
     def _adoptable_count(self) -> int:
         try:
             if self.batch_id:
@@ -332,12 +494,12 @@ class ImportSummaryDialog(QDialog):
             pic.setFixedWidth(48)
         h.addWidget(pic)
         name = QLabel(sname(it["cn"], it["en"]))
-        theme.set_inline_style(name, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};"
+        name.setStyleSheet(f"font-size:13px;color:{theme.LABEL};"
                            "background:transparent;")
         h.addWidget(name, 1)
         seen = QLabel(t(f"首见 {it['first_seen'][:10]}",
                         f"First seen {it['first_seen'][:10]}"))
-        theme.set_inline_style(seen, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
+        seen.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                            "background:transparent;")
         h.addWidget(seen)
         return row
