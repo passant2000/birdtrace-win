@@ -12,10 +12,10 @@ index 6ecf447..dcff20f 100644
  | Pillow | 13.0.0 | MIT-CMU | requirements.txt |
 diff --git a/app/core/share_video.py b/app/core/share_video.py
 new file mode 100644
-index 0000000..48ed086
+index 0000000..ca3c0a8
 --- /dev/null
 +++ b/app/core/share_video.py
-@@ -0,0 +1,1439 @@
+@@ -0,0 +1,1514 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频核心合成 + 编码模块（阶段 2，2026-12-19）。
 +
@@ -33,8 +33,9 @@ index 0000000..48ed086
 +  · 照片 1-5 张单张 2.8s、6-12 张 2.2s、13+ 张 1.8s；片头 1.5s（标题 +
 +    最多 3 个主要鸟种 + 有有效 taken_at 时显示日期范围）；片尾 1.8s
 +    （assets/brand/logo.png，缺失用 sharecard._draw_bird_logo 矢量鸟兜底）；
-+  · 鸟种文字：仅 species_displayable=True 时显示 cn，否则不显示任何文字；
-+    地点第一版完全不显示。
++  · 照片字幕：有可靠鸟种(species_displayable=True)时显示 cn，有有效
++    taken_at 拍摄日期(YYYY-MM-DD)时显示日期，两者都有时以「 · 」连接
++    (如「普通翠鸟 · 2026-05-01」)；两者都无则不画字幕；地点第一版完全不显示。
 +
 +编码（严格复用探针实测通过的线程架构，见
 +D:/tmp2/_share_video_evidence/spike_thread_encode.py）：
@@ -351,10 +352,20 @@ index 0000000..48ed086
 +
 +
 +def caption_text(material: dict) -> str:
-+    """照片鸟种字幕: 仅 species_displayable=True 时返回 cn, 否则空串。"""
-+    if not material or not material.get("species_displayable"):
++    """照片字幕: 可靠鸟种名 + 有效拍摄日期(如「普通翠鸟 · 2026-05-01」)。
++
++    · 可靠鸟种: species_displayable=True 且 cn 非空;
++    · 有效日期: taken_at 前 10 位为合法 YYYY-MM-DD(与 date_range_text 的
++      _valid_date 同口径);
++    · 两者都有时以「 · 」连接; 仅其一时只显示该项; 都没有返回 ""(不画字幕)。
++    """
++    if not material:
 +        return ""
-+    return str(material.get("cn") or "").strip()
++    species = ""
++    if material.get("species_displayable"):
++        species = str(material.get("cn") or "").strip()
++    day = _valid_date(material.get("taken_at")) or ""
++    return " · ".join(x for x in (species, day) if x)
 +
 +
 +def intro_content(materials: list[dict], top_species: list[dict] | None = None,
@@ -552,7 +563,7 @@ index 0000000..48ed086
 +        """渲染一张照片在给定原始进度(0..1)下的整帧(1080x1920)。
 +
 +        缩放以画面中心为锚点(1.0→1.02, ease-in-out); 字幕画在缩放之后
-+        (不随缩放变形/裁切), 且仅 species_displayable=True 时出现。
++        (不随缩放变形/裁切), 内容为可靠鸟种名 + 有效拍摄日期, 都没有时不画。
 +        """
 +        idx = int(photo_index)
 +        if idx < 0 or idx >= len(self.materials):
@@ -763,6 +774,19 @@ index 0000000..48ed086
 +        self.vfi = None
 +        self._created_in_worker = False
 +        self._destroy_log: list[tuple[str, int]] = []
++        # 生命周期诊断(验证脚本断言销毁线程亲和性):
++        #   timers/media: name -> {"affinity_ok": bool, "destroyed_ident": int|None}
++        #   worker_destroyed_ident / thread_destroyed_ident: 实际销毁线程 ident
++        self.lifecycle: dict = {
++            "timers": {},
++            "media": {},
++            "worker_destroyed_ident": None,
++            "thread_destroyed_ident": None,
++        }
++        self.destroyed.connect(
++            lambda *_, _life=self.lifecycle:
++            _life.__setitem__("worker_destroyed_ident",
++                              threading.get_ident()))
 +
 +        self._first_ready_timer: QTimer | None = None
 +        self._send_timer: QTimer | None = None
@@ -781,6 +805,7 @@ index 0000000..48ed086
 +        self._final_ok = False
 +        self._message = ""
 +        self._errors: list[str] = []
++        self._state_history: list[str] = []
 +
 +        self._worker_ident: int | None = None
 +        self._total = 0
@@ -797,31 +822,49 @@ index 0000000..48ed086
 +        self._stop_t0 = 0.0
 +
 +    # ---- 定时器(全部在 worker 线程内创建) ----
++    def _track_timer(self, name: str, timer: QTimer) -> None:
++        info = {"affinity_ok": False, "destroyed_ident": None}
++        self.lifecycle.setdefault("timers", {})[name] = info
++        try:
++            info["affinity_ok"] = bool(
++                self.thread_ref is not None
++                and timer.thread() == self.thread_ref)
++        except Exception:
++            pass
++        timer.destroyed.connect(
++            lambda *_, _info=info:
++            _info.__setitem__("destroyed_ident", threading.get_ident()))
++
 +    def _create_timers(self) -> None:
 +        self._first_ready_timer = QTimer()
 +        self._first_ready_timer.setSingleShot(True)
 +        self._first_ready_timer.setInterval(FIRST_READY_TIMEOUT_MS)
 +        self._first_ready_timer.timeout.connect(self._on_first_ready_timeout)
++        self._track_timer("_first_ready_timer", self._first_ready_timer)
 +
 +        self._send_timer = QTimer()
 +        self._send_timer.setSingleShot(True)
 +        self._send_timer.setTimerType(Qt.TimerType.PreciseTimer)
 +        self._send_timer.timeout.connect(self._on_tick)
++        self._track_timer("_send_timer", self._send_timer)
 +
 +        self._stop_timer = QTimer()
 +        self._stop_timer.setSingleShot(True)
 +        self._stop_timer.setInterval(STOP_TIMEOUT_MS)
 +        self._stop_timer.timeout.connect(self._on_stop_timeout)
++        self._track_timer("_stop_timer", self._stop_timer)
 +
 +        self._watchdog = QTimer()
 +        self._watchdog.setSingleShot(True)
 +        self._watchdog.setInterval(WATCHDOG_TIMEOUT_MS)
 +        self._watchdog.timeout.connect(self._on_watchdog)
++        self._track_timer("_watchdog", self._watchdog)
 +
 +        self._cleanup_timer = QTimer()
 +        self._cleanup_timer.setSingleShot(True)
 +        self._cleanup_timer.setInterval(0)
 +        self._cleanup_timer.timeout.connect(self._deferred_cleanup)
++        self._track_timer("_cleanup_timer", self._cleanup_timer)
 +
 +    def _stop_timer_obj(self, attr: str) -> None:
 +        t = getattr(self, attr, None)
@@ -856,12 +899,26 @@ index 0000000..48ed086
 +            self._created_in_worker = True
 +
 +            log = self._destroy_log
++            media_life = self.lifecycle.setdefault("media", {})
 +            for label, obj in (("session", self.session),
 +                               ("recorder", self.rec),
 +                               ("videoFrameInput", self.vfi)):
-+                obj.destroyed.connect(
-+                    lambda *_, _label=label, _log=log:
-+                    _log.append((_label, threading.get_ident())))
++                info = {"affinity_ok": False, "destroyed_ident": None}
++                media_life[label] = info
++                try:
++                    info["affinity_ok"] = bool(
++                        self.thread_ref is not None
++                        and obj.thread() == self.thread_ref)
++                except Exception:
++                    pass
++
++                def _on_media_destroyed(*_, _label=label, _log=log,
++                                        _info=info):
++                    ident = threading.get_ident()
++                    _log.append((_label, ident))
++                    _info["destroyed_ident"] = ident
++
++                obj.destroyed.connect(_on_media_destroyed)
 +
 +            self.rec.recorderStateChanged.connect(self._on_state)
 +            self.rec.errorOccurred.connect(self._on_error)
@@ -919,6 +976,7 @@ index 0000000..48ed086
 +    def _on_state(self, s) -> None:
 +        try:
 +            name = _state_name(s)
++            self._state_history.append(name)
 +            if name != "StoppedState":
 +                return
 +            self._state_stopped = True
@@ -1134,10 +1192,7 @@ index 0000000..48ed086
 +            return
 +        self._message = "编码进度超时"  # i18n:ok
 +        self._errors.append(self._message)
-+        self._stop_ok = False
-+        self._stop_reason = "watchdog_timeout"
-+        self._stopping = True
-+        self._finish(False, "watchdog_timeout", cancelled=False)
++        self._begin_stop("watchdog_timeout", ok=False)
 +
 +    def _finish(self, ok: bool, reason: str,
 +                cancelled: bool = False) -> None:
@@ -1203,7 +1258,15 @@ index 0000000..48ed086
 +        try:
 +            for attr in ("_first_ready_timer", "_send_timer", "_stop_timer",
 +                         "_watchdog", "_cleanup_timer"):
++                timer = getattr(self, attr, None)
 +                self._stop_timer_obj(attr)
++                # 在 worker 线程内 deleteLater(下一轮事件循环/线程退出时销毁),
++                # 不在 timeout 回调里同步丢弃引用; 定时器在正确线程销毁。
++                if timer is not None:
++                    try:
++                        timer.deleteLater()
++                    except Exception:
++                        pass
 +            if self.session is not None:
 +                try:
 +                    self.session.setVideoFrameInput(None)
@@ -1225,8 +1288,9 @@ index 0000000..48ed086
 +                self._composer = None
 +            gc.collect()
 +            gc.collect()
-+            # 注意: 不在此处丢弃 QTimer 引用(避免在 timeout 回调里销毁 sender,
-+            # 与探针保持一致: 定时器随 worker 对象在 main 线程 join 后释放)。
++            # 注意: 不在此处丢弃 QTimer 引用(避免在 timeout 回调里销毁 sender);
++            # 上面已调度各定时器在 worker 线程内 deleteLater, 引用保留到 worker
++            # 对象在 worker 线程销毁时一并释放, 不跨线程销毁。
 +
 +            ok, message = self._finalize_output()
 +            destroyed_in_worker = (
@@ -1253,6 +1317,8 @@ index 0000000..48ed086
 +                "ready_count": self._ready_count,
 +                "backpressure_retries": self._backpressure_retries,
 +                "errors": list(self._errors),
++                "state_stopped": bool(self._state_stopped),
++                "state_history": list(self._state_history),
 +            }
 +        except Exception:
 +            try:
@@ -1277,6 +1343,8 @@ index 0000000..48ed086
 +                "ready_count": self._ready_count,
 +                "backpressure_retries": self._backpressure_retries,
 +                "errors": list(self._errors) + [traceback.format_exc()],
++                "state_stopped": bool(self._state_stopped),
++                "state_history": list(self._state_history),
 +            }
 +        finally:
 +            if self.thread_ref is not None:
@@ -1324,6 +1392,7 @@ index 0000000..48ed086
 +        self._cancel_event: threading.Event | None = None
 +        self._running = False
 +        self.last_result: dict = {}
++        self.lifecycle: dict = {}
 +
 +    @property
 +    def is_running(self) -> bool:
@@ -1364,8 +1433,14 @@ index 0000000..48ed086
 +                               theme_s, self._cancel_event)
 +        worker.thread_ref = thread
 +        worker.main_ident = threading.get_ident()
++        self.lifecycle = worker.lifecycle
++        thread.destroyed.connect(
++            lambda *_, _life=worker.lifecycle:
++            _life.__setitem__("thread_destroyed_ident",
++                              threading.get_ident()))
 +        worker.moveToThread(thread)
 +        thread.started.connect(worker.start)
++        thread.finished.connect(worker.deleteLater)
 +        self._cancelRequested.connect(
 +            worker.request_cancel, Qt.ConnectionType.QueuedConnection)
 +        worker.progress.connect(
@@ -1626,20 +1701,23 @@ index c4fb910..e29521d 100644
          from .ai.gpu_probe import run_probe
 diff --git a/app/share_video_worker.py b/app/share_video_worker.py
 new file mode 100644
-index 0000000..e91bc6e
+index 0000000..984275e
 --- /dev/null
 +++ b/app/share_video_worker.py
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,320 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频无界面 worker(冻结包/源码命令行入口)。
 +
 +入口:
 +  源码态  python -X utf8 -B -m app.main --share-video-worker --out out.mp4 a.webp ...
 +  冻结态  鸟迹BirdTrace.exe --share-video-worker --out out.mp4 a.webp ...
++  富素材  在 --out 前加 --materials-json spec.json(含鸟种/日期/top_species)
 +
 +不创建任何窗口/控件: 只建 offscreen 平台的 QGuiApplication(QFontDatabase
 +与 QPainter 画字需要 QGuiApplication, 纯 QCoreApplication 会加载字体失败),
-+随后调用 ShareVideoEncoder.start() 完成编码; 结束后在 stdout 打印一行
++随后显式加载 Windows 系统中文字体(Qt 6.12 不再随包附带字体, offscreen 也
++不会自动加载系统字体, 不加载则中文全部画成方框), 再调用
++ShareVideoEncoder.start() 完成编码; 结束后在 stdout 打印一行
 +结果 JSON: {"ok": bool, "path": str, "sent": int, "total": int, "message": str}
 +退出码: 0=成功, 1=失败。
 +"""
@@ -1679,6 +1757,74 @@ index 0000000..e91bc6e
 +        stream.flush()
 +
 +
++_SYSTEM_FONT_FILES = (
++    "msyh.ttc",       # Microsoft YaHei / Microsoft YaHei UI
++    "msyhbd.ttc",     # Microsoft YaHei Bold
++    "simhei.ttf",     # SimHei
++    "simsun.ttc",     # SimSun / NSimSun
++)
++
++
++def _system_font_paths() -> list[str]:
++    """返回存在的系统字体候选文件路径(按 Windows 路径规则去重保序)。"""
++    dirs: list[str] = []
++    seen_dirs: set[str] = set()
++    windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot") \
++        or "C:/Windows"
++    for d in ("C:/Windows/Fonts", os.path.join(windir, "Fonts")):
++        if not os.path.isdir(d):
++            continue
++        key = os.path.normcase(os.path.abspath(d))
++        if key in seen_dirs:
++            continue
++        seen_dirs.add(key)
++        dirs.append(d)
++    out: list[str] = []
++    seen_files: set[str] = set()
++    for d in dirs:
++        for name in _SYSTEM_FONT_FILES:
++            p = os.path.join(d, name)
++            if not os.path.isfile(p):
++                continue
++            key = os.path.normcase(os.path.abspath(p))
++            if key in seen_files:
++                continue
++            seen_files.add(key)
++            out.append(p)
++    return out
++
++
++def _load_system_fonts() -> list[str]:
++    """显式加载 Windows 系统字体, 返回加载成功的字体家族名列表。
++
++    Qt 6.12 不再随包附带字体, offscreen 平台也不会自动使用系统字体;
++    不加载时 QFontDatabase.families() 为空, QPainter 把中文全部画成方框。
++    加载 msyh.ttc 后会注册 "Microsoft YaHei"/"Microsoft YaHei UI",
++    与 sharecard._font() 的候选字体族匹配。
++    """
++    try:
++        from PySide6.QtGui import QFontDatabase
++    except Exception:
++        return []
++    families: list[str] = []
++    for path in _system_font_paths():
++        try:
++            font_id = QFontDatabase.addApplicationFont(path)
++        except Exception:
++            continue
++        if font_id < 0:
++            continue
++        try:
++            fams = QFontDatabase.applicationFontFamilies(font_id)
++        except Exception:
++            fams = []
++        for fam in fams:
++            name = str(fam or "").strip()
++            if name and name not in families:
++                families.append(name)
++    return families
++
++
 +def make_materials(paths: list[str]) -> list[dict]:
 +    """由照片路径直接构造阶段1素材行(纯照片无鸟种/无日期)。"""
 +    return [
@@ -1696,10 +1842,91 @@ index 0000000..e91bc6e
 +    ]
 +
 +
++def _top_species_from_materials(materials: list[dict],
++                                limit: int = 3) -> list[dict]:
++    """与 Library.share_video_top_species 同口径: 统计可展示鸟种出现照片数,
++    数量降序、同数按首次出现顺序, 取前 limit 个。
++
++    返回每项: {"code", "cn", "en", "sci", "count"}。
++    """
++    counts: dict[str, dict] = {}
++    order: list[str] = []
++    for m in materials or []:
++        if not m.get("species_displayable"):
++            continue
++        code = str(m.get("eff_code") or "")
++        if not code:
++            continue
++        if code not in counts:
++            counts[code] = {
++                "code": code,
++                "cn": str(m.get("cn") or ""),
++                "en": str(m.get("en") or ""),
++                "sci": str(m.get("sci") or ""),
++                "count": 0,
++            }
++            order.append(code)
++        counts[code]["count"] += 1
++    order.sort(key=lambda c: -counts[c]["count"])
++    return [counts[c] for c in order[:max(0, int(limit))]]
++
++
++def _normalize_material(raw, index: int) -> dict:
++    """校验并补全单条素材行(字段口径与 share_video_materials 一致)。"""
++    if not isinstance(raw, dict):
++        raise ValueError(f"第 {index} 个素材不是对象")  # i18n:ok
++    path = str(raw.get("path") or "").strip()
++    if not path:
++        raise ValueError(f"第 {index} 个素材缺少 path")  # i18n:ok
++    try:
++        photo_id = int(raw.get("photo_id", index))
++    except (TypeError, ValueError):
++        photo_id = index
++    return {
++        "photo_id": photo_id,
++        "path": path,
++        "taken_at": str(raw.get("taken_at") or ""),
++        "eff_code": str(raw.get("eff_code") or ""),
++        "cn": str(raw.get("cn") or ""),
++        "en": str(raw.get("en") or ""),
++        "sci": str(raw.get("sci") or ""),
++        "species_displayable": bool(raw.get("species_displayable")),
++    }
++
++
++def _load_materials_json(path: str) -> tuple[list[dict], list[dict] | None, str | None]:
++    """读取富素材 JSON(演示/测试用): 顶层可为素材列表, 或
++    {"materials": [...], "top_species": [...], "title": "..."}。
++    """
++    with open(path, "r", encoding="utf-8") as f:
++        data = json.load(f)
++    top_species: list[dict] | None = None
++    title: str | None = None
++    if isinstance(data, dict):
++        raw_mats = data.get("materials")
++        if "top_species" in data and data.get("top_species") is not None:
++            raw_top = data.get("top_species")
++            if not isinstance(raw_top, list):
++                raise ValueError("top_species 必须是列表")  # i18n:ok
++            top_species = [dict(t or {}) for t in raw_top]
++        if data.get("title"):
++            title = str(data.get("title"))
++    else:
++        raw_mats = data
++    if not isinstance(raw_mats, list):
++        raise ValueError("materials 必须是列表")  # i18n:ok
++    mats = [_normalize_material(m, i) for i, m in enumerate(raw_mats, 1)]
++    if not mats:
++        raise ValueError("没有可用的照片素材")  # i18n:ok
++    return mats, top_species, title
++
++
 +def run_worker(argv: list[str] | None = None) -> int:
 +    _force_utf8_stdout()
 +    ap = argparse.ArgumentParser(prog="鸟迹BirdTrace --share-video-worker")  # i18n:ok
 +    ap.add_argument("--out", required=True, help="输出 mp4 路径")  # i18n:ok
++    ap.add_argument("--materials-json", default=None,
++                    help="素材列表 JSON 文件(含鸟种/日期等字段; 省略时按 photos 构造纯照片素材)")  # i18n:ok
 +    ap.add_argument("photos", nargs="*", help="照片路径(至少 1 张)")  # i18n:ok
 +    args = ap.parse_args(list(argv) if argv is not None else None)
 +
@@ -1708,11 +1935,22 @@ index 0000000..e91bc6e
 +               "total": int(total), "message": str(message)})
 +        return 1
 +
-+    if not args.photos:
++    if not args.materials_json and not args.photos:
 +        return fail("没有可用的照片素材")  # i18n:ok
 +    if not str(args.out).strip():
 +        return fail("输出路径为空")  # i18n:ok
-+    materials = make_materials(list(args.photos))
++    if args.materials_json:
++        try:
++            materials, top_species, title = _load_materials_json(
++                str(args.materials_json))
++        except Exception as e:
++            return fail(f"素材 JSON 读取失败: {type(e).__name__}: {e}")  # i18n:ok
++    else:
++        materials = make_materials(list(args.photos))
++        top_species = None
++        title = None
++    if top_species is None:
++        top_species = _top_species_from_materials(materials, limit=3)
 +
 +    # 合成要画文字(字体库依赖 QGuiApplication); offscreen 平台无窗口/无显示器。
 +    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1726,6 +1964,8 @@ index 0000000..e91bc6e
 +    app = QGuiApplication.instance()
 +    if app is None:
 +        app = QGuiApplication(["birdtrace-share-video-worker"])
++    # Qt 6.12 不随包带字体/offscreen 不自动加载系统字体: 显式加载中文字体。
++    _load_system_fonts()
 +    enc = ShareVideoEncoder()
 +    outcome = {"done": False, "ok": False, "path": "", "sent": 0,
 +               "total": 0, "message": ""}
@@ -1760,7 +2000,8 @@ index 0000000..e91bc6e
 +    enc.error.connect(_on_error)
 +    enc.cancelled.connect(_on_cancelled)
 +    try:
-+        started = bool(enc.start(materials, str(args.out)))
++        started = bool(enc.start(materials, str(args.out),
++                                 top_species=top_species, title=title))
 +    except Exception as e:
 +        return fail(f"编码器启动失败: {type(e).__name__}: {e}",  # i18n:ok
 +                    total=len(materials))
@@ -1845,18 +2086,22 @@ index 3f9d7dc..efb9402 100644
 +                  f"Could not open the share video dialog: {e}"))
 diff --git a/app/ui/share_video_dialog.py b/app/ui/share_video_dialog.py
 new file mode 100644
-index 0000000..57f34c9
+index 0000000..a194f61
 --- /dev/null
 +++ b/app/ui/share_video_dialog.py
-@@ -0,0 +1,850 @@
+@@ -0,0 +1,1175 @@
 +# -*- coding: utf-8 -*-
 +"""一键生成分享视频对话框(阶段3, 2026-12-19)。
 +
 +消费阶段1 `lib.share_video_materials(photo_ids)` 与阶段2
-+`ShareVideoEncoder.start_from_library(...)`:
-+  · 打开即查素材: 跳过数 = len(photo_ids) - len(materials);
-+    跳过>0 明示「视频 / RAW / 无法读取」; 全部不可用则禁用生成。
-+  · 点「生成」→ 建临时目录与临时输出路径 → 后台编码(主线程不阻塞)。
++`ShareVideoEncoder.start(...)`(仅传解码验证通过的有效素材):
++  · 打开即查素材(后台线程逐张 Pillow 解码验证, 不阻塞 GUI):
++    跳过数 = len(photo_ids) - 有效素材数 = 数据库过滤(视频 / RAW) +
++    解码验证失败(文件不存在 / 无法读取 / 无法解码); 跳过>0 明示
++    「视频 / RAW / 无法读取」; 全部不可用则禁用生成。
++    每张解码后立即释放, 单张失败只跳过该张。
++  · 点「生成」→ 建临时目录与临时输出路径 → 后台编码(主线程不阻塞);
++    编码只消费解码验证通过的有效素材列表(跳过的不再进入成片)。
 +  · 生成中: progress(sent,total) 进度条 + 阶段文字(素材检查/解码/渲染/编码/
 +    完成) + 取消(encoder.cancel())。
 +  · 完成后进入成片预览: QMediaPlayer + QVideoWidget 播放实际生成的 MP4,
@@ -1873,11 +2118,12 @@ index 0000000..57f34c9
 +import os
 +import shutil
 +import tempfile
++import threading
 +import time
 +from datetime import datetime
 +from pathlib import Path
 +
-+from PySide6.QtCore import Qt, QUrl
++from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
 +from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel,
 +                               QMessageBox, QProgressBar, QPushButton,
 +                               QVBoxLayout)
@@ -1904,8 +2150,17 @@ index 0000000..57f34c9
 +        return None, str(exc)
 +
 +
++def _load_decoder():
++    try:
++        from ..core.share_video import load_photo_rgb
++        return load_photo_rgb, ""
++    except Exception as exc:        # 解码器不可用: 素材检查失败并明示
++        return None, str(exc)
++
++
 +QMediaPlayer, QVideoWidget, _MEDIA_IMPORT_ERROR = _load_media_classes()
 +ShareVideoEncoder, _ENCODER_IMPORT_ERROR = _load_encoder_class()
++load_photo_rgb, _DECODER_IMPORT_ERROR = _load_decoder()
 +
 +# 阶段键(界面文字统一由 stage_text 走 t())
 +STAGE_CHECK = "check"
@@ -2021,6 +2276,115 @@ index 0000000..57f34c9
 +        raise
 +
 +
++class _MaterialCheckWorker(QObject):
++    """后台逐张 Pillow 解码验证素材(在 QThread 内运行, 不阻塞 GUI)。
++
++    · 只验证候选照片能否被 load_photo_rgb 完整解码(Pillow Image.open →
++      exif_transpose → convert("RGB"));
++    · 文件不存在 / 无法读取 / 无法解码 → 跳过该张(计入 skipped_decode);
++    · 每张解码后立即释放原图, 不把所有原图留在内存;
++    · 通过 progress/done 信号回传进度与结果(有效素材 + 跳过数 + 错误)。
++    """
++
++    progress = Signal(int, int)   # checked, total
++    done = Signal(object)         # result dict
++
++    def __init__(self, candidates: list[dict],
++                 cancel_event: threading.Event):
++        super().__init__()
++        self._candidates = [dict(m or {}) for m in (candidates or [])]
++        self._cancel_event = cancel_event
++        self.thread_ref: QThread | None = None
++        self.result: dict = {}
++        self.lifecycle: dict = {
++            "worker_ident": None,
++            "worker_destroyed_ident": None,
++            "thread_destroyed_ident": None,
++            "decoded_count": 0,
++            "failed_count": 0,
++        }
++        self.destroyed.connect(
++            lambda *_, _life=self.lifecycle:
++            _life.__setitem__("worker_destroyed_ident",
++                              threading.get_ident()))
++
++    @staticmethod
++    def _decode_ok(material: dict) -> bool:
++        """实际完整解码验证一张照片; 成功后立即释放 PIL Image。"""
++        path = str((material or {}).get("path") or "")
++        if not path or not os.path.isfile(path):
++            return False
++        decoder = load_photo_rgb
++        if decoder is None:
++            return False
++        try:
++            im = decoder(path)
++        except Exception:
++            return False
++        if im is None:
++            return False
++        try:
++            size = im.size
++            if not size or size[0] <= 0 or size[1] <= 0:
++                return False
++        except Exception:
++            return False
++        finally:
++            # 逐张解码后立即释放, 不把所有原图长期留在内存
++            try:
++                im.close()
++            except Exception:
++                pass
++            del im
++        return True
++
++    @Slot()
++    def run(self) -> None:
++        self.lifecycle["worker_ident"] = threading.get_ident()
++        valid: list[dict] = []
++        skipped_decode = 0
++        cancelled = False
++        error = ""
++        total = len(self._candidates)
++        try:
++            if load_photo_rgb is None:
++                error = t(f"图片解码器不可用：{_DECODER_IMPORT_ERROR}",
++                          f"Image decoder unavailable: "
++                          f"{_DECODER_IMPORT_ERROR}")
++            else:
++                for idx, material in enumerate(self._candidates):
++                    if self._cancel_event.is_set():
++                        cancelled = True
++                        break
++                    if self._decode_ok(material):
++                        valid.append(material)
++                    else:
++                        skipped_decode += 1
++                    self.progress.emit(idx + 1, total)
++                if self._cancel_event.is_set():
++                    cancelled = True
++        except Exception as e:      # 兜底: 单张失败已在 _decode_ok 内消化
++            error = f"{type(e).__name__}: {e}"
++        finally:
++            self.lifecycle["decoded_count"] = len(valid)
++            self.lifecycle["failed_count"] = skipped_decode
++            if cancelled:
++                payload = {"materials": [], "skipped_decode": 0,
++                           "cancelled": True, "error": ""}
++            else:
++                payload = {"materials": valid,
++                           "skipped_decode": skipped_decode,
++                           "cancelled": False, "error": error}
++            self.result = payload
++            self.done.emit(payload)
++            thread = self.thread_ref
++            if thread is not None:
++                try:
++                    thread.quit()
++                except Exception:
++                    pass
++
++
 +class ShareVideoDialog(QDialog):
 +    """照片 → 分享视频(素材检查 → 生成 → 预览 → 保存)。"""
 +
@@ -2031,7 +2395,16 @@ index 0000000..57f34c9
 +        self._photo_ids = list(photo_ids or [])
 +        self._materials: list[dict] = []
 +        self._skipped = 0
++        self._db_skipped = 0
++        self._decode_skipped = 0
 +        self._materials_error = ""
++
++        self._checking = False
++        self._check_cancelling = False
++        self._check_thread: QThread | None = None
++        self._check_worker: _MaterialCheckWorker | None = None
++        self._check_cancel_event: threading.Event | None = None
++        self._check_lifecycle: dict = {}
 +
 +        self._encoder = None
 +        self._encoding = False
@@ -2160,20 +2533,201 @@ index 0000000..57f34c9
 +
 +    # ---------- 素材检查 ----------
 +    def _check_materials(self):
-+        """打开即查素材; 跳过数 = 选中的 id 数 - 可用素材数。"""
++        """打开即查素材(后台逐张解码验证, 不阻塞 GUI)。
++
++        跳过数 = len(photo_ids) - 有效素材数 = 数据库过滤(视频 / RAW) +
++        实际解码验证失败(文件不存在 / 无法读取 / 无法解码)。
++        """
 +        self._materials = []
 +        self._skipped = 0
++        self._db_skipped = 0
++        self._decode_skipped = 0
 +        self._materials_error = ""
++        self._checking = True
++        self._check_cancelling = False
++        self._check_thread = None
++        self._check_worker = None
++        self._check_cancel_event = None
++        self._check_lifecycle = {}
++        self.generate_btn.setEnabled(False)
++        self.error_label.setText("")
++        self.error_label.setVisible(False)
++        self.status_label.setText("")
++        self.status_label.setVisible(False)
++        self._set_stage(STAGE_CHECK)
++        self.material_label.setText(t("正在检查素材…",
++                                      "Checking materials…"))
++        self._show_check_activity(0, 0)
 +        try:
 +            mats = self.lib.share_video_materials(self._photo_ids)
 +        except Exception as e:
++            self._checking = False
++            self._hide_check_activity()
 +            self._materials_error = str(e)
++            self._apply_materials_result()
++            return
++        candidates = [dict(m or {}) for m in (mats or [])]
++        self._db_skipped = max(0, len(self._photo_ids) - len(candidates))
++        if not candidates:
++            self._checking = False
++            self._skipped = self._db_skipped
++            self._hide_check_activity()
++            self._apply_materials_result()
++            return
++        self._show_check_activity(0, len(candidates))
++        try:
++            cancel_event = threading.Event()
++            thread = QThread()
++            thread.setObjectName("BirdTraceMaterialCheck")
++            worker = _MaterialCheckWorker(candidates, cancel_event)
++            worker.thread_ref = thread
++            self._check_lifecycle = worker.lifecycle
++            thread.destroyed.connect(
++                lambda *_, _life=worker.lifecycle:
++                _life.__setitem__("thread_destroyed_ident",
++                                  threading.get_ident()))
++            worker.moveToThread(thread)
++            thread.started.connect(worker.run,
++                                   Qt.ConnectionType.QueuedConnection)
++            thread.finished.connect(worker.deleteLater)
++            worker.progress.connect(self._on_check_progress,
++                                    Qt.ConnectionType.QueuedConnection)
++            worker.done.connect(self._on_check_done,
++                                Qt.ConnectionType.QueuedConnection)
++            self._check_thread = thread
++            self._check_worker = worker
++            self._check_cancel_event = cancel_event
++            thread.start()
++        except Exception as e:
++            self._checking = False
++            self._check_thread = None
++            self._check_worker = None
++            self._check_cancel_event = None
++            self._hide_check_activity()
++            self._materials_error = str(e)
++            self._apply_materials_result()
++
++    def _show_check_activity(self, done: int, total: int):
++        self.progress.setRange(0, max(0, int(total)))
++        self.progress.setValue(max(0, min(int(done), max(0, int(total)))))
++        self.progress.setVisible(True)
++        self.cancel_btn.setEnabled(True)
++        self.cancel_btn.setVisible(True)
++
++    def _hide_check_activity(self):
++        self.progress.setVisible(False)
++        self.cancel_btn.setEnabled(True)
++        self.cancel_btn.setVisible(False)
++
++    def _cancel_check(self):
++        if not self._checking or self._check_cancelling:
++            return
++        self._check_cancelling = True
++        ev = self._check_cancel_event
++        if ev is not None:
++            ev.set()
++        self.cancel_btn.setEnabled(False)
++        self._set_stage_text(t("正在取消…", "Cancelling…"))
++
++    def _on_check_progress(self, done: int, total: int):
++        if not self._checking or self._check_cancelling:
++            return
++        try:
++            total_i = int(total)
++            done_i = int(done)
++        except (TypeError, ValueError):
++            return
++        if total_i <= 0:
++            return
++        done_i = max(0, min(done_i, total_i))
++        self.progress.setRange(0, total_i)
++        self.progress.setValue(done_i)
++
++    def _release_check_worker(self):
++        """等素材检查线程退出并在正确线程销毁 worker/thread。"""
++        thread = self._check_thread
++        worker = self._check_worker
++        self._check_thread = None
++        self._check_cancel_event = None
++        stopped = True
++        if thread is not None:
++            try:
++                if thread.isRunning():
++                    thread.quit()
++                stopped = bool(thread.wait(5000))
++            except Exception:
++                stopped = False
++        if not stopped:
++            # 极端兜底(正常解码不会走到): 线程仍在运行时不释放 worker 引用,
++            # 避免在主线程销毁仍在 worker 线程使用的对象; 线程结束再销毁。
++            self._check_worker = worker
++            if thread is not None:
++                try:
++                    thread.finished.connect(thread.deleteLater)
++                except Exception:
++                    pass
++            return
++        # worker 的 C++ 对象已由 thread.finished -> deleteLater 在 worker 线程
++        # 销毁; 这里只释放 Python 包装引用, QThread 在主线程 deleteLater。
++        self._check_worker = None
++        del worker
++        if thread is not None:
++            try:
++                thread.deleteLater()
++            except Exception:
++                pass
++
++    def _on_check_done(self, result):
++        result = dict(result or {}) if isinstance(result, dict) else {}
++        was_cancelling = self._check_cancelling
++        self._release_check_worker()
++        if not self._checking:
++            return
++        self._checking = False
++        self._check_cancelling = False
++        self._hide_check_activity()
++        cancelled = bool(result.get("cancelled")) or was_cancelling
++        if cancelled:
++            self._materials = []
++            self._skipped = 0
++            self._decode_skipped = 0
++            self._materials_error = ""
++            if self._close_after:
++                self._close_after = False
++                QDialog.done(self, QDialog.Rejected)
++                return
++            self.material_label.setText(t("已取消素材检查",
++                                          "Material check cancelled"))
++            self.generate_btn.setEnabled(False)
++            self._set_stage_text(self._stage_cancelled_text())
++            self.status_label.setText(t(
++                "已取消素材检查，未验证任何照片。",
++                "Material check cancelled; no photos were verified."))
++            self.status_label.setVisible(True)
++            return
++        valid = [dict(m or {}) for m in (result.get("materials") or [])]
++        self._materials = valid
++        try:
++            self._decode_skipped = int(result.get("skipped_decode") or 0)
++        except (TypeError, ValueError):
++            self._decode_skipped = 0
++        self._skipped = max(0, len(self._photo_ids) - len(valid))
++        self._materials_error = str(result.get("error") or "")
++        if self._materials_error:
++            self._materials = []
++        self._set_stage(STAGE_CHECK)
++        self._apply_materials_result()
++        if self._close_after:
++            self._close_after = False
++            QDialog.done(self, QDialog.Rejected)
++
++    def _apply_materials_result(self):
++        if self._materials_error:
++            e = self._materials_error
 +            self.material_label.setText(
 +                t(f"素材检查失败：{e}", f"Material check failed: {e}"))
 +            self.generate_btn.setEnabled(False)
 +            return
-+        self._materials = [dict(m or {}) for m in (mats or [])]
-+        self._skipped = max(0, len(self._photo_ids) - len(self._materials))
 +        if not self._materials:
 +            self.material_label.setText(t(
 +                "没有可用于分享视频的照片",
@@ -2221,7 +2775,7 @@ index 0000000..57f34c9
 +
 +    # ---------- 生成 ----------
 +    def _start_generation(self):
-+        if self._encoding or self._previewing:
++        if self._checking or self._encoding or self._previewing:
 +            return
 +        if not self._materials:
 +            self._terminal = True
@@ -2285,8 +2839,9 @@ index 0000000..57f34c9
 +            return
 +
 +        try:
-+            started = bool(enc.start_from_library(
-+                self.lib, list(self._photo_ids), str(self._temp_out)))
++            started = bool(enc.start(
++                [dict(m) for m in self._materials],
++                str(self._temp_out), lib=self.lib))
 +        except Exception as e:
 +            self._on_error(str(e))
 +            started = False
@@ -2333,6 +2888,9 @@ index 0000000..57f34c9
 +            pass
 +
 +    def _request_cancel(self):
++        if self._checking:
++            self._cancel_check()
++            return
 +        if not self._encoding or self._cancelling:
 +            return
 +        enc = self._encoder
@@ -2676,12 +3234,20 @@ index 0000000..57f34c9
 +                time.sleep(0.05)
 +
 +    def _teardown(self):
++        if self._checking:
++            self._cancel_check()
++            self._release_check_worker()
++            self._checking = False
 +        self._shutdown_playback()
 +        self._release_encoder()
 +        self._cleanup_temp()
 +
 +    def done(self, r):
-+        """编码中点关闭/取消: 先请求取消, 等编码器收尾后再真正关闭。"""
++        """素材检查/编码中点关闭: 先取消, 等后台任务收尾后再真正关闭。"""
++        if self._checking:
++            self._close_after = True
++            self._cancel_check()
++            return
 +        running = self._encoding or (
 +            self._encoder is not None
 +            and getattr(self._encoder, "is_running", False))
@@ -2729,10 +3295,10 @@ index fb4d296..1ecb15c 100644
                  dlgs.append(("export", ExportDialog(lib, win)))
 diff --git a/tools/verify_share_video_compose.py b/tools/verify_share_video_compose.py
 new file mode 100644
-index 0000000..24e4d6f
+index 0000000..24ae646
 --- /dev/null
 +++ b/tools/verify_share_video_compose.py
-@@ -0,0 +1,839 @@
+@@ -0,0 +1,1084 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频阶段2(核心合成 + 编码)验证。
 +
@@ -2745,10 +3311,13 @@ index 0000000..24e4d6f
 +    ④ 缩放随时间变化(中心锚点、约2%、缓入缓出);
 +    ⑤ 转场 alpha 混合(0.35s、单调淡入淡出、无黑帧、与 blend 一致);
 +    ⑥ 片头片尾文字帧(标题/最多3鸟种/日期范围/品牌色/logo兜底)
-+       与鸟种文字规则(仅 species_displayable=True 显示 cn);
++       与照片字幕规则(可靠鸟种名 + 有效拍摄日期, 如「白鹭 · 2026-05-10」);
 +    ⑦ 编码出 H.264 MP4(独立 QThread、worker 内创建/销毁媒体对象、
 +       回读时长≈期望、可删除、无音轨);
-+    ⑧ 取消后临时文件清理(无最终文件/无 .part.mp4、线程退出)。
++    ⑧ 取消后临时文件清理(无最终文件/无 .part.mp4、线程退出);
++    ⑨ Watchdog 超时走 _begin_stop(recorder 进入 StoppedState、无 .part.mp4、
++       stop_reason=watchdog_timeout) + QTimer/worker/媒体对象销毁线程亲和性;
++    ⑩ 停止超时兜底(STOP_TIMEOUT_MS)仍有效(rec.stop 不达 StoppedState 时)。
 +
 +用法:
 +  QT_QPA_PLATFORM=offscreen <venv>/Scripts/python.exe -X utf8 -B \
@@ -2777,7 +3346,7 @@ index 0000000..24e4d6f
 +except Exception:
 +    pass
 +
-+from PySide6.QtCore import QEventLoop, QUrl  # noqa: E402
++from PySide6.QtCore import QEventLoop, QObject, QUrl, Signal  # noqa: E402
 +from PySide6.QtGui import QImage  # noqa: E402
 +from PySide6.QtWidgets import QApplication  # noqa: E402
 +
@@ -2970,6 +3539,60 @@ index 0000000..24e4d6f
 +    gc.collect()
 +    pump(app, 100)
 +    return got
++
++
++def wait_lifecycle(app, enc, timeout_s: float = 3.0) -> dict:
++    """等待并收集编码器生命周期诊断(线程对象销毁需主线程事件循环 GC)。"""
++    t0 = time.perf_counter()
++    while time.perf_counter() - t0 < timeout_s:
++        app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 10)
++        gc.collect()
++        life = getattr(enc, "lifecycle", None) or {}
++        if life.get("thread_destroyed_ident") is not None \
++                and life.get("worker_destroyed_ident") is not None:
++            break
++        time.sleep(0.005)
++    return dict(getattr(enc, "lifecycle", None) or {})
++
++
++def check_lifecycle_affinity(life: dict, res: dict, main_ident: int,
++                             label: str) -> None:
++    """断言 QTimer/worker/媒体对象在 worker 线程销毁, QThread 在主线程销毁。"""
++    worker_ident = res.get("worker_ident")
++    check(worker_ident is not None and worker_ident != main_ident,
++          f"{label}: worker_ident={worker_ident} != main_ident={main_ident}")
++    timers = life.get("timers") or {}
++    media = life.get("media") or {}
++    expect_timers = {"_first_ready_timer", "_send_timer", "_stop_timer",
++                     "_watchdog", "_cleanup_timer"}
++    expect_media = {"session", "recorder", "videoFrameInput"}
++    check(set(timers) == expect_timers,
++          f"{label}: 5 个 QTimer 均已登记 ({sorted(timers)})")
++    timer_bad = {k: v for k, v in timers.items()
++                 if not (v or {}).get("affinity_ok")
++                 or (v or {}).get("destroyed_ident") != worker_ident}
++    check(not timer_bad,
++          f"{label}: QTimer thread() 亲和=worker({worker_ident}), "
++          f"销毁线程=worker, bad={timer_bad}")
++    check(set(media) == expect_media,
++          f"{label}: 3 个媒体对象均已登记 ({sorted(media)})")
++    media_bad = {k: v for k, v in media.items()
++                 if not (v or {}).get("affinity_ok")
++                 or (v or {}).get("destroyed_ident") != worker_ident}
++    check(not media_bad,
++          f"{label}: 媒体对象 thread() 亲和=worker({worker_ident}), "
++          f"销毁线程=worker, bad={media_bad}")
++    check(life.get("worker_destroyed_ident") == worker_ident,
++          f"{label}: worker QObject 在 worker 线程销毁 "
++          f"({life.get('worker_destroyed_ident')} == {worker_ident})")
++    check(life.get("thread_destroyed_ident") == main_ident,
++          f"{label}: QThread 对象在主线程销毁 "
++          f"({life.get('thread_destroyed_ident')} == {main_ident})")
++    destroy_events = res.get("destroy_events") or []
++    check(len(destroy_events) >= 3
++          and all(ident == worker_ident for _, ident in destroy_events),
++          f"{label}: 媒体对象无跨线程销毁 "
++          f"(destroy_events={destroy_events})")
 +
 +
 +# --------------------------------------------------------------------------
@@ -3224,7 +3847,7 @@ index 0000000..24e4d6f
 +    comp.close()
 +
 +    # ======================================================================
-+    print("\n[6] 片头片尾文字帧 + 鸟种文字规则")
++    print("\n[6] 片头片尾文字帧 + 照片字幕规则(鸟种名+日期)")
 +    # ======================================================================
 +    mats = [
 +        mk_material(imgs["landscape"], "2026-05-10 08:30:00", "白鹭", True,
@@ -3252,9 +3875,25 @@ index 0000000..24e4d6f
 +    check(ic["title"] == "鸟影集" and ic["species"] == ["白鹭", "苍鹭", "夜鹭"]
 +          and ic["date_range"] == "2025-12-01 – 2026-05-10",
 +          f"片头内容: 默认标题「鸟影集」+ 前3鸟种 {ic['species']} + 日期范围")
-+    check(sv.caption_text(mats[0]) == "白鹭"
-+          and sv.caption_text(mats[3]) == "",
-+          "鸟种文字仅在 species_displayable=True 时返回 cn, 否则空串")
++    check(sv.caption_text(mats[0]) == "白鹭 · 2026-05-10"
++          and sv.caption_text(mats[1]) == "苍鹭 · 2025-12-01",
++          f"照片字幕同时含可靠鸟种名+有效日期: "
++          f"{sv.caption_text(mats[0])!r}")
++    check(sv.caption_text(mk_material(
++              imgs["landscape"], "", "白鹭", True, "SP1", 5)) == "白鹭",
++          "无有效日期时照片字幕仅显示鸟种名")
++    check(sv.caption_text(mk_material(
++              imgs["landscape"], "2026-05-10 08:30:00", "白鹭", False,
++              "", 6)) == "2026-05-10",
++          "无可靠鸟种(species_displayable=False)但有日期时仅显示日期")
++    check(sv.caption_text(mats[3]) == ""
++          and sv.caption_text(mk_material(
++              imgs["landscape"], "", "未知鸟", False, "", 7)) == "",
++          "无可靠鸟种且无有效日期时返回空串(不画字幕)")
++    check(sv.caption_text(mk_material(
++              imgs["landscape"], "2026-13-40 08:30:00", "白鹭", True,
++              "SP1", 8)) == "白鹭",
++          "无效 taken_at 日期不显示(仅鸟种名, 与 _valid_date 同口径)")
 +
 +    comp = sv.FrameComposer(mats, top, theme="light")
 +    intro = comp.render_intro()
@@ -3314,33 +3953,57 @@ index 0000000..24e4d6f
 +          f"片尾 logo.png 存在时绘制品牌标识 {pil_l.getpixel((540, 780))}")
 +    comp_logo.close()
 +
-+    # 鸟种字幕: 可展示→底部橄榄药丸+中文名; 不可展示→无任何鸟种文字
++    # 照片字幕: 可展示→底部橄榄药丸+鸟种名; 无日期只显鸟种名;
++    # 有日期附加日期; 不可展示且无日期→不画字幕
 +    comp_yes = sv.FrameComposer(
 +        [mk_material(imgs["square"], cn="白鹭", displayable=True)],
 +        top_species=[])
 +    comp_no = sv.FrameComposer(
 +        [mk_material(imgs["square"], cn="白鹭", displayable=False)],
 +        top_species=[])
++    comp_bd = sv.FrameComposer(
++        [mk_material(imgs["square"], "2026-05-10 08:30:00", "白鹭", True)],
++        top_species=[])
++    comp_dt = sv.FrameComposer(
++        [mk_material(imgs["square"], "2026-05-10 08:30:00", "", False)],
++        top_species=[])
 +    pil_yes = qimage_to_pil(comp_yes.render_photo(0, 0.0))
 +    pil_no = qimage_to_pil(comp_no.render_photo(0, 0.0))
++    pil_bd = qimage_to_pil(comp_bd.render_photo(0, 0.0))
++    pil_dt = qimage_to_pil(comp_dt.render_photo(0, 0.0))
 +    olive_yes = count_near(pil_yes, (138, 148, 85), 3)
 +    olive_no = count_near(pil_no, (138, 148, 85), 3)
++    olive_bd = count_near(pil_bd, (138, 148, 85), 3)
++    olive_dt = count_near(pil_dt, (138, 148, 85), 3)
 +    check(olive_yes > 1000,
-+          f"可展示鸟种显示中文名药丸(橄榄像素 {olive_yes})")
++          f"无日期可展示鸟种显示中文名药丸(橄榄像素 {olive_yes})")
 +    check(olive_no == 0,
-+          f"不可展示鸟种不显示任何鸟种文字(橄榄像素 {olive_no})")
++          f"无可靠鸟种且无日期不显示任何字幕(橄榄像素 {olive_no})")
++    check(olive_bd > 1000 and olive_dt > 1000,
++          f"鸟种+日期 / 仅日期均画字幕药丸"
++          f"(橄榄像素 {olive_bd}/{olive_dt})")
 +    box = (150, 1630, 930, 1800)
 +    d_cap = ImageChops.difference(pil_yes.crop(box),
 +                                  pil_no.crop(box)).convert("L")
 +    changed_cap = sum(d_cap.histogram()[1:])
 +    check(changed_cap > 3000,
-+          f"鸟种字幕差异集中在底部字幕区(差异像素 {changed_cap})")
++          f"照片字幕差异集中在底部字幕区(差异像素 {changed_cap})")
++    d_dt = ImageChops.difference(pil_dt.crop(box),
++                                 pil_no.crop(box)).convert("L")
++    changed_dt = sum(d_dt.histogram()[1:])
++    check(changed_dt > 3000,
++          f"仅日期字幕与无字幕差异在底部字幕区(差异像素 {changed_dt})")
++    d_date = ImageChops.difference(pil_bd.crop(box),
++                                   pil_yes.crop(box)).convert("L")
++    changed_date = sum(d_date.histogram()[1:])
++    check(changed_date > 3000,
++          f"照片字幕加入日期后在底部字幕区产生差异(差异像素 {changed_date})")
 +    d_top = ImageChops.difference(pil_yes.crop((0, 0, 1080, 1600)),
 +                                  pil_no.crop((0, 0, 1080, 1600))).convert("L")
 +    check(sum(d_top.histogram()[1:]) == 0,
 +          "无字幕时画面其余区域与可展示帧完全一致")
-+    comp_yes.close()
-+    comp_no.close()
++    for c in (comp_yes, comp_no, comp_bd, comp_dt):
++        c.close()
 +    comp.close()
 +
 +    # ======================================================================
@@ -3386,6 +4049,8 @@ index 0000000..24e4d6f
 +          "进度单调递增")
 +    check(not enc.is_running and enc.wait(100),
 +          "编码完成后线程已退出")
++    life_ok = wait_lifecycle(app, enc)
++    check_lifecycle_affinity(life_ok, res, main_ident, "正常完成")
 +
 +    raw = out_path.read_bytes() if out_path.exists() else b""
 +    check(len(raw) > 5000 and b"ftyp" in raw[:64],
@@ -3504,6 +4169,152 @@ index 0000000..24e4d6f
 +          f"取消后临时 .part.mp4 已清理(目录剩余 {[p.name for p in left2]})")
 +    check(not enc2.is_running and enc2.wait(100),
 +          "取消后编码线程已退出")
++    life_cancel = wait_lifecycle(app, enc2)
++    check_lifecycle_affinity(life_cancel, res2, main_ident, "用户取消")
++
++    # ======================================================================
++    print("\n[9] Watchdog 超时走 _begin_stop(停止流程) + 生命周期亲和性")
++    # ======================================================================
++    wd_dir = tmp / "watchdog"
++    wd_dir.mkdir(parents=True, exist_ok=True)
++    wd_out = wd_dir / "watchdog.mp4"
++    orig_wd_ms = sv.WATCHDOG_TIMEOUT_MS
++    orig_begin_stop = sv._EncodeWorker._begin_stop
++    begin_calls = []
++
++    def spy_begin_stop(self, reason, ok=True, cancelled=False):
++        begin_calls.append((str(reason), bool(ok), bool(cancelled)))
++        return orig_begin_stop(self, reason, ok=ok, cancelled=cancelled)
++
++    sv._EncodeWorker._begin_stop = spy_begin_stop
++    sv.WATCHDOG_TIMEOUT_MS = 1
++    enc_wd = sv.ShareVideoEncoder()
++    ev_wd = {"progress": [], "finished": [], "error": [], "cancelled": []}
++    enc_wd.progress.connect(lambda s, t: ev_wd["progress"].append((s, t)))
++    enc_wd.finished.connect(lambda p: ev_wd["finished"].append(p))
++    enc_wd.error.connect(lambda m: ev_wd["error"].append(m))
++    enc_wd.cancelled.connect(lambda: ev_wd["cancelled"].append(True))
++    try:
++        started_wd = enc_wd.start(enc_mat, wd_out, top_species=enc_top)
++        check(started_wd,
++              "Watchdog 用例: start 返回 True (WATCHDOG_TIMEOUT_MS=1)")
++        got_wd = pump_until(
++            app,
++            lambda: (ev_wd["finished"] or ev_wd["error"]
++                     or ev_wd["cancelled"]),
++            15.0)
++    finally:
++        sv.WATCHDOG_TIMEOUT_MS = orig_wd_ms
++        sv._EncodeWorker._begin_stop = orig_begin_stop
++    check(got_wd and ev_wd["error"] and not ev_wd["finished"]
++          and not ev_wd["cancelled"],
++          f"Watchdog 超时→error 信号(非 finished/cancelled): "
++          f"{truncate(ev_wd)}")
++    check(any("编码进度超时" in str(m) for m in ev_wd["error"]),
++          f"Watchdog 错误文案明确 ({ev_wd['error'][:1]})")
++    res_wd = dict(enc_wd.last_result or {})
++    check(res_wd.get("reason") == "watchdog_timeout"
++          and res_wd.get("ok") is False
++          and res_wd.get("cancelled") is False,
++          f"stop_reason==watchdog_timeout, ok=False, cancelled=False "
++          f"(reason={res_wd.get('reason')!r})")
++    check(("watchdog_timeout", False, False) in begin_calls,
++          f"Watchdog 走 _begin_stop('watchdog_timeout', ok=False) "
++          f"(calls={begin_calls})")
++    check(res_wd.get("state_stopped") is True
++          and "StoppedState" in (res_wd.get("state_history") or []),
++          f"recorder 进入 StoppedState "
++          f"(state_history={res_wd.get('state_history')})")
++    check(0 <= int(res_wd.get("sent") or 0)
++          < int(res_wd.get("total") or 0),
++          f"超时停止时已送 {res_wd.get('sent')}/"
++          f"{res_wd.get('total')} 帧(<总帧数)")
++    wd_left = sorted(p.name for p in wd_dir.iterdir())
++    check(not wd_out.exists()
++          and list(wd_dir.glob("*.part.mp4")) == []
++          and wd_left == [],
++          f"Watchdog 超时后无 .part.mp4/成品残留 (剩余={wd_left})")
++    check(not enc_wd.is_running and enc_wd.wait(100),
++          "Watchdog 超时后编码线程已退出")
++    life_wd = wait_lifecycle(app, enc_wd)
++    check_lifecycle_affinity(life_wd, res_wd, main_ident, "Watchdog 超时")
++
++    # ======================================================================
++    print("\n[10] 停止超时兜底(STOP_TIMEOUT_MS)仍有效")
++    # ======================================================================
++    class _StuckRecorder(QObject):
++        recorderStateChanged = Signal(object)
++        errorOccurred = Signal(object, str)
++
++        def __init__(self):
++            super().__init__()
++            self.stop_calls = 0
++            self.state = "RecordingState"
++
++        def recorderState(self):
++            return self.state
++
++        def stop(self):
++            self.stop_calls += 1   # 不进入 StoppedState, 等待 stop_timer
++
++    class _FakeSession(QObject):
++        def __init__(self):
++            super().__init__()
++            self.vfi_calls = []
++
++        def setVideoFrameInput(self, v):
++            self.vfi_calls.append(v)
++
++        def setRecorder(self, r):
++            pass
++
++    st_dir = tmp / "stop_timeout"
++    st_dir.mkdir(parents=True, exist_ok=True)
++    st_out = st_dir / "stuck.mp4"
++    st_part = st_dir / "stuck.mp4.part.mp4"
++    st_part.write_bytes(b"partial-bytes")
++    orig_stop_ms = sv.STOP_TIMEOUT_MS
++    sv.STOP_TIMEOUT_MS = 120
++    try:
++        w = sv._EncodeWorker([], [], str(st_out), "t", "light",
++                             threading.Event())
++        w._create_timers()
++    finally:
++        sv.STOP_TIMEOUT_MS = orig_stop_ms
++    fake_rec = _StuckRecorder()
++    fake_sess = _FakeSession()
++    w.rec = fake_rec
++    w.session = fake_sess
++    w._t0 = time.perf_counter()
++    got_done = {"n": 0}
++    w.done.connect(lambda: got_done.__setitem__("n", got_done["n"] + 1))
++    w._message = "编码进度超时"  # i18n:ok
++    w._errors.append(w._message)
++    w._begin_stop("watchdog_timeout", ok=False)
++    check(w._stopping and not w._finished
++          and fake_rec.stop_calls == 1
++          and fake_sess.vfi_calls == [None],
++          f"_begin_stop 先 setVideoFrameInput(None)+rec.stop(), 未立即结束 "
++          f"(stop_calls={fake_rec.stop_calls}, vfi={fake_sess.vfi_calls}, "
++          f"finished={w._finished})")
++    check(fake_rec.state == "RecordingState" and not w._finished,
++          "recorder 未进入 StoppedState 时不会把活动对象当已停止清理")
++    fallback = pump_until(app, lambda: got_done["n"] > 0, 3.0)
++    check(fallback and w._finished and w._stop_reason == "stop_timeout",
++          f"停止超时兜底触发: reason={w._stop_reason!r} "
++          f"message={w._message!r}")
++    st_snap = {k: w.result.get(k)
++               for k in ("reason", "ok", "state_stopped", "message")}
++    check(st_snap.get("reason") == "stop_timeout"
++          and st_snap.get("ok") is False
++          and st_snap.get("state_stopped") is False,
++          f"兜底结果: reason=stop_timeout, ok=False, "
++          f"state_stopped=False ({st_snap})")
++    st_left = sorted(p.name for p in st_dir.iterdir())
++    check(not st_out.exists() and not st_part.exists() and st_left == [],
++          f"停止超时兜底清理 .part.mp4/不产生成品 (剩余={st_left})")
++    w.deleteLater()
++    pump(app, 50)
 +
 +
 +def _on_cancel_progress(enc, ev, sent: int, total: int) -> None:
@@ -3995,10 +4806,10 @@ index 0000000..bbb975b
 +    main()
 diff --git a/tools/verify_share_video_dialog.py b/tools/verify_share_video_dialog.py
 new file mode 100644
-index 0000000..ab47732
+index 0000000..27352b6
 --- /dev/null
 +++ b/tools/verify_share_video_dialog.py
-@@ -0,0 +1,810 @@
+@@ -0,0 +1,1108 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频阶段3(UI 对话框 + 批量分享入口)验证。
 +
@@ -4008,6 +4819,9 @@ index 0000000..ab47732
 +    ① 纯函数: 默认文件名 BirdTrace_YYYYMMDD_HHMMSS.mp4 / 重名 _2/_3 /
 +       阶段映射 / OSError 文案 / 独占创建不覆盖;
 +    ② 素材检查与跳过统计(含视频 / RAW / 无鸟种照片; 全部不可用文案);
++    ②b 实际 Pillow 解码验证: 不存在路径 / 损坏图片跳过, 混合有效+损坏仍成功
++       生成, 全部不可解码禁用生成, 后台解码期间 GUI 响应(QTimer 探针),
++       取消/关闭检查的正确线程生命周期;
 +    ③ BatchShareDialog 入口: 明确选中模式有「生成分享视频」, 日期范围模式
 +       没有该按钮; 点击传入所选 photo_ids 打开 ShareVideoDialog;
 +    ④ ShareVideoDialog 启动编码, progress/finished 信号流转, 实测生成 MP4;
@@ -4032,6 +4846,7 @@ index 0000000..ab47732
 +import shutil
 +import sys
 +import tempfile
++import threading
 +import time
 +import traceback
 +from datetime import datetime
@@ -4048,7 +4863,8 @@ index 0000000..ab47732
 +except Exception:
 +    pass
 +
-+from PySide6.QtCore import QEventLoop, QObject, QUrl, Signal  # noqa: E402
++from PySide6.QtCore import (QEventLoop, QObject, Qt, QTimer,  # noqa: E402
++                            QUrl, Signal)
 +from PySide6.QtMultimedia import QMediaPlayer  # noqa: E402
 +from PySide6.QtWidgets import (QApplication, QFileDialog, QLabel,  # noqa: E402
 +                               QMessageBox, QPushButton)
@@ -4081,6 +4897,45 @@ index 0000000..ab47732
 +        time.sleep(0.002)
 +        if time.perf_counter() - t0 > timeout_s:
 +            return False
++
++
++def wait_check(app, dlg, timeout_s: float = 15.0) -> bool:
++    """等待后台素材检查结束并确认 worker/QThread 已完成销毁。"""
++    if not pump_until(app, lambda: not dlg._checking, timeout_s):
++        return False
++    life = dlg._check_lifecycle or {}
++    if life:
++        pump_until(
++            app,
++            lambda: (life.get("worker_destroyed_ident") is not None
++                     and life.get("thread_destroyed_ident") is not None),
++            3.0)
++    return not dlg._checking
++
++
++def check_check_lifecycle(dlg, label: str) -> None:
++    """断言素材检查 worker/QThread 在正确线程销毁(无跨线程销毁)。"""
++    life = dict(dlg._check_lifecycle or {})
++    main_ident = threading.get_ident()
++    worker_ident = life.get("worker_ident")
++    check(worker_ident is not None and worker_ident != main_ident,
++          f"{label}: 检查 worker_ident={worker_ident} != main={main_ident}")
++    check(life.get("worker_destroyed_ident") == worker_ident,
++          f"{label}: 检查 worker 在 worker 线程销毁 "
++          f"({life.get('worker_destroyed_ident')} == {worker_ident})")
++    check(life.get("thread_destroyed_ident") == main_ident,
++          f"{label}: 检查 QThread 在主线程销毁 "
++          f"({life.get('thread_destroyed_ident')} == {main_ident})")
++
++
++def add_lib_photo(lib, path, hash_str: str, w: int = 640, h: int = 480) -> int:
++    """向临时库加一行照片(允许路径不存在; 用于解码验证跳过断言)。"""
++    p = Path(path)
++    size = p.stat().st_size if p.exists() else 0
++    mtime = p.stat().st_mtime if p.exists() else 0.0
++    pid = lib.add_photo(str(p), hash_str, size, mtime, w, h, 1)
++    lib.add_exif(pid, {"dt_original": "2026-05-11 08:00:00"})
++    return pid
 +
 +
 +class _MsgCapture:
@@ -4125,7 +4980,11 @@ index 0000000..ab47732
 +    vid.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 256)
 +    raw = src / "raw.cr3"
 +    raw.write_bytes(b"II*\x00" + b"\x00" * 128)
-+    return {"good": good, "nobird": no_bird, "video": vid, "raw": raw}
++    # 损坏图片: 非图片字节(扩展名 .jpg, 数据库层不过滤, Pillow 无法解码)
++    corrupt = src / "corrupt.jpg"
++    corrupt.write_bytes(b"this is not a decodable image\x00\x01\x02" * 16)
++    return {"good": good, "nobird": no_bird, "video": vid, "raw": raw,
++            "corrupt": corrupt}
 +
 +
 +def make_library(root: Path, imgs: dict):
@@ -4276,6 +5135,7 @@ index 0000000..ab47732
 +        check(len(all_ids) - len(mats) == 2, "跳过数=len(ids)-len(materials)=2")
 +
 +        dlg_skip = ShareVideoDialog(lib, None, all_ids)
++        check(wait_check(app, dlg_skip), "跳过用例: 后台解码检查完成")
 +        skip_text = ("已跳过 2 张素材（视频 / RAW / 无法读取），"
 +                     "其余照片已用于生成")
 +        check(dlg_skip._skipped == 2
@@ -4286,10 +5146,12 @@ index 0000000..ab47732
 +        check(dlg_skip.generate_btn.isEnabled(), "有可用素材→生成按钮启用")
 +        check(dlg_skip.stage_label.text() == "素材检查",
 +              "初始阶段文字=素材检查")
++        check_check_lifecycle(dlg_skip, "跳过用例")
 +        dlg_skip.close()
 +        dlg_skip.deleteLater()
 +
 +        dlg_all = ShareVideoDialog(lib, None, [ids["good"], ids["nobird"]])
++        check(wait_check(app, dlg_all), "全可用用例: 后台解码检查完成")
 +        check(dlg_all._skipped == 0 and dlg_all.generate_btn.isEnabled()
 +              and "已跳过" not in dlg_all.material_label.text(),
 +              f"全部可用: 不显示跳过提示 («{dlg_all.material_label.text()}»)")
@@ -4297,8 +5159,11 @@ index 0000000..ab47732
 +        dlg_all.deleteLater()
 +
 +        dlg_none = ShareVideoDialog(lib, None, [ids["video"], ids["raw"]])
-+        check(dlg_none._materials == [] and dlg_none._skipped == 2,
-+              "全部不可用: 素材为空")
++        check(wait_check(app, dlg_none), "全不可用用例: 检查完成")
++        check(dlg_none._materials == [] and dlg_none._skipped == 2
++              and dlg_none._db_skipped == 2
++              and dlg_none._decode_skipped == 0,
++              "全部不可用: 素材为空(跳过=数据库过滤 2)")
 +        check(dlg_none.material_label.text() == "没有可用于分享视频的照片",
 +              f"全部不可用提示精确 («{dlg_none.material_label.text()}»)")
 +        check(not dlg_none.generate_btn.isEnabled(),
@@ -4313,6 +5178,244 @@ index 0000000..ab47732
 +              "全部不可用直接调生成也有明确错误提示")
 +        dlg_none.close()
 +        dlg_none.deleteLater()
++
++        # ==================================================================
++        print("\n[2b] 实际 Pillow 解码验证: 不存在/损坏/混合/全损坏/GUI 响应")
++        # ==================================================================
++        skip_text_1 = ("已跳过 1 张素材（视频 / RAW / 无法读取），"
++                       "其余照片已用于生成")
++        skip_text_3 = ("已跳过 3 张素材（视频 / RAW / 无法读取），"
++                       "其余照片已用于生成")
++        corrupt_id = add_lib_photo(lib, imgs["corrupt"], "hash_corrupt")
++        missing_path = tmp / "src" / "missing.jpg"
++        if missing_path.exists():
++            missing_path.unlink()
++        missing_id = add_lib_photo(lib, missing_path, "hash_missing")
++
++        # 不存在路径: 数据库层返回候选, 实际文件检查失败 → 跳过
++        dlg_miss = ShareVideoDialog(lib, None, [ids["good"], missing_id])
++        dlg_miss.show()
++        app.processEvents()
++        check(dlg_miss._checking is True,
++              "对话框构造后解码检查在后台线程进行(_checking=True)")
++        check(wait_check(app, dlg_miss), "不存在路径用例: 后台检查完成")
++        check([m["photo_id"] for m in dlg_miss._materials] == [ids["good"]]
++              and dlg_miss._skipped == 1
++              and dlg_miss._decode_skipped == 1
++              and dlg_miss._db_skipped == 0,
++              f"不存在路径跳过: 有效=1 跳过=1 (有效="
++              f"{[m['photo_id'] for m in dlg_miss._materials]}, "
++              f"skip={dlg_miss._skipped}, "
++              f"decode_skip={dlg_miss._decode_skipped})")
++        check(dlg_miss.material_label.text() == skip_text_1
++              and dlg_miss.generate_btn.isEnabled(),
++              f"不存在路径: 跳过提示准确且可生成 («"
++              f"{dlg_miss.material_label.text()}»)")
++        check_check_lifecycle(dlg_miss, "不存在路径")
++        dlg_miss.close()
++        dlg_miss.deleteLater()
++
++        # 损坏图片: 非图片字节 → Pillow 完整解码失败 → 跳过
++        dlg_cor = ShareVideoDialog(lib, None, [ids["good"], corrupt_id])
++        dlg_cor.show()
++        app.processEvents()
++        check(wait_check(app, dlg_cor), "损坏图片用例: 后台检查完成")
++        check([m["photo_id"] for m in dlg_cor._materials] == [ids["good"]]
++              and dlg_cor._skipped == 1
++              and dlg_cor._decode_skipped == 1
++              and dlg_cor._db_skipped == 0,
++              f"Pillow 无法解码的损坏图片跳过: 有效=1 跳过=1 "
++              f"(skip={dlg_cor._skipped}, "
++              f"decode_skip={dlg_cor._decode_skipped})")
++        check(dlg_cor.material_label.text() == skip_text_1
++              and dlg_cor.generate_btn.isEnabled(),
++              f"损坏图片: 跳过提示准确且可生成 («"
++              f"{dlg_cor.material_label.text()}»)")
++        check_check_lifecycle(dlg_cor, "损坏图片")
++        dlg_cor.close()
++        dlg_cor.deleteLater()
++
++        # 混合有效 + 损坏 + 不存在 + 视频: 有效照片仍成功生成
++        msg.clear()
++        dlg_mix = ShareVideoDialog(
++            lib, None, [ids["good"], corrupt_id, missing_id, ids["video"]])
++        dlg_mix.show()
++        app.processEvents()
++        check(wait_check(app, dlg_mix), "混合用例: 后台检查完成")
++        check([m["photo_id"] for m in dlg_mix._materials] == [ids["good"]]
++              and dlg_mix._skipped == 3
++              and dlg_mix._db_skipped == 1
++              and dlg_mix._decode_skipped == 2,
++              f"混合跳过数准确 = 数据库过滤1 + 解码失败2 = 3 "
++              f"(有效={[m['photo_id'] for m in dlg_mix._materials]}, "
++              f"skip={dlg_mix._skipped}, db={dlg_mix._db_skipped}, "
++              f"decode={dlg_mix._decode_skipped})")
++        check(dlg_mix.material_label.text() == skip_text_3
++              and dlg_mix.generate_btn.isEnabled(),
++              f"混合用例跳过提示 («{dlg_mix.material_label.text()}»)")
++        check_check_lifecycle(dlg_mix, "混合用例")
++        dlg_mix.generate_btn.click()
++        app.processEvents()
++        check(dlg_mix._encoding and dlg_mix._encoder is not None,
++              "混合用例: 点击生成启动后台编码(只消费有效照片)")
++        mix_done = pump_until(
++            app,
++            lambda: (dlg_mix.preview_card.isVisibleTo(dlg_mix)
++                     or dlg_mix.error_label.isVisibleTo(dlg_mix)),
++            40.0)
++        check(mix_done and not dlg_mix._encoding
++              and dlg_mix.preview_card.isVisibleTo(dlg_mix)
++              and not msg.warnings,
++              f"混合有效+损坏时有效照片仍成功生成 "
++              f"(warnings={[w[1][:40] for w in msg.warnings]})")
++        vp_mix = dlg_mix._video_path
++        raw_mix = vp_mix.read_bytes() if vp_mix and vp_mix.is_file() else b""
++        check(vp_mix is not None and vp_mix.is_file()
++              and len(raw_mix) > 5000
++              and b"ftyp" in raw_mix[:64] and b"avc1" in raw_mix,
++              f"混合用例: 成片为有效 H.264 MP4 ({vp_mix}, "
++              f"{len(raw_mix)} bytes)")
++        check(dlg_mix.progress.maximum() == 183
++              and dlg_mix.progress.value() == 183,
++              f"混合用例: 仅 1 张有效照片 → 183 帧 (实际 "
++              f"{dlg_mix.progress.value()}/{dlg_mix.progress.maximum()})")
++        dlg_mix._shutdown_playback()
++        pump(app, 250)
++        mix_temp = dlg_mix._temp_dir
++        dlg_mix.close()
++        pump_until(app, lambda: mix_temp is None
++                   or not mix_temp.exists(), 2.0)
++        check(mix_temp is not None and not mix_temp.exists(),
++              "混合用例: 关窗后临时目录已清理(无残留)")
++        dlg_mix.deleteLater()
++        pump(app, 100)
++
++        # 全部不可解码: 有效素材为 0 → 禁用生成
++        dlg_bad = ShareVideoDialog(lib, None, [corrupt_id, missing_id])
++        dlg_bad.show()
++        app.processEvents()
++        check(wait_check(app, dlg_bad), "全不可解码用例: 后台检查完成")
++        check(dlg_bad._materials == [] and dlg_bad._skipped == 2
++              and dlg_bad._decode_skipped == 2
++              and dlg_bad._db_skipped == 0,
++              f"全部不可解码: 有效素材为空, 跳过=2(均为解码失败) "
++              f"(skip={dlg_bad._skipped}, "
++              f"decode={dlg_bad._decode_skipped})")
++        check(dlg_bad.material_label.text()
++              == "没有可用于分享视频的照片",
++              f"全部不可解码提示 («{dlg_bad.material_label.text()}»)")
++        check(not dlg_bad.generate_btn.isEnabled(),
++              "全部不可解码→禁用生成按钮")
++        check_check_lifecycle(dlg_bad, "全部不可解码")
++        msg.clear()
++        dlg_bad._start_generation()
++        check(dlg_bad._encoder is None and not dlg_bad._encoding
++              and dlg_bad._temp_dir is None,
++              "全部不可解码: 直接调生成不启动编码/不建临时目录")
++        check(msg.warnings and "没有可用于分享视频的照片"
++              in msg.warnings[-1][1],
++              "全部不可解码: 直接调生成有明确错误提示")
++        dlg_bad.close()
++        dlg_bad.deleteLater()
++
++        # 解码检查不阻塞 GUI: 大量较大真实 JPEG + 16ms QTimer 探针
++        large_ids = []
++        large_dir = tmp / "src_large"
++        large_dir.mkdir(exist_ok=True)
++        from PIL import Image as _PILImage, ImageDraw as _PILDraw
++        for k in range(24):
++            lp = large_dir / f"large_{k}.jpg"
++            im_big = _PILImage.new("RGB", (3000, 2000))
++            d_big = _PILDraw.Draw(im_big)
++            for y in range(0, 2000, 20):
++                c = ((k * 31 + y) % 256, (y * 3) % 256,
++                     (k * 17 + y * 2) % 256)
++                d_big.rectangle([0, y, 2999, y + 19], fill=c)
++            d_big.ellipse([700 + k * 10, 400, 1700 + k * 10, 1400],
++                          fill=(200, 40, 60))
++            im_big.save(lp, quality=82)
++            large_ids.append(add_lib_photo(
++                lib, lp, f"hash_large_{k}", 3000, 2000))
++        ticks = []
++        probe = QTimer()
++        probe.setTimerType(Qt.TimerType.PreciseTimer)
++        probe.setInterval(16)
++        probe.timeout.connect(lambda: ticks.append(time.perf_counter()))
++        probe.start()
++        t_probe0 = time.perf_counter()
++        dlg_probe = ShareVideoDialog(lib, None, large_ids)
++        dlg_probe.show()
++        checking_seen = dlg_probe._checking
++        while dlg_probe._checking and time.perf_counter() - t_probe0 < 30.0:
++            app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 10)
++            time.sleep(0.002)
++        t_probe1 = time.perf_counter()
++        probe.stop()
++        probe.deleteLater()
++        check(checking_seen and not dlg_probe._checking
++              and wait_check(app, dlg_probe, 5.0),
++              "GUI 响应探针: 后台解码检查完成")
++        check(len(dlg_probe._materials) == len(large_ids)
++              and dlg_probe.generate_btn.isEnabled(),
++              f"GUI 响应用例: {len(large_ids)} 张大图全部有效")
++        check(t_probe1 - t_probe0 >= 0.20,
++              f"GUI 响应用例: 解码检查耗时 {t_probe1 - t_probe0:.2f}s "
++              f"(≥0.20s, 足够观察主线程响应)")
++        check(len(ticks) >= 10,
++              f"GUI 响应用例: 检查期间 16ms QTimer 探针 tick={len(ticks)} "
++              f"(主线程事件循环持续响应, 未被解码阻塞)")
++        gaps_ms = [(ticks[i + 1] - ticks[i]) * 1000.0
++                   for i in range(len(ticks) - 1)]
++        check(not gaps_ms or max(gaps_ms) < 150.0,
++              f"GUI 响应用例: 探针最大间隔 "
++              f"{max(gaps_ms) if gaps_ms else 0.0:.1f}ms < 150ms")
++        check(dlg_probe.progress.maximum() == len(large_ids)
++              and dlg_probe.progress.value() == len(large_ids),
++              f"GUI 响应用例: 逐张验证进度推进到 "
++              f"{dlg_probe.progress.value()}/{dlg_probe.progress.maximum()}")
++        check_check_lifecycle(dlg_probe, "GUI 响应")
++        dlg_probe.close()
++        pump(app, 150)
++        dlg_probe.deleteLater()
++
++        # 取消素材检查(取消按钮)
++        dlg_cancel_check = ShareVideoDialog(lib, None, large_ids)
++        dlg_cancel_check.show()
++        app.processEvents()
++        check(dlg_cancel_check._checking
++              and dlg_cancel_check.cancel_btn.isVisibleTo(dlg_cancel_check),
++              "素材检查中: 可取消且进度条可见")
++        dlg_cancel_check.cancel_btn.click()
++        check(wait_check(app, dlg_cancel_check),
++              "取消素材检查: 后台线程收尾退出")
++        check(dlg_cancel_check._materials == []
++              and not dlg_cancel_check.generate_btn.isEnabled()
++              and dlg_cancel_check.material_label.text() == "已取消素材检查",
++              f"取消素材检查: 清空素材/禁用生成 («"
++              f"{dlg_cancel_check.material_label.text()}»)")
++        check(dlg_cancel_check.stage_label.text() == "已取消",
++              f"取消素材检查: 阶段=已取消 («"
++              f"{dlg_cancel_check.stage_label.text()}»)")
++        check_check_lifecycle(dlg_cancel_check, "取消素材检查")
++        dlg_cancel_check.close()
++        dlg_cancel_check.deleteLater()
++
++        # 检查中关闭窗口: 延后关闭, 等后台检查收尾
++        dlg_close_check = ShareVideoDialog(lib, None, large_ids)
++        dlg_close_check.show()
++        app.processEvents()
++        check(dlg_close_check._checking, "关闭窗口用例: 检查进行中")
++        dlg_close_check.close()
++        app.processEvents()
++        check(dlg_close_check.isVisible(),
++              "检查中关闭: 不立即销毁, 等后台检查收尾")
++        closed_check = pump_until(
++            app, lambda: not dlg_close_check.isVisible(), 10.0)
++        check(closed_check and wait_check(app, dlg_close_check, 3.0),
++              "检查中关闭: 收尾后对话框自动关闭")
++        check_check_lifecycle(dlg_close_check, "检查中关闭")
++        dlg_close_check.deleteLater()
++        pump(app, 100)
 +
 +        # ==================================================================
 +        print("\n[3] 入口按钮(BatchShareDialog)")
@@ -4373,6 +5476,7 @@ index 0000000..ab47732
 +        dlg = ShareVideoDialog(lib, None, [ids["good"]])
 +        dlg.show()
 +        app.processEvents()
++        check(wait_check(app, dlg), "生成用例: 后台解码检查完成")
 +        check(dlg.material_label.text() == "已选择 1 张照片，将用于生成分享视频。",
 +              f"单张素材提示 («{dlg.material_label.text()}»)")
 +        dlg.generate_btn.click()
@@ -4603,6 +5707,7 @@ index 0000000..ab47732
 +        dlg_c = ShareVideoDialog(lib, None, [ids["good"], ids["nobird"]])
 +        dlg_c.show()
 +        app.processEvents()
++        check(wait_check(app, dlg_c), "取消用例: 后台解码检查完成")
 +        dlg_c.generate_btn.click()
 +        enc_c = dlg_c._encoder
 +        temp_c = dlg_c._temp_dir
@@ -4655,6 +5760,7 @@ index 0000000..ab47732
 +        dlg_x = ShareVideoDialog(lib, None, [ids["good"]])
 +        dlg_x.show()
 +        app.processEvents()
++        check(wait_check(app, dlg_x), "关窗用例: 后台解码检查完成")
 +        dlg_x.generate_btn.click()
 +        temp_x = dlg_x._temp_dir
 +        progress_x = pump_until(app, lambda: dlg_x.progress.value() >= 5, 10.0)
@@ -4680,6 +5786,7 @@ index 0000000..ab47732
 +        dlg_u = ShareVideoDialog(lib, None, [ids["good"]])
 +        dlg_u.show()
 +        app.processEvents()
++        check(wait_check(app, dlg_u), "编码器不可用用例: 后台解码检查完成")
 +        dlg_u.generate_btn.click()
 +        app.processEvents()
 +        check(dlg_u.error_label.isVisibleTo(dlg_u)
@@ -4707,7 +5814,7 @@ index 0000000..ab47732
 +                self.last_result = {}
 +                self.cancel_called = False
 +
-+            def start_from_library(self, lib_, photo_ids, output_path, **kw):
++            def start(self, materials, output_path, **kw):
 +                self.error.emit("编码器错误: FormatError H.264 encoder failed")
 +                self.is_running = False
 +                return False
@@ -4720,6 +5827,7 @@ index 0000000..ab47732
 +        dlg_e = ShareVideoDialog(lib, None, [ids["good"]])
 +        dlg_e.show()
 +        app.processEvents()
++        check(wait_check(app, dlg_e), "error 信号用例: 后台解码检查完成")
 +        dlg_e.generate_btn.click()
 +        app.processEvents()
 +        check(dlg_e.error_label.isVisibleTo(dlg_e)
@@ -4746,6 +5854,7 @@ index 0000000..ab47732
 +            dlg_en = ShareVideoDialog(lib, None, all_ids)
 +            dlg_en.show()
 +            app.processEvents()
++            check(wait_check(app, dlg_en), "英文用例: 后台解码检查完成")
 +            texts = collect_texts(dlg_en)
 +            bad = zh_residue(texts)
 +            check(not bad,
