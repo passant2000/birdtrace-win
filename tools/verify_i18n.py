@@ -287,6 +287,13 @@ def main():
             except Exception as e:
                 check(False, f"批量分享卡可构造 ({e})")
             try:
+                # 阶段3: 分享视频对话框(只构造+扫Qt侧文案, 不启动编码)
+                from app.ui.share_video_dialog import ShareVideoDialog
+                dlgs.append(("sharevideo",
+                             ShareVideoDialog(lib, win, [1, 2])))
+            except Exception as e:
+                check(False, f"分享视频对话框可构造 ({e})")
+            try:
                 from app.ui.export_dialog import ExportDialog
                 dlgs.append(("export", ExportDialog(lib, win)))
             except Exception as e:

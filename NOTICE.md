@@ -169,6 +169,7 @@
 | 组件 | 版本（开发环境实测） | 许可 | 出处 |
 |---|---|---|---|
 | PySide6 + Shiboken6（Qt 6） | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only（另有 Qt 商业许可；本项目按 LGPLv3 动态链接使用，义务见下） | requirements.txt |
+| FFmpeg（Qt Multimedia 的 FFmpeg 后端，含 avcodec / avformat / avutil / swresample / swscale 动态库与 `plugins/multimedia/ffmpegmediaplugin.dll`） | 9.0.1 | LGPL-2.1-or-later（随 PySide6 / Qt Multimedia 动态链接分发，非独立引入） | 随 PySide6 6.12.0 分发，来源 https://ffmpeg.org/ |
 | ONNX Runtime（DirectML） | 1.24.4 | MIT | requirements.txt |
 | numpy | 2.5.4 | BSD-3-Clause（捆绑表达式另含 0BSD/MIT/Zlib/CC0-1.0 组件） | requirements.txt |
 | Pillow | 13.0.0 | MIT-CMU | requirements.txt |
