@@ -137,11 +137,14 @@ class AutoCullDialog(QDialog):
                                     "background:transparent;")
         root.addWidget(self.desc_lab)
         self.hint_lab = QLabel(t(
-            "与查重取舍共用同一套分组与建议：只动重复照片；画面相似组只"
-            "建议留一张，其余由你决定。",
-            "Same grouping and suggestions as Compare & cull: only "
-            "duplicates are touched; for similar groups one keep is "
-            "suggested, the rest is your call."))
+            "与查重取舍共用同一套分组与建议（完全相同＝内容指纹一样的"
+            "文件；画面相似＝同一个月里画面接近，按「标准」档）：只动"
+            "重复照片；画面相似组只建议留一张，其余由你决定。",
+            "Same grouping and suggestions as Compare & cull (identical "
+            "= files with the same content hash; similar = same month "
+            "and close in look, Standard tier): only duplicates are "
+            "touched; for similar groups one keep is suggested, the "
+            "rest is your call."))
         self.hint_lab.setWordWrap(True)
         self.hint_lab.setObjectName("Hint")
         root.addWidget(self.hint_lab)
