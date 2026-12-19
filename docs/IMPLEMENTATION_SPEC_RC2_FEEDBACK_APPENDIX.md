@@ -9,8 +9,9 @@
 
 ### A0. 版本与算法依据（照搬对象先钉死）
 
-- 参照 SuperPicky 源码 **4.6.4RC12**（子代理只读核实）；核心参数来自源码（非 README 摘要）：`core/rating_quota.py`（`W_SHARP=0.65`/`W_TOPIQ=0.35`、`DEFAULT_QUOTA3/2=30`、`MIN_SHARPNESS=100`、`QUOTA3_SHARP_FLOOR=300`、`MIN_TOPIQ=3.5`、`KEYPOINT_VIS_MIN=0.3`）、`core/iso_sharpness.py`（ISO 折扣）、`core/keypoint_detector.py`（头部 Tenengrad 0–1000）。实施前须确认照搬对象的**确切 commit 与所采用算法模块**。
-- **算法未定义处（照搬前必须补齐，否则不叫「全套照搬」）**：
+- 参照 SuperPicky 源码 **4.6.4RC12**（子代理只读核实）；核心参数来自源码（非 README 摘要）：`core/rating_quota.py`（`W_SHARP=0.65`/`W_TOPIQ=0.35`、`DEFAULT_QUOTA3/2=30`、`MIN_SHARPNESS=100`、`QUOTA3_SHARP_FLOOR=300`、`MIN_TOPIQ=3.5`、`KEYPOINT_VIS_MIN=0.3`）、`core/iso_sharpness.py`（ISO 折扣）、`core/keypoint_detector.py`（头部 Tenengrad 0–1000）。实施前须提供**可复现的源码锁定依据：SuperPicky 源仓库准确地址 + 对应版本 commit SHA**（`4.6.4RC12` 目前只是版本名，GitHub 对该 ref 返回 No commit found）+ 三个文件的精确源码位置。
+- **照搬方式（许可义务因此不同，须先定）**：直接复制/修改 SuperPicky 代码（按 AGPL-3.0 履行义务），还是独立实现相同算法行为（许可分析不同于复制代码）？二者须明确。
+- **算法未定义处（编码前设计门禁，非编码后临时决定）**：
   1. 批次定义：一次导入 / 一个日期范围 / 按鸟种，取哪种。
   2. 新照片加入后，旧照片的批内相对排名是否重算。
   3. 并列分数的排序规则。

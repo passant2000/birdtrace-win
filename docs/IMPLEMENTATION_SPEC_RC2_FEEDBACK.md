@@ -7,7 +7,7 @@
 
 ---
 
-## 〇、v4 修订说明（维护者最终决定 + GPT 技术约束）
+## 〇、v5 修订说明（维护者最终决定 + GPT 技术约束）
 
 维护者对 GPT 审核的三点最终决定：**D5 恢复「待定+低星可选」、D7 恢复「照搬 SuperPicky V2 全套（不暂缓）」、D8 按 GPT 界定（ok）**。
 
@@ -19,7 +19,7 @@
 
 ---
 
-## 一、决策状态（v4 定稿）
+## 一、决策状态（v5 定稿）
 
 - **D1 · 查重取舍** = **A（批准）**：组内任意一张有 pick 即视为「已处理」移出「未取舍」；术语用「已处理」避免 pending 被误读为最终决定。
 - **D2 · 图鉴** = **③ 保留**：无公开照片的鸟种正常进入图鉴；有合格照片则选代表照。
@@ -46,7 +46,7 @@
 
 ---
 
-## 三、14 项规格（v4）
+## 三、14 项规格（v5）
 
 ### 1. 查重取舍「未取舍」口径（D1=A）
 - 方案：组内任意一张有 pick 即「已处理」移出「未取舍」；全无标记算未处理；「全部不要」仍属已处理。术语「已处理」。
@@ -72,6 +72,7 @@
   - `pending`：允许作代表照，**仅限代表照用途**（是对上站规则的明确例外）。
   - 1–2★：允许作代表照，**仅限代表照用途**。
   - `reject`：任何情况都不得作代表照。
+  - **判断顺序（`reject` 最高优先级）**：先 `reject` 排除 → 再其他 pick 状态 → 再星级与上站规则；一张照片同时存在低星/keep 等状态时，`reject` 优先于一切，绝不因满足其他条件绕过 `reject`。
   - 整种无符合上述准入规则的照片：使用占位图。
 - 占位图渲染（须补，已核实现状）：`_card_html()`（`static_site.py` L569）在 `best` 为空时生成 `images/.256.webp`（无效路径），无占位图回退；须补「best 为空 → 占位图」渲染分支，图鉴卡片/生涯清单缩略图走同一占位图。
 - 文件：`app/db.py`（species 聚合纳入无照片鸟种）、`app/core/static_site.py`（`_card_html` 占位图）、`assets/templates/site/*`。验证：断言更新 + 真实数据核对占位图数量 + 占位图截图。
@@ -95,8 +96,9 @@
 
 ### 10. 自动评星（照搬 SuperPicky V2 全套，D7）
 - 现状/根因：`aesthetic`=整图 TOPIQ（已核实）、`sharpness`=SuperPicky 同源 Tenengrad+ISO 折扣但缺眼点（已核实为整框回退）、`rating`=人工星；鸟迹缺关键点检测模型（眼点/可见度来源）。
-- **版本依据（照搬对象须先钉死，不能以「V2」笼统指代）**：以 SuperPicky 源码 **4.6.4RC12** 为参照（子代理只读核实），核心参数来自源码 `core/rating_quota.py`（`W_SHARP=0.65`/`W_TOPIQ=0.35`、`DEFAULT_QUOTA3/2=30`、`MIN_SHARPNESS=100`、`QUOTA3_SHARP_FLOOR=300`、`MIN_TOPIQ=3.5`、`KEYPOINT_VIS_MIN=0.3`）+ `core/iso_sharpness.py`（ISO 折扣）+ `core/keypoint_detector.py`（头部 Tenengrad 归一化 0–1000）。**实施前须确认照搬对象的确切 commit 与所采用的算法模块，不得仅凭 README 摘要当作完整算法。**
-- **算法未定义处（照搬前必须补齐工程定义，否则不叫「全套照搬」）**：
+- **版本依据（照搬对象须先钉死，不能以「V2」笼统指代）**：以 SuperPicky 源码 **4.6.4RC12** 为参照（子代理只读核实），核心参数来自源码 `core/rating_quota.py`（`W_SHARP=0.65`/`W_TOPIQ=0.35`、`DEFAULT_QUOTA3/2=30`、`MIN_SHARPNESS=100`、`QUOTA3_SHARP_FLOOR=300`、`MIN_TOPIQ=3.5`、`KEYPOINT_VIS_MIN=0.3`）+ `core/iso_sharpness.py`（ISO 折扣）+ `core/keypoint_detector.py`（头部 Tenengrad 归一化 0–1000）。**实施前须提供可复现的源码锁定依据：SuperPicky 源仓库准确地址、对应版本的 commit SHA（`4.6.4RC12` 目前只是版本名，GitHub 对该 ref 返回 No commit found，不能独立复核）、以及 `rating_quota.py`/`iso_sharpness.py`/`keypoint_detector.py` 的精确源码位置。**
+- **照搬方式（许可义务因此不同，须先定）**：是「直接复制/修改 SuperPicky 代码」（须按 AGPL-3.0 履行相应义务），还是「独立实现相同算法行为」（许可分析不能简单等同于复制代码）？二者必须明确，再据此确定许可证义务。
+- **算法未定义处（编码前设计门禁，非编码后临时决定）**——以下 6 项直接改变最终评星结果，须在编码前出设计结论：
   1. 批次定义：一次导入 / 一个日期范围 / 按鸟种，取哪种？
   2. 新照片加入后，旧照片的批内相对排名是否重算？结果是否变动？
   3. 并列分数的排序规则。
@@ -126,11 +128,12 @@
 
 ### 14. 选片「唯一照片」防误标/误删保护（新增，维护者拍板口径）
 - 现状/根因：`remove_photo()`（`app/db.py` L2245）直接删识别记录/EXIF/标签关联/照片行，**无唯一鸟种照片保护**；标「不要」本身不删库，但删除会让「某鸟种唯一一张」从生涯清单消失（生涯清单按现存记录推导）。
-- **删除入口盘点（已核实，共 3 处 UI 调 `remove_photo`）**：`app/ui/dup_dialog.py:1901`、`app/ui/viewer.py:1080`、`app/ui/timeline/select_bar.py:730`（另有 db 层定义）。**判断须收敛到统一删除业务路径（`remove_photo` 层或统一封装），所有入口走同一套判断与确认，避免漏网。**
+- **删除入口盘点（已核实，共 3 处 UI 调 `remove_photo`）**：`app/ui/dup_dialog.py:1901`、`app/ui/viewer.py:1080`、`app/ui/timeline/select_bar.py:730`（另有 db 层定义）。判断须收敛到统一删除业务路径（`remove_photo` 层或统一封装），所有入口走同一套判断与确认。
+- **标记入口盘点（`pick` 修改入口，非删除入口，已核实）**：`app/ui/viewer.py:716/732`、`app/ui/cull_dialog.py:413`、`app/ui/dup_dialog.py`（多处）、`app/ui/compare_dialog.py:237`、`app/ui/timeline/select_bar.py:412/1364`、`app/ui/auto_cull_dialog.py:585`（批量）、`app/core/mark_undo.py:236`（撤销）。误标保护须覆盖**用户主动打标入口**（viewer/cull_dialog/dup_dialog/compare_dialog/select_bar）；批量操作（auto_cull_dialog/mark_undo）另定策略。
 - 触发：打「不要/待定」时（keep 不触发），以及「删除照片」时（隔离区移入暂不触发）。
 - 判断口径：按该照片识别鸟种（rank=1 的 `eff_code`）对**不同 `photo_id` 去重计数** == 1（一张照片可能有多条识别记录，不数 `records` 行）。
 - 提醒：弹「这是 [鸟种名] 在库里的唯一一张照片，标不要/待定（或删除）后该鸟种将没有可用照片，确定吗？」（确定/取消），取消则不落标/不删除。
-- 原子性：检查与删除之间须防数据状态变化导致的误删（判断→确认→执行用同一事务/再校验）。
+- 原子性（不在事务里弹窗等用户）：① 先查询生成唯一照片风险提示；② 用户确认后，在落标/删除事务内**重新校验**；③ 数据状态已变化则重新判断或中止；④ 校验通过才真正落标/删除。
 - 文件：`app/db.py`（唯一照片去重计数查询 + `remove_photo` 统一保护）、`app/ui/dup_dialog.py`、`app/ui/viewer.py`、`app/ui/timeline/select_bar.py`（三入口接入）、`tools/verify_*.py`。
 - 验证：唯一照片标不要/删除 → 弹提醒且取消不执行；非唯一照片 → 不弹；**覆盖三个删除入口**；截图。
 
