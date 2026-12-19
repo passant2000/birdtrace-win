@@ -9,6 +9,8 @@
   [4] site_sync 清单只来自 gallery.json 引用集 + 固定外壳（遗留文件不进
       manifest）；引用缺失/gallery.json 损坏拒同步；普通目录兼容
   [5] 旧部署分类保护（当前/生产回滚/活动别名/最新分支/归属不明）+ 分页
+      （假列表接口按 2026-12-19 真实约束收紧：per_page 上限 25、page>=1、
+       result_info 五键、越界页空数组；含 ">25 会被拒" 反向用例）
   [6] deploy_folder 部署后清理（删除/失败/跳过）+ 状态持久化/撤下资产列表
 Cloudflare 真实旧 URL/旧部署/CDN/浏览器缓存行为未验证（需真机，见报告）。
 全部临时目录运行；不联网、不碰真实图库/真实 Cloudflare。
@@ -18,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -147,6 +150,29 @@ def make_img(path: Path, color):
     from PIL import Image
     Image.new("RGB", (96, 64), color).save(path, "JPEG", quality=82)
     return path
+
+
+def reject_list_options(page: int, per_page: int, sync_mod):
+    """假部署列表接口按 2026-12-19 真实接口实测约束拒绝非法参数：
+    per_page 上限 25、page>=1，越界一律 400 / cf 8000024 / 消息原文一致
+    （cf_list_probe.py 取证；故意硬编码 25 而不引用 sync.DEPLOY_PAGE_SIZE，
+    防止以后有人把常量调大后假接口照样全绿）。"""
+    if per_page > 25 or page < 1:
+        raise sync_mod.SyncError(
+            "Invalid list options provided. Review the `page` or "
+            "`per_page` parameter.", status=400, cf_code=8000024)
+
+
+def real_list_envelope(items: list, page: int, per_page: int) -> dict:
+    """按 2026-12-19 实测的真实语义组部署列表信封：result_info 五键
+    page/per_page/count/total_count/total_pages；越界页 200 + 空数组
+    （total_pages 保持按 total_count 计算，与实测 page=99 行为一致）。"""
+    start = (page - 1) * per_page
+    chunk = items[start:start + per_page]
+    return {"result": chunk,
+            "result_info": {"page": page, "per_page": per_page,
+                            "count": len(chunk), "total_count": len(items),
+                            "total_pages": max(1, -(-len(items) // per_page))}}
 
 
 def main() -> int:
@@ -368,19 +394,22 @@ def main() -> int:
                       for x in plan["unknown"]),
               "归属不明部署不删除并记录原因")
 
-        # 分页
+        # 分页（假接口按真实约束收紧：per_page>25 / page<1 → 400/8000024；
+        # result_info 五键按真实语义计算；越界页 200+空数组）
         calls = []
+        all_deps = [
+            {"id": "d1", "environment": "production"},
+            {"id": "d2", "environment": "preview"},
+            {"id": "d3", "environment": "preview"},
+        ]
 
         def fake_api(method, path, token, **kw):
             calls.append((method, path, kw))
-            if "page=1" in path:
-                return {"result": [
-                    {"id": "d1", "environment": "production"},
-                    {"id": "d2", "environment": "preview"},
-                ], "result_info": {"total_pages": 2, "page": 1}}
-            if "page=2" in path:
-                return {"result": [{"id": "d3", "environment": "preview"}],
-                        "result_info": {"total_pages": 2, "page": 2}}
+            m = re.search(r"/deployments\?page=(\d+)&per_page=(\d+)$", path)
+            if method == "GET" and m:
+                page, per_page = int(m.group(1)), int(m.group(2))
+                reject_list_options(page, per_page, sync)
+                return real_list_envelope(all_deps, page, per_page)
             raise AssertionError(path)
         orig_api = sync._api
         sync._api = fake_api
@@ -394,6 +423,30 @@ def main() -> int:
         check(len(calls) == 2 and "page=1" in calls[0][1]
               and "page=2" in calls[1][1] and calls[0][2].get("raw") is True,
               "分页请求带 page/per_page 且读取 raw envelope")
+        req_pp = [int(re.search(r"per_page=(\d+)", p).group(1))
+                  for _m, p, _k in calls]
+        check(bool(req_pp) and max(req_pp) <= 25,
+              f"应用发出的列表请求 per_page≤25(实测 {req_pp})")
+        # 反向用例：>25 会被假接口按真实约束拒绝（证明假接口真的在拒）
+        sync._api = fake_api
+        try:
+            try:
+                sync.list_deployments_page("acc", "tok", "proj", 1,
+                                           per_page=26)
+                check(False, "per_page=26 应被假接口拒绝")
+            except sync.SyncError as e:
+                check(e.status == 400 and e.cf_code == 8000024,
+                      f"per_page=26 → 400/8000024(实测 {e.status}/"
+                      f"{e.cf_code})")
+            try:
+                sync.list_deployments_page("acc", "tok", "proj", 0,
+                                           per_page=10)
+                check(False, "page=0 应被假接口拒绝")
+            except sync.SyncError as e:
+                check(e.status == 400 and e.cf_code == 8000024,
+                      f"page=0 → 400/8000024(实测 {e.status}/{e.cf_code})")
+        finally:
+            sync._api = orig_api
 
         # ---------- [6] deploy_folder 清理 + 状态持久化 + 失败分类 ----------
         print("[6] deploy_folder 清理/状态持久化/删除失败分类")
@@ -439,6 +492,15 @@ def main() -> int:
                  "branch": "feat", "commit_hash": "cc3"}}},
         ]
 
+        # 真实形状（2026-12-19 实测）：stages 数组用真实阶段名
+        # queued/initialize/clone_repo/build/deploy；直传生产部署
+        # aliases 为 null
+        REAL_STAGES = [{"name": "queued", "status": "active"},
+                       {"name": "initialize", "status": "idle"},
+                       {"name": "clone_repo", "status": "idle"},
+                       {"name": "build", "status": "idle"},
+                       {"name": "deploy", "status": "success"}]
+
         def fake_api2(method, path, token, **kw):
             api_calls.append((method, path, kw))
             if method == "GET" and path.endswith("upload-token"):
@@ -448,7 +510,8 @@ def main() -> int:
             if method == "GET" and path.endswith("/deployments/dep-new"):
                 return {"id": "dep-new",
                         "latest_stage": {"name": "deploy",
-                                         "status": "success"}}
+                                         "status": "success"},
+                        "stages": [dict(s) for s in REAL_STAGES]}
             if method == "POST" and path == "/pages/assets/check-missing":
                 return []
             if method == "POST" and path == "/pages/assets/upload":
@@ -458,13 +521,16 @@ def main() -> int:
             if method == "POST" and path.endswith("/deployments"):
                 return {"id": "dep-new", "environment": "production",
                         "url": "https://new.birdtrace.pages.dev",
-                        "aliases": ["https://birdtrace.pages.dev"],
+                        "aliases": None,
                         "created_on": "2026-12-16T12:00:00Z",
+                        "stages": [dict(s) for s in REAL_STAGES],
                         "deployment_trigger": {"metadata": {
                             "branch": "main", "commit_hash": "cc0"}}}
             if method == "GET" and "/deployments?" in path:
-                return {"result": dep_list,
-                        "result_info": {"total_pages": 1, "page": 1}}
+                m = re.search(r"page=(\d+)&per_page=(\d+)", path)
+                page, per_page = int(m.group(1)), int(m.group(2))
+                reject_list_options(page, per_page, sync)
+                return real_list_envelope(dep_list, page, per_page)
             if method == "DELETE":
                 return {}
             raise AssertionError(f"{method} {path}")
@@ -485,6 +551,11 @@ def main() -> int:
         deletes = [(m, p) for m, p, _ in api_calls if m == "DELETE"]
         check(len(deletes) == 1 and deletes[0][1].endswith(
             "/deployments/dep-prev-old"), "只调用目标旧部署 DELETE")
+        list_calls = [p for m, p, _ in api_calls if "/deployments?" in p]
+        check(bool(list_calls) and all(
+            int(re.search(r"per_page=(\d+)", p).group(1)) <= 25
+            for p in list_calls),
+            f"清理列表请求 per_page≤25({list_calls})")
         check(any(x["id"] == "dep-prev-latest"
                   for x in cl.get("kept", []))
               and any(x["id"] == "dep-prod-prev"
@@ -518,8 +589,10 @@ def main() -> int:
         # 删除失败（权限）→ 记为 failed，不推翻部署，状态 partial
         def fake_api_fail(method, path, token, **kw):
             if method == "GET" and "/deployments?" in path:
-                return {"result": dep_list,
-                        "result_info": {"total_pages": 1, "page": 1}}
+                m = re.search(r"page=(\d+)&per_page=(\d+)", path)
+                page, per_page = int(m.group(1)), int(m.group(2))
+                reject_list_options(page, per_page, sync)
+                return real_list_envelope(dep_list, page, per_page)
             if method == "DELETE":
                 raise sync.SyncError("Token 权限不足", status=403, cf_code=10000)
             return fake_api2(method, path, token, **kw)

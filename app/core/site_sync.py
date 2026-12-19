@@ -43,17 +43,26 @@ MAX_FILE_BYTES = 25 * 1024 * 1024        # 单文件 25MiB
 UPLOAD_BUCKET_FILES = 30                 # 单次 upload 请求文件数上限
 UPLOAD_BUCKET_BYTES = 24 * 1024 * 1024   # 单次 upload 请求 base64 总量上限
 CHECK_CHUNK = 1000                       # check-missing 单次哈希数
-DEPLOY_PAGE_SIZE = 100                   # 列出部署分页大小
+# 列出部署分页大小。2026-12-19 真实接口实测（cf_list_probe.py 取证）：
+# per_page 上限 25，26 起一律 400 / cf 8000024「Invalid list options
+# provided. Review the `page` or `per_page` parameter.」（50、100 同拒）；
+# 不带 per_page 时默认页大小也是 25。result_info 五键 page/per_page/
+# count/total_count/total_pages 实测可信，越界页返回 200 + 空数组。
+# 翻页与停止条件不变，不做 400 自动降级。
+DEPLOY_PAGE_SIZE = 25
 DEPLOY_MAX_PAGES = 500                   # 分页硬上限（防异常服务端死循环）
 # 部署状态轮询（POST deployments 后云端异步执行，须查到终态才算完成）：
 # 间隔约 3 秒、总上限 5 秒 × 60 = 300 秒；超时按「部署结果未知」处理。
 DEPLOY_POLL_INTERVAL_S = 3.0             # 轮询间隔（秒）
 DEPLOY_POLL_TIMEOUT_S = 300.0            # 轮询总上限（秒）
-# 部署阶段的官方顺序（Cloudflare Pages: queued → initialize → clone_repo →
-# upload → deploy → finalize）。成功终态 = status=="success" 且阶段不早于
+# 部署阶段顺序（2026-12-19 真实接口实测直传部署为 queued → initialize →
+# clone_repo → build → deploy，官方文档另列 finalize 为收尾阶段；实测
+# 不存在 upload 阶段）。成功终态 = status=="success" 且阶段不早于
 # deploy（防首轮轮询已进入 finalize 被误判为未完成）；任一阶段
 # failure/canceled 即失败；顺序表之外的阶段名/未知状态一律继续轮询。
-DEPLOY_STAGE_ORDER = ("queued", "initialize", "clone_repo", "upload",
+# build 与原 upload 同处第 4 位，deploy/finalize 序号不变，终态判定
+# 行为零变化。
+DEPLOY_STAGE_ORDER = ("queued", "initialize", "clone_repo", "build",
                       "deploy", "finalize")
 
 # 静态站固定外壳文件：同步清单 = gallery.json 引用到的图片 + 实际存在的
@@ -880,8 +889,8 @@ def _wait_deployment(acc: str, token: str, project: str, dep: dict,
                      tick) -> dict:
     """轮询部署详情直到终态；返回合并后的部署信息。
 
-    终态判定（按 Cloudflare 官方阶段顺序 queued → initialize →
-    clone_repo → upload → deploy → finalize）：
+    终态判定（按部署阶段顺序 queued → initialize →
+    clone_repo → build → deploy → finalize）：
     - 任一阶段 status ∈ {failure, canceled} → 立即 SyncError「云端部署
       失败」（含阶段名与状态，防早期阶段失败白等到超时）；
     - status == "success" 且阶段不早于 deploy（deploy/finalize）→ 成功；

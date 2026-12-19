@@ -28,10 +28,13 @@ mock site_sync._api 覆盖五种场景:
        fallback, 断言 project_url 与 url_source
   [18] 轮询期间 cancel_check=True → SyncCancelled（带「部署已提交」消息）
   [19] 首轮详情即 finalize/success → 立即成功（阶段顺序表）
-  [20] 早期阶段失败 upload/failure → 立即抛「云端部署失败」
+  [20] 早期阶段失败 build/failure → 立即抛「云端部署失败」
   [21] 未知阶段名 xyz/success → 不当终态，继续等到 deploy/success
   [22] 轮询 GET 前两次 500、第三次 success → 容错后成功
   [23] 轮询一直 500 → 超时抛「部署结果未知」，文案含失败次数
+  [24] 分页上限 25（2026-12-19 真实接口实测，DEPLOY_PAGE_SIZE=25）：
+       >25 条部署按 25/页多页清理成功；假列表接口按真实约束拒绝
+       per_page>25 / page<1（400/8000024），越界页 200+空数组
 注: [2] 首次部署全链的调用顺序断言已按新行为更新——部署前先 GET 项目
 信息(ensure_project)、部署后新增轮询部署详情; 原按调用索引(fa.calls[1])
 的定位改为按调用类型定位。
@@ -743,8 +746,9 @@ def main():
               and not [c for c in r2.calls if "deployments/dFz2" in c[1]
                        and c[0] == "GET"])
 
-    # [20] 早期阶段失败（upload/failure）→ 立即抛错，不等超时
-    print("[20] upload 阶段 failure")
+    # [20] 早期阶段失败（build/failure，2026-12-19 实测真实阶段名）→
+    #      立即抛错，不等超时
+    print("  [20] build 阶段 failure")
     with tempfile.TemporaryDirectory() as td:
         r = Router()
         r.add("GET", f"/pages/projects/{proj}", {"name": proj})
@@ -755,14 +759,14 @@ def main():
               {"id": "dU", "url": "u", "aliases": []})
         r.add("GET", "/deployments/dU",
               {"id": "dU",
-               "latest_stage": {"name": "upload", "status": "failure"}})
+               "latest_stage": {"name": "build", "status": "failure"}})
         ss._api = r
         try:
             ss.deploy_folder(acc, tok, proj, Path(td))
             check("[20] 早期阶段失败立即抛 SyncError", False)
         except ss.SyncError as e:
             check("[20] 早期阶段失败立即抛 SyncError",
-                  "云端部署失败" in str(e) and "upload" in str(e)
+                  "云端部署失败" in str(e) and "build" in str(e)
                   and "failure" in str(e), str(e))
         polls20 = [c for c in r.calls if tag(c[1]) == "deploy-detail:dU"]
         check("[20] 只查一次详情（不白等到超时）", len(polls20) == 1,
@@ -850,6 +854,115 @@ def main():
                   f"str(e)={str(e)!r}")
         check("[23] 失败的轮询都在上限内发生", polls23["n"] >= 2,
               str(polls23["n"]))
+
+    # [24] 分页上限 25（2026-12-19 真实接口实测，DEPLOY_PAGE_SIZE=25）：
+    #      >25 条部署按 25/页多页清理成功；假列表接口按真实约束拒绝
+    #      per_page>25 / page<1（400/8000024），越界页 200+空数组
+    print("[24] 分页上限 25: 多页清理 + 假接口拒绝非法参数")
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "a.html").write_text("<html>A</html>", encoding="utf-8")
+        # 30 条部署 = 2 条生产(当前+回滚,保留) + 28 条同分支 preview
+        # (最新 1 条保留,27 条待删)；按 25/页 → 恰 2 页
+        deps24 = []
+        for i in range(2):
+            deps24.append({"id": f"prod{i}", "environment": "production",
+                           "url": f"u-prod{i}",
+                           "created_on": f"2026-12-18T00:00:{i + 10:02d}Z",
+                           "deployment_trigger": {"metadata": {
+                               "branch": "main", "commit_hash": f"c{i}"}}})
+        for i in range(28):
+            deps24.append({"id": f"prev{i:02d}", "environment": "preview",
+                           "url": f"u-prev{i:02d}",
+                           "created_on": f"2026-12-17T00:00:{i:02d}Z",
+                           "deployment_trigger": {"metadata": {
+                               "branch": "feat", "commit_hash": f"f{i}"}}})
+        deps24.sort(key=lambda d: d["created_on"], reverse=True)  # 新→旧
+        calls24: list = []
+
+        def api24(method, path, token, **kw):
+            calls24.append((method, path, kw))
+            if method == "GET" and path.endswith("upload-token"):
+                return {"jwt": "J"}
+            if method == "GET" and path.endswith(f"/pages/projects/{proj}"):
+                return {"name": proj, "subdomain": f"{proj}.pages.dev"}
+            if method == "GET" and re.search(r"/deployments\?page=", path):
+                m = re.search(r"page=(\d+)&per_page=(\d+)", path)
+                page, per_page = int(m.group(1)), int(m.group(2))
+                if per_page > 25 or page < 1:      # 真实约束(硬编码 25)
+                    raise ss.SyncError(
+                        "Invalid list options provided. Review the `page` "
+                        "or `per_page` parameter.", status=400,
+                        cf_code=8000024)
+                start = (page - 1) * per_page
+                chunk = deps24[start:start + per_page]
+                env24 = {"success": True, "result": chunk,
+                         "result_info": {"page": page, "per_page": per_page,
+                                         "count": len(chunk),
+                                         "total_count": len(deps24),
+                                         "total_pages": max(
+                                             1, -(-len(deps24) // per_page))}}
+                return env24 if kw.get("raw") else env24["result"]
+            if method == "GET" and path.endswith("/deployments/d-new"):
+                return {"id": "d-new",
+                        "latest_stage": {"name": "deploy",
+                                         "status": "success"},
+                        "stages": [{"name": "queued", "status": "success"},
+                                   {"name": "initialize", "status": "success"},
+                                   {"name": "clone_repo", "status": "success"},
+                                   {"name": "build", "status": "success"},
+                                   {"name": "deploy", "status": "success"}]}
+            if method == "POST" and path == "/pages/assets/check-missing":
+                return [ss.file_hash(Path(td) / "a.html")]
+            if method == "POST" and path == "/pages/assets/upload":
+                return []
+            if method == "POST" and path == "/pages/assets/upsert-hashes":
+                return {}
+            if method == "POST" and path.endswith("/deployments"):
+                return {"id": "d-new", "environment": "production",
+                        "url": "https://abc123.d-new.pages.dev",
+                        "aliases": None,
+                        "created_on": "2026-12-19T00:00:00Z",
+                        "deployment_trigger": {"metadata": {
+                            "branch": "main", "commit_hash": "cnew"}}}
+            if method == "DELETE":
+                return {}
+            raise AssertionError(f"{method} {path}")
+
+        ss._api = api24
+        with fast_poll():
+            out24 = ss.deploy_folder(acc, tok, proj, Path(td))
+        cl24 = out24.get("cleanup") or {}
+        check("[24] 30 条部署按 25/页 2 页取完,清理 27 条旧预览部署",
+              cl24.get("status") == "done" and cl24.get("deleted_count") == 27
+              and cl24.get("kept_count") == 3 and cl24.get("page_count") == 2,
+              f"(status={cl24.get('status')},deleted={cl24.get('deleted_count')},"
+              f"kept={cl24.get('kept_count')},pages={cl24.get('page_count')})")
+        list_paths = [p for m, p, _k in calls24
+                      if m == "GET" and re.search(r"/deployments\?page=", p)]
+        pps = [int(re.search(r"per_page=(\d+)", p).group(1))
+               for p in list_paths]
+        check("[24] 应用列表请求恰 2 页且 per_page≤25",
+              len(list_paths) == 2 and pps == [25, 25],
+              f"(实测 {pps})")
+        for badq, tag24 in (("page=1&per_page=26", "per_page=26"),
+                            ("page=1&per_page=100", "per_page=100"),
+                            ("page=0&per_page=10", "page=0")):
+            try:
+                ss._api("GET", f"/accounts/{acc}/pages/projects/{proj}"
+                        f"/deployments?{badq}", tok, timeout=60, raw=True)
+                check(f"[24] 非法参数 {tag24} 被假接口拒绝", False)
+            except ss.SyncError as e:
+                check(f"[24] 非法参数 {tag24} 被假接口拒绝(400/8000024)",
+                      e.status == 400 and e.cf_code == 8000024,
+                      f"{e.status}/{e.cf_code}")
+        js24 = ss._api("GET", f"/accounts/{acc}/pages/projects/{proj}"
+                       f"/deployments?page=3&per_page=25", tok,
+                       timeout=60, raw=True)
+        check("[24] 越界页 200+空数组",
+              js24.get("result") == []
+              and js24.get("result_info", {}).get("count") == 0
+              and js24.get("result_info", {}).get("total_pages") == 2,
+              f"(result_info={js24.get('result_info')})")
 
     # 汇总
     print()
