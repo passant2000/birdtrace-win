@@ -877,8 +877,13 @@ def main():
           and 'addEventListener("fetch"' in sw_txt
           and "skipWaiting" in sw_txt and "clients.claim" in sw_txt,
           "sw.js 含 install/activate/fetch + skipWaiting/clients.claim")
-    check("PAGE_TIMEOUT_MS = 4000" in sw_txt and "IMG_MAX = 400" in sw_txt,
-          "sw.js 页面超时 4 秒 / 图片缓存上限 400")
+    check("PAGE_TIMEOUT_MS = 30000" in sw_txt and "IMG_MAX = 400" in sw_txt,
+          "sw.js 页面超时 30 秒 / 图片缓存上限 400")
+    check('type === "opaqueredirect"' in sw_txt
+          and "function precache(" in sw_txt and "cachePage(" in sw_txt
+          and "addAll(" not in sw_txt,
+          "sw.js 含 opaqueredirect 透传/precache( 按无后缀预缓存/"
+          "cachePage( 只回未重定向响应, 不再 addAll(")
     m_ver = re.search(r'var VER = "([^"]+)"', sw_txt)
     check(bool(m_ver and m_ver.group(1))
           and '"bt-shell-" + VER' in sw_txt and '"bt-img-" + VER' in sw_txt,
