@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import shutil
 import sys
 import sysconfig
@@ -222,13 +223,12 @@ def main() -> int:
         # 注: 脚本原有小节已编号到 [8], 新增节顺延为 [9]。
         print("[9] TOPIQ 模型署名门禁(CC BY-NC-SA 4.0)")
         lic_cc = PROJ / "packaging" / "licenses" / "CC-BY-NC-SA-4.0.txt"
-        check(lic_cc.is_file() and lic_cc.stat().st_size > 1000,
-              f"packaging/licenses/CC-BY-NC-SA-4.0.txt 存在且 >1000 字节"
-              f"({lic_cc.stat().st_size if lic_cc.is_file() else 0})")
-        lic_cc_txt = (lic_cc.read_text(encoding="utf-8")
-                      if lic_cc.is_file() else "")
-        check("Attribution-NonCommercial-ShareAlike 4.0 International"
-              in lic_cc_txt, "CC BY-NC-SA 4.0 文本含 canonical 名称")
+        lic_sha = (hashlib.sha256(lic_cc.read_bytes()).hexdigest()
+                   if lic_cc.is_file() else "")
+        check(lic_cc.is_file()
+              and lic_sha == getattr(mr, "CC_BY_NC_SA_4_0_SHA256", None),
+              f"packaging/licenses/CC-BY-NC-SA-4.0.txt 存在且 SHA-256 "
+              f"与 make_release 常量一致({lic_sha[:12]}…)")
         notice_txt = (PROJ / "NOTICE.md").read_text(encoding="utf-8")
         check("TOPIQ" in notice_txt and "CC BY-NC-SA" in notice_txt,
               "仓库 NOTICE.md 含 TOPIQ 与 CC BY-NC-SA 声明")
@@ -253,15 +253,14 @@ def main() -> int:
                   and "NOTICE.md" in err_a,
                   f"门禁自测 a: 有 onnx 无声明 → RuntimeError"
                   f"({err_a[:60] or '未抛'})")
-            # b) onnx + 合格声明 → 不抛
+            # b) onnx + 真实许可全文 + 合格声明 → 不抛
             d_b = Path(td) / "topiq_b"
             (d_b / "assets" / "models").mkdir(parents=True)
             (d_b / "assets" / "models" /
              "AestheticTOPIQ_fp16.onnx").write_bytes(b"onnx")
             (d_b / "licenses").mkdir()
-            (d_b / "licenses" / "CC-BY-NC-SA-4.0.txt").write_text(
-                "Attribution-NonCommercial-ShareAlike 4.0 International\n"
-                + "license text\n" * 100, encoding="utf-8")
+            if lic_cc.is_file():
+                shutil.copy2(lic_cc, d_b / "licenses" / "CC-BY-NC-SA-4.0.txt")
             (d_b / "NOTICE.md").write_text(
                 "### TOPIQ\n- 许可：CC BY-NC-SA 4.0\n", encoding="utf-8")
             err_b = ""
@@ -269,8 +268,26 @@ def main() -> int:
                 gate(d_b)
             except Exception as e:  # noqa: BLE001
                 err_b = repr(e)
-            check(not err_b, "门禁自测 b: 有 onnx + 合格声明 → 不抛"
+            check(not err_b, "门禁自测 b: 有 onnx + 真实许可全文 + 合格声明 → 不抛"
                   + (f"({err_b})" if err_b else ""))
+            # d) 内容错误但 >1000 字节的假许可文件 → 必须失败(SHA 把关)
+            d_d = Path(td) / "topiq_d"
+            (d_d / "assets" / "models").mkdir(parents=True)
+            (d_d / "assets" / "models" /
+             "AestheticTOPIQ_fp16.onnx").write_bytes(b"onnx")
+            (d_d / "licenses").mkdir()
+            (d_d / "licenses" / "CC-BY-NC-SA-4.0.txt").write_bytes(
+                b"not the official license text\n" * 100)
+            (d_d / "NOTICE.md").write_text(
+                "### TOPIQ\n- 许可：CC BY-NC-SA 4.0\n", encoding="utf-8")
+            err_d = ""
+            try:
+                gate(d_d)
+            except RuntimeError as e:
+                err_d = str(e)
+            check(bool(err_d) and "SHA-256" in err_d,
+                  "门禁自测 d: 假许可文件(>1000 字节但 SHA 不符) → 失败"
+                  + (f"({err_d[:60]})" if err_d else "(未抛)"))
             # c) 无 onnx → 跳过不抛
             d_c = Path(td) / "topiq_c"
             (d_c / "assets" / "models").mkdir(parents=True)

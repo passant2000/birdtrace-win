@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -28,6 +29,9 @@ from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
 DIST = PROJ / "packaging" / "dist" / "birdtrace"   # 个人包默认产物目录
+# CC BY-NC-SA 4.0 官方 legalcode.txt 的 SHA-256(整文件完整性校验)
+CC_BY_NC_SA_4_0_SHA256 = (
+    "e66c269d4819aaab34b49ef5220c4ddab6756f21bb5180761a4eb8561f2b7bbd")
 
 
 def resolve_build_layout(argv=None) -> dict:
@@ -209,7 +213,8 @@ def verify_model_attributions(dist_dir) -> None:
 
     发布包随包分发由 IQA-PyTorch 权重转换的 AestheticTOPIQ_fp16.onnx 时,
     必须同时满足:
-      (a) licenses/CC-BY-NC-SA-4.0.txt 存在且大小 > 1000 字节(许可全文);
+      (a) licenses/CC-BY-NC-SA-4.0.txt 存在且 SHA-256 与官方 legalcode.txt
+          一致(CC_BY_NC_SA_4_0_SHA256, 防截断/替换);
       (b) 包根 NOTICE.md 同时包含 "TOPIQ" 与 "CC BY-NC-SA"(署名/许可声明)。
     任一不满足 → raise RuntimeError 终止构建; 包内无该模型时跳过。
     本函数可导入调用(导入 make_release 不触发构建),
@@ -223,10 +228,9 @@ def verify_model_attributions(dist_dir) -> None:
     lic = dist / "licenses" / "CC-BY-NC-SA-4.0.txt"
     if not lic.is_file():
         problems.append("缺少 licenses/CC-BY-NC-SA-4.0.txt")
-    elif lic.stat().st_size <= 1000:
+    elif hashlib.sha256(lic.read_bytes()).hexdigest() != CC_BY_NC_SA_4_0_SHA256:
         problems.append(
-            f"licenses/CC-BY-NC-SA-4.0.txt 过小({lic.stat().st_size} 字节, "
-            "需 > 1000 字节)")
+            "licenses/CC-BY-NC-SA-4.0.txt SHA-256 不匹配(可能被截断或替换)")
     notice = dist / "NOTICE.md"
     if not notice.is_file():
         problems.append("缺少包根 NOTICE.md")

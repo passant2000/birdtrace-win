@@ -39,12 +39,11 @@
   来自上游 `cfanet_iaa_ava_res50-3cd62bb3.pth`（Hugging Face
   `chaofengc/IQA-PyTorch-Weights`，在 AVA 美学数据集训练），由
   `tools/export_aesthetic_onnx.py` 以 pyiqa/torch 机械转换导出
-  （PyTorch→ONNX opset 17，fp16 量化、输入输出保持 fp32）；转换不产生
-  新的受保护表达。
+  （PyTorch→ONNX opset 17，fp16 量化、输入输出保持 fp32）。
 - **许可**：模型权重 **CC BY-NC-SA 4.0**（非商业、署名、相同方式共享）；
   **模型文件独立按 CC BY-NC-SA 4.0 授权，不随本项目的 AGPL-3.0 覆盖**
-  （本项目源码 AGPL-3.0，模型除外）；本项目免费、非商业分发符合其
-  NonCommercial 定义。上游代码许可 PolyForm Noncommercial 1.0.0
+  （本项目源码 AGPL-3.0，模型除外）；本项目为免费、非商业分发。
+  上游代码许可 PolyForm Noncommercial 1.0.0
   （`Required Notice: Copyright (c) 2022 Chaofeng Chen`）——代码仅构建期
   使用、不随包分发，该 Required Notice 随本文件保留。
 - **署名**：IQA-PyTorch Copyright (c) 2022 Chaofeng Chen；论文
