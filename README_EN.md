@@ -85,12 +85,14 @@ personal showcase website and a printable yearbook** with one click.
   and keep/pending/reject marks; batch marking and review-queue shortcuts;
   star ratings can be **written back to the photo files** (XMP/EXIF), or
   read in from them. The culling window also offers “Auto preselect”:
-  quota-based keep / pending / reject for unstarred, unmarked photos
-  (near-duplicate same-pose shots keep only the best, other poses are
-  ranked independently, one Ctrl+Z undoes the whole batch).
+  it shares the grouping and suggestions of Dedup & cull — identical
+  files keep the earliest import, similar photos get one suggested
+  keep — with a preview before anything is applied (one Ctrl+Z undoes
+  the whole batch).
 - **Dedup & cull**: similar-looking photos side by side, group by group —
-  click to mark Drop, Enter keeps the rest and moves on; decided groups
-  stay out of the way and can be revisited.
+  click to select, Space to mark Drop, Enter keeps the rest and moves on;
+  a pairwise compare works from two photos; decided groups stay out of
+  the way and can be revisited.
 - **Life list**: browse your timeline by year and month (first-sighting
   badges), a field guide of 11,171 species (search by Chinese name /
   pinyin / scientific / English name), charts, a **year in review**
