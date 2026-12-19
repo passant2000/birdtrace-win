@@ -12,10 +12,10 @@ index 6ecf447..dcff20f 100644
  | Pillow | 13.0.0 | MIT-CMU | requirements.txt |
 diff --git a/app/core/share_video.py b/app/core/share_video.py
 new file mode 100644
-index 0000000..ca3c0a8
+index 0000000..4ef1fd6
 --- /dev/null
 +++ b/app/core/share_video.py
-@@ -0,0 +1,1514 @@
+@@ -0,0 +1,1689 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频核心合成 + 编码模块（阶段 2，2026-12-19）。
 +
@@ -126,21 +126,36 @@ index 0000000..ca3c0a8
 +    return str(v).split(".")[-1]
 +
 +
-+def _safe_unlink(path: Path, attempts: int = 3) -> bool:
-+    """删除文件(尽最大努力, 文件句柄刚释放时短暂重试)。"""
-+    for _ in range(max(1, attempts)):
++def _unlink_with_error(path: Path, attempts: int = 3) -> tuple[bool, str]:
++    """删除文件(尽最大努力, 文件句柄刚释放时短暂重试)。
++
++    返回 (是否已不存在, 最后一次失败原因)。失败不静默, 供调用方记录。
++    """
++    total = max(1, attempts)
++    last_err = ""
++    for i in range(total):
 +        try:
-+            if not path.exists():
-+                return True
++            if not os.path.lexists(str(path)):
++                return True, ""
 +            path.unlink()
-+            return True
-+        except Exception:
++            return True, ""
++        except Exception as e:
++            last_err = f"{type(e).__name__}: {e}"
 +            gc.collect()
-+            time.sleep(0.02)
++            if i + 1 < total:
++                time.sleep(0.02)
 +    try:
-+        return not path.exists()
-+    except Exception:
-+        return False
++        if not os.path.lexists(str(path)):
++            return True, ""
++    except Exception as e:
++        last_err = f"{type(e).__name__}: {e}"
++    return False, last_err or "文件仍存在"  # i18n:ok
++
++
++def _safe_unlink(path: Path, attempts: int = 3) -> bool:
++    """删除文件(兼容包装); 失败返回 False, 详情见 _unlink_with_error。"""
++    ok, _ = _unlink_with_error(path, attempts=attempts)
++    return ok
 +
 +
 +# --------------------------------------------------------------------------
@@ -798,6 +813,8 @@ index 0000000..ca3c0a8
 +        self._stopping = False
 +        self._in_stop_call = False
 +        self._state_stopped = False
++        self._stop_timed_out = False
++        self._media_cleanup_mode = ""
 +        self._cancel_requested = False
 +        self._cancelled = False
 +        self._stop_reason = ""
@@ -1182,8 +1199,11 @@ index 0000000..ca3c0a8
 +    def _on_stop_timeout(self) -> None:
 +        if self._finished:
 +            return
++        self._stop_timed_out = True
 +        self._message = "停止编码超时"  # i18n:ok
 +        self._errors.append(self._message)
++        self._errors.append(
++            "停止超时: 未确认 Recorder 进入 StoppedState")  # i18n:ok
 +        self._stop_ok = False
 +        self._finish(False, "stop_timeout", cancelled=False)
 +
@@ -1225,36 +1245,143 @@ index 0000000..ca3c0a8
 +            return  # start 尚未执行, start() 会检查 cancel_event
 +        self._begin_stop("cancelled", ok=True, cancelled=True)
 +
-+    def _finalize_output(self) -> tuple[bool, str]:
++    def _tmp_clean_state(self) -> tuple[bool, str]:
++        """临时文件当前清理状态: (是否无残留, 残留路径或空串)。"""
++        tmp = self._tmp_path
++        try:
++            if os.path.lexists(str(tmp)):
++                return False, str(tmp)
++        except Exception:
++            return False, str(tmp)
++        return True, ""
++
++    def _cleanup_tmp_file(self, context: str) -> tuple[bool, str, str]:
++        """删除临时文件并记录失败(不静默吞)。
++
++        返回 (清理完成, 残留路径或空串, 失败说明或空串)。
++        """
++        ok, detail = _unlink_with_error(self._tmp_path)
++        if ok:
++            return True, "", ""
++        leftover = str(self._tmp_path)
++        err = f"临时文件清理失败({context}): {leftover}"  # i18n:ok
++        if detail:
++            err += f" ({detail})"
++        self._errors.append(err)
++        return False, leftover, err
++
++    def _finalize_output(self) -> tuple[bool, str, bool, str]:
++        """落定输出文件; 返回 (ok, message, cleanup_complete, tmp_leftover)。
++
++        · 成功: os.replace 原子落定, 临时文件随之消失;
++        · 失败/取消: 删除临时文件, 删除失败明确记录在 errors/message;
++        · 目标路径已存在时拒绝覆盖(保留原文件, 删除临时文件)。
++        """
 +        tmp = self._tmp_path
 +        out = self._output_path
++
++        def _fail(base_message: str,
++                  context: str) -> tuple[bool, str, bool, str]:
++            clean, leftover, cleanup_err = self._cleanup_tmp_file(context)
++            message = base_message
++            if cleanup_err:
++                message = (f"{message}；{cleanup_err}" if message
++                           else cleanup_err)
++            return False, message, clean, leftover
++
 +        if self._cancelled or not self._final_ok:
-+            _safe_unlink(tmp)
-+            return False, ("" if self._cancelled else self._message)
++            if self._cancelled:
++                base, context = "", "取消"  # i18n:ok
++            else:
++                base, context = str(self._message or ""), "编码未成功"  # i18n:ok
++            return _fail(base, context)
 +        if self._sent < self._total:
 +            self._message = f"编码未完成: 已送 {self._sent}/{self._total} 帧"  # i18n:ok
-+            _safe_unlink(tmp)
-+            return False, self._message
++            return _fail(self._message, "编码未完成")  # i18n:ok
 +        try:
 +            exists = tmp.exists()
 +        except Exception:
 +            exists = False
-+        if not exists or tmp.stat().st_size <= 0:
++        size = 0
++        if exists:
++            try:
++                size = tmp.stat().st_size
++            except Exception:
++                size = 0
++        if not exists or size <= 0:
 +            self._message = f"编码输出无效: {tmp}"  # i18n:ok
-+            _safe_unlink(tmp)
-+            return False, self._message
++            return _fail(self._message, "输出无效")  # i18n:ok
++        try:
++            out_exists = os.path.lexists(str(out))
++        except Exception:
++            out_exists = True
++        if out_exists:
++            self._message = f"输出文件已存在，拒绝覆盖: {out}"  # i18n:ok
++            return _fail(self._message, "目标已存在")  # i18n:ok
 +        try:
 +            os.replace(str(tmp), str(out))
 +        except Exception as e:
 +            self._message = (f"输出文件落定失败: "  # i18n:ok
 +                             f"{type(e).__name__}: {e}")
-+            _safe_unlink(tmp)
-+            return False, self._message
-+        return True, ""
++            return _fail(self._message, "落定失败")  # i18n:ok
++        clean, leftover = self._tmp_clean_state()
++        if not clean:
++            err = f"输出落定后临时文件仍残留: {leftover}"  # i18n:ok
++            self._errors.append(err)
++            self._message = err
++            return False, err, False, leftover
++        return True, "", True, ""
++
++    def _build_result(self, *, ok: bool, message: str,
++                      cleanup_complete: bool, tmp_leftover: str,
++                      cleanup_ident: int, thread_is_worker: bool,
++                      destroyed_in_worker: bool,
++                      extra_error: str | None = None) -> dict:
++        errors = list(self._errors)
++        if extra_error:
++            errors.append(extra_error)
++        return {
++            "ok": bool(ok),
++            "cancelled": bool(self._cancelled),
++            "path": str(self._output_path) if ok else "",
++            "message": "" if ok else message,
++            "reason": self._stop_reason,
++            "sent": self._sent,
++            "total": self._total,
++            "worker_ident": self._worker_ident,
++            "main_ident": self.main_ident,
++            "cleanup_ident": cleanup_ident,
++            "thread_is_worker": bool(thread_is_worker),
++            "created_in_worker": bool(self._created_in_worker),
++            "destroyed_in_worker": bool(destroyed_in_worker),
++            "destroy_events": list(self._destroy_log),
++            "ready_count": self._ready_count,
++            "backpressure_retries": self._backpressure_retries,
++            "errors": errors,
++            "state_stopped": bool(self._state_stopped),
++            "stop_confirmed": bool(self._state_stopped),
++            "stop_timed_out": bool(self._stop_timed_out),
++            "media_cleanup": str(self._media_cleanup_mode),
++            "cleanup_complete": bool(cleanup_complete),
++            "tmp_leftover": str(tmp_leftover),
++            "state_history": list(self._state_history),
++        }
++
++    def _quit_and_emit_done(self) -> None:
++        if self.thread_ref is not None:
++            try:
++                self.thread_ref.quit()
++            except Exception:
++                pass
++        try:
++            self.done.emit()
++        except Exception:
++            pass
 +
 +    @Slot()
 +    def _deferred_cleanup(self) -> None:
 +        cleanup_ident = threading.get_ident()
++        deferred = False
 +        try:
 +            for attr in ("_first_ready_timer", "_send_timer", "_stop_timer",
 +                         "_watchdog", "_cleanup_timer"):
@@ -1267,6 +1394,38 @@ index 0000000..ca3c0a8
 +                        timer.deleteLater()
 +                    except Exception:
 +                        pass
++
++            # 停止超时且未确认 StoppedState: 不得把仍在活动的 Recorder 当成
++            # 已停止对象做同步 detach/销毁; 保留 Python 引用, 交给 worker 线程
++            # deleteLater 异步销毁, 下一轮事件循环确认销毁后再落定结果。
++            timeout_unconfirmed = bool(self._stop_timed_out
++                                       and not self._state_stopped)
++            if timeout_unconfirmed:
++                self._media_cleanup_mode = "deleteLater"
++                for label, obj in (("videoFrameInput", self.vfi),
++                                   ("recorder", self.rec),
++                                   ("session", self.session)):
++                    if obj is None:
++                        continue
++                    try:
++                        obj.deleteLater()
++                    except Exception as e:
++                        self._errors.append(f"{label}.deleteLater(): {e}")
++                self._pending_frame = None
++                if self._composer is not None:
++                    try:
++                        self._composer.close()
++                    except Exception:
++                        pass
++                    self._composer = None
++                # 0ms 单发定时器在本线程事件循环触发: 此时 deleteLater 的
++                # DeferredDelete 事件已由 Qt 处理, 再读取销毁诊断并落定结果
++                # (不阻塞 GUI, 不无限等待/重试)。
++                QTimer.singleShot(0, self._complete_timeout_cleanup)
++                deferred = True
++                return
++
++            self._media_cleanup_mode = "detached"
 +            if self.session is not None:
 +                try:
 +                    self.session.setVideoFrameInput(None)
@@ -1292,70 +1451,86 @@ index 0000000..ca3c0a8
 +            # 上面已调度各定时器在 worker 线程内 deleteLater, 引用保留到 worker
 +            # 对象在 worker 线程销毁时一并释放, 不跨线程销毁。
 +
-+            ok, message = self._finalize_output()
++            ok, message, cleanup_complete, tmp_leftover = \
++                self._finalize_output()
 +            destroyed_in_worker = (
 +                len(self._destroy_log) >= 3
 +                and all(ident == cleanup_ident
 +                        for _, ident in self._destroy_log))
-+            self.result = {
-+                "ok": bool(ok),
-+                "cancelled": bool(self._cancelled),
-+                "path": str(self._output_path) if ok else "",
-+                "message": "" if ok else message,
-+                "reason": self._stop_reason,
-+                "sent": self._sent,
-+                "total": self._total,
-+                "worker_ident": self._worker_ident,
-+                "main_ident": self.main_ident,
-+                "cleanup_ident": cleanup_ident,
-+                "thread_is_worker": bool(
++            self.result = self._build_result(
++                ok=ok, message=message,
++                cleanup_complete=cleanup_complete,
++                tmp_leftover=tmp_leftover,
++                cleanup_ident=cleanup_ident,
++                thread_is_worker=bool(
 +                    self.thread_ref is not None
 +                    and self.thread_ref.isCurrentThread()),
-+                "created_in_worker": bool(self._created_in_worker),
-+                "destroyed_in_worker": bool(destroyed_in_worker),
-+                "destroy_events": list(self._destroy_log),
-+                "ready_count": self._ready_count,
-+                "backpressure_retries": self._backpressure_retries,
-+                "errors": list(self._errors),
-+                "state_stopped": bool(self._state_stopped),
-+                "state_history": list(self._state_history),
-+            }
++                destroyed_in_worker=destroyed_in_worker)
 +        except Exception:
 +            try:
-+                ok, message = self._finalize_output()
++                ok, message, cleanup_complete, tmp_leftover = \
++                    self._finalize_output()
 +            except Exception:
 +                ok, message = False, self._message or "编码清理失败"  # i18n:ok
-+            self.result = {
-+                "ok": False,
-+                "cancelled": bool(self._cancelled),
-+                "path": "",
-+                "message": self._message or message or "编码清理异常",  # i18n:ok
-+                "reason": self._stop_reason,
-+                "sent": self._sent,
-+                "total": self._total,
-+                "worker_ident": self._worker_ident,
-+                "main_ident": self.main_ident,
-+                "cleanup_ident": cleanup_ident,
-+                "thread_is_worker": False,
-+                "created_in_worker": bool(self._created_in_worker),
-+                "destroyed_in_worker": False,
-+                "destroy_events": list(self._destroy_log),
-+                "ready_count": self._ready_count,
-+                "backpressure_retries": self._backpressure_retries,
-+                "errors": list(self._errors) + [traceback.format_exc()],
-+                "state_stopped": bool(self._state_stopped),
-+                "state_history": list(self._state_history),
-+            }
++                cleanup_complete, tmp_leftover = self._tmp_clean_state()
++            self.result = self._build_result(
++                ok=False,
++                message=(self._message or message or "编码清理异常"),  # i18n:ok
++                cleanup_complete=cleanup_complete,
++                tmp_leftover=tmp_leftover,
++                cleanup_ident=cleanup_ident,
++                thread_is_worker=False,
++                destroyed_in_worker=False,
++                extra_error=traceback.format_exc())
 +        finally:
-+            if self.thread_ref is not None:
-+                try:
-+                    self.thread_ref.quit()
-+                except Exception:
-+                    pass
++            if not deferred:
++                self._quit_and_emit_done()
++
++    @Slot()
++    def _complete_timeout_cleanup(self) -> None:
++        """停止超时分支第二阶段: deleteLater 事件已在 worker 线程处理后落定。"""
++        cleanup_ident = threading.get_ident()
++        try:
++            # 媒体 C++ 对象已由 DeferredDelete 在 worker 线程销毁; 这里只释放
++            # Python 包装引用, 不跨线程同步销毁。
++            self.session = None
++            self.rec = None
++            self.vfi = None
++            self._pending_frame = None
++            gc.collect()
++            ok, message, cleanup_complete, tmp_leftover = \
++                self._finalize_output()
++            destroyed_in_worker = (
++                len(self._destroy_log) >= 3
++                and all(ident == cleanup_ident
++                        for _, ident in self._destroy_log))
++            self.result = self._build_result(
++                ok=ok, message=message,
++                cleanup_complete=cleanup_complete,
++                tmp_leftover=tmp_leftover,
++                cleanup_ident=cleanup_ident,
++                thread_is_worker=bool(
++                    self.thread_ref is not None
++                    and self.thread_ref.isCurrentThread()),
++                destroyed_in_worker=destroyed_in_worker)
++        except Exception:
 +            try:
-+                self.done.emit()
++                ok, message, cleanup_complete, tmp_leftover = \
++                    self._finalize_output()
 +            except Exception:
-+                pass
++                ok, message = False, self._message or "编码清理失败"  # i18n:ok
++                cleanup_complete, tmp_leftover = self._tmp_clean_state()
++            self.result = self._build_result(
++                ok=False,
++                message=(self._message or message or "编码清理异常"),  # i18n:ok
++                cleanup_complete=cleanup_complete,
++                tmp_leftover=tmp_leftover,
++                cleanup_ident=cleanup_ident,
++                thread_is_worker=False,
++                destroyed_in_worker=False,
++                extra_error=traceback.format_exc())
++        finally:
++            self._quit_and_emit_done()
 +
 +
 +# --------------------------------------------------------------------------
@@ -3295,10 +3470,10 @@ index fb4d296..1ecb15c 100644
                  dlgs.append(("export", ExportDialog(lib, win)))
 diff --git a/tools/verify_share_video_compose.py b/tools/verify_share_video_compose.py
 new file mode 100644
-index 0000000..24ae646
+index 0000000..ff42147
 --- /dev/null
 +++ b/tools/verify_share_video_compose.py
-@@ -0,0 +1,1084 @@
+@@ -0,0 +1,1443 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频阶段2(核心合成 + 编码)验证。
 +
@@ -3317,7 +3492,12 @@ index 0000000..24ae646
 +    ⑧ 取消后临时文件清理(无最终文件/无 .part.mp4、线程退出);
 +    ⑨ Watchdog 超时走 _begin_stop(recorder 进入 StoppedState、无 .part.mp4、
 +       stop_reason=watchdog_timeout) + QTimer/worker/媒体对象销毁线程亲和性;
-+    ⑩ 停止超时兜底(STOP_TIMEOUT_MS)仍有效(rec.stop 不达 StoppedState 时)。
++    ⑩ 停止超时兜底(STOP_TIMEOUT_MS)仍有效(Fake Recorder 不达 StoppedState,
++       标记为模拟; 真实 QMediaRecorder 拒绝停止的系统级行为未验证);
++    ⑪ 停止超时资源处置: Fake 媒体 + 真实 QThread deleteLater, 断言媒体销毁
++       线程=worker、清理失败记录 cleanup_complete=False/tmp_leftover;
++       正常完成/取消/watchdog/stop_timeout 四条路径资源生命周期分别断言;
++    ⑫ 编码输出目标文件已存在时拒绝覆盖(原文件不变/无 .part.mp4 残留)。
 +
 +用法:
 +  QT_QPA_PLATFORM=offscreen <venv>/Scripts/python.exe -X utf8 -B \
@@ -3346,7 +3526,7 @@ index 0000000..24ae646
 +except Exception:
 +    pass
 +
-+from PySide6.QtCore import QEventLoop, QObject, QUrl, Signal  # noqa: E402
++from PySide6.QtCore import QEventLoop, QObject, QTimer, QUrl, Signal  # noqa: E402
 +from PySide6.QtGui import QImage  # noqa: E402
 +from PySide6.QtWidgets import QApplication  # noqa: E402
 +
@@ -3593,6 +3773,22 @@ index 0000000..24ae646
 +          and all(ident == worker_ident for _, ident in destroy_events),
 +          f"{label}: 媒体对象无跨线程销毁 "
 +          f"(destroy_events={destroy_events})")
++
++
++def check_media_destroyed_signal(life: dict, res: dict, label: str) -> None:
++    """显式断言媒体对象 destroyed 信号记录的线程 == worker 线程。
++
++    destroyed_ident 来自 destroyed 信号的 threading.get_ident(), 不是只查
++    thread() 返回值。
++    """
++    media = life.get("media") or {}
++    worker_ident = res.get("worker_ident")
++    got = {k: (media.get(k) or {}).get("destroyed_ident")
++           for k in ("session", "recorder", "videoFrameInput")}
++    check(all(v is not None and v == worker_ident
++              for v in got.values()),
++          f"{label}: destroyed 信号记录媒体实际销毁线程 == "
++          f"worker({worker_ident}): {got}")
 +
 +
 +# --------------------------------------------------------------------------
@@ -4007,7 +4203,8 @@ index 0000000..24ae646
 +    comp.close()
 +
 +    # ======================================================================
-+    print("\n[7] 编码 H.264 MP4(独立 QThread / 回读时长 / 可删除 / 无音轨)")
++    print("\n[7] 真实 Qt 媒体对象正常完成编码 H.264 MP4(StoppedState / "
++          "销毁线程 / 临时文件清理 / 回读时长 / 可删除 / 无音轨)")
 +    # ======================================================================
 +    enc_dir = tmp / "encode"
 +    enc_dir.mkdir(parents=True, exist_ok=True)
@@ -4033,6 +4230,22 @@ index 0000000..24ae646
 +          f"finished 信号携带最终路径 {ev['finished'][:1]}")
 +    res = dict(enc.last_result or {})
 +    main_ident = threading.get_ident()
++    check(res.get("state_stopped") is True
++          and "StoppedState" in (res.get("state_history") or [])
++          and res.get("stop_confirmed") is True
++          and res.get("stop_timed_out") is False,
++          f"正常完成: 已确认 StoppedState (state_stopped="
++          f"{res.get('state_stopped')}, stop_confirmed="
++          f"{res.get('stop_confirmed')}, stop_timed_out="
++          f"{res.get('stop_timed_out')}, "
++          f"state_history={res.get('state_history')})")
++    check(res.get("cleanup_complete") is True
++          and res.get("tmp_leftover") == ""
++          and res.get("media_cleanup") == "detached",
++          f"正常完成: 临时文件清理完成且走统一 detach 清理 "
++          f"(cleanup_complete={res.get('cleanup_complete')}, "
++          f"tmp_leftover={res.get('tmp_leftover')!r}, "
++          f"media_cleanup={res.get('media_cleanup')!r})")
 +    check(res.get("worker_ident") is not None
 +          and res.get("worker_ident") != main_ident
 +          and res.get("thread_is_worker") is True
@@ -4051,6 +4264,7 @@ index 0000000..24ae646
 +          "编码完成后线程已退出")
 +    life_ok = wait_lifecycle(app, enc)
 +    check_lifecycle_affinity(life_ok, res, main_ident, "正常完成")
++    check_media_destroyed_signal(life_ok, res, "正常完成")
 +
 +    raw = out_path.read_bytes() if out_path.exists() else b""
 +    check(len(raw) > 5000 and b"ftyp" in raw[:64],
@@ -4061,6 +4275,10 @@ index 0000000..24ae646
 +          "视频编码为 H.264 (avc1 采样描述 + avcC 配置)")
 +    check(b"soun" not in raw and b"mp4a" not in raw,
 +          "无音轨(无 soun handler / mp4a 采样描述)")
++    part_path = enc_dir / "share.mp4.part.mp4"
++    check(out_path.is_file() and not part_path.exists(),
++          f"正常完成后临时 .part.mp4 已清理且成品存在 "
++          f"(out={out_path.is_file()}, part={part_path.exists()})")
 +
 +    # 先拷贝再立即删原文件(证明可删除), 回读拷贝后删拷贝
 +    copy_path = enc_dir / "readback_copy.mp4"
@@ -4163,6 +4381,18 @@ index 0000000..24ae646
 +          and res2.get("created_in_worker") is True
 +          and res2.get("destroyed_in_worker") is True,
 +          "取消路径媒体对象仍在 worker 线程创建/销毁")
++    check(res2.get("state_stopped") is True
++          and res2.get("stop_confirmed") is True
++          and res2.get("stop_timed_out") is False
++          and res2.get("cleanup_complete") is True
++          and res2.get("tmp_leftover") == ""
++          and res2.get("media_cleanup") == "detached",
++          f"取消路径: 已确认 StoppedState, cleanup_complete=True, "
++          f"tmp_leftover='', media_cleanup='detached' "
++          f"(state_stopped={res2.get('state_stopped')}, "
++          f"cleanup_complete={res2.get('cleanup_complete')}, "
++          f"tmp_leftover={res2.get('tmp_leftover')!r}, "
++          f"media_cleanup={res2.get('media_cleanup')!r})")
 +    check(not canc_out.exists(), "取消后不生成最终输出文件")
 +    left2 = list(canc_dir.iterdir())
 +    check(left2 == [],
@@ -4171,6 +4401,7 @@ index 0000000..24ae646
 +          "取消后编码线程已退出")
 +    life_cancel = wait_lifecycle(app, enc2)
 +    check_lifecycle_affinity(life_cancel, res2, main_ident, "用户取消")
++    check_media_destroyed_signal(life_cancel, res2, "用户取消")
 +
 +    # ======================================================================
 +    print("\n[9] Watchdog 超时走 _begin_stop(停止流程) + 生命周期亲和性")
@@ -4225,6 +4456,17 @@ index 0000000..24ae646
 +          and "StoppedState" in (res_wd.get("state_history") or []),
 +          f"recorder 进入 StoppedState "
 +          f"(state_history={res_wd.get('state_history')})")
++    check(res_wd.get("stop_confirmed") is True
++          and res_wd.get("stop_timed_out") is False
++          and res_wd.get("cleanup_complete") is True
++          and res_wd.get("tmp_leftover") == ""
++          and res_wd.get("media_cleanup") == "detached",
++          f"Watchdog 路径: 已确认 StoppedState, cleanup_complete=True, "
++          f"tmp_leftover='', media_cleanup='detached' "
++          f"(stop_confirmed={res_wd.get('stop_confirmed')}, "
++          f"cleanup_complete={res_wd.get('cleanup_complete')}, "
++          f"tmp_leftover={res_wd.get('tmp_leftover')!r}, "
++          f"media_cleanup={res_wd.get('media_cleanup')!r})")
 +    check(0 <= int(res_wd.get("sent") or 0)
 +          < int(res_wd.get("total") or 0),
 +          f"超时停止时已送 {res_wd.get('sent')}/"
@@ -4238,10 +4480,15 @@ index 0000000..24ae646
 +          "Watchdog 超时后编码线程已退出")
 +    life_wd = wait_lifecycle(app, enc_wd)
 +    check_lifecycle_affinity(life_wd, res_wd, main_ident, "Watchdog 超时")
++    check_media_destroyed_signal(life_wd, res_wd, "Watchdog 超时")
 +
 +    # ======================================================================
-+    print("\n[10] 停止超时兜底(STOP_TIMEOUT_MS)仍有效")
++    print("\n[10] 停止超时兜底(STOP_TIMEOUT_MS)仍有效 "
++          "[模拟: Fake Recorder/Session, 不进入 StoppedState]")
 +    # ======================================================================
++    sim = {"vfi_calls": [], "recorder_calls": [], "delete_later": [],
++           "destroyed": []}
++
 +    class _StuckRecorder(QObject):
 +        recorderStateChanged = Signal(object)
 +        errorOccurred = Signal(object, str)
@@ -4250,6 +4497,9 @@ index 0000000..24ae646
 +            super().__init__()
 +            self.stop_calls = 0
 +            self.state = "RecordingState"
++            self.destroyed.connect(
++                lambda *_: sim["destroyed"].append(
++                    ("recorder", threading.get_ident())))
 +
 +        def recorderState(self):
 +            return self.state
@@ -4257,16 +4507,28 @@ index 0000000..24ae646
 +        def stop(self):
 +            self.stop_calls += 1   # 不进入 StoppedState, 等待 stop_timer
 +
++        def deleteLater(self):
++            sim["delete_later"].append("recorder")
++            return super().deleteLater()
++
 +    class _FakeSession(QObject):
 +        def __init__(self):
 +            super().__init__()
 +            self.vfi_calls = []
++            self.destroyed.connect(
++                lambda *_: sim["destroyed"].append(
++                    ("session", threading.get_ident())))
 +
 +        def setVideoFrameInput(self, v):
 +            self.vfi_calls.append(v)
++            sim["vfi_calls"].append(v)
 +
 +        def setRecorder(self, r):
-+            pass
++            sim["recorder_calls"].append(r)
++
++        def deleteLater(self):
++            sim["delete_later"].append("session")
++            return super().deleteLater()
 +
 +    st_dir = tmp / "stop_timeout"
 +    st_dir.mkdir(parents=True, exist_ok=True)
@@ -4304,17 +4566,289 @@ index 0000000..24ae646
 +          f"停止超时兜底触发: reason={w._stop_reason!r} "
 +          f"message={w._message!r}")
 +    st_snap = {k: w.result.get(k)
-+               for k in ("reason", "ok", "state_stopped", "message")}
++               for k in ("reason", "ok", "state_stopped",
++                         "stop_confirmed", "stop_timed_out",
++                         "media_cleanup", "cleanup_complete",
++                         "tmp_leftover", "message")}
 +    check(st_snap.get("reason") == "stop_timeout"
 +          and st_snap.get("ok") is False
 +          and st_snap.get("state_stopped") is False,
 +          f"兜底结果: reason=stop_timeout, ok=False, "
 +          f"state_stopped=False ({st_snap})")
++    check(st_snap.get("stop_confirmed") is False
++          and st_snap.get("stop_timed_out") is True
++          and st_snap.get("media_cleanup") == "deleteLater",
++          f"停止超时状态显式区分: stop_confirmed=False, "
++          f"stop_timed_out=True, media_cleanup='deleteLater' ({st_snap})")
++    check(st_snap.get("cleanup_complete") is True
++          and st_snap.get("tmp_leftover") == "",
++          f"停止超时临时文件清理结果: cleanup_complete=True, "
++          f"tmp_leftover='' ({st_snap})")
++    check(sim["recorder_calls"] == [] and sim["vfi_calls"] == [None],
++          f"超时清理未把活动 Recorder 当已停止对象 detach: "
++          f"setRecorder calls={sim['recorder_calls']}, "
++          f"setVideoFrameInput calls={sim['vfi_calls']}")
++    check(sorted(sim["delete_later"]) == ["recorder", "session"],
++          f"超时清理通过 deleteLater 销毁 Fake 媒体对象: "
++          f"{sim['delete_later']}")
++    check(len(sim["destroyed"]) == 2
++          and all(ident == main_ident for _, ident in sim["destroyed"]),
++          f"Fake 媒体对象经 deleteLater 实际销毁(直接调用场景在线程 "
++          f"{main_ident} 事件循环): {sim['destroyed']}")
 +    st_left = sorted(p.name for p in st_dir.iterdir())
 +    check(not st_out.exists() and not st_part.exists() and st_left == [],
 +          f"停止超时兜底清理 .part.mp4/不产生成品 (剩余={st_left})")
 +    w.deleteLater()
 +    pump(app, 50)
++    print("  [未验证] 真实 QMediaRecorder 在 stop 后拒绝进入 StoppedState 的"
++          "系统级行为当前环境未复现; 本节为 Fake 模拟, 不代表真实验证。")
++
++    # ======================================================================
++    print("\n[10b] 停止超时资源处置: Fake 媒体 + 真实 QThread deleteLater "
++          "+ 活动 Recorder 占用临时文件")
++    print("      [模拟] Recorder/Session/VideoFrameInput 为 Fake QObject; "
++          "真实 QThread 与 deleteLater 生命周期")
++    # ======================================================================
++    st2_dir = tmp / "stop_timeout_thread"
++    st2_dir.mkdir(parents=True, exist_ok=True)
++    st2_out = st2_dir / "stuck_thread.mp4"
++    st2_part = st2_out.with_name(st2_out.name + sv.PART_SUFFIX)
++    sim2 = {
++        "set_vfi_calls": [],
++        "set_recorder_calls": [],
++        "delete_later": [],
++        "destroyed": [],
++        "stop_calls": 0,
++        "record_calls": 0,
++        "lock_fh": None,
++    }
++
++    class _FakeTimerVfi(QObject):
++        readyToSendVideoFrame = Signal()
++
++        def deleteLater(self):
++            sim2["delete_later"].append("videoFrameInput")
++            return super().deleteLater()
++
++        def sendVideoFrame(self, frame):
++            return False
++
++    class _FakeTimerSession(QObject):
++        def deleteLater(self):
++            sim2["delete_later"].append("session")
++            return super().deleteLater()
++
++        def setVideoFrameInput(self, v):
++            sim2["set_vfi_calls"].append(
++                "None" if v is None else "videoFrameInput")
++
++        def setRecorder(self, r):
++            sim2["set_recorder_calls"].append(
++                "None" if r is None else "recorder")
++
++    class _FakeTimerRecorder(QObject):
++        recorderStateChanged = Signal(object)
++        errorOccurred = Signal(object, str)
++
++        def __init__(self, tmp_path, holder):
++            super().__init__()
++            self._tmp_path = tmp_path
++            self._holder = holder
++
++        def recorderState(self):
++            return "RecordingState"
++
++        def record(self):
++            sim2["record_calls"] += 1
++            # 进入停止流程(模拟 watchdog/外部停止), 但不发出 StoppedState
++            self._holder["worker"]._begin_stop(
++                "watchdog_timeout", ok=False)
++
++        def stop(self):
++            sim2["stop_calls"] += 1
++            # 模拟活动 Recorder 仍占用 .part.mp4: 写入并保持句柄打开
++            self._tmp_path.parent.mkdir(parents=True, exist_ok=True)
++            self._tmp_path.write_bytes(b"active-recorder-still-writing")
++            if sim2["lock_fh"] is None:
++                sim2["lock_fh"] = open(self._tmp_path, "r+b")
++
++        def deleteLater(self):
++            sim2["delete_later"].append("recorder")
++            return super().deleteLater()
++
++    holder = {}
++    orig_create_media = sv._EncodeWorker._create_media
++
++    def fake_create_media(worker):
++        holder["worker"] = worker
++        sess = _FakeTimerSession()
++        rec = _FakeTimerRecorder(worker._tmp_path, holder)
++        vfi = _FakeTimerVfi()
++        sess.setRecorder(rec)
++        sess.setVideoFrameInput(vfi)
++        for label, obj in (("session", sess),
++                           ("recorder", rec),
++                           ("videoFrameInput", vfi)):
++            obj.destroyed.connect(
++                lambda *_, _l=label: sim2["destroyed"].append(
++                    (_l, threading.get_ident())))
++        return sess, rec, vfi
++
++    orig_stop_ms2 = sv.STOP_TIMEOUT_MS
++    sv.STOP_TIMEOUT_MS = 120
++    sv._EncodeWorker._create_media = fake_create_media
++    enc_st = sv.ShareVideoEncoder()
++    ev_st = {"finished": [], "error": [], "cancelled": []}
++    enc_st.finished.connect(lambda p: ev_st["finished"].append(p))
++    enc_st.error.connect(lambda m: ev_st["error"].append(m))
++    enc_st.cancelled.connect(lambda: ev_st["cancelled"].append(True))
++    try:
++        started_st = enc_st.start(enc_mat, st2_out, top_species=enc_top)
++        check(started_st,
++              "停止超时(线程)用例: start 返回 True (Fake 媒体)")
++        got_st = pump_until(
++            app,
++            lambda: (ev_st["finished"] or ev_st["error"]
++                     or ev_st["cancelled"]),
++            10.0)
++        res_st = dict(enc_st.last_result or {})
++        check(got_st and ev_st["error"] and not ev_st["finished"]
++              and not ev_st["cancelled"],
++              f"停止超时(线程) → error 信号 (非 finished/cancelled): "
++              f"{truncate(ev_st)}")
++        check("停止编码超时" in str((res_st.get("message") or ""))
++              and "临时文件清理失败" in str((res_st.get("message") or "")),
++              f"停止超时(线程)错误信息含超时与临时文件残留: "
++              f"{res_st.get('message')!r}")
++        check(res_st.get("reason") == "stop_timeout"
++              and res_st.get("ok") is False
++              and res_st.get("cancelled") is False
++              and res_st.get("state_stopped") is False
++              and res_st.get("stop_confirmed") is False
++              and res_st.get("stop_timed_out") is True,
++              f"停止超时(线程)状态: reason=stop_timeout, ok=False, "
++              f"state_stopped=False, stop_confirmed=False, "
++              f"stop_timed_out=True (state_history="
++              f"{res_st.get('state_history')})")
++        check(res_st.get("media_cleanup") == "deleteLater"
++              and res_st.get("destroyed_in_worker") is True,
++              f"停止超时(线程)媒体处置: media_cleanup=deleteLater, "
++              f"destroyed_in_worker=True "
++              f"({res_st.get('media_cleanup')!r}, "
++              f"{res_st.get('destroyed_in_worker')})")
++        check(res_st.get("cleanup_complete") is False
++              and res_st.get("tmp_leftover") == str(st2_part),
++              f"临时文件被活动 Recorder 占用→明确报告未清理: "
++              f"cleanup_complete={res_st.get('cleanup_complete')}, "
++              f"tmp_leftover={res_st.get('tmp_leftover')!r}")
++        check(any("临时文件清理失败" in str(e)
++                  for e in (res_st.get("errors") or [])),
++              f"临时文件删除失败已记录在 errors: "
++              f"{[e for e in (res_st.get('errors') or []) if '临时文件清理失败' in str(e)][:1]}")
++        check(sim2["stop_calls"] == 1 and sim2["record_calls"] == 1,
++              f"Fake recorder stop/record 调用次数: "
++              f"stop={sim2['stop_calls']}, record={sim2['record_calls']}")
++        check(sim2["set_vfi_calls"] == ["videoFrameInput", "None"],
++              f"仅 _begin_stop detach 一次 videoFrameInput(超时清理未重复): "
++              f"{sim2['set_vfi_calls']}")
++        check(sim2["set_recorder_calls"] == ["recorder"],
++              f"超时清理未调用 session.setRecorder(None): "
++              f"{sim2['set_recorder_calls']}")
++        check(sorted(sim2["delete_later"])
++              == ["recorder", "session", "videoFrameInput"],
++              f"超时清理对 3 个媒体对象调用 deleteLater: "
++              f"{sim2['delete_later']}")
++        worker_ident_st = res_st.get("worker_ident")
++        check(len(sim2["destroyed"]) == 3
++              and {l for l, _ in sim2["destroyed"]}
++              == {"session", "recorder", "videoFrameInput"}
++              and all(ident == worker_ident_st and ident != main_ident
++                      for _, ident in sim2["destroyed"]),
++              f"destroyed 信号记录媒体实际销毁线程==worker("
++              f"{worker_ident_st})!=main({main_ident}): "
++              f"{sim2['destroyed']}")
++        st2_left = sorted(p.name for p in st2_dir.iterdir())
++        check(st2_part.exists() and not st2_out.exists()
++              and st2_left == [st2_part.name],
++              f"残留 .part.mp4 仍在原路径且未生成成品 (剩余={st2_left})")
++        check(not enc_st.is_running and enc_st.wait(100),
++              "停止超时(线程)用例: 编码线程已退出")
++        holder.clear()   # 释放 holder 对 worker 的引用, 让 QThread 包装对象被销毁
++        life_st = wait_lifecycle(app, enc_st)
++        check_lifecycle_affinity(life_st, res_st, main_ident,
++                                 "停止超时(Fake媒体/真实QThread)")
++        check_media_destroyed_signal(life_st, res_st,
++                                     "停止超时(Fake媒体/真实QThread)")
++    finally:
++        sv.STOP_TIMEOUT_MS = orig_stop_ms2
++        sv._EncodeWorker._create_media = orig_create_media
++        fh = sim2.get("lock_fh")
++        if fh is not None:
++            try:
++                fh.close()
++            except Exception:
++                pass
++            sim2["lock_fh"] = None
++        try:
++            if st2_part.exists():
++                st2_part.unlink()
++        except Exception:
++            pass
++        holder.clear()
++    check(not st2_part.exists() and not st2_out.exists()
++          and list(st2_dir.iterdir()) == [],
++          f"释放占用后残留临时文件可清理 (剩余="
++          f"{sorted(p.name for p in st2_dir.iterdir())})")
++
++    # ======================================================================
++    print("\n[11] 编码输出路径不覆盖保护(目标文件已存在)")
++    # ======================================================================
++    ow_dir = tmp / "no_overwrite"
++    ow_dir.mkdir(parents=True, exist_ok=True)
++    ow_out = ow_dir / "existing.mp4"
++    ow_original = b"ORIGINAL-EXISTING-FILE-KEEP-ME-INTACT"
++    ow_out.write_bytes(ow_original)
++    ow_part = ow_out.with_name(ow_out.name + sv.PART_SUFFIX)
++    enc_ow = sv.ShareVideoEncoder()
++    ev_ow = {"progress": [], "finished": [], "error": [], "cancelled": []}
++    enc_ow.progress.connect(lambda s_, t_: ev_ow["progress"].append((s_, t_)))
++    enc_ow.finished.connect(lambda p: ev_ow["finished"].append(p))
++    enc_ow.error.connect(lambda m: ev_ow["error"].append(m))
++    enc_ow.cancelled.connect(lambda: ev_ow["cancelled"].append(True))
++    started_ow = enc_ow.start(enc_mat, ow_out, top_species=enc_top)
++    check(started_ow, "不覆盖用例: start 返回 True")
++    got_ow = pump_until(
++        app,
++        lambda: (ev_ow["finished"] or ev_ow["error"]
++                 or ev_ow["cancelled"]),
++        30.0)
++    res_ow = dict(enc_ow.last_result or {})
++    check(got_ow and ev_ow["error"] and not ev_ow["finished"]
++          and not ev_ow["cancelled"],
++          f"目标已存在→error 信号(非 finished/cancelled): "
++          f"{truncate(ev_ow)}")
++    check(res_ow.get("ok") is False and res_ow.get("reason") == "completed",
++          f"编码器返回失败 (ok={res_ow.get('ok')}, "
++          f"reason={res_ow.get('reason')!r})")
++    check(any("已存在" in str(m) and "拒绝覆盖" in str(m)
++              for m in ev_ow["error"]),
++          f"错误信息明确拒绝覆盖: {ev_ow['error'][:1]}")
++    check(ow_out.read_bytes() == ow_original,
++          f"原存在文件内容未被覆盖/破坏(大小 {len(ow_original)} bytes)")
++    ow_left = sorted(p.name for p in ow_dir.iterdir())
++    check(not ow_part.exists() and ow_left == [ow_out.name],
++          f"无临时文件残留/无伪装成品 (剩余={ow_left})")
++    check(res_ow.get("cleanup_complete") is True
++          and res_ow.get("tmp_leftover") == "",
++          f"不覆盖用例 cleanup_complete=True, tmp_leftover='' "
++          f"({res_ow.get('cleanup_complete')}, "
++          f"{res_ow.get('tmp_leftover')!r})")
++    check(not enc_ow.is_running and enc_ow.wait(100),
++          "不覆盖用例: 编码线程已退出")
++    life_ow = wait_lifecycle(app, enc_ow)
++    check(res_ow.get("destroyed_in_worker") is True,
++          "不覆盖用例: 媒体对象仍在 worker 线程销毁")
++    check_media_destroyed_signal(life_ow, res_ow, "目标已存在拒绝覆盖")
 +
 +
 +def _on_cancel_progress(enc, ev, sent: int, total: int) -> None:
