@@ -22,6 +22,7 @@ import shutil
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
@@ -396,6 +397,19 @@ def main() -> int:
 
         # ---------- [6] deploy_folder 清理 + 状态持久化 + 失败分类 ----------
         print("[6] deploy_folder 清理/状态持久化/删除失败分类")
+        # RC1 整改: deploy_folder 现在会先 ensure_project(GET 项目) 并在
+        # POST deployments 后轮询 GET deployments/{id}; 假接口同步补齐,
+        # 断言语义不变。轮询常量调小避免真等。
+        @contextmanager
+        def fast_poll(interval=0.01, timeout=10.0):
+            old = (sync.DEPLOY_POLL_INTERVAL_S, sync.DEPLOY_POLL_TIMEOUT_S)
+            sync.DEPLOY_POLL_INTERVAL_S = interval
+            sync.DEPLOY_POLL_TIMEOUT_S = timeout
+            try:
+                yield
+            finally:
+                sync.DEPLOY_POLL_INTERVAL_S, sync.DEPLOY_POLL_TIMEOUT_S = old
+
         acc, tok, proj = "acc1", "tok1", "birdtrace"
         site = td / "sync_site"
         (site / "images").mkdir(parents=True)
@@ -429,6 +443,12 @@ def main() -> int:
             api_calls.append((method, path, kw))
             if method == "GET" and path.endswith("upload-token"):
                 return {"jwt": "J"}
+            if method == "GET" and path.endswith(f"/pages/projects/{proj}"):
+                return {"name": proj, "subdomain": f"{proj}.pages.dev"}
+            if method == "GET" and path.endswith("/deployments/dep-new"):
+                return {"id": "dep-new",
+                        "latest_stage": {"name": "deploy",
+                                         "status": "success"}}
             if method == "POST" and path == "/pages/assets/check-missing":
                 return []
             if method == "POST" and path == "/pages/assets/upload":
@@ -451,8 +471,9 @@ def main() -> int:
         sync._api = fake_api2
         state_dir = td / "state"
         try:
-            out = sync.deploy_folder(acc, tok, proj, site,
-                                     state_dir=state_dir)
+            with fast_poll():
+                out = sync.deploy_folder(acc, tok, proj, site,
+                                         state_dir=state_dir)
         finally:
             sync._api = orig_api
         cl = out.get("cleanup") or {}
@@ -486,8 +507,9 @@ def main() -> int:
         (site / "images" / "new.256.webp").write_bytes(b"img-b")
         sync._api = fake_api2
         try:
-            out2 = sync.deploy_folder(acc, tok, proj, site,
-                                      state_dir=state_dir)
+            with fast_poll():
+                out2 = sync.deploy_folder(acc, tok, proj, site,
+                                          state_dir=state_dir)
         finally:
             sync._api = orig_api
         check("images/x.256.webp" in (out2.get("removed_assets") or []),
@@ -503,7 +525,8 @@ def main() -> int:
             return fake_api2(method, path, token, **kw)
         sync._api = fake_api_fail
         try:
-            out3 = sync.deploy_folder(acc, tok, proj, site)
+            with fast_poll():
+                out3 = sync.deploy_folder(acc, tok, proj, site)
         finally:
             sync._api = orig_api
         cl3 = out3["cleanup"]
@@ -516,12 +539,19 @@ def main() -> int:
         check("删除失败 1 个" in s3, "删除失败在摘要中单列")
 
         # 新建部署响应缺少分类字段 → 跳过清理且不发任何列表请求
+        # （ensure_project 的项目 GET 与轮询详情 GET 属新行为，正常放行）
         n_calls = {"n": 0}
 
         def fake_api_min(method, path, token, **kw):
             n_calls["n"] += 1
             if method == "GET" and path.endswith("upload-token"):
                 return {"jwt": "J"}
+            if method == "GET" and path.endswith(f"/pages/projects/{proj}"):
+                return {"name": proj}
+            if method == "GET" and path.endswith("/deployments/min1"):
+                return {"id": "min1",
+                        "latest_stage": {"name": "deploy",
+                                         "status": "success"}}
             if method == "POST" and path == "/pages/assets/check-missing":
                 return []
             if method == "POST" and path == "/pages/assets/upsert-hashes":
@@ -531,7 +561,8 @@ def main() -> int:
             raise AssertionError("cleanup should be skipped: " + path)
         sync._api = fake_api_min
         try:
-            out4 = sync.deploy_folder(acc, tok, proj, site)
+            with fast_poll():
+                out4 = sync.deploy_folder(acc, tok, proj, site)
         finally:
             sync._api = orig_api
         check(out4["cleanup"].get("status") == "skipped"

@@ -118,13 +118,13 @@ LABELS: dict[str, tuple[str, str]] = {
     "softwareCard": ("关于本站使用的软件", "About the software"),      # i18n:ok
     "softwareIntro": (
         "本站由鸟迹 BirdTrace 生成——一款本地优先的拍鸟人工作台："
-        "照片留在自己的电脑上识别，不动原图；打好的星级和标记跟着照片走；"
+        "照片留在自己的电脑上识别，默认不搬原图；打好的星级和标记跟着照片走；"
         "分享卡、年鉴和这样的照片网站都是一键生成。",
         "This site is built with BirdTrace — a local-first workbench for "
         "bird photographers. Photos are identified on your own computer "
-        "and originals are never touched; ratings and marks travel with "
-        "the files; share cards, yearbooks and sites like this one are "
-        "one click away."),                                          # i18n:ok
+        "and originals stay in place by default; ratings and marks travel "
+        "with the files; share cards, yearbooks and sites like this one "
+        "are one click away."),                                      # i18n:ok
     "downloadWin": ("下载鸟迹 BirdTrace（Windows）",
                     "Get BirdTrace (Windows)"),                      # i18n:ok
     "projectHome": ("项目主页", "Project home"),                      # i18n:ok
@@ -1523,11 +1523,20 @@ def _validate_site_tree(dest: Path, *, pages: dict, have: set, have640: set,
             "image_count": len(expected_images)}
 
 
-def build_site(lib, dest: Path) -> dict:
+class SiteBuildCancelled(Exception):
+    """用户取消站点构建（临时工作目录已清理，目标目录保持原状）。"""
+
+
+def build_site(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     """原子重建静态站：路径安全校验 → 独立临时目录完整构建 →
     引用集==文件集校验 → 整体替换旧目录（BT-PRIV-001 / V12 §3.5）。
     P0-01：旧目录只在构建+校验全通过后才被替换；任一步失败旧站点不变；
-    任何危险目标（图库/照片目录/其上下级/根目录/无标记非空目录）一律拒绝。"""
+    任何危险目标（图库/照片目录/其上下级/根目录/无标记非空目录）一律拒绝。
+    progress(done, total, stage)：stage ∈ collect/images/render，
+    done/total 为阶段内计数（images 按张数真实报进度；collect/render
+    各报一次起止）；cancel_check() 仅在图片主循环边界调用，返回 True
+    抛 SiteBuildCancelled（临时目录随即清理、目标目录保持原状）；
+    目录替换(_swap_site_dir)内绝不检查取消、绝不中断。"""
     dest = _validate_site_destination(lib, dest)
     _recover_interrupted_swap(dest)
     dest = _validate_site_destination(lib, dest)
@@ -1538,12 +1547,19 @@ def build_site(lib, dest: Path) -> dict:
     work = canonical_path(work)
     work_ident = dir_identity(work)
     try:
-        ret = _build_site_into(lib, work)
+        # 不传新参数时保持旧的两参调用形状（兼容既有测试对
+        # _build_site_into 的替换桩），行为完全不变
+        if progress is None and cancel_check is None:
+            ret = _build_site_into(lib, work)
+        else:
+            ret = _build_site_into(lib, work, progress=progress,
+                                   cancel_check=cancel_check)
         # 构建期间目标可能被替换/创建；_swap_site_dir 内还会再次完整校验
         _swap_site_dir(work, dest, lib=lib,
                        expected_dest_identity=dest_ident,
                        expected_parent_identity=parent_ident)
     except BaseException:
+        # 取消/任何异常: 清掉临时工作目录, 不在目标目录旁留残骸
         try:
             if (os.path.lexists(str(work)) and dir_identity(work) == work_ident
                     and not is_reparse_point(work)):
@@ -1556,11 +1572,21 @@ def build_site(lib, dest: Path) -> dict:
     return ret
 
 
-def _build_site_into(lib, dest: Path) -> dict:
+def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     """生成多页静态站到指定目录(调用方 build_site 已提供干净临时目录)。
-    返回统计(verify 用)。"""
+    返回统计(verify 用)。
+    progress(done, total, stage): collect=site_data 取数与引用集合计算,
+    images=图片输出主循环(按张数真实报进度), render=之后的页面/数据
+    文件渲染; cancel_check 仅在图片主循环边界调用, 返回 True 抛
+    SiteBuildCancelled。"""
     from urllib.parse import quote
     from ..media import ensure_thumbnail
+
+    def _tick(stage: str, done: int, total: int):
+        if progress:
+            progress(done, total, stage)
+
+    _tick("collect", 0, 1)
     data = lib.site_data()
     dest = Path(dest)
     img_dir = dest / "images"
@@ -1611,14 +1637,21 @@ def _build_site_into(lib, dest: Path) -> dict:
     paths: dict[str, str | None] = {}
     for r in lib.conn.execute("SELECT path, file_hash FROM photos"):
         paths.setdefault(r["file_hash"], r["path"])
+    _tick("collect", 1, 1)
+    need_sorted = sorted(need)
+    n_need = len(need_sorted)
+    _tick("images", 0, n_need)
     n_thumb = n_mid = n_web = n_xl = 0
     have: set[str] = set()       # 256 档实际落盘(全站引用档)
     have640: set[str] = set()
     have1280: set[str] = set()
     have1920: set[str] = set()   # M4: 每张上站照片都有 1920(灯箱档)
-    for h in sorted(need):
+    for i, h in enumerate(need_sorted):
+        if cancel_check is not None and cancel_check():
+            raise SiteBuildCancelled()    # 仅在循环边界检查取消
         src = paths.get(h)
         if not src or not Path(src).is_file():
+            _tick("images", i + 1, n_need)
             continue                      # 原图离线: 跳过, 不虚构
         tp = ensure_thumbnail(lib.root, src, h, 256)
         if tp:
@@ -1626,6 +1659,7 @@ def _build_site_into(lib, dest: Path) -> dict:
             n_thumb += 1
             have.add(h)
         else:
+            _tick("images", i + 1, n_need)
             continue                      # 无 256 = 无引用(策略§四)
         if h in mid:
             t6 = ensure_thumbnail(lib.root, src, h, 640)
@@ -1646,7 +1680,9 @@ def _build_site_into(lib, dest: Path) -> dict:
             (img_dir / f"{h}.1920.webp").write_bytes(Path(tx).read_bytes())
             n_xl += 1
             have1920.add(h)
+        _tick("images", i + 1, n_need)
 
+    _tick("render", 0, 1)
     # 修破图: 未落盘的照片从数据整体剔除, 引用与 images/ 落盘一致
     data, n_pruned = _prune_missing(data, have)
     # big 标志按实际落盘收敛(1280 档=鸟种详情大图/hero 的显示依据)
@@ -1960,6 +1996,7 @@ def _build_site_into(lib, dest: Path) -> dict:
     manifest_info = _validate_site_tree(
         dest, pages=pages, have=have, have640=have640,
         have1280=have1280, have1920=have1920, fixed_shell=fixed_shell)
+    _tick("render", 1, 1)
 
     # ---- 文件数与剔除统计(收口与长远 WP-M M4) ----
     # files=站点目录文件总数, files_per_photo=每张照片平均文件数

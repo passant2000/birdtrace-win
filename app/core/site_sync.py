@@ -8,7 +8,10 @@
   4. POST /pages/assets/upsert-hashes {hashes}                      登记全部哈希
   5. POST /accounts/{acc}/pages/projects/{proj}/deployments
        multipart(manifest=JSON)，不带 branch = 生产部署
-项目不存在时自动创建（production_branch=main）。
+  6. GET  /accounts/{acc}/pages/projects/{proj}/deployments/{id}
+       轮询 latest_stage 直到 deploy 阶段 success/failure/canceled
+项目不存在时先自动创建（production_branch=main），创建失败则中止、
+不上传任何文件；部署确认 success 才写状态/清理旧部署。
 
 哈希 = blake3( base64(文件内容) + 扩展名(无点) ) 的 hex 前 32 字符
 （wrangler pages/hash.ts 同款，"blake3(base64+ext)" 不是对原始字节）。
@@ -25,6 +28,7 @@ import base64
 import json
 import mimetypes
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -41,6 +45,16 @@ UPLOAD_BUCKET_BYTES = 24 * 1024 * 1024   # 单次 upload 请求 base64 总量上
 CHECK_CHUNK = 1000                       # check-missing 单次哈希数
 DEPLOY_PAGE_SIZE = 100                   # 列出部署分页大小
 DEPLOY_MAX_PAGES = 500                   # 分页硬上限（防异常服务端死循环）
+# 部署状态轮询（POST deployments 后云端异步执行，须查到终态才算完成）：
+# 间隔约 3 秒、总上限 5 秒 × 60 = 300 秒；超时按「部署结果未知」处理。
+DEPLOY_POLL_INTERVAL_S = 3.0             # 轮询间隔（秒）
+DEPLOY_POLL_TIMEOUT_S = 300.0            # 轮询总上限（秒）
+# 部署阶段的官方顺序（Cloudflare Pages: queued → initialize → clone_repo →
+# upload → deploy → finalize）。成功终态 = status=="success" 且阶段不早于
+# deploy（防首轮轮询已进入 finalize 被误判为未完成）；任一阶段
+# failure/canceled 即失败；顺序表之外的阶段名/未知状态一律继续轮询。
+DEPLOY_STAGE_ORDER = ("queued", "initialize", "clone_repo", "upload",
+                      "deploy", "finalize")
 
 # 静态站固定外壳文件：同步清单 = gallery.json 引用到的图片 + 实际存在的
 # 固定外壳；目录里其它遗留文件（旧图/旧页面/临时文件）绝不进 manifest。
@@ -756,7 +770,184 @@ def cleanup_summary_text(out: dict) -> str:
 
 
 class SyncCancelled(Exception):
-    """用户取消（部署尚未创建，无副作用）。"""
+    """用户取消（两种情况，界面按 str(e) 是否为空区分文案）：
+
+    - 部署创建之前取消（hash/missing/upload/final 阶段）：抛不带消息的
+      SyncCancelled()，str(e) 为空，界面显示「同步已取消」（无副作用）；
+    - 轮询部署状态期间取消（部署已提交到云端）：抛带消息的
+      SyncCancelled(t("已停止等待：部署已提交到云端，稍后打开网站确认",
+      ...))，界面以 str(e) 为通知正文（已创建的部署不受影响，稍后可能
+      上线）。
+    """
+
+
+# ---- 部署状态轮询与生产网址（RC1 整改：取接口返回，不按项目名硬拼）----
+
+def _deployment_stage(dep) -> tuple[str, str]:
+    """读部署详情的 latest_stage(name, status)；字段缺失/结构异常
+    一律按未知处理，不做 KeyError。"""
+    ls = (dep or {}).get("latest_stage") if isinstance(dep, dict) else None
+    if not isinstance(ls, dict):
+        return "", ""
+    return (str(ls.get("name") or "").strip().lower(),
+            str(ls.get("status") or "").strip().lower())
+
+
+def _pages_dev_url(item) -> str:
+    """别名/项目子域 → 网址：仅认 *.pages.dev 结尾；裸域名补 https://；
+    其它域/非法字符返回空（不抛异常）。"""
+    a = str(item or "").strip().rstrip("/")
+    if not a.lower().endswith(".pages.dev"):
+        return ""
+    if a.lower().startswith("https://"):
+        return a
+    if a.lower().startswith("http://"):
+        return ""
+    labels = a.split(".")
+    if len(labels) < 3 or not all(
+            re.match(r"^[A-Za-z0-9-]+$", x) for x in labels):
+        return ""
+    return f"https://{a.lower()}"
+
+
+def _prod_alias_from_url(url) -> str:
+    """部署专属网址 https://<部署id>.<项目子域>.pages.dev → 去掉第一段
+    得生产别名 https://<项目子域>.pages.dev；无法安全拆分返回空。"""
+    u = str(url or "").strip().rstrip("/")
+    m = re.match(r"^https://([^/?#]+)$", u)
+    if not m:
+        return ""
+    labels = m.group(1).split(".")
+    if len(labels) < 4 or labels[-2].lower() != "pages" \
+            or labels[-1].lower() != "dev":
+        return ""
+    rest = labels[1:]
+    if not all(re.match(r"^[A-Za-z0-9-]+$", x) for x in rest):
+        return ""
+    return "https://" + ".".join(x.lower() for x in rest)
+
+
+def _resolve_project_url(dep: dict, proj_info, project: str) -> tuple[str, str]:
+    """生产网址取值优先级（任何字段缺失都不抛异常）：
+    ① 部署响应 aliases 里第一个 *.pages.dev 项（裸域名补 https://）；
+    ② 项目信息（get_project/创建返回）的 subdomain 字段（补 https://）；
+    ③ 部署 url 去掉部署专属第一段（无法安全拆分则不采用）；
+    ④ 以上都取不到才回退 https://{project}.pages.dev
+      （*.pages.dev 子域全局唯一，项目名被占用时实际网址可能带随机后缀，
+      回退值仅供兜底展示）。
+    返回 (url, url_source)，url_source ∈ aliases/subdomain/deployment_url/
+    fallback。"""
+    for a in (dep or {}).get("aliases") or []:
+        u = _pages_dev_url(a)
+        if u:
+            return u, "aliases"
+    sub = ""
+    if isinstance(proj_info, dict):
+        sub = str(proj_info.get("subdomain") or "").strip()
+    if sub:
+        u = _pages_dev_url(sub)
+        if u:
+            return u, "subdomain"
+    u = _prod_alias_from_url((dep or {}).get("url"))
+    if u:
+        return u, "deployment_url"
+    return f"https://{project}.pages.dev", "fallback"
+
+
+def _merge_deployment(dep: dict, detail: dict) -> dict:
+    """轮询详情补进部署响应：已有字段不覆盖，latest_stage 用最新观察值。"""
+    out = dict(dep)
+    if not isinstance(detail, dict):
+        return out
+    for k in ("url", "aliases", "environment", "deployment_trigger",
+              "created_on", "created_at"):
+        if not out.get(k) and detail.get(k):
+            out[k] = detail[k]
+    if detail.get("latest_stage"):
+        out["latest_stage"] = detail["latest_stage"]
+    return out
+
+
+def _stage_order_index(name: str) -> int:
+    """阶段在官方顺序表中的下标；表外阶段返回 -1。"""
+    try:
+        return DEPLOY_STAGE_ORDER.index(name)
+    except ValueError:
+        return -1
+
+
+def _wait_deployment(acc: str, token: str, project: str, dep: dict,
+                     tick) -> dict:
+    """轮询部署详情直到终态；返回合并后的部署信息。
+
+    终态判定（按 Cloudflare 官方阶段顺序 queued → initialize →
+    clone_repo → upload → deploy → finalize）：
+    - 任一阶段 status ∈ {failure, canceled} → 立即 SyncError「云端部署
+      失败」（含阶段名与状态，防早期阶段失败白等到超时）；
+    - status == "success" 且阶段不早于 deploy（deploy/finalize）→ 成功；
+      阶段名不在顺序表里的 success 不当终态，继续等；
+    - active/pending/空/未知 → 继续轮询。
+    轮询中的单次 GET 详情失败（网络抖动/5xx/429，_api 均抛 SyncError）
+    视为「这一轮没拿到状态」，继续等下一轮；直到总上限才抛「部署结果
+    未知」（文案说明期间有 N 次状态查询失败）；中间任何一轮拿到终态即
+    按终态处理。每次等待前 tick("deploy", 已等秒数, 上限秒数, 说明)
+    （tick 内含取消检查）。接口字段缺失一律按未知处理，不做 KeyError。
+    """
+    dep = dep if isinstance(dep, dict) else {}
+    dep_id = str(dep.get("id") or "")
+    if not dep_id:
+        raise SyncError(t(
+            "部署结果未知：部署响应缺少部署 id，无法查询状态；"
+            "可稍后打开网站确认是否已上线。",
+            "Deployment result unknown: the deployment response carries no "
+            "id to poll; open the site later to confirm whether it is live."))
+    detail = dep if isinstance(dep, dict) else {}
+    waited = 0.0
+    poll_failures = 0
+    while True:
+        name, status = _deployment_stage(detail)
+        if status in ("failure", "canceled"):
+            raise SyncError(t(
+                f"云端部署失败（阶段 {name or '未知'} 状态 {status}）；"
+                "请到 Cloudflare 控制台查看部署日志后重试。",
+                f"Cloud deployment failed (stage {name or 'unknown'} status "
+                f"{status}); check the deployment log in the Cloudflare "
+                "dashboard and retry."))
+        if status == "success" \
+                and _stage_order_index(name) >= _stage_order_index("deploy"):
+            break
+        if waited >= DEPLOY_POLL_TIMEOUT_S:
+            fail_note = (t(f"（期间有 {poll_failures} 次状态查询失败）",
+                            f" ({poll_failures} status queries failed)")
+                         if poll_failures else "")
+            raise SyncError(t(
+                f"部署结果未知：等待 {int(DEPLOY_POLL_TIMEOUT_S)} 秒后云端"
+                f"仍未返回最终部署状态{fail_note}，"
+                "可稍后打开网站确认是否已上线。",
+                f"Deployment result unknown: no final deployment status "
+                f"within {int(DEPLOY_POLL_TIMEOUT_S)} s{fail_note}; open "
+                "the site later to confirm whether it is live."))
+        tick("deploy", int(waited), int(DEPLOY_POLL_TIMEOUT_S),
+             t("等待云端部署完成…", "Waiting for the deployment to finish…"))
+        if DEPLOY_POLL_INTERVAL_S > 0:
+            slept = min(DEPLOY_POLL_INTERVAL_S,
+                        max(0.0, DEPLOY_POLL_TIMEOUT_S - waited))
+            if slept > 0:
+                time.sleep(slept)
+            waited += slept
+        else:
+            waited = DEPLOY_POLL_TIMEOUT_S      # 间隔非正：不再等待
+        try:
+            detail = _api("GET",
+                          f"/accounts/{acc}/pages/projects/{project}"
+                          f"/deployments/{dep_id}", token, timeout=60) or {}
+            if not isinstance(detail, dict):
+                detail = {}
+        except SyncError:
+            # 这一轮没拿到状态（网络抖动/5xx/429）: 按未知继续等下一轮
+            poll_failures += 1
+            detail = {}
+    return _merge_deployment(dep, detail)
 
 
 def deploy_folder(acc: str, token: str, project: str, folder: Path,
@@ -764,14 +955,20 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
                   state_dir=None) -> dict:
     """上传文件夹并创建生产部署。
 
-    返回 {id,url,aliases,project_url,cleanup,removed_assets}。
-    部署创建成功后按 V12 §3.5 保护条件尝试清理旧部署（默认开启；
-    新建部署响应缺少分类字段时跳过并如实报告，不删除任何旧部署）。
+    返回 {id,url,aliases,project_url,url_source,cleanup,removed_assets}。
+    部署前先 ensure_project 自动创建不存在的项目（创建失败则中止，
+    未上传任何文件）；创建部署后轮询云端状态，确认 success 才写 state
+    /清理旧部署（V12 §3.5 保护条件不变；failure/canceled/超时如实抛错；
+    新建部署响应缺少分类字段时清理跳过并如实报告，不删除任何旧部署）。
+    project_url 按接口返回取值（aliases → 项目 subdomain → 部署 url 去
+    部署前缀 → 回退硬拼），url_source 记录实际来源。
     state_dir 提供时持久化最近部署/资产清单，并记录被撤下/变更的旧资产。
 
-    progress(stage, done, total, detail): stage ∈ hash/missing/upload/final
-    cancel_check(): 由 UI 提供，返回 True 则抛 SyncCancelled（此时部署尚未
-    创建，无副作用）。
+    progress(stage, done, total, detail): stage ∈ hash/missing/upload/
+    final/deploy（deploy 阶段 done=已等秒数，total=轮询上限秒数）。
+    cancel_check(): 由 UI 提供，返回 True 则抛 SyncCancelled（部署创建前
+    抛不带消息的 SyncCancelled()；轮询期间部署已提交到云端，抛带消息的
+    SyncCancelled，只停止等待，已创建的部署不受影响）。
     """
     def _tick(stage, done, total, detail=""):
         if cancel_check is not None and cancel_check():
@@ -779,9 +976,36 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
         if progress:
             progress(stage, done, total, detail)
 
+    def _poll_tick(stage, done, total, detail=""):
+        # 轮询期取消：部署已提交到云端，语义是「停止等待」而非「同步已取消」，
+        # 抛带消息的 SyncCancelled（界面以 str(e) 为通知正文）
+        if cancel_check is not None and cancel_check():
+            raise SyncCancelled(t(
+                "已停止等待：部署已提交到云端，稍后打开网站确认",
+                "Stopped waiting: the deployment was already submitted; "
+                "check the site later"))
+        if progress:
+            progress(stage, done, total, detail)
+
     _tick("hash", 0, 1)
     manifest, files = build_manifest(folder, progress=_tick)
     _tick("missing", 0, 1, t("查询云端已有内容…", "Querying existing assets…"))
+
+    # 0) 项目不存在先创建（首次同步；创建失败则中止，未上传任何文件）
+    try:
+        proj_info = ensure_project(acc, token, project)
+    except SyncError as exc:
+        raise SyncError(t(
+            f"项目创建失败，未上传任何文件：{exc}",
+            f"Project creation failed; nothing was uploaded: {exc}")) from exc
+    if (not isinstance(proj_info, dict)
+            or str(proj_info.get("name") or "").strip() != project):
+        raise SyncError(t(
+            "项目创建失败，未上传任何文件：接口返回的项目信息缺少 name 或与"
+            f"请求的项目名（{project}）不一致",
+            "Project creation failed; nothing was uploaded: the API response "
+            "has no project name or does not match the requested project "
+            f"({project})"))
 
     def _jwt() -> str:
         r = _api("GET",
@@ -865,7 +1089,12 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
                token, raw_body=body,
                content_type=f"multipart/form-data; boundary={boundary}",
                timeout=300) or {}
-    project_url = f"https://{project}.pages.dev"
+    if not isinstance(dep, dict):
+        dep = {}
+    # 4b) 轮询部署状态直到终态（success 才继续；失败/取消/超时如实抛错；
+    # 轮询期取消抛带消息的 SyncCancelled，见 _poll_tick）
+    dep = _wait_deployment(acc, token, project, dep, _poll_tick)
+    project_url, url_source = _resolve_project_url(dep, proj_info, project)
     current_files = {f["rel"]: f["hash"] for f in files}
     previous_state = load_sync_state(state_dir) if state_dir is not None else {}
     prev_files = previous_state.get("files")
@@ -876,7 +1105,9 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
                 removed_assets.append(str(rel))
         removed_assets.sort()
 
-    # 5) 部署后清理旧部署（遵守保护条件；失败不推翻本次已成功部署）
+    # 5) 部署确认 success 后才清理旧部署（遵守 V12 §3.5 保护条件；
+    # 失败不推翻本次已成功部署。失败/超时路径在 _wait_deployment 已抛错，
+    # 走不到这里，state/清理都不会执行）
     if not cleanup:
         cleanup_res = {
             "status": "skipped", "reason": "disabled",
@@ -899,6 +1130,7 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
         "url": dep.get("url", ""),
         "aliases": dep.get("aliases", []),
         "project_url": project_url,
+        "url_source": url_source,
         "cleanup": cleanup_res,
         "removed_assets": removed_assets,
     }

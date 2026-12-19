@@ -14,12 +14,36 @@ mock site_sync._api 覆盖五种场景:
   [9] 分片check-missing: >1000哈希分批请求合并
   [10] WP-WEB(16.2): .webmanifest -> application/manifest+json;
        sw.js 与 manifest.webmanifest 进上传文件集
+
+2026-12-19 RC1 整改(部署确认/自动建项目/真实网址):
+  [11] 项目不存在 → 先 POST 创建 → 再 token/check-missing/upload/
+       upsert-hashes/deployments → 轮询部署详情直到 success
+       (断言调用顺序、确认 success 后才写 state)
+  [12] 项目已存在 → 不再创建
+  [13] 创建接口失败 → SyncError(项目创建失败), 不上传不部署
+  [14] 轮询先 pending 再 success → 成功
+  [15] 轮询 failure → SyncError, 不写成功状态、不清理旧部署
+  [16] 轮询一直 pending → 超时抛「部署结果未知」(轮询间隔/上限常量调小)
+  [17] project_url 四种来源各一例: aliases/subdomain/deployment_url/
+       fallback, 断言 project_url 与 url_source
+  [18] 轮询期间 cancel_check=True → SyncCancelled（带「部署已提交」消息）
+  [19] 首轮详情即 finalize/success → 立即成功（阶段顺序表）
+  [20] 早期阶段失败 upload/failure → 立即抛「云端部署失败」
+  [21] 未知阶段名 xyz/success → 不当终态，继续等到 deploy/success
+  [22] 轮询 GET 前两次 500、第三次 success → 容错后成功
+  [23] 轮询一直 500 → 超时抛「部署结果未知」，文案含失败次数
+注: [2] 首次部署全链的调用顺序断言已按新行为更新——部署前先 GET 项目
+信息(ensure_project)、部署后新增轮询部署详情; 原按调用索引(fa.calls[1])
+的定位改为按调用类型定位。
 """
 from __future__ import annotations
 
 import base64
+import json
+import re
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -75,7 +99,62 @@ def main():
 
     acc, tok, proj = "acc123", "tok", "birdtrace"
 
-    # [2] 首次部署全链
+    # 通用: 按路径后缀精确路由的假 API(新用例) / 轮询常量调小 / 调用打标
+    class Router:
+        """(method, 路径后缀) -> result; result 可为 dict/list/异常/回调。"""
+
+        def __init__(self):
+            self.calls = []          # (method, path, kwargs)
+            self.routes = []
+
+        def add(self, method, suffix, result):
+            self.routes.append((method, suffix, result))
+
+        def __call__(self, method, path, token, **kw):
+            self.calls.append((method, path, kw))
+            for m, suf, r in self.routes:
+                if m == method and path.endswith(suf):
+                    if isinstance(r, Exception):
+                        raise r
+                    if callable(r):
+                        return r(method, path, kw)
+                    return r
+            raise AssertionError(f"mock 未配置: {method} {path}")
+
+    @contextmanager
+    def fast_poll(interval=0.01, timeout=10.0):
+        old = (ss.DEPLOY_POLL_INTERVAL_S, ss.DEPLOY_POLL_TIMEOUT_S)
+        ss.DEPLOY_POLL_INTERVAL_S, ss.DEPLOY_POLL_TIMEOUT_S = interval, timeout
+        try:
+            yield
+        finally:
+            ss.DEPLOY_POLL_INTERVAL_S, ss.DEPLOY_POLL_TIMEOUT_S = old
+
+    def tag(path):
+        if path.endswith("upload-token"):
+            return "token"
+        m = re.search(r"/deployments/([^/?]+)$", path)
+        if m:
+            return f"deploy-detail:{m.group(1)}"
+        if path.endswith("/deployments"):
+            return "deployments"
+        if re.search(r"/pages/projects/[^/]+$", path):
+            return "project"
+        if path.endswith("/pages/projects"):
+            return "create-project"
+        if path.endswith("check-missing"):
+            return "check-missing"
+        if path.endswith("upsert-hashes"):
+            return "upsert-hashes"
+        if path.endswith("/upload"):
+            return "upload"
+        return path
+
+    # [2] 首次部署全链(断言已按新行为更新: 部署前先查项目, 部署后轮询详情)
+    print("  note: [2]「首次部署全链」断言已按新行为更新——原顺序断言没有建"
+          "项目，现在部署前先 GET 项目信息（ensure_project），部署后新增"
+          "轮询部署详情直到 success；原按调用索引 fa.calls[1] 的定位改为按"
+          "调用类型定位。")
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "a.html").write_text("<html>A</html>", encoding="utf-8")
         (Path(td) / "s" ).mkdir()
@@ -83,37 +162,35 @@ def main():
         fa = FakeAPI([
             ("GET", f"/accounts/{acc}/pages/projects/{proj}/upload-token",
              {"jwt": "J1"}),
+            ("GET", f"/accounts/{acc}/pages/projects/{proj}/deployments/dep1",
+             {"id": "dep1",
+              "latest_stage": {"name": "deploy", "status": "success"}}),
+            ("GET", f"/accounts/{acc}/pages/projects/{proj}",
+             {"name": proj, "subdomain": f"{proj}.pages.dev"}),
+            ("POST", f"/accounts/{acc}/pages/projects/{proj}/deployments",
+             {"id": "dep1", "url": "https://x.birdtrace.pages.dev",
+              "aliases": ["https://birdtrace.pages.dev"]}),
             ("POST", "/pages/assets/check-missing",
              [ss.file_hash(Path(td) / "a.html"),
               ss.file_hash(Path(td) / "s" / "b.css")]),
             ("POST", "/pages/assets/upload", []),
             ("POST", "/pages/assets/upsert-hashes", {}),
-            ("POST", f"/accounts/{acc}/pages/projects/{proj}/deployments",
-             {"id": "dep1", "url": "https://x.birdtrace.pages.dev",
-              "aliases": ["https://birdtrace.pages.dev"]}),
         ])
         ss._api = fa
-        out = ss.deploy_folder(acc, tok, proj, Path(td))
+        with fast_poll():
+            out = ss.deploy_folder(acc, tok, proj, Path(td))
 
-        def tag(path):
-            if path.endswith("upload-token"):
-                return "token"
-            if path.endswith("deployments"):
-                return "deployments"
-            if path.endswith("check-missing"):
-                return "check-missing"
-            if path.endswith("upsert-hashes"):
-                return "upsert-hashes"
-            if path.endswith("/upload"):
-                return "upload"
-            return path
         seq = [(m, tag(p)) for m, p, _ in fa.calls]
-        check("[2] 请求顺序 token→missing→upload→upsert→deployments",
-              [s[1] for s in seq] == ["token", "check-missing", "upload",
-                                      "upsert-hashes", "deployments"],
+        check("[2] 请求顺序 project→token→missing→upload→upsert→"
+              "deployments→轮询详情(新行为)",
+              [s[1] for s in seq] == ["project", "token", "check-missing",
+                                      "upload", "upsert-hashes",
+                                      "deployments", "deploy-detail:dep1"],
               str(seq))
-        check("[2] jwt=upload-token响应", fa.calls[1][2].get("json_body"))
-        dep_call = fa.calls[-1]
+        cm = [c for c in fa.calls if tag(c[1]) == "check-missing"][0]
+        check("[2] check-missing载荷含哈希列表",
+              bool(cm[2].get("json_body", {}).get("hashes")))
+        dep_call = [c for c in fa.calls if tag(c[1]) == "deployments"][0]
         body = dep_call[2].get("raw_body") or b""
         ctype = dep_call[2].get("content_type", "")
         check("[2] deployments=multipart", "multipart/form-data" in ctype
@@ -129,8 +206,9 @@ def main():
               base64.b64decode(item["value"]).decode() == "<html>A</html>")
         check("[2] contentType", item["metadata"]["contentType"]
               == "text/html" and item["base64"] is True)
-        check("[2] 返回含项目网址", out["project_url"] ==
-              "https://birdtrace.pages.dev")
+        check("[2] 返回含项目网址(来自aliases)", out["project_url"] ==
+              "https://birdtrace.pages.dev" and out["url_source"] == "aliases",
+              str(out.get("project_url")))
 
     # [3] 增量: 云端全有 -> upload零调用
     with tempfile.TemporaryDirectory() as td:
@@ -138,18 +216,28 @@ def main():
         fa = FakeAPI([
             ("GET", f"/accounts/{acc}/pages/projects/{proj}/upload-token",
              {"jwt": "J2"}),
+            ("GET", f"/accounts/{acc}/pages/projects/{proj}/deployments/dep2",
+             {"id": "dep2",
+              "latest_stage": {"name": "deploy", "status": "success"}}),
+            ("GET", f"/accounts/{acc}/pages/projects/{proj}",
+             {"name": proj}),
             ("POST", "/pages/assets/check-missing", []),
             ("POST", "/pages/assets/upsert-hashes", {}),
             ("POST", f"/accounts/{acc}/pages/projects/{proj}/deployments",
              {"id": "dep2", "url": "u2", "aliases": []}),
         ])
         ss._api = fa
-        ss.deploy_folder(acc, tok, proj, Path(td))
+        with fast_poll():
+            out3 = ss.deploy_folder(acc, tok, proj, Path(td))
         ups = [c for c in fa.calls if c[1] == "/pages/assets/upload"]
         upserts = [c for c in fa.calls if c[1] == "/pages/assets/upsert-hashes"]
         check("[3] 无缺失时upload零调用", len(ups) == 0)
         check("[3b] upsert仍登记全部哈希", len(upserts) == 1 and len(
             upserts[0][2]["json_body"]["hashes"]) == 1)
+        check("[3c] 无别名无子域且url不可拆 → 回退硬拼",
+              out3["project_url"] == "https://birdtrace.pages.dev"
+              and out3["url_source"] == "fallback",
+              f'{out3.get("project_url")}/{out3.get("url_source")}')
 
     # [4] 项目不存在 -> 自动创建
     from app.core import site_sync as live  # ensure_project独立验证
@@ -199,6 +287,12 @@ def main():
                 return [c["hash"] for c in _all_files(td)]
             if path.endswith("upload-token"):
                 return {"jwt": "J"}
+            if method == "GET" and "/deployments/" in path:
+                return {"id": "d",
+                        "latest_stage": {"name": "deploy",
+                                         "status": "success"}}
+            if method == "GET" and path.endswith(f"/pages/projects/{proj}"):
+                return {"name": proj}
             if path.endswith("upsert-hashes"):
                 return {}
             if path.endswith("deployments"):
@@ -214,11 +308,12 @@ def main():
                 out.append(f)
             return out
         ss._api = FakeAPI(resp)
-        ss.deploy_folder(acc, tok, proj, Path(td))
+        with fast_poll():
+            ss.deploy_folder(acc, tok, proj, Path(td))
         check("[6] 31文件分2桶", len(uploads) == 2, str(len(uploads)))
         check("[6b] 每桶≤30个", all(len(b) <= 30 for b in uploads))
 
-    # [7] 取消
+    # [7] 取消（部署创建之前: 不带消息的 SyncCancelled）
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "a.html").write_text("x", encoding="utf-8")
         fa = FakeAPI(lambda m, p, kw: {"jwt": "J"} if p.endswith(
@@ -228,8 +323,9 @@ def main():
         try:
             ss.deploy_folder(acc, tok, proj, Path(td), cancel_check=lambda: True)
             check("[7] 取消抛SyncCancelled", False)
-        except ss.SyncCancelled:
-            check("[7] 取消抛SyncCancelled", True)
+        except ss.SyncCancelled as e:
+            check("[7] 取消抛SyncCancelled(部署创建前, 无消息)",
+                  str(e) == "", f"str(e)={str(e)!r}")
         deps = [c for c in fa.calls if c[1].endswith("deployments")]
         check("[7b] 取消后未创建部署", len(deps) == 0)
 
@@ -282,13 +378,20 @@ def main():
                 return []
             if path.endswith("upload-token"):
                 return {"jwt": "J"}
+            if method == "GET" and "/deployments/" in path:
+                return {"id": "d",
+                        "latest_stage": {"name": "deploy",
+                                         "status": "success"}}
+            if method == "GET" and path.endswith(f"/pages/projects/{proj}"):
+                return {"name": proj}
             if path.endswith("upsert-hashes"):
                 return {}
             if path.endswith("deployments"):
                 return {"id": "d", "url": "u", "aliases": []}
             raise AssertionError(path)
         ss._api = FakeAPI(resp)
-        ss.deploy_folder(acc, tok, proj, Path(td))
+        with fast_poll():
+            ss.deploy_folder(acc, tok, proj, Path(td))
         check("[9] 1005个哈希分2片", len(seen) == 2,
               str([len(s) for s in seen]))
         check("[9b] 分片并集=全部", sum(len(s) for s in seen) == 1005)
@@ -327,6 +430,426 @@ def main():
         check("[10g] 清单键以/开头且齐",
               {"/index.html", "/sw.js", "/manifest.webmanifest"}
               <= set(mf10), str(sorted(mf10)))
+
+    # [11] 项目不存在 → 先创建再部署（全链）+ 确认 success 后才写 state
+    print("[11] 首次部署: 先 POST 创建项目再上传部署, 轮询到 success")
+    with tempfile.TemporaryDirectory() as td, \
+            tempfile.TemporaryDirectory() as sd:
+        (Path(td) / "a.html").write_text("<html>A</html>", encoding="utf-8")
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}",
+              ss.SyncError("project not found", status=404))
+        r.add("POST", "/pages/projects",
+              {"name": proj, "subdomain": f"{proj}.pages.dev",
+               "production_branch": "main"})
+        r.add("GET", "/upload-token", {"jwt": "J1"})
+        r.add("POST", "/check-missing", [ss.file_hash(Path(td) / "a.html")])
+        r.add("POST", "/upload", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dep1", "url": "https://abc123.birdtrace.pages.dev",
+               "aliases": ["https://birdtrace.pages.dev"]})
+        r.add("GET", "/deployments/dep1",
+              {"id": "dep1",
+               "latest_stage": {"name": "deploy", "status": "success"}})
+        ss._api = r
+        state = Path(sd) / "st"
+        state_seen_during_poll = []
+
+        def prog11(stage, done, total, detail=""):
+            if stage == "deploy":
+                state_seen_during_poll.append(
+                    (state / "site_sync_state.json").exists())
+
+        with fast_poll():
+            out11 = ss.deploy_folder(acc, tok, proj, Path(td),
+                                     progress=prog11, state_dir=state)
+        seq11 = [(m, tag(p)) for m, p, _ in r.calls]
+        check("[11] 顺序 create→token→missing→upload→upsert→deployments→"
+              "轮询",
+              [s[1] for s in seq11] ==
+              ["project", "create-project", "token", "check-missing",
+               "upload", "upsert-hashes", "deployments",
+               "deploy-detail:dep1"], str(seq11))
+        create_call = [c for c in r.calls if tag(c[1]) == "create-project"][0]
+        check("[11] 创建请求 production_branch=main 且带项目名",
+              create_call[2]["json_body"].get("production_branch") == "main"
+              and create_call[2]["json_body"].get("name") == proj,
+              str(create_call[2]["json_body"]))
+        check("[11] 先创建项目后才取 upload-token",
+              seq11.index(("POST", "create-project"))
+              < seq11.index(("GET", "token")))
+        check("[11] 轮询到 success 才结束",
+              [c for c in r.calls if tag(c[1]) == "deploy-detail:dep1"])
+        check("[11] 轮询期间尚未写 state",
+              bool(state_seen_during_poll)
+              and not any(state_seen_during_poll))
+        st11 = json.loads((state / "site_sync_state.json").read_text(
+            encoding="utf-8"))
+        check("[11] 成功后写了 state 且记录本次部署",
+              st11.get("last_deployment", {}).get("id") == "dep1"
+              and bool(st11.get("files")))
+        check("[11] project_url 优先取 aliases",
+              out11["project_url"] == "https://birdtrace.pages.dev"
+              and out11["url_source"] == "aliases",
+              f'{out11.get("project_url")}/{out11.get("url_source")}')
+
+    # [12] 项目已存在 → 不创建
+    print("[12] 项目已存在: 不再创建")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}",
+              {"name": proj, "subdomain": f"{proj}.pages.dev"})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dX", "url": "u", "aliases": []})
+        r.add("GET", "/deployments/dX",
+              {"id": "dX",
+               "latest_stage": {"name": "deploy", "status": "success"}})
+        ss._api = r
+        with fast_poll():
+            ss.deploy_folder(acc, tok, proj, Path(td))
+        creates = [c for c in r.calls
+                   if c[0] == "POST" and tag(c[1]) == "create-project"]
+        check("[12] 无创建项目调用", len(creates) == 0,
+              str([c[1] for c in creates]))
+        check("[12] 首个调用是查项目", tag(r.calls[0][1]) == "project",
+              r.calls[0][1])
+
+    # [13] 创建接口失败 → SyncError，且不上传不部署
+    print("[13] 项目创建失败: 抛 SyncError, 不上传不部署")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}",
+              ss.SyncError("project not found", status=404))
+        r.add("POST", "/pages/projects",
+              ss.SyncError("name already taken", status=400))
+        ss._api = r
+        try:
+            ss.deploy_folder(acc, tok, proj, Path(td))
+            check("[13] 抛 SyncError(项目创建失败)", False)
+        except ss.SyncError as e:
+            check("[13] 抛 SyncError(项目创建失败)",
+                  "项目创建失败" in str(e) and "未上传任何文件" in str(e)
+                  and "name already taken" in str(e), str(e))
+        tags13 = [tag(p) for m, p, _ in r.calls]
+        check("[13] 未调用 upload-token/check-missing/upload/deployments",
+              not ({"token", "check-missing", "upload", "deployments"}
+                   & set(tags13)), str(tags13))
+
+    # [14] 轮询先 pending 再 success → 成功
+    print("[14] 轮询先 pending 再 success")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dQ", "url": "u", "aliases": []})
+        polls = {"n": 0}
+
+        def detail14(method, path, kw):
+            polls["n"] += 1
+            if polls["n"] == 1:
+                return {"id": "dQ",
+                        "latest_stage": {"name": "initialize",
+                                         "status": "active"}}
+            return {"id": "dQ",
+                    "latest_stage": {"name": "deploy", "status": "success"}}
+
+        r.add("GET", "/deployments/dQ", detail14)
+        ss._api = r
+        with fast_poll():
+            out14 = ss.deploy_folder(acc, tok, proj, Path(td))
+        check("[14] 轮询两次后成功", polls["n"] == 2, str(polls["n"]))
+        check("[14] 返回部署 id", out14["id"] == "dQ")
+
+    # [15] 轮询 failure → SyncError，不写成功状态、不清理旧部署
+    print("[15] 轮询返回 failure")
+    with tempfile.TemporaryDirectory() as td, \
+            tempfile.TemporaryDirectory() as sd:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dF", "url": "u", "aliases": []})
+        r.add("GET", "/deployments/dF",
+              {"id": "dF",
+               "latest_stage": {"name": "deploy", "status": "failure"}})
+        ss._api = r
+        state15 = Path(sd) / "st"
+        try:
+            ss.deploy_folder(acc, tok, proj, Path(td), state_dir=state15)
+            check("[15] 抛 SyncError(云端部署失败)", False)
+        except ss.SyncError as e:
+            check("[15] 抛 SyncError(云端部署失败)",
+                  "云端部署失败" in str(e) and "failure" in str(e), str(e))
+        tags15 = [tag(p) for m, p, _ in r.calls]
+        check("[15] 未列出/未删除旧部署（清理未执行）",
+              not any("deployments?page" in p for m, p, _ in r.calls)
+              and not [c for c in r.calls if c[0] == "DELETE"],
+              str(tags15))
+        check("[15] 不写成功状态",
+              not (state15 / "site_sync_state.json").exists())
+
+    # [16] 轮询一直 pending → 超时抛「部署结果未知」
+    print("[16] 轮询超时(常量调小)")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dT", "url": "u", "aliases": []})
+        r.add("GET", "/deployments/dT",
+              {"id": "dT",
+               "latest_stage": {"name": "initialize", "status": "active"}})
+        ss._api = r
+        try:
+            with fast_poll(interval=0.01, timeout=0.05):
+                ss.deploy_folder(acc, tok, proj, Path(td))
+            check("[16] 超时抛「部署结果未知」", False)
+        except ss.SyncError as e:
+            check("[16] 超时抛「部署结果未知」",
+                  "部署结果未知" in str(e) and "网站" in str(e), str(e))
+        polls16 = [c for c in r.calls if tag(c[1]) == "deploy-detail:dT"]
+        check("[16] 超时前多次轮询", len(polls16) >= 2, str(len(polls16)))
+        check("[16] 轮询常量已还原",
+              ss.DEPLOY_POLL_INTERVAL_S == 3.0
+              and ss.DEPLOY_POLL_TIMEOUT_S == 300.0)
+
+    # [17] project_url 四种来源各一例
+    print("[17] 网址来源 aliases/subdomain/deployment_url/fallback")
+    with tempfile.TemporaryDirectory() as td:
+        def run17(dep_resp, proj_resp, dep_id):
+            r = Router()
+            r.add("GET", f"/pages/projects/{proj}", proj_resp)
+            r.add("GET", "/upload-token", {"jwt": "J"})
+            r.add("POST", "/check-missing", [])
+            r.add("POST", "/upsert-hashes", {})
+            r.add("POST", f"/pages/projects/{proj}/deployments", dep_resp)
+            r.add("GET", f"/deployments/{dep_id}",
+                  {"id": dep_id,
+                   "latest_stage": {"name": "deploy", "status": "success"}})
+            ss._api = r
+            with fast_poll():
+                return ss.deploy_folder(acc, tok, proj, Path(td))
+
+        o = run17({"id": "d1", "url": "u1",
+                   "aliases": ["birdtrace.pages.dev"]},
+                  {"name": proj}, "d1")
+        check("[17a] aliases(裸域名补https)",
+              o["project_url"] == "https://birdtrace.pages.dev"
+              and o["url_source"] == "aliases",
+              f'{o["project_url"]}/{o["url_source"]}')
+        o = run17({"id": "d2", "url": "u2", "aliases": []},
+                  {"name": proj, "subdomain": "birdtrace-xyz.pages.dev"},
+                  "d2")
+        check("[17b] subdomain",
+              o["project_url"] == "https://birdtrace-xyz.pages.dev"
+              and o["url_source"] == "subdomain",
+              f'{o["project_url"]}/{o["url_source"]}')
+        o = run17({"id": "d3",
+                   "url": "https://dep123.birdtrace.pages.dev",
+                   "aliases": ["gallery.example.com"]},
+                  {"name": proj}, "d3")
+        check("[17c] deployment_url 去掉部署段",
+              o["project_url"] == "https://birdtrace.pages.dev"
+              and o["url_source"] == "deployment_url",
+              f'{o["project_url"]}/{o["url_source"]}')
+        o = run17({"id": "d4", "url": "u4", "aliases": []},
+                  {"name": proj}, "d4")
+        check("[17d] fallback",
+              o["project_url"] == "https://birdtrace.pages.dev"
+              and o["url_source"] == "fallback",
+              f'{o["project_url"]}/{o["url_source"]}')
+
+    # [18] 轮询期间 cancel_check=True → SyncCancelled
+    print("[18] 轮询期间取消")
+    with tempfile.TemporaryDirectory() as td, \
+            tempfile.TemporaryDirectory() as sd:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dC", "url": "u", "aliases": []})
+        r.add("GET", "/deployments/dC",
+              {"id": "dC",
+               "latest_stage": {"name": "initialize", "status": "active"}})
+        ss._api = r
+
+        def cc18():
+            # 部署已创建（POST deployments 已发生）之后才取消 → 在轮询期生效
+            return any(m == "POST" and tag(p) == "deployments"
+                       for m, p, _ in r.calls)
+
+        state18 = Path(sd) / "st"
+        try:
+            with fast_poll():
+                ss.deploy_folder(acc, tok, proj, Path(td),
+                                 cancel_check=cc18, state_dir=state18)
+            check("[18] 轮询期取消抛 SyncCancelled(带消息)", False)
+        except ss.SyncCancelled as e:
+            check("[18] 轮询期取消抛 SyncCancelled(带消息)",
+                  "部署已提交" in str(e) and "稍后打开网站确认" in str(e),
+                  f"str(e)={str(e)!r}")
+        check("[18] 已创建部署（取消发生在轮询期）",
+              any(m == "POST" and tag(p) == "deployments"
+                  for m, p, _ in r.calls))
+        check("[18] 不写成功状态",
+              not (state18 / "site_sync_state.json").exists())
+
+    # [19] 首轮详情即 finalize/success → 立即成功（阶段顺序表防误等）
+    print("[19] 首次轮询已是 finalize/success")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dFz", "url": "u", "aliases": []})
+        r.add("GET", "/deployments/dFz",
+              {"id": "dFz",
+               "latest_stage": {"name": "finalize", "status": "success"}})
+        ss._api = r
+        with fast_poll():
+            out19 = ss.deploy_folder(acc, tok, proj, Path(td))
+        polls19 = [c for c in r.calls if tag(c[1]) == "deploy-detail:dFz"]
+        check("[19] 首次 GET 到 finalize/success 即成功（不再轮询）",
+              out19["id"] == "dFz" and len(polls19) == 1,
+              str(len(polls19)))
+        r2 = Router()
+        r2.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r2.add("GET", "/upload-token", {"jwt": "J"})
+        r2.add("POST", "/check-missing", [])
+        r2.add("POST", "/upsert-hashes", {})
+        r2.add("POST", f"/pages/projects/{proj}/deployments",
+               {"id": "dFz2", "url": "u", "aliases": [],
+                "latest_stage": {"name": "finalize", "status": "success"}})
+        ss._api = r2
+        with fast_poll():
+            out19b = ss.deploy_folder(acc, tok, proj, Path(td))
+        check("[19b] 部署响应自带 finalize/success → 一次详情都不查",
+              out19b["id"] == "dFz2"
+              and not [c for c in r2.calls if "deployments/dFz2" in c[1]
+                       and c[0] == "GET"])
+
+    # [20] 早期阶段失败（upload/failure）→ 立即抛错，不等超时
+    print("[20] upload 阶段 failure")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dU", "url": "u", "aliases": []})
+        r.add("GET", "/deployments/dU",
+              {"id": "dU",
+               "latest_stage": {"name": "upload", "status": "failure"}})
+        ss._api = r
+        try:
+            ss.deploy_folder(acc, tok, proj, Path(td))
+            check("[20] 早期阶段失败立即抛 SyncError", False)
+        except ss.SyncError as e:
+            check("[20] 早期阶段失败立即抛 SyncError",
+                  "云端部署失败" in str(e) and "upload" in str(e)
+                  and "failure" in str(e), str(e))
+        polls20 = [c for c in r.calls if tag(c[1]) == "deploy-detail:dU"]
+        check("[20] 只查一次详情（不白等到超时）", len(polls20) == 1,
+              str(len(polls20)))
+
+    # [21] 未知阶段名 xyz/success → 不当终态，继续等到 deploy/success
+    print("[21] 未知阶段名 xyz/success 继续轮询")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dY", "url": "u", "aliases": []})
+        polls21 = {"n": 0}
+
+        def detail21(method, path, kw):
+            polls21["n"] += 1
+            if polls21["n"] == 1:
+                return {"id": "dY",
+                        "latest_stage": {"name": "xyz", "status": "success"}}
+            return {"id": "dY",
+                    "latest_stage": {"name": "deploy", "status": "success"}}
+
+        r.add("GET", "/deployments/dY", detail21)
+        ss._api = r
+        with fast_poll():
+            out21 = ss.deploy_folder(acc, tok, proj, Path(td))
+        check("[21] 未知阶段 success 不算终态，继续到 deploy/success",
+              out21["id"] == "dY" and polls21["n"] == 2, str(polls21["n"]))
+
+    # [22] 轮询 GET 前两次 500、第三次 success → 容错后成功
+    print("[22] 轮询单次查询失败容错（500×2 后 success）")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dR", "url": "u", "aliases": []})
+        polls22 = {"n": 0}
+
+        def detail22(method, path, kw):
+            polls22["n"] += 1
+            if polls22["n"] <= 2:
+                raise ss.SyncError("HTTP 500", status=500)
+            return {"id": "dR",
+                    "latest_stage": {"name": "deploy", "status": "success"}}
+
+        r.add("GET", "/deployments/dR", detail22)
+        ss._api = r
+        with fast_poll():
+            out22 = ss.deploy_folder(acc, tok, proj, Path(td))
+        check("[22] 两次 500 后拿到 success → 部署成功",
+              out22["id"] == "dR" and polls22["n"] == 3, str(polls22["n"]))
+
+    # [23] 轮询一直 500 → 超时抛「部署结果未知」，文案含失败次数
+    print("[23] 轮询一直 500 → 超时")
+    with tempfile.TemporaryDirectory() as td:
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}", {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        r.add("POST", "/check-missing", [])
+        r.add("POST", "/upsert-hashes", {})
+        r.add("POST", f"/pages/projects/{proj}/deployments",
+              {"id": "dR2", "url": "u", "aliases": []})
+        polls23 = {"n": 0}
+
+        def detail23(method, path, kw):
+            polls23["n"] += 1
+            raise ss.SyncError("HTTP 500", status=500)
+
+        r.add("GET", "/deployments/dR2", detail23)
+        ss._api = r
+        try:
+            with fast_poll(interval=0.01, timeout=0.05):
+                ss.deploy_folder(acc, tok, proj, Path(td))
+            check("[23] 一直 500 → 超时抛「部署结果未知」", False)
+        except ss.SyncError as e:
+            m = re.search(r"期间有 (\d+) 次状态查询失败", str(e))
+            check("[23] 一直 500 → 超时抛「部署结果未知」",
+                  "部署结果未知" in str(e) and bool(m) and int(m.group(1)) >= 2,
+                  f"str(e)={str(e)!r}")
+        check("[23] 失败的轮询都在上限内发生", polls23["n"] >= 2,
+              str(polls23["n"]))
 
     # 汇总
     print()
