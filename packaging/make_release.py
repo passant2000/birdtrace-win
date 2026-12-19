@@ -204,6 +204,44 @@ def collect_dependency_licenses(site_packages, out_dir) -> list[str]:
     return collected
 
 
+def verify_model_attributions(dist_dir) -> None:
+    """TOPIQ 美学模型署名与许可门禁(CC BY-NC-SA 4.0 合规)。
+
+    发布包随包分发由 IQA-PyTorch 权重转换的 AestheticTOPIQ_fp16.onnx 时,
+    必须同时满足:
+      (a) licenses/CC-BY-NC-SA-4.0.txt 存在且大小 > 1000 字节(许可全文);
+      (b) 包根 NOTICE.md 同时包含 "TOPIQ" 与 "CC BY-NC-SA"(署名/许可声明)。
+    任一不满足 → raise RuntimeError 终止构建; 包内无该模型时跳过。
+    本函数可导入调用(导入 make_release 不触发构建),
+    tools/verify_release_licenses.py 靠它做门禁自测。"""
+    dist = Path(dist_dir)
+    model = dist / "assets" / "models" / "AestheticTOPIQ_fp16.onnx"
+    if not model.exists():
+        print("model attribution: 包内无 AestheticTOPIQ_fp16.onnx, 跳过")
+        return
+    problems: list[str] = []
+    lic = dist / "licenses" / "CC-BY-NC-SA-4.0.txt"
+    if not lic.is_file():
+        problems.append("缺少 licenses/CC-BY-NC-SA-4.0.txt")
+    elif lic.stat().st_size <= 1000:
+        problems.append(
+            f"licenses/CC-BY-NC-SA-4.0.txt 过小({lic.stat().st_size} 字节, "
+            "需 > 1000 字节)")
+    notice = dist / "NOTICE.md"
+    if not notice.is_file():
+        problems.append("缺少包根 NOTICE.md")
+    else:
+        text = notice.read_text(encoding="utf-8", errors="replace")
+        for kw in ("TOPIQ", "CC BY-NC-SA"):
+            if kw not in text:
+                problems.append(f"NOTICE.md 缺少「{kw}」声明")
+    if problems:
+        raise RuntimeError(
+            "TOPIQ 模型署名门禁失败（AestheticTOPIQ_fp16.onnx 随包分发）: "
+            + "; ".join(problems))
+    print("model attribution OK: TOPIQ 许可全文与 NOTICE 署名齐全")
+
+
 def enforce_build_license_policy(dist_dir, public: bool, *,
                                  exceptions_path=None,
                                  requirements_file=None,
@@ -394,6 +432,9 @@ def main():
     n_dirs = sum(1 for p in lic_dir.iterdir() if p.is_dir())
     n_files = sum(1 for p in lic_dir.rglob("*") if p.is_file())
     print(f"licenses/: {n_dirs} 个依赖目录, {n_files} 个许可文件")
+    # TOPIQ 美学模型署名门禁(CC BY-NC-SA 4.0 §3(a)): 随包分发该模型时,
+    # 包内必须有许可全文与 NOTICE 署名声明; 缺任一 → 终止构建
+    verify_model_attributions(DIST)
     # LIC-002（公开构建严格模式）：对最终 dist 实际组件清单核对许可文本/
     # 内部例外清单；缺项 → 公开构建失败并列出缺少项；个人(开发)构建仅告警。
     enforce_build_license_policy(

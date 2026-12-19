@@ -371,6 +371,10 @@ class AboutPage(QWidget):
               + iucn_item +
               "· 中文名《中国观鸟年报》（中国观鸟记录中心）<br>"
               "· 地图引擎 MapLibre GL JS（开源）· 底图 高德<br>"
+              "· 照片美学评分模型 TOPIQ-IAA（IQA-PyTorch，Chaofeng Chen）："
+              "权重许可 CC BY-NC-SA 4.0（非商业、署名、相同方式共享），"
+              "模型文件不随 AGPL 覆盖；许可全文见包内 "
+              "licenses/CC-BY-NC-SA-4.0.txt<br>"
               "· 界面 PySide6/Qt · 推理 ONNX Runtime<br><br>"
               "灵感与生态伙伴：BirdTrace（Android）· 慧眼观鸟（iOS）· "
               "SuperPicky 慧眼选鸟 · SuperBirdTools<br>"
@@ -383,6 +387,10 @@ class AboutPage(QWidget):
               + iucn_item +
               "· Chinese names: China Bird Annual Report (China Bird Record Center)<br>"
               "· Map engine MapLibre GL JS (open source) · basemap Amap<br>"
+              "· Photo aesthetics model TOPIQ-IAA (IQA-PyTorch, Chaofeng "
+              "Chen): weights licensed CC BY-NC-SA 4.0 (non-commercial, "
+              "attribution, share-alike); the model file is not covered "
+              "by the AGPL; full text in licenses/CC-BY-NC-SA-4.0.txt<br>"
               "· UI PySide6/Qt · inference ONNX Runtime<br><br>"
               "Inspiration and fellow apps: BirdTrace (Android) · Huiyan "
               "Birding (iOS) · SuperPicky · SuperBirdTools<br>"

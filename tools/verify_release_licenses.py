@@ -218,6 +218,70 @@ def main() -> int:
               f"真实收集的 licenses/ + 例外清单通过严格核对"
               f"({r_real['missing'][:4]} errs={r_real['errors'][:2]})")
 
+        # ---- [9] TOPIQ 模型署名门禁 ----
+        # 注: 脚本原有小节已编号到 [8], 新增节顺延为 [9]。
+        print("[9] TOPIQ 模型署名门禁(CC BY-NC-SA 4.0)")
+        lic_cc = PROJ / "packaging" / "licenses" / "CC-BY-NC-SA-4.0.txt"
+        check(lic_cc.is_file() and lic_cc.stat().st_size > 1000,
+              f"packaging/licenses/CC-BY-NC-SA-4.0.txt 存在且 >1000 字节"
+              f"({lic_cc.stat().st_size if lic_cc.is_file() else 0})")
+        lic_cc_txt = (lic_cc.read_text(encoding="utf-8")
+                      if lic_cc.is_file() else "")
+        check("Attribution-NonCommercial-ShareAlike 4.0 International"
+              in lic_cc_txt, "CC BY-NC-SA 4.0 文本含 canonical 名称")
+        notice_txt = (PROJ / "NOTICE.md").read_text(encoding="utf-8")
+        check("TOPIQ" in notice_txt and "CC BY-NC-SA" in notice_txt,
+              "仓库 NOTICE.md 含 TOPIQ 与 CC BY-NC-SA 声明")
+        about_src = (PROJ / "app" / "ui" / "about_page.py").read_text(
+            encoding="utf-8")
+        check("TOPIQ" in about_src, "about_page.py 含 TOPIQ 署名")
+        gate = getattr(mr, "verify_model_attributions", None)
+        check(callable(gate),
+              "make_release.verify_model_attributions 可导入且 callable")
+        if callable(gate):
+            # a) onnx 占位文件在包内但无声明 → RuntimeError
+            d_a = Path(td) / "topiq_a"
+            (d_a / "assets" / "models").mkdir(parents=True)
+            (d_a / "assets" / "models" /
+             "AestheticTOPIQ_fp16.onnx").write_bytes(b"onnx")
+            try:
+                gate(d_a)
+                err_a = ""
+            except RuntimeError as e:
+                err_a = str(e)
+            check(bool(err_a) and "CC-BY-NC-SA-4.0.txt" in err_a
+                  and "NOTICE.md" in err_a,
+                  f"门禁自测 a: 有 onnx 无声明 → RuntimeError"
+                  f"({err_a[:60] or '未抛'})")
+            # b) onnx + 合格声明 → 不抛
+            d_b = Path(td) / "topiq_b"
+            (d_b / "assets" / "models").mkdir(parents=True)
+            (d_b / "assets" / "models" /
+             "AestheticTOPIQ_fp16.onnx").write_bytes(b"onnx")
+            (d_b / "licenses").mkdir()
+            (d_b / "licenses" / "CC-BY-NC-SA-4.0.txt").write_text(
+                "Attribution-NonCommercial-ShareAlike 4.0 International\n"
+                + "license text\n" * 100, encoding="utf-8")
+            (d_b / "NOTICE.md").write_text(
+                "### TOPIQ\n- 许可：CC BY-NC-SA 4.0\n", encoding="utf-8")
+            err_b = ""
+            try:
+                gate(d_b)
+            except Exception as e:  # noqa: BLE001
+                err_b = repr(e)
+            check(not err_b, "门禁自测 b: 有 onnx + 合格声明 → 不抛"
+                  + (f"({err_b})" if err_b else ""))
+            # c) 无 onnx → 跳过不抛
+            d_c = Path(td) / "topiq_c"
+            (d_c / "assets" / "models").mkdir(parents=True)
+            err_c = ""
+            try:
+                gate(d_c)
+            except Exception as e:  # noqa: BLE001
+                err_c = repr(e)
+            check(not err_c, "门禁自测 c: 无 onnx → 跳过不抛"
+                  + (f"({err_c})" if err_c else ""))
+
     if FAILED["v"]:
         print("FAILED")
         return 1
