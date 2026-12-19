@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QHBoxLayout,
 
 from .. import theme
 from ..core import prefs
-from ..core.dup_cull import load_photo_rows
+from ..core.dup_rules import load_duplicate_groups, suggest_keep, suggest_key
 from ..core.mark_undo import MarkUndo
 from ..i18n import sname, t, tn
 from ..media import ensure_thumbnail
@@ -1101,35 +1101,25 @@ class DupDialog(QDialog):
         self._refresh_all()
 
     def _build_groups(self):
-        groups = []
-        for kind in ("exact", "similar"):
-            for ids in self._res.get(kind) or []:
-                rows = load_photo_rows(self.lib, ids)
-                ids2 = sorted((i for i in ids if i in rows),
-                              key=lambda p: (rows[p]["taken_at"] or "", p))
-                if len(ids2) < 2:
-                    continue
-                g = {"kind": kind, "ids": ids2, "rows": rows,
-                     "ts": max((rows[p]["taken_at"] or "") for p in ids2),
-                     "key": tuple(ids2)}
-                g["keep"] = self._suggest(g)
-                # R4: 组内照片所在文件夹(跨多个文件夹时每块显示相对路径)
-                dirs = []
-                for p in ids2:
-                    d = str(Path(rows[p]["path"]).parent)
-                    if d not in dirs:
-                        dirs.append(d)
-                try:
-                    common = os.path.commonpath(dirs) if dirs else ""
-                except ValueError:
-                    common = ""       # 跨盘等算不出公共目录
-                g["dirs"], g["common"] = dirs, common
-                g["multi_dir"] = len(dirs) > 1
-                groups.append(g)
-        exact = [g for g in groups if g["kind"] == "exact"]
-        sim = sorted((g for g in groups if g["kind"] == "similar"),
-                     key=lambda g: g["ts"], reverse=True)
-        self._groups = exact + sim
+        # 分组、组序(exact 在前, similar 按组内最新拍摄时间倒序)与
+        # 「建议保留」都在 core/dup_rules.py, 与过片自动预选共用;
+        # 窗口只补 UI 专用字段(R4)并做会话记账。
+        groups = load_duplicate_groups(self.lib, self._res)
+        for g in groups:
+            # R4: 组内照片所在文件夹(跨多个文件夹时每块显示相对路径)
+            rows = g["rows"]
+            dirs = []
+            for p in g["ids"]:
+                d = str(Path(rows[p]["path"]).parent)
+                if d not in dirs:
+                    dirs.append(d)
+            try:
+                common = os.path.commonpath(dirs) if dirs else ""
+            except ValueError:
+                common = ""       # 跨盘等算不出公共目录
+            g["dirs"], g["common"] = dirs, common
+            g["multi_dir"] = len(dirs) > 1
+        self._groups = groups
         self._fh_map = {}
         for g in self._groups:
             for p in g["ids"]:
@@ -1142,20 +1132,12 @@ class DupDialog(QDialog):
                 self._marks.setdefault(p, r["pick"] or "")
 
     def _sugg_key(self, g, p):
-        """建议排序键: exact=最早导入; similar=星级↓→美学↓→拍摄↑。"""
-        rows, kind = g["rows"], g["kind"]
-        if kind == "exact":
-            return (rows[p]["added_at"] or "", p)
-        r = rows[p]
-        aes = r["aesthetic"]
-        return (-int(r["rating"] or 0),
-                -(float(aes) if aes is not None else -1.0),
-                r["taken_at"] or "", p)
+        """规则在 core/dup_rules.py, 与过片自动预选共用。"""
+        return suggest_key(g["rows"], g["kind"], p)
 
     def _suggest(self, g) -> int:
-        """建议保留: 完全相同组=最早导入(added_at 最小, 并列取小 id);
-        相似组=星级最高 → AI美学最高 → 拍摄最早。只是提示, 不动手。"""
-        return min(g["ids"], key=lambda p: self._sugg_key(g, p))
+        """规则在 core/dup_rules.py, 与过片自动预选共用。"""
+        return suggest_keep(g)
 
     def _eff_keep(self, g) -> int:
         """生效的建议保留: 择优对比的冠军(如有) > 自动建议。"""
