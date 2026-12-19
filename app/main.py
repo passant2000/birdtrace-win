@@ -283,6 +283,8 @@ def main():
                     help="启动后直接切到某页(如 map)，测试用")  # i18n:ok
     ap.add_argument("--recognize-worker", action="store_true",
                     help="内部: 以识别worker模式运行(不建GUI, 冻结态识别子进程复用本exe)")  # i18n:ok
+    ap.add_argument("--share-video-worker", action="store_true",
+                    help="内部: 以分享视频worker模式运行(不建GUI, 命令行编码MP4)")  # i18n:ok
     ap.add_argument("--gpu-probe", action="store_true",
                     help="显卡诊断: 测试DirectML各配置并写gpu_probe_result.txt")  # i18n:ok
     ap.add_argument("--cpu", action="store_true",
@@ -298,6 +300,14 @@ def main():
         run_worker(assets_dir(), conf=args.conf,
                    use_gpu=not getattr(args, "cpu", False),
                    engine=getattr(args, "engine", "sp"))
+        return
+
+    if args.share_video_worker:
+        # 分享视频worker模式: 无界面编码(不建任何窗口/控件)
+        from .share_video_worker import run_worker
+        rc = run_worker(_)
+        if rc:
+            sys.exit(rc)
         return
 
     if args.gpu_probe:
