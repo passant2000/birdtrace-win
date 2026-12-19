@@ -3,7 +3,7 @@
 - **规格依据**：《产品规格 V1.0（交叉审核定稿）》+《实施任务书 V1.0》
 - **实施分支**：`feat/share-video`，代码基线 `022f3d6`（= origin/main，独立功能分支，与 RC2 完全隔离）
 - **工作树**：`D:\tmp2\_share_video`
-- **状态**：实施完成、验收通过。**验收文档（截图/报告/演示视频）已推送**；功能代码**未提交、未推送**（待维护者审查后另行决定合并节奏）
+- **状态**：实施完成、P0/P1/P2 代码审查修正与 V2/V3 视觉升级均完成并验收通过。**验收文档（截图/报告/演示视频）已推送**；功能代码**未提交、未推送**（待维护者审查后另行决定合并节奏）
 
 ---
 
@@ -97,3 +97,24 @@
 3. 20 张真实样片全部无 EXIF Orientation 标签（转正 no-op）；EXIF 方向正确性由合成验证的带方向测试图覆盖。
 4. 其他 Windows 10/11 版本、显卡的 H264 Encoder MFT 兼容性未在真机矩阵验证（仅本机实测）。
 5. `--share-video-worker` 是测试用无界面入口（沿用 `--recognize-worker` 先例，供冻结包编码验收）。维护者已决定：**暂时保留、不作为正式用户功能、不急着删除**；代码审查时重点检查参数入口隔离、异常退出、资源释放、与 GUI 启动流程的关系。
+
+## 十、后续：代码审查定点修正 + 视觉升级（2026-12-19/20）
+
+### 代码审查修正（维护者三轮审查，全部完成）
+- 素材检查加实际 Pillow 解码验证（后台线程逐张、每张解码后立即释放、取消/关窗/生命周期）。
+- Watchdog 超时统一走 `_begin_stop("watchdog_timeout", ok=False)`。
+- P0 停止超时媒体资源处置：未确认 StoppedState 时对媒体对象只 `deleteLater`（不 detach、不跨线程同步销毁），`singleShot(0)` 第二阶段清理；结果新增 `stop_confirmed/stop_timed_out/media_cleanup/cleanup_complete/tmp_leftover`，临时文件删除失败不静默吞。
+- P1 真实生命周期验证：`destroyed` 信号记录实际销毁线程 == worker；真实 Recorder 拒绝 StoppedState 未复现，已标记未验证（Fake 模拟不冒充真实验证）。
+- P2 输出路径原子不覆盖：`os.rename` 替代 `os.replace`（Windows 目标存在即 `FileExistsError` 不覆盖），含「目标在检查后出现」竞态测试。
+- 验证：`verify_share_video_compose.py` **234 项**、`verify_share_video_dialog.py` 160 项、`verify_share_video_data.py` 61 项全过，静态四件套 CLEAN。
+
+### 视觉升级（V1 → V2 → V3）
+- 字体修复：`--share-video-worker` 加载系统中文字体（消方框）。
+- 照片画面字幕：鸟种名 + 拍摄日期（`caption_text` 返回「鸟种名 · 日期」）。
+- V2：片头封面化（第一张照片完整显示 + 模糊背景 + 半透明遮罩 + 标题/鸟种/日期叠加）、照片页删除大胶囊改轻量信息排版、片尾最后一张照片淡出 + logo。
+- V3：片头去厚重立体阴影改平面字体、照片页分界根因修复（背景 cover 与前景 contain 缩放比 1.33~2.84 倍导致边缘错位，改镜像延展 + 96px 羽化，跳变 17.8~74.7 → 0.00~0.06）、片尾降亮度 + logo/品牌整体上移避开背景鸟主体。
+- 性能无退化（V3 输出 −5.6%）。
+
+### 最新状态
+- 完整代码 patch：`docs/share-video-code-diff.patch`（V3 后，12 文件 +7082/−3，提交 ce98864）。
+- 冻结包：**不单独重建**。功能开发阶段的冻结包编码能力已在早前用冻结 exe `--share-video-worker` 实际验证（330 帧 H.264 成功）；P0/P1/P2、字体、字幕日期、V3 视觉均未改变 QtMultimedia 编码路线，该结论仍成立。整合到软件、打统一测试包时再随整体重新构建并做包级验收（assert_pkg / zip e2e / post-audit rc e2e + GUI 端到端）。
