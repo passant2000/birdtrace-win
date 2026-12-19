@@ -129,13 +129,16 @@
 ### 14. 选片「唯一照片」防误标/误删保护（新增，维护者拍板口径）
 - 现状/根因：`remove_photo()`（`app/db.py` L2245）直接删识别记录/EXIF/标签关联/照片行，**无唯一鸟种照片保护**；标「不要」本身不删库，但删除会让「某鸟种唯一一张」从生涯清单消失（生涯清单按现存记录推导）。
 - **删除入口盘点（已核实，共 3 处 UI 调 `remove_photo`）**：`app/ui/dup_dialog.py:1901`、`app/ui/viewer.py:1080`、`app/ui/timeline/select_bar.py:730`（另有 db 层定义）。判断须收敛到统一删除业务路径（`remove_photo` 层或统一封装），所有入口走同一套判断与确认。
-- **标记入口盘点（`pick` 修改入口，非删除入口，已核实）**：`app/ui/viewer.py:716/732`、`app/ui/cull_dialog.py:413`、`app/ui/dup_dialog.py`（多处）、`app/ui/compare_dialog.py:237`、`app/ui/timeline/select_bar.py:412/1364`、`app/ui/auto_cull_dialog.py:585`（批量）、`app/core/mark_undo.py:236`（撤销）。误标保护须覆盖**用户主动打标入口**（viewer/cull_dialog/dup_dialog/compare_dialog/select_bar）；批量操作（auto_cull_dialog/mark_undo）另定策略。
+- **标记入口盘点（`pick` 修改入口，非删除入口，已核实）**：`app/ui/viewer.py:716/732`、`app/ui/cull_dialog.py:413`、`app/ui/dup_dialog.py`（多处）、`app/ui/compare_dialog.py:237`、`app/ui/timeline/select_bar.py:412/1364`、`app/ui/auto_cull_dialog.py:585`（批量）、`app/core/mark_undo.py:236`（撤销）。误标保护须覆盖**五个用户主动打标入口**（viewer/cull_dialog/dup_dialog/compare_dialog/select_bar）。
+- **批量/撤销策略（闭合边界，维护者拍板）**：
+  - `auto_cull_dialog`（自动预选批量打标）：批量应用前对每张判「唯一照片」，唯一照片**跳过**（不自动标不要/待定），完成后汇总提示「N 张唯一照片已跳过，需手动确认」；不整批中止、不逐张弹窗。
+  - `mark_undo`（撤销）：**不触发**唯一照片保护——撤销是恢复原值、不会让鸟种照片消失，不机械套用普通打标确认。
 - 触发：打「不要/待定」时（keep 不触发），以及「删除照片」时（隔离区移入暂不触发）。
 - 判断口径：按该照片识别鸟种（rank=1 的 `eff_code`）对**不同 `photo_id` 去重计数** == 1（一张照片可能有多条识别记录，不数 `records` 行）。
 - 提醒：弹「这是 [鸟种名] 在库里的唯一一张照片，标不要/待定（或删除）后该鸟种将没有可用照片，确定吗？」（确定/取消），取消则不落标/不删除。
 - 原子性（不在事务里弹窗等用户）：① 先查询生成唯一照片风险提示；② 用户确认后，在落标/删除事务内**重新校验**；③ 数据状态已变化则重新判断或中止；④ 校验通过才真正落标/删除。
-- 文件：`app/db.py`（唯一照片去重计数查询 + `remove_photo` 统一保护）、`app/ui/dup_dialog.py`、`app/ui/viewer.py`、`app/ui/timeline/select_bar.py`（三入口接入）、`tools/verify_*.py`。
-- 验证：唯一照片标不要/删除 → 弹提醒且取消不执行；非唯一照片 → 不弹；**覆盖三个删除入口**；截图。
+- 文件：`app/db.py`（唯一照片去重计数查询 + `remove_photo` 统一保护）、五个主动打标入口（`viewer.py`、`cull_dialog.py`、`dup_dialog.py`、`compare_dialog.py`、`select_bar.py`）+ 批量（`auto_cull_dialog.py`）+ 三个删除入口（`dup_dialog.py`/`viewer.py`/`select_bar.py`）、`tools/verify_*.py`。
+- 验证：① 五个主动打标入口**逐项**——唯一照片打 reject/pending 弹提醒、取消不落标；② 批量自动预选——唯一照片跳过 + 汇总提示；③ 撤销——不触发保护、正常撤销；④ 三个删除入口**逐项**——唯一照片删除弹提醒、取消不删；⑤ 非唯一照片各入口不弹。截图。
 
 ---
 
