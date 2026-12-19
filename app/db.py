@@ -251,6 +251,26 @@ def site_rep_admissible(pick, rating, is_video=0) -> bool:
     return False                           # 未知 pick 状态不擅自放行
 
 
+def review_pending_sql(v: str = "v") -> str:
+    """待复核判定SQL片段(单一口径: Library.review_queue 与分享视频数据层共用)。
+
+    与 review_queue 原内联 WHERE 完全一致:
+      reviewed=0 AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')
+    NULL 语义按 SQL 三值逻辑保留: reviewed 为 NULL 不命中; confidence 为
+    NULL 时仅当 source='whole' 才命中; source 为 NULL 不命中。"""
+    return (f"{v}.reviewed=0 AND {v}.confirmed_code IS NULL "
+            f"AND ({v}.confidence < 0.5 OR {v}.source='whole')")
+
+
+def species_displayable_sql(v: str = "v") -> str:
+    """「可展示鸟种」判定(0/1): 非待复核才可展示(review_queue 口径的补集)。
+
+    待复核谓词为真 → 0; 否则 → 1。待复核谓词求值为 NULL 的边界行不在
+    review_queue 结果中, 这里同样按「非待复核」返回 1, 与 review_queue
+    收录口径严格一致。"""
+    return f"(CASE WHEN {review_pending_sql(v)} THEN 0 ELSE 1 END)"
+
+
 def _region_short(region_id, display: str) -> str:
     """region_display() 的短版(年度回顾新种卡「05-31 · 安徽」一行用):
     首录行空间窄, 中国省级区(region_id=CN-*)去掉「中国·」国家前缀只留
@@ -3088,8 +3108,7 @@ class Library:
             "SELECT v.record_id, v.photo_id, v.path, v.confidence, v.source, "
             "  s.code, s.cn, s.en, v.taken_at "
             "FROM v_records v JOIN species s ON s.code=v.eff_code "
-            "WHERE v.reviewed=0 AND v.confirmed_code IS NULL "
-            "  AND (v.confidence < 0.5 OR v.source='whole') "
+            f"WHERE {review_pending_sql('v')} "
             "ORDER BY v.confidence ASC").fetchall()
         return [dict(r) for r in rows]
 
@@ -5611,6 +5630,99 @@ class Library:
                f"WHERE v.rank=1 AND v.photo_id IN ({q}) "
                "ORDER BY v.taken_at DESC, v.photo_id")
         return [dict(r) for r in self.conn.execute(sql, ids).fetchall()]
+
+    # ---------- 分享视频数据层(阶段1) ----------
+    def share_video_materials(self, photo_ids: list[int]) -> list[dict]:
+        """分享视频素材查询(只读): 输入 photo_id 列表, 返回可作视频素材的
+        照片行。排除视频文件(photos.is_video=1 或视频扩展名)与 RAW 文件
+        (RAW_EXTS 扩展名); 不要求存在 rank=1 鸟种记录——没有鸟种记录、
+        只有非主鸟(rank!=1)记录的照片同样返回。
+
+        排序: taken_at 倒序, photo_id 升序(taken_at 与 v_records 同口径:
+        COALESCE(exif.dt_original, photos.added_at))。
+
+        每行字段:
+          photo_id: int
+          path: str
+          taken_at: str
+          eff_code: str       主鸟(rank=1, 取 record_id 最小)生效鸟种; 无主鸟=""
+          cn/en/sci: str      中文名(COALESCE(s.cn,s.en,eff_code))/英文名/学名
+          species_displayable: bool  该照片是否可展示鸟种——有 rank=1 主鸟
+            记录且该记录不在 review_queue 中(严格复用 review_pending_sql,
+            边界见 species_displayable_sql); 无主鸟记录=False。
+        """
+        ids = list(dict.fromkeys(photo_ids or []))
+        if not ids:
+            return []
+        from .core.exporter import RAW_EXTS
+        from .core.video import VIDEO_EXTS
+        q = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT p.id AS photo_id, p.path, "
+            "  COALESCE(e.dt_original, p.added_at) AS taken_at, "
+            "  IFNULL(p.is_video,0) AS is_video, "
+            "  v.record_id, v.eff_code, "
+            "  COALESCE(s.cn, s.en, v.eff_code) AS cn, "
+            "  s.en AS en, s.sci AS sci, "
+            "  (CASE WHEN v.record_id IS NULL THEN 0 ELSE "
+            f"    {species_displayable_sql('v')} END) AS species_displayable "
+            "FROM photos p "
+            "LEFT JOIN exif e ON e.photo_id=p.id "
+            "LEFT JOIN v_records v ON v.record_id = ("
+            "  SELECT MIN(v2.record_id) FROM v_records v2 "
+            "  WHERE v2.photo_id=p.id AND v2.rank=1) "
+            "LEFT JOIN species s ON s.code=v.eff_code "
+            f"WHERE p.id IN ({q}) "
+            "ORDER BY COALESCE(e.dt_original, p.added_at) DESC, p.id ASC",
+            ids).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            suffix = Path(r["path"] or "").suffix.lower()
+            if int(r["is_video"] or 0) or suffix in VIDEO_EXTS \
+                    or suffix in RAW_EXTS:
+                continue
+            out.append({
+                "photo_id": int(r["photo_id"]),
+                "path": r["path"] or "",
+                "taken_at": r["taken_at"] or "",
+                "eff_code": r["eff_code"] or "",
+                "cn": r["cn"] or "",
+                "en": r["en"] or "",
+                "sci": r["sci"] or "",
+                "species_displayable": bool(r["species_displayable"]),
+            })
+        return out
+
+    def share_video_top_species(self, materials: list[dict],
+                                limit: int = 3) -> list[dict]:
+        """分享视频主要鸟种: 对给定素材列表(share_video_materials 的返回),
+        统计「可展示鸟种」(species_displayable=True 且有 eff_code)中出现
+        照片数最多的前 limit(默认3)个鸟种。
+
+        排序: 出现照片数降序; 数量相同按在 materials 中首次出现顺序。
+        待复核鸟种(species_displayable=False)不参与统计。
+        返回每项: {"code", "cn", "en", "sci", "count"(照片数)}。"""
+        counts: dict[str, dict] = {}
+        order: list[str] = []
+        for m in materials or []:
+            if not m.get("species_displayable"):
+                continue
+            code = m.get("eff_code") or ""
+            if not code:
+                continue
+            if code not in counts:
+                counts[code] = {
+                    "code": code,
+                    "cn": m.get("cn") or "",
+                    "en": m.get("en") or "",
+                    "sci": m.get("sci") or "",
+                    "count": 0,
+                }
+                order.append(code)
+            counts[code]["count"] += 1
+        # 稳定排序: 数量同者保留首次出现顺序
+        order.sort(key=lambda c: -counts[c]["count"])
+        return [counts[c] for c in order[:max(0, int(limit))]]
 
     def close(self):
         try:
