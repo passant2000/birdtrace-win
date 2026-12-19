@@ -10,12 +10,14 @@
 不用会话字典——
 · 一组算已取舍 ⇔ 组内每一张的 pick ∈ keep/pending/reject;
 · 照片块状态直接按库 pick 显示: reject=「不要」(变暗+红框+✕),
-  keep/pending 在信息条上带小标; 点击/数字键切换「不要」↔ 恢复到
+  keep/pending 在信息条上带小标; 单击/←→ 只选中(蓝色焦点框),
+  空格/数字键/底部按钮切换「不要」↔ 恢复到
   本次会话开始前的值(上次会话留下的 reject 恢复成 '');
+  双击只打开查看器(R4, 2026-12-19 用户拍板);
 · 回车 = 本组还没标记的照片全部写成 pick='keep'(MarkUndo.push_pick +
   lib.set_pick, 与写 reject 同一条路), 然后跳到下一个未取舍组;
   仅 PgUp/PgDn/点列表切组不写任何标记;
-· 择优对比(≥3 张可用, C 键): 左「当前最优」右「挑战者」两两比,
+· 择优对比(≥2 张可用, C 键): 左「当前最优」右「挑战者」两两比,
   →/K 挑战者更好、X 挑战者不要、空格跳过、←回退、回车=冠军成
   建议保留(戴皇冠)+未标记全写 keep+下一组、Esc 退出; 两边 ZoomableView
   同步缩放(同缩放系数、同相对位置), 原图后台解码。
@@ -996,10 +998,17 @@ class DupDialog(QDialog):
                                            "Apply all suggestions"))
         self.adopt_all_btn.clicked.connect(self._adopt_all)
         btns.addWidget(self.adopt_all_btn)
+        # R5: 明确的鼠标淘汰入口——作用于焦点照片(与空格键同一 _toggle 语义)
+        self.drop_btn = QPushButton(t("标为不要", "Mark drop"))
+        self.drop_btn.setToolTip(t("作用于选中的照片（等同空格键）",
+                                   "Acts on the selected photo (same as "
+                                   "Space)"))
+        self.drop_btn.clicked.connect(self._drop_btn_clicked)
+        btns.addWidget(self.drop_btn)
         self.cmp_btn = QPushButton(t("择优对比…", "Compare best…"))
         self.cmp_btn.setToolTip(t(
-            "左右两两比，留下当前最优（≥3 张可用，快捷键 C）",
-            "Compare two at a time and keep the best (3+ photos, key C)"))
+            "左右两两比，留下当前最优（≥2 张可用，快捷键 C）",
+            "Compare two at a time and keep the best (2+ photos, key C)"))
         self.cmp_btn.clicked.connect(self._key_c)
         btns.addWidget(self.cmp_btn)
         self.quar_btn = QPushButton(t("把本次「不要」移入隔离区…",
@@ -1022,8 +1031,8 @@ class DupDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         close_btn.setAutoDefault(False)
         close_btn.setFocusPolicy(Qt.NoFocus)
-        for b in (self.adopt_btn, self.adopt_all_btn, self.cmp_btn,
-                  self.quar_btn, self.rm_btn):
+        for b in (self.adopt_btn, self.adopt_all_btn, self.drop_btn,
+                  self.cmp_btn, self.quar_btn, self.rm_btn):
             b.setAutoDefault(False)
             b.setFocusPolicy(Qt.NoFocus)
         btns.addStretch(1)
@@ -1031,13 +1040,14 @@ class DupDialog(QDialog):
         root.addLayout(btns)
         # 快捷键提示行
         self.keys_lab = QLabel(t(
-            "点击或数字键 标「不要」 · ←→/空格 选图 · V 查看 · C 择优对比 · "
-            "D 只留建议 · K 撤回本组「不要」 · 回车 全保留并下一组 · "
-            "PgUp/PgDn 换组 · Tab 收起列表 · Ctrl+Z 撤销 · Esc 关闭",
-            "Click / 1-8 toggle drop · ←→/Space focus · V viewer · "
-            "C pairwise · D keep suggested · K restore this group · "
-            "Enter keep-all & next · PgUp/PgDn group · Tab list · "
-            "Ctrl+Z undo · Esc close"))
+            "点击/←→ 选中 · 空格/数字键/按钮 标「不要」 · 双击/V 查看 · "
+            "C 择优对比 · D 只留建议 · K 撤回本组「不要」 · "
+            "回车 全保留并下一组 · PgUp/PgDn 换组 · Tab 收起列表 · "
+            "Ctrl+Z 撤销 · Esc 关闭",
+            "Click/←→ select · Space/1-8/button toggle drop · "
+            "Double-click/V viewer · C pairwise · D keep suggested · "
+            "K restore this group · Enter keep-all & next · PgUp/PgDn "
+            "group · Tab list · Ctrl+Z undo · Esc close"))
         self.keys_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                     "background:transparent;")
         root.addWidget(self.keys_lab)
@@ -1274,6 +1284,7 @@ class DupDialog(QDialog):
                 return
 
     def _select(self, pos: int):
+        self._cmp_exit()      # R1b: 换组(PgUp/PgDn/点列表/回车跳转/重扫)先退出对比
         self._cur = pos
         for i, row in enumerate(self._rows):
             row.set_active(i == pos)
@@ -1443,8 +1454,10 @@ class DupDialog(QDialog):
         self.gv.page_sum.setText("   ".join(parts))
 
     def tile_clicked(self, tile: PhotoTile):
+        """R4(2026-12-19 用户拍板): 单击只选中(移动蓝色焦点框), 不写任何
+        标记; 淘汰走 空格/数字键/底部「标为不要」按钮, 双击只开查看器。"""
         self._focus = tile.idx
-        self._toggle(tile.pid)
+        self._sync_tiles()
 
     def tile_double_clicked(self, tile: PhotoTile):
         self._open_viewer(tile.pid)
@@ -1482,14 +1495,46 @@ class DupDialog(QDialog):
         pos = g["ids"].index(pid) + 1
         tile.setToolTip(t(
             f"#{pos} {fname}\n{r['path']}\n{r['taken_at']}\n"
-            "点击=切换「不要」· 双击=查看器打开",
+            "点击=选中 · 双击=查看器打开 · 空格=切换「不要」",
             f"#{pos} {fname}\n{r['path']}\n{r['taken_at']}\n"
-            "Click=toggle drop · Double-click=open in viewer"))
+            "Click=select · Double-click=open in viewer · "
+            "Space=toggle drop"))
         tile.update()
 
     def _sync_tiles(self):
         for tl in self._tiles:
             self.apply_tile_state(tl)
+        self._sync_drop_btn()      # R5: 按钮文字/可用性跟着焦点照片走
+
+    # ---------- R5: 鼠标淘汰入口 ----------
+    def _focus_tile(self):
+        """焦点照片块(_focus 指向的那块; 不在有效范围时取第 0 块)。"""
+        if not self._tiles:
+            return None
+        if 0 <= self._focus < len(self._tiles):
+            return self._tiles[self._focus]
+        return self._tiles[0]
+
+    def _drop_btn_clicked(self):
+        """R5: 底部按钮标/撤「不要」——与空格键完全相同的 _toggle 语义。"""
+        if self._cmp_on:
+            return
+        tl = self._focus_tile()
+        if tl is None:
+            return
+        self._toggle(tl.pid)
+
+    def _sync_drop_btn(self):
+        """R5: 文字随焦点照片状态切换(标为不要/撤回不要); 当前页没有
+        照片块或对比模式下禁用。"""
+        if self._cmp_on or not self._tiles or self._cur_group() is None:
+            self.drop_btn.setEnabled(False)
+            return
+        self.drop_btn.setEnabled(True)
+        tl = self._focus_tile()
+        dropped = self._pick_now(tl.pid) == "reject"
+        self.drop_btn.setText(t("撤回不要", "Undo drop") if dropped
+                              else t("标为不要", "Mark drop"))
 
     # ---------- 缩略图(后台; R1 双管线) ----------
     def _path_of(self, pid: int):
@@ -1934,7 +1979,8 @@ class DupDialog(QDialog):
         self.adopt_all_btn.setVisible(has_exact)
         self.adopt_btn.setEnabled(has_exact and g is not None
                                   and g["kind"] == "exact")
-        self.cmp_btn.setEnabled(g is not None and len(g["ids"]) >= 3)
+        self.cmp_btn.setEnabled(g is not None and len(g["ids"]) >= 2)
+        self._sync_drop_btn()      # R5: 文字/可用性随状态行一起刷新
         self.adopt_all_btn.setEnabled(has_exact and any(
             g["kind"] == "exact" and not self._is_decided(g)
             for g in self._groups))
@@ -2067,9 +2113,9 @@ class DupDialog(QDialog):
         g = self._cur_group()
         if g is None:
             return
-        if len(g["ids"]) < 3:
-            self.set_status(t("至少 3 张才能择优对比",
-                              "Need at least 3 photos to compare"))
+        if len(g["ids"]) < 2:
+            self.set_status(t("至少 2 张才能择优对比",
+                              "Need at least 2 photos to compare"))
             return
         cands = [p for p in g["ids"] if self._pick_now(p) != "reject"]
         if len(cands) < 2:
@@ -2089,13 +2135,35 @@ class DupDialog(QDialog):
         self._cmp_on = True
         self.gv.stack.setCurrentIndex(1)
         self._cmp_load()
+        self._sync_drop_btn()      # R5: 对比模式下「标为不要」按钮禁用
 
     def _cmp_exit(self):
-        if not self._cmp_on:
-            return
+        """退出对比并清空全部对比状态(R1b): 不留对旧组照片的引用, 两个
+        对比视图的画面与标签一并清掉, 保证换组后不会显示上一组的照片
+        (P1 根因: 换组路漏了退出, 残留状态吞 V/回车/X/D)。幂等, 可在
+        未进对比时安全调用。"""
+        was_on = self._cmp_on
         self._cmp_on = False
-        self._cmp_gen += 1
+        self._cmp_best = None
+        self._cmp_queue = []
+        self._cmp_hist = []
+        self._cmp_req = set()
+        self._cmp_idx = 0
+        self._cmp_seen = 0
+        if not was_on:
+            return
+        self._cmp_gen += 1          # 在途原图任务回来即丢弃
         self.gv.stack.setCurrentIndex(0)
+        # 清掉对比视图的残留画面与标签(不显示上一组照片)
+        self.gv.cmp_prog.setText("")
+        self.gv.info_l.setText("")
+        self.gv.info_l.setToolTip("")
+        self.gv.info_r.setText("")
+        self.gv.info_r.setToolTip("")
+        for view in (self.gv.view_l, self.gv.view_r):
+            view._item.setPixmap(QPixmap())
+            view._scene.setSceneRect(QRectF(0, 0, 0, 0))
+            view.set_placeholder(None)
         self._sync_tiles()
 
     def _cmp_challenger(self):
@@ -2103,10 +2171,20 @@ class DupDialog(QDialog):
             return self._cmp_queue[self._cmp_idx]
         return None
 
-    def _cmp_load(self):
+    def _cmp_valid(self) -> bool:
+        """R2b: 对比状态仍属于当前组(残留态防御)——当前有组、对比进行中、
+        冠军还在当前组里。挑战者是否有效由各动作单独判: 队列看完时挑战者
+        为 None 是正常态(2026-12-19 验收: 静默留在对比, 不当无效踢出)。"""
         g = self._cur_group()
         if g is None or not self._cmp_on:
+            return False
+        return self._cmp_best is not None and self._cmp_best in g["ids"]
+
+    def _cmp_load(self):
+        if not self._cmp_valid():
+            self._cmp_exit()
             return
+        g = self._cur_group()
         for role, pid in (("best", self._cmp_best),
                           ("chall", self._cmp_challenger())):
             view = self.gv.view_l if role == "best" else self.gv.view_r
@@ -2243,8 +2321,14 @@ class DupDialog(QDialog):
                                "undrop": undrop})
 
     def _cmp_better(self):
+        if not self._cmp_valid():
+            self._cmp_exit()
+            return
         ch = self._cmp_challenger()
         if ch is None:
+            return                # 队列看完: 静默留在对比(旧行为)
+        if ch not in self._cur_group()["ids"]:
+            self._cmp_exit()      # 残留态防御
             return
         self._cmp_push_hist()
         old = self._cmp_best
@@ -2255,8 +2339,14 @@ class DupDialog(QDialog):
         self._cmp_load()
 
     def _cmp_reject(self):
+        if not self._cmp_valid():
+            self._cmp_exit()
+            return
         ch = self._cmp_challenger()
         if ch is None:
+            return                # 队列看完: 静默留在对比(旧行为)
+        if ch not in self._cur_group()["ids"]:
+            self._cmp_exit()      # 残留态防御
             return
         self._cmp_push_hist(undrop=ch)
         self._mark_drop(ch)
@@ -2265,8 +2355,14 @@ class DupDialog(QDialog):
         self._cmp_load()
 
     def _cmp_skip(self):
+        if not self._cmp_valid():
+            self._cmp_exit()
+            return
         ch = self._cmp_challenger()
         if ch is None:
+            return                # 队列看完: 静默留在对比(旧行为)
+        if ch not in self._cur_group()["ids"]:
+            self._cmp_exit()      # 残留态防御
             return
         self._cmp_push_hist()
         self._cmp_queue.append(self._cmp_queue.pop(self._cmp_idx))
@@ -2274,6 +2370,9 @@ class DupDialog(QDialog):
         self._cmp_load()
 
     def _cmp_back(self):
+        if not self._cmp_valid():
+            self._cmp_exit()
+            return
         if not self._cmp_hist:
             return
         st = self._cmp_hist.pop()
@@ -2286,12 +2385,13 @@ class DupDialog(QDialog):
         self._cmp_load()
 
     def _cmp_finish(self):
-        """回车结束: 冠军=本组建议保留(戴皇冠), 未标记的全写 keep, 下一组。"""
-        if not self._cmp_on:
+        """回车结束: 冠军=本组建议保留(戴皇冠), 未标记的全写 keep, 下一组。
+        R2b: 冠军必须属于当前组, 防把冠军记到别的组(P1 残留态)。"""
+        if not self._cmp_valid():
+            self._cmp_exit()
             return
         g = self._cur_group()
-        if g is not None and self._cmp_best is not None:
-            self._user_keep[g["key"]] = self._cmp_best
+        self._user_keep[g["key"]] = self._cmp_best
         self._cmp_exit()
         self._commit_group()
         self.set_status(t("按 D 只留最优，其余标「不要」",

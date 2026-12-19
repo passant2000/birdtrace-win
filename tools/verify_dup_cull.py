@@ -15,6 +15,10 @@
   已取舍视图取消一张重扫后回到未取舍, 新相似照片并入后回未取舍且组头
   「新加入」提示(S7) · 移入隔离区/移除记录只删会话里标了不要的且原文件
   仍在磁盘 · 关闭有改动时 library_changed 发出(S1) · 英文界面无中文残留。
+  2026-12-19 整改(P1/P2/P3): [9b] 单击只选中/双击只查看(R4) · 底部
+  「标为不要」按钮(R5) · 每个标记一步的撤销栈 · [9c] 两张组可对比(R3) ·
+  [9d] 对比中换组即退出且状态清空(R1) · 换组后 X/回车/D 只作用当前组
+  (R2) · 换组后 X/回车/D/V/C 整串无异常(残留态回归保护)。
 
 自包含: 临时库与照片放 data/_accept/_dup_cull_check/, 结束整个删除。
 真实窗口平台跑(过程中会短暂弹窗)。不跑模型。
@@ -632,6 +636,238 @@ def run(app, win, emitted):
     check("未取舍 4 组 · 已取舍 0 组" in dlg.stat_lab.text()
           and not dlg.undo_all_btn.isVisibleTo(dlg),
           "统计复位, 按钮隐藏")
+
+    # ---------- [9b] R4/R5: 单击只选中 · 双击只查看 · drop_btn · 撤销栈 ----------
+    print("[9b] R4/R5: 单击选中/双击查看/按钮标不要/撤销栈")
+    from app.core.mark_undo import MarkUndo
+    select_group(dlg, group_with(dlg, S1))   # s 组([9] 撤销后全部未标记)
+    app.processEvents()
+    wait_tiles(app, dlg)
+    check(all(pick_of(lib, p) == "" for p in S_SET),
+          "前置: s 组全部未标记([9] 撤销本次全部之后)")
+    mu = MarkUndo.get(lib)
+    snap0 = tuple(mu._steps)     # 撤销栈快照(deque 上限 20, 会话过半已满员)
+    n0 = len(snap0)
+    check(dlg.drop_btn.isEnabled() and dlg.drop_btn.text() == "标为不要",
+          f"R5: drop_btn 可用且初始为「标为不要」 ({dlg.drop_btn.text()})")
+    check("点击/←→ 选中" in dlg.keys_lab.text()
+          and "点击或数字键" not in dlg.keys_lab.text(),
+          f"R6: 提示行改为「点击/←→ 选中」新口径 ({dlg.keys_lab.text()[:26]}…)")
+    tile3 = dlg._tiles[2]
+    check(tile3.pid == S3 and "点击=选中" in tile3.toolTip()
+          and "点击=切换" not in tile3.toolTip(),
+          "R6: 块 tooltip=「点击=选中 · 双击=查看器打开 · 空格=切换不要」")
+    QTest.mouseClick(tile3, Qt.LeftButton, Qt.NoModifier,
+                     tile3.rect().center())
+    app.processEvents()
+    check(pick_of(lib, S3) == "" and dlg._focus == 2 and tile3.is_focus
+          and tuple(mu._steps) == snap0,
+          "R4: 单击只选中(pick 不变, 焦点框到该块, 不入撤销栈)")
+    QTest.keyClick(dlg, Qt.Key_Space)
+    app.processEvents()
+    check(pick_of(lib, S3) == "reject"
+          and len(mu._steps) == min(20, n0 + 1)
+          and mu._steps[-1]["ids"] == [S3]
+          and mu._steps[-1]["new_pick"] == "reject",
+          "空格: 焦点块标「不要」, 撤销栈恰好 +1 步(reject)")
+    check(dlg.drop_btn.text() == "撤回不要",
+          f"R5: 焦点已 reject → 按钮文字「撤回不要」 ({dlg.drop_btn.text()})")
+    QTest.keyClick(dlg, Qt.Key_Space)
+    app.processEvents()
+    check(pick_of(lib, S3) == "" and len(mu._steps) == min(20, n0 + 2)
+          and mu._steps[-1]["ids"] == [S3] and mu._steps[-1]["new_pick"] == "",
+          "再按空格: 恢复原值, 撤销栈恰好再 +1 步(恢复)")
+    QTest.mouseClick(tile3, Qt.LeftButton, Qt.NoModifier,
+                     tile3.rect().center())
+    QTest.mouseDClick(tile3, Qt.LeftButton, Qt.NoModifier,
+                      tile3.rect().center())
+    app.processEvents()
+    check(pick_of(lib, S3) == "" and VStub.last is not None
+          and VStub.last[0] == S3 and set(VStub.last[1]) == S_SET,
+          "R4: 双击只开查看器(pid 正确), 不写任何标记")
+    tile1 = dlg._tiles[0]
+    QTest.mouseClick(tile1, Qt.LeftButton, Qt.NoModifier,
+                     tile1.rect().center())
+    app.processEvents()
+    dlg.drop_btn.click()
+    app.processEvents()
+    check(pick_of(lib, S1) == "reject" and len(mu._steps) == min(20, n0 + 3)
+          and mu._steps[-1]["ids"] == [S1]
+          and mu._steps[-1]["new_pick"] == "reject",
+          "R5: 点按钮 → 焦点照片(s1)标「不要」, +1 步")
+    dlg.drop_btn.click()
+    app.processEvents()
+    check(pick_of(lib, S1) == "" and dlg.drop_btn.text() == "标为不要"
+          and len(mu._steps) == min(20, n0 + 4),
+          "R5: 再点按钮 → 恢复; 文字切回「标为不要」; +1 步")
+    for _ in range(4):
+        QTest.keyClick(dlg, Qt.Key_Z, Qt.ControlModifier)
+        app.processEvents()
+    dropped_b = max(0, len(snap0) + 4 - 20)   # 栈满员时入栈会从最旧端挤掉
+    check(list(mu._steps) == list(snap0)[dropped_b:]
+          and all(pick_of(lib, p) == "" for p in (S1, S2, S3, S4)),
+          "Ctrl+Z ×4: 四次标记逐步撤销干净(栈回到快照未受影响部分)")
+
+    # ---------- [9c] R3: 两张的组也能择优对比 ----------
+    print("[9c] R3: 两张组对比流程")
+    dlg._refilter()
+    app.processEvents()
+    g_uu = group_with(dlg, U)
+    select_group(dlg, g_uu)
+    app.processEvents()
+    check(len(dlg._visible) == 4 and len(dlg._tiles) == 2
+          and dlg.cmp_btn.isEnabled(),
+          "R3: 两张组 cmp_btn 可用(门槛从 ≥3 降到 ≥2)")
+    QTest.keyClick(dlg, Qt.Key_C)
+    app.processEvents()
+    check(dlg._cmp_on and dlg._cmp_best == U and dlg._cmp_challenger() == U2,
+          "两张组: C 进入对比(最优=建议保留=最早导入, 挑战者=另一张)")
+    check(wait_cmp_loaded(app, dlg), "两张组: 两边原图都解码完成")
+    ov_r = getattr(dlg.gv.view_r, "_overlay", None)
+    QTest.keyClick(dlg, Qt.Key_Right)
+    app.processEvents()
+    check(dlg._cmp_best == U2
+          and "没有更多挑战者" in (ov_r.text() if ov_r else ""),
+          "→: 冠军换成另一张(U2); 两张都见过 → 右侧「没有更多挑战者」")
+    QTest.keyClick(dlg, Qt.Key_Left)
+    app.processEvents()
+    check(dlg._cmp_best == U and dlg._cmp_challenger() == U2,
+          "←: 回退一步, 冠军/挑战者都恢复(两张组回退可用)")
+    QTest.keyClick(dlg, Qt.Key_X)
+    app.processEvents()
+    check(pick_of(lib, U2) == "reject" and dlg._cmp_queue == []
+          and ov_r.isVisible() and "没有更多挑战者" in ov_r.text(),
+          "X: 挑战者标「不要」后右侧显示「没有更多挑战者」占位")
+    # 2026-12-19 验收修正: 队列看完后 X/→/K/空格 是静默无操作(旧行为),
+    # 留在对比里等回车收尾, 不再被踢回网格。
+    n_seen = dlg._cmp_seen
+    errs_c = []
+    old_hook_c = sys.excepthook
+
+    def _hook_c(tp, val, tb):
+        errs_c.append(f"{tp.__name__}: {val}")
+
+    sys.excepthook = _hook_c
+    try:
+        QTest.keyClick(dlg, Qt.Key_X)
+        app.processEvents()
+        QTest.keyClick(dlg, Qt.Key_Right)
+        app.processEvents()
+        QTest.keyClick(dlg, Qt.Key_K)
+        app.processEvents()
+        QTest.keyClick(dlg, Qt.Key_Space)
+        app.processEvents()
+    finally:
+        sys.excepthook = old_hook_c
+    check(dlg._cmp_on and dlg.gv.stack.currentIndex() == 1,
+          "看完后按 X/→/K/空格: 仍留在对比模式(旧行为, 不踢回网格)")
+    check(pick_of(lib, U) == "" and pick_of(lib, U2) == "reject"
+          and dlg._cmp_seen == n_seen and not errs_c,
+          f"看完后按 X/→/K/空格: 不写任何标记、进度不变、无异常 "
+          f"(异常={errs_c[:2]})")
+    QTest.keyClick(dlg, Qt.Key_Return)
+    app.processEvents()
+    check(dlg._cmp_on is False and dlg._eff_keep(g_uu) == U
+          and pick_of(lib, U) == "keep" and pick_of(lib, U2) == "reject",
+          "回车收尾: 剩下的冠军 U 成建议保留并写 keep, 组已取舍")
+    QTest.keyClick(dlg, Qt.Key_Z, Qt.ControlModifier)
+    app.processEvents()
+    QTest.keyClick(dlg, Qt.Key_Z, Qt.ControlModifier)
+    app.processEvents()
+    dlg._user_keep.clear()
+    app.processEvents()
+    check(pick_of(lib, U) == "" and pick_of(lib, U2) == "",
+          "收尾后 Ctrl+Z ×2 恢复两张组全部未标记(不影响后续小节)")
+
+    # ---------- [9d] R1/R2: 对比中换组即退出 + 残留态整串操作无异常 ----------
+    print("[9d] R1/R2: 换组退出对比 / 操作只作用当前组 / 无异常")
+    from PySide6.QtCore import qInstallMessageHandler, QtMsgType
+    select_group(dlg, group_with(dlg, S1))
+    app.processEvents()
+    wait_tiles(app, dlg)
+    QTest.keyClick(dlg, Qt.Key_C)
+    app.processEvents()
+    check(dlg._cmp_on and dlg._cmp_best == S1 and dlg._cmp_challenger() == S2,
+          "s 组进入对比(4 张, 最优=s1)")
+    check(not dlg.drop_btn.isEnabled(),
+          "R5: 对比模式下 drop_btn 禁用")
+    QTest.keyClick(dlg, Qt.Key_PageDown)
+    app.processEvents()
+    m_ids = set(MS)
+    check(dlg._cmp_on is False and dlg.gv.stack.currentIndex() == 0
+          and dlg._cmp_queue == [] and dlg._cmp_best is None
+          and dlg._cmp_idx == 0 and dlg._cmp_seen == 0,
+          "① PgDn 换组: 对比退出且状态清空(queue/best/idx/seen)")
+    check(dlg.gv.view_l._item.pixmap().isNull()
+          and dlg.gv.view_r._item.pixmap().isNull()
+          and dlg.gv.cmp_prog.text() == "" and dlg.gv.info_l.text() == ""
+          and dlg.gv.info_r.text() == "",
+          "① 对比视图画面与标签已清空(不残留上一组照片)")
+    QTest.keyClick(dlg, Qt.Key_V)
+    app.processEvents()
+    check(VStub.last is not None and VStub.last[0] == MS[0]
+          and set(VStub.last[1]) == m_ids,
+          "① 换组后 V 不再被吞: 查看器打开当前组第 1 张")
+    QTest.keyClick(dlg, Qt.Key_C)
+    app.processEvents()
+    check(dlg._cmp_on and dlg._cmp_best == MS[0]
+          and dlg._cmp_challenger() == MS[1],
+          "① 换组后按 C 一次即进入对比(m 组)")
+    QTest.keyClick(dlg, Qt.Key_PageUp)
+    app.processEvents()
+    check(dlg._cmp_on is False and dlg._cmp_best is None
+          and dlg._cmp_queue == [],
+          "PgUp 换组同样退出对比并清空状态")
+    QTest.keyClick(dlg, Qt.Key_PageDown)      # 回到 m 组(此刻无残留)
+    app.processEvents()
+    snap_d = tuple(mu._steps)
+    # ⑦ 整串 X/回车/D/V/C: 旧代码残留态会 KeyError(_cmp_load 的
+    # g["rows"][pid])或把上一组照片误标「不要」。m 是 visible 最后一组
+    # → 回车收尾后无处可跳, D 仍作用在当前组(m); 上一组(s, 对比发生地)
+    # 必须完全不变。
+    errs = []
+    qt_fatal = []
+    old_hook = sys.excepthook
+
+    def _hook(tp, val, tb):
+        errs.append(f"{tp.__name__}: {val}")
+
+    def _qt_msg(mode, _ctx, msg):
+        if mode in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+            qt_fatal.append(str(msg))
+
+    sys.excepthook = _hook
+    prev_h = qInstallMessageHandler(_qt_msg)
+    try:
+        QTest.keyClick(dlg, Qt.Key_X)
+        app.processEvents()
+        check(all(pick_of(lib, p) == "" for p in S_SET | m_ids),
+              "② 换组后按 X: 对比发生过的上一组没有写入任何 reject")
+        QTest.keyClick(dlg, Qt.Key_Return)
+        app.processEvents()
+        QTest.keyClick(dlg, Qt.Key_D)
+        app.processEvents()
+        QTest.keyClick(dlg, Qt.Key_V)
+        app.processEvents()
+        QTest.keyClick(dlg, Qt.Key_C)
+        app.processEvents()
+    finally:
+        sys.excepthook = old_hook
+        qInstallMessageHandler(prev_h)
+    check(not errs and not qt_fatal,
+          f"⑦ 换组后 X/回车/D/V/C 整串无异常 "
+          f"(异常={errs[:2]} Qt严重消息={qt_fatal[:2]})")
+    check(pick_of(lib, MS[0]) == "keep"
+          and all(pick_of(lib, p) == "reject" for p in MS[1:])
+          and all(pick_of(lib, p) == "" for p in S_SET),
+          "② 当前组(m)的回车/D 与非对比模式既有语义一致; 上一组(s)完全不变")
+    for _ in range(9):      # 回车 1 步 + D 对其余 8 张各 1 步
+        QTest.keyClick(dlg, Qt.Key_Z, Qt.ControlModifier)
+        app.processEvents()
+    dropped_d = max(0, len(snap_d) + 9 - 20)
+    check(list(mu._steps) == list(snap_d)[dropped_d:]
+          and all(pick_of(lib, p) == "" for p in MS),
+          "⑦ 清理: Ctrl+Z ×9 把整串操作(回车 1 步 + D 8 步)逐步撤销干净")
 
     # ---------- [10] 跨会话(S8): 标记+回车 → 关掉重开 ----------
     print("[10] 跨会话: 已取舍判定来自库里标记")
