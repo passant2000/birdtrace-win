@@ -7,6 +7,13 @@ L-1 进程被强制终止（本环境可执行）：4 个写入阶段 × create/
 L-2 操作系统崩溃：本环境不执行 → 未验证。
 L-3 断电：本环境无法执行 → 未验证。
 L-4 记录规则：结果表带「阶段」列；os._exit 结果只记 F1；L-2/L-3 保留行不删。
+
+阶段④语义：子进程最后一个 stop() 严格位于 os.rename/os.replace 返回之后，
+因此「阶段④观察到旧状态」不可能来自「替换完成后被杀回到旧状态」，唯一可能
+是子进程未到注入点就异常退出（退出码/sig 不符）或被提前终止（典型环境干扰：
+杀毒/索引等程序占住目标文件，os.replace 抛 PermissionError）。本测试把这类
+迭代单列为 aborted（计 aborted=N，保留前 3 次现场 rc+stderr），aborted>0
+即该格 FAIL——它不是注入点语义下的状态，不得混入状态分布里归因。
 """
 from __future__ import annotations
 
@@ -109,21 +116,29 @@ def main():
     script = os.path.abspath(__file__)
 
     def rm(p):
-        try:
-            if os.path.exists(p):
-                os.remove(p)
-        except OSError:
-            pass
+        # 残留文件(M.json/M.tmp/sig)会让下一轮结果无法归因(sig 残留会让父进程
+        # 提前杀子进程): 有界重试, 仍失败就带路径与错误终止测试, 绝不静默吞掉。
+        last = None
+        for _ in range(20):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+                return
+            except OSError as e:
+                last = e
+                time.sleep(0.05)
+        raise RuntimeError("清理 %s 失败(重试 20 次 x 50ms): %r" % (p, last))
 
     failures = []
     rows = []
+    aborted_notes = []  # 前 3 次 aborted 的现场(rc + stderr 末尾), 表格后打印
     t_start = time.perf_counter()
     for op in ("create", "replace"):
         for stage in (1, 2, 3, 4):
             exp = ("new" if stage == 4 else ("absent" if op == "create" else "old"))
             for mech in ("exit", "term"):
                 counts = {"absent": 0, "old": 0, "new": 0, "invalid": 0}
-                bad = 0
+                bad = aborted = 0
                 for i in range(n_iter):
                     rm(m); rm(tmp); rm(sig)
                     if op == "replace":
@@ -131,9 +146,11 @@ def main():
                             f.write(OLD)
                     proc = subprocess.Popen(
                         [sys.executable, script, "--child", op, str(stage), mech, wd],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                     if mech == "exit":
-                        proc.wait()
+                        _out, err = proc.communicate()
+                        rc = proc.returncode
+                        saw = None
                     else:
                         deadline = time.perf_counter() + 20.0
                         saw = False
@@ -146,15 +163,30 @@ def main():
                             time.sleep(0.002)
                         if not kill_proc(proc) and proc.poll() is None:
                             proc.kill()
-                        proc.wait()
-                        if not saw:
-                            bad += 1
+                        _out, err = proc.communicate()
+                        rc = proc.returncode
+                    # 注入点必须真正到达才谈得上状态语义: exit 期望 rc=3
+                    # (os._exit(3)); term 期望父进程看到 sig 且 rc=1
+                    # (TerminateProcess)。不满足 = 子进程未到注入点即退出/被
+                    # 提前终止(环境干扰或测试环境问题), 单列 aborted。
+                    reached = (rc == 3) if mech == "exit" \
+                        else (saw is True and rc == 1)
+                    if not reached:
+                        aborted += 1
+                        if len(aborted_notes) < 3:
+                            tail = "\n".join(
+                                (err or b"").decode("utf-8", "replace")
+                                .splitlines()[-6:])
+                            aborted_notes.append(
+                                "  %s/stage%d/%s iter#%d rc=%s saw=%s\n%s"
+                                % (op, stage, mech, i, rc, saw, tail))
                     st = classify(m)
                     counts[st] += 1
                     if st != exp:
                         bad += 1
-                ok = counts[exp] == n_iter and counts["invalid"] == 0 and bad == 0
-                rows.append((op, stage, mech, exp, counts, ok))
+                ok = (counts[exp] == n_iter and counts["invalid"] == 0
+                      and bad == 0 and aborted == 0)
+                rows.append((op, stage, mech, exp, counts, aborted, ok))
                 if not ok:
                     failures.append((op, stage, mech, counts, exp))
 
@@ -167,11 +199,19 @@ def main():
     print("L-1 进程被强制终止（F1 进程崩溃模型）— 每格 n=%d" % n_iter)
     print("%-8s %-4s %-5s %-6s | %s" % ("op", "stage", "mech", "expect", "M state distribution"))
     print("-" * 78)
-    for op, stage, mech, exp, counts, ok in rows:
-        print("%-8s %-5d %-5s %-6s | absent=%d old=%d new=%d invalid=%d  [%s]"
+    for op, stage, mech, exp, counts, aborted, ok in rows:
+        extra = "" if aborted == 0 else " aborted=%d" % aborted
+        print("%-8s %-5d %-5s %-6s | absent=%d old=%d new=%d invalid=%d%s  [%s]"
               % (op, stage, mech, exp, counts["absent"], counts["old"],
-                 counts["new"], counts["invalid"], "PASS" if ok else "FAIL"))
+                 counts["new"], counts["invalid"], extra,
+                 "PASS" if ok else "FAIL"))
     print("-" * 78)
+    if aborted_notes:
+        print("ABORTED 现场: 子进程未到注入点即退出/被提前终止"
+              "（环境干扰或测试环境问题），不是注入点语义下的状态:")
+        for note in aborted_notes:
+            print(note)
+        print("")
     print("L-1 阶段标注（注入点所处写入阶段）:")
     for k in sorted(STAGES):
         print("  stage %d = %s" % (k, STAGES[k]))
@@ -181,7 +221,7 @@ def main():
     print("|---|---|---|---|---|---|")
     l1_all_ok = not failures
     l1_dist = {}
-    for op, stage, mech, exp, counts, ok in rows:
+    for op, stage, mech, exp, counts, aborted, ok in rows:
         k = "%s/stage%d/%s" % (op, stage, mech)
         l1_dist[k] = "ok" if ok else "FAIL"
     print("| F1 进程被强制终止 | 阶段① ② ③ ④ × create/replace × os._exit/TerminateProcess | %d | 全部为 完整旧状态/完整新状态/首次创建前不存在；invalid=0 | %s | tools/verify_db_recovery_marker_durability.py 输出 |"
