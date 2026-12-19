@@ -1,209 +1,149 @@
 # -*- coding: utf-8 -*-
-"""过片自动预选(2026-12-15): 批内相对排名配额分档(保留/待定/不要) +
-同姿态近重复去重。纯逻辑不依赖 Qt, 便于单测; 界面在 ui/auto_cull_dialog。
+"""过片自动预选(2026-12-19 重做): 不再做批内百分比配额, 改为与查重取舍
+窗口(app/ui/dup_dialog.py)共用同一套查重分组与「建议保留」规则
+(core/dup_rules.py), 只对重复照片给建议。纯逻辑模块: 不依赖 Qt、不写库,
+便于单测; 界面在 ui/auto_cull_dialog。
 
 规则(用户拍板):
-· 门档先行: 识别失败→待定; 无鸟→不要; 低把握(<50%)→待定; 缺美学分/
-  缺清晰度→待定; 美学 <GATE_TOPIQ→不要; 清晰度 <GATE_SHARPNESS→不要。
-· 其余进 pool: 按 Q = W_SHARP×清晰度百分位 + W_TOPIQ×美学百分位 降序,
-  前 keep_ratio% → 保留, 后 reject_ratio% → 不要, 中间 → 待定。
-  百分位是本批(pool 内)相对排名, 不同批之间不可比——这正是需求
-  「按本批相对排名分档」。
-· 同姿态簇去重(pool 内): 同鸟种、时间排序后 |Δt|≤120s 且 dHash 汉距
-  ≤6 连边成簇; 每簇只留排序最优的一张(保留它原 tier), 其余一律不要
-  (same_pose)——不同姿态的好照片都留, 同一姿态只留最优。
+· 候选 = 本次范围里 rating==0 且 pick=='' 且非视频且原图在本机的照片
+  (is_candidate); 已有星级/人工标记的照片一律不碰、不出现在任何写入里。
+· 分组与「建议保留」完全沿用查重取舍窗口: find_duplicates(similar_
+  threshold=8) + load_duplicate_groups; 只处理组内候选 ≥2 张的组
+  (find_candidate_groups), 恰 1 张候选的组跳过(计入 skipped, 留给查重
+  取舍窗口)。
+· 完全相同组(kind=exact): 建议保留 g["keep"](最早导入, 是候选才写),
+  组内其余候选 → 建议不要(exact_dup); 只是建议, 用户点「应用」才写库。
+· 画面相似组(kind=similar): 只建议保留一张(即 g["keep"], 星级>美学>
+  拍摄时间), 组内其余照片不自动淘汰、不写任何标记。
+· 组的「建议保留」那张不是候选时: 它已被标「不要」(pick=reject) → 整组
+  不作任何建议, 列入请手动选择(keep_rejected); 否则(保留/待定/有星级)
+  照常处理, 只是没有需要写「保留」的那张。
+· 组的「建议保留」那张是候选但识别不到鸟 → 保留落不了库、其余标「不要」
+  就没有依据: 整组列入请手动选择(keep_unrecognized), 零写入(exact 与
+  similar 同)。
+· similar 组所有候选都无星级且无美学分 → 建议没有依据, 整组列入请手动
+  选择(no_scores), 不写任何标记; exact 组不依赖评分, 照常处理。
+· 识别不到鸟(species_code 为空)的候选单列(unrecognized), 默认不处理,
+  由用户在界面选择待定/不要; 绝不默认淘汰, plan 的自动写入集合里没有它。
+· 不在任何被处理组里的独立候选不处理, 只计数量(singles)。
 """
 from __future__ import annotations
 
-from .burst import parse_ts
-from .phash import hamming
-
-DEFAULT_KEEP_RATIO = 30.0       # 默认保留比例(%)
-DEFAULT_REJECT_RATIO = 30.0     # 默认不要比例(%)
-GATE_TOPIQ = 3.5                # 美学分门: <3.5 不要
-GATE_SHARPNESS = 100.0          # 清晰度门: <100 不要
-LOW_CONF = 0.5                  # 识别把握门: <50% 待定
-CLUSTER_HAM = 6                 # 同姿态簇: 汉距 ≤6 视为近重复
-CLUSTER_GAP_S = 120.0           # 同姿态簇: |Δt| ≤ 120 秒
-W_SHARP = 0.65                  # Q 权重: 清晰度
-W_TOPIQ = 0.35                  # Q 权重: 美学
-
-TIER_KEEP = "keep"
-TIER_PENDING = "pending"
-TIER_REJECT = "reject"
+# keep 写入原因: 完全相同组=最早导入 / 画面相似组=星级>美学>拍摄时间
+REASON_EXACT_KEEP = "exact_earliest"
+REASON_SIMILAR_KEEP = "similar_best"
+# exact 组其余候选的「建议不要」原因
+REASON_EXACT_DUP = "exact_dup"
+# 请手动选择的原因: 建议保留那张已被标「不要」 / 建议保留那张识别不到鸟 /
+# similar 组缺评分依据
+WHY_KEEP_REJECTED = "keep_rejected"
+WHY_KEEP_UNRECOGNIZED = "keep_unrecognized"
+WHY_NO_SCORES = "no_scores"
+# 识别不到鸟的照片按用户选择写入 pending/reject 时记的原因
+REASON_UNREC = "unrecognized"
 
 
-def _percentile(items: list[tuple[int, float]]) -> dict[int, float]:
-    """(id, 值) 列表 → {id: 0–1 百分位}。确定性: 升序排序后
-    (名次+0.5)/n, 并列值取平均名次。"""
-    if not items:
-        return {}
-    srt = sorted(items, key=lambda kv: (kv[1], kv[0]))
-    n = len(srt)
-    out: dict[int, float] = {}
-    i = 0
-    while i < n:
-        j = i
-        while j + 1 < n and srt[j + 1][1] == srt[i][1]:
-            j += 1
-        avg_rank = (i + j) / 2.0
-        for k in range(i, j + 1):
-            out[srt[k][0]] = (avg_rank + 0.5) / n
-        i = j + 1
-    return out
+def is_candidate(row) -> bool:
+    """候选口径(与对话框 _load_rows / 应用前复核共用同一份):
+    rating==0 且 pick=='' 且非视频且原图在本机(missing==0)。"""
+    return (int(row.get("rating") or 0) == 0
+            and not (row.get("pick") or "")
+            and not int(row.get("is_video") or 0)
+            and not int(row.get("missing") or 0))
 
 
-def _sort_key(c: dict, q: dict[int, float]):
-    """pool 排序键: Q 降序, 并列依次比美学、清晰度(降序)、id 小者优先。"""
-    cid = int(c["id"])
-    aes = c.get("aesthetic")
-    sharp = c.get("sharpness")
-    return (-q[cid],
-            -(float(aes) if aes is not None else -1.0),
-            -(float(sharp) if sharp is not None else -1.0),
-            cid)
+def find_candidate_groups(cand_ids: set, groups: list) -> dict:
+    """把 load_duplicate_groups 的结果按候选集合筛选: 返回
+    {"process": 组内候选 ≥2 张的组(原组 dict, 原样透传),
+     "skip": 恰 1 张候选的组(跳过, 留给查重取舍窗口)}。
+    0 张候选的组与本次范围无关, 不返回。"""
+    process: list[dict] = []
+    skip: list[dict] = []
+    for g in (groups or []):
+        n = sum(1 for p in (g.get("ids") or []) if int(p) in cand_ids)
+        if n >= 2:
+            process.append(g)
+        elif n == 1:
+            skip.append(g)
+    return {"process": process, "skip": skip}
 
 
-def _quotas(n: int, keep_ratio: float, reject_ratio: float) -> tuple[int, int]:
-    """配额取整: round(n*ratio/100), 夹到 [0, n]; 两者之和超 n 时按比例
-    缩(四舍五入后仍超则从较大一方逐个减), 至少各 0。"""
-    n_keep = int(round(n * float(keep_ratio) / 100.0))
-    n_rej = int(round(n * float(reject_ratio) / 100.0))
-    n_keep = max(0, min(n, n_keep))
-    n_rej = max(0, min(n, n_rej))
-    if n_keep + n_rej > n:
-        total = n_keep + n_rej
-        n_keep = int(round(n * n_keep / total))
-        n_rej = int(round(n * n_rej / total))
-        while n_keep + n_rej > n:      # 取整后仍可能超 1: 从大的减
-            if n_keep >= n_rej and n_keep > 0:
-                n_keep -= 1
-            elif n_rej > 0:
-                n_rej -= 1
-            else:
-                break
-    return n_keep, n_rej
+def plan_auto_cull(cands: dict, groups: list) -> dict:
+    """候选照片 + 被处理的组(find_candidate_groups 的 process 列表) →
+    预选计划(只是建议, 不写库):
 
+    {"keep": {pid: reason},          # reason ∈ "exact_earliest"|"similar_best"
+     "reject": {pid: reason},        # 自动原因 "exact_dup"
+     "pending": {},                  # 预留给识别不到鸟的「待定」(界面按
+                                     # 用户选择填, 这里恒为空)
+     "manual": [{"ids": [...], "why": "keep_rejected"|      # 建议保留那张已被标「不要」
+                                 "keep_unrecognized"|       # 建议保留那张识别不到鸟
+                                 "no_scores"}],             # similar 组缺评分依据
+     "unrecognized": [pid, ...],     # 识别不到鸟的候选(species_code 为空)
+     "singles": int,                 # 不在任何被处理组里的候选数
+     "groups": {"exact": int, "similar": int},   # 被处理的组数(含 manual)
+     "skipped_groups": 0}            # 占位: 调用方用 find_candidate_groups
+                                     # 的 skip 数覆盖(本函数只见被处理的组)
 
-def _pose_clusters(pool: list[dict]) -> list[list[dict]]:
-    """同姿态簇: pool 里同时具备鸟种/哈希/可解析时间的照片, 按鸟种分组、
-    时间排序, |Δt|≤CLUSTER_GAP_S 且汉距≤CLUSTER_HAM 连边(并查集),
-    只返回 ≥2 张的簇(簇内按时间序)。"""
-    by_sp: dict[str, list[tuple[float, dict]]] = {}
-    for c in pool:
-        ts = parse_ts(c.get("taken_at"))
-        sp = c.get("species_code")
-        ph = c.get("phash")
-        if ts is None or not sp or not ph:
+    cands: {pid: 候选行}, 行至少含 id/species_code/aesthetic(星级/标记
+    字段可选——候选按口径已是 rating==0 且 pick==''); groups 的每组须有
+    kind/ids/rows/keep(dup_rules.load_duplicate_groups 的产物), keep 的
+    pick 从组行里读(它不是候选时用来区分 keep_rejected)。纯函数:
+    同输入同输出, 不依赖 Qt, 不写库。"""
+    keep: dict[int, str] = {}
+    reject: dict[int, str] = {}
+    manual: list[dict] = []
+    # 识别不到鸟: species_code 为空的候选单列, 绝不进自动写入集合
+    unrecognized = sorted(int(pid) for pid, c in (cands or {}).items()
+                          if not (c.get("species_code") or ""))
+    unrec_set = set(unrecognized)
+    n_exact = n_sim = 0
+    grouped: set[int] = set()
+
+    for g in (groups or []):
+        kind = g.get("kind")
+        ids = [int(p) for p in (g.get("ids") or []) if int(p) in cands]
+        if len(ids) < 2:            # 防御: 只处理 ≥2 候选的组
             continue
-        by_sp.setdefault(str(sp), []).append((ts, c))
-    clusters: list[list[dict]] = []
-    for sp, items in by_sp.items():
-        items.sort(key=lambda tc: (tc[0], int(tc[1]["id"])))
-        parent = {int(c["id"]): int(c["id"]) for _, c in items}
-
-        def find(x: int) -> int:
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-
-        for i in range(len(items)):
-            ts_i, c_i = items[i]
-            for j in range(i + 1, len(items)):
-                ts_j, c_j = items[j]
-                if ts_j - ts_i > CLUSTER_GAP_S:
-                    break               # 已按时间排序: 后面只会更远
-                d = hamming(c_i.get("phash"), c_j.get("phash"))
-                if d is not None and d <= CLUSTER_HAM:
-                    ri, rj = find(int(c_i["id"])), find(int(c_j["id"]))
-                    if ri != rj:
-                        parent[max(ri, rj)] = min(ri, rj)
-        groups: dict[int, list[dict]] = {}
-        for _, c in items:
-            groups.setdefault(find(int(c["id"])), []).append(c)
-        for members in groups.values():
-            if len(members) >= 2:
-                clusters.append(members)
-    return clusters
-
-
-def plan_auto_cull(cands: list[dict], keep_ratio: float = DEFAULT_KEEP_RATIO,
-                   reject_ratio: float = DEFAULT_REJECT_RATIO) -> dict:
-    """候选照片 → {'tiers': {id: tier}, 'reasons': {id: reason},
-    'stats': {tier: n}}。候选 dict 至少含 id + 门档/排序所需字段
-    (species_code/taken_at/phash/aesthetic/sharpness/confidence/
-    has_bird/rec_fail)。输入为空返回空结构。"""
-    tiers: dict[int, str] = {}
-    reasons: dict[int, str] = {}
-    pool: list[dict] = []
-    for c in (cands or []):
-        try:
-            cid = int(c["id"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        has_bird = bool(c.get("has_bird"))
-        try:
-            rec_fail = int(c.get("rec_fail") or 0)
-        except (TypeError, ValueError):
-            rec_fail = 0
-        aes = c.get("aesthetic")
-        sharp = c.get("sharpness")
-        conf = c.get("confidence")
-        # BT-CULL-001 四态表：无鸟记录时按 rec_fail 精确区分，不能布尔化。
-        if not has_bird:
-            if rec_fail >= 3:
-                tier, reason = TIER_REJECT, "nobird"
-            elif rec_fail in (1, 2):
-                tier, reason = TIER_PENDING, "fail"
-            else:
-                tier, reason = TIER_PENDING, "unrecognized"
-        elif conf is not None and float(conf) < LOW_CONF:
-            tier, reason = TIER_PENDING, "low_conf"
-        elif aes is None:
-            tier, reason = TIER_PENDING, "no_aesthetic"
-        elif sharp is None:
-            tier, reason = TIER_PENDING, "no_sharp"
-        elif float(aes) < GATE_TOPIQ:
-            tier, reason = TIER_REJECT, "gate_aes"
-        elif float(sharp) < GATE_SHARPNESS:
-            tier, reason = TIER_REJECT, "gate_sharp"
+        grouped.update(ids)
+        if kind == "exact":
+            n_exact += 1
         else:
-            pool.append(c)      # 门档全过: 进 pool 按配额分档
+            n_sim += 1
+        kp = int(g.get("keep") or 0)
+        keep_row = (g.get("rows") or {}).get(kp) or {}
+        keep_is_cand = kp in cands
+        # 建议「保留」的那张不是候选: 已被标「不要」→ 整组不动, 请手动选;
+        # 否则(保留/待定/有星级)照常处理, 只是没有需要写「保留」的那张。
+        if not keep_is_cand and (keep_row.get("pick") or "") == "reject":
+            manual.append({"ids": list(ids), "why": WHY_KEEP_REJECTED})
             continue
-        tiers[cid] = tier
-        reasons[cid] = reason
+        # 建议「保留」的那张是候选但识别不到鸟: 保留落不了库, 其余再标
+        # 「不要」就没有依据 → 整组转人工, 零写入(exact/similar 同)。
+        if keep_is_cand and kp in unrec_set:
+            manual.append({"ids": list(ids), "why": WHY_KEEP_UNRECOGNIZED})
+            continue
+        # similar 组候选全无星级无美学 → 没有依据, 请手动选择(exact 不看评分)
+        if kind != "exact" and all(
+                int(cands[p].get("rating") or 0) == 0
+                and cands[p].get("aesthetic") is None for p in ids):
+            manual.append({"ids": list(ids), "why": WHY_NO_SCORES})
+            continue
+        # 「保留」: 与查重取舍窗口同一张(g["keep"]), 是候选才写
+        if keep_is_cand:
+            keep[kp] = REASON_EXACT_KEEP if kind == "exact" \
+                else REASON_SIMILAR_KEEP
+        if kind == "exact":
+            # 其余候选 → 建议不要(识别不到鸟的不自动淘汰)
+            for p in ids:
+                if p != kp and p not in unrec_set:
+                    reject[p] = REASON_EXACT_DUP
+        # similar 组其余照片不自动淘汰、不写任何标记
 
-    n = len(pool)
-    if n:
-        pct_sharp = _percentile([(int(c["id"]), float(c["sharpness"]))
-                                 for c in pool])
-        pct_aes = _percentile([(int(c["id"]), float(c["aesthetic"]))
-                               for c in pool])
-        q = {int(c["id"]): W_SHARP * pct_sharp[int(c["id"])]
-             + W_TOPIQ * pct_aes[int(c["id"])]
-             for c in pool}
-        order = sorted(pool, key=lambda c: _sort_key(c, q))
-        n_keep, n_rej = _quotas(n, keep_ratio, reject_ratio)
-        for i, c in enumerate(order):
-            cid = int(c["id"])
-            if i < n_keep:
-                tiers[cid], reasons[cid] = TIER_KEEP, "tier_keep"
-            elif i >= n - n_rej:
-                tiers[cid], reasons[cid] = TIER_REJECT, "tier_reject"
-            else:
-                tiers[cid], reasons[cid] = TIER_PENDING, "tier_pending"
-        # 同姿态近重复: 每簇只留排序最优(代表保留原 tier), 其余不要
-        for members in _pose_clusters(pool):
-            best = min(members, key=lambda c: _sort_key(c, q))
-            for c in members:
-                if c is best:
-                    continue
-                cid = int(c["id"])
-                tiers[cid] = TIER_REJECT
-                reasons[cid] = "same_pose"
-
-    stats = {TIER_KEEP: 0, TIER_PENDING: 0, TIER_REJECT: 0}
-    for tier in tiers.values():
-        stats[tier] += 1
-    return {"tiers": tiers, "reasons": reasons, "stats": stats}
+    singles = sum(1 for pid in cands
+                  if pid not in grouped and int(pid) not in unrec_set)
+    return {"keep": keep, "reject": reject, "pending": {},
+            "manual": manual, "unrecognized": unrecognized,
+            "singles": singles,
+            "groups": {"exact": n_exact, "similar": n_sim},
+            "skipped_groups": 0}

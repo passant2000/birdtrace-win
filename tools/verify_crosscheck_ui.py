@@ -319,9 +319,12 @@ def test_b3_import_label(app, base: Path):
 
 def test_c1_auto_cull(base: Path):
     print("\n[C1] 自动预选 keep/pending/reject 原子提交 + 撤销栈一致")
+    # 2026-12-19 随自动预选重做更新: _apply 的新契约是 _plan
+    # (keep/reject/pending/unrecognized) + dup_chk + unrec_combo,
+    # 不再有 keep_spin/reject_spin/_cands();
+    # 识别不到鸟选「待定」时 pending 与 keep/reject 进同一事务。
     from app.db import Library
     from app.core.mark_undo import MarkUndo
-    import app.ui.auto_cull_dialog as acd
     from app.ui.auto_cull_dialog import AutoCullDialog
     import app.media as media
     lib = Library(base / "c1_lib")
@@ -345,66 +348,81 @@ def test_c1_auto_cull(base: Path):
         def setVisible(self, v):
             pass
 
-    class DSpin:
-        def __init__(self, v):
-            self.v = v
+    class DChk:
+        def __init__(self, on):
+            self._on = bool(on)
 
-        def value(self):
-            return self.v
+        def isChecked(self):
+            return self._on
+
+    class DCombo:
+        def __init__(self, data):
+            self._data = data
+
+        def currentData(self):
+            return self._data
 
     class DStub:
         def __init__(self):
             self.lib = lib
-            self._rows = {pid: {"id": pid} for pid in pids}
-            self.keep_spin = DSpin(30)
-            self.reject_spin = DSpin(30)
+            self._plan = {
+                "keep": {pids[0]: "exact_earliest"},
+                "reject": {pids[2]: "exact_dup"},
+                "pending": {},              # 预留, 由界面按用户选择填
+                "unrecognized": [pids[1]],  # 识别不到鸟那张
+            }
+            self.dup_chk = DChk(True)       # 「建议不要」复选框默认勾选
+            self.unrec_combo = DCombo("none")
             self.note_lab = DLbl()
             self.plan = None
             self.accepted = False
 
-        def _cands(self):
-            return list(self._rows.values())
-
         def accept(self):
             self.accepted = True
 
-    plan = {"tiers": {pids[0]: "keep", pids[1]: "pending", pids[2]: "reject"}}
-    orig_plan = acd.plan_auto_cull
-    acd.plan_auto_cull = lambda rows, keep, reject: plan
+    # 注入 reject 更新失败 → keep/pending(识别不到鸟·待定)/reject 三组
+    # 同一事务必须整体回滚, 且不留撤销步
     try:
-        # 注入第三组 reject 更新失败 → 三组必须整体回滚
+        st = DStub()
+        st.unrec_combo = DCombo("pending")
         lib.conn.execute(
             "CREATE TRIGGER fail_autocull BEFORE UPDATE OF pick ON photos "
             "WHEN OLD.id=%d AND NEW.pick='reject' "
             "BEGIN SELECT RAISE(ABORT, 'injected autocull'); END" % pids[2])
         lib.conn.commit()
-        st = DStub()
         AutoCullDialog._apply(st)
         picks = [r["pick"] or "" for r in lib.conn.execute(
             "SELECT pick FROM photos WHERE id IN (?,?,?) ORDER BY id", pids)]
         mu = MarkUndo.get(lib)
         check(picks == ["", "", ""] and st.accepted is False
-              and mu.can_undo() is False and "失败" in st.note_lab.text,
-              f"C1: 单组失败整批回滚且不留撤销步 ({picks}, {st.note_lab.text})")
-        lib.conn.execute("DROP TRIGGER fail_autocull")
-        lib.conn.commit()
-        st2 = DStub()
-        AutoCullDialog._apply(st2)
-        picks2 = {r["id"]: r["pick"] for r in lib.conn.execute(
-            "SELECT id, pick FROM photos WHERE id IN (?,?,?)", pids)}
-        check(st2.accepted is True and picks2 == dict(zip(pids, [
-            "keep", "pending", "reject"])),
-            f"C1: 正常路径三组同事务提交 ({picks2})")
-        mu = MarkUndo.get(lib)
-        check(mu.can_undo() is True and mu.last_kind() == "pick",
-              "C1: 成功后仅入栈一步撤销")
-        ent = mu.undo()
-        picks3 = {r["id"]: r["pick"] or "" for r in lib.conn.execute(
-            "SELECT id, pick FROM photos WHERE id IN (?,?,?)", pids)}
-        check(ent and ent.get("ok") and all(v == "" for v in picks3.values()),
-              f"C1: 一步撤销还原整批 ({picks3})")
+              and mu.can_undo() is False and "失败" in st.note_lab.text
+              and st.plan is None,
+              f"C1: 单组失败整批回滚(pending 同事务)且不留撤销步 "
+              f"({picks}, {st.note_lab.text})")
     finally:
-        acd.plan_auto_cull = orig_plan
+        lib.conn.execute("DROP TRIGGER IF EXISTS fail_autocull")
+        lib.conn.commit()
+    # 正常路径: keep/pending(识别不到鸟·待定)/reject 三组同事务提交
+    st2 = DStub()
+    st2.unrec_combo = DCombo("pending")
+    AutoCullDialog._apply(st2)
+    picks2 = {r["id"]: r["pick"] for r in lib.conn.execute(
+        "SELECT id, pick FROM photos WHERE id IN (?,?,?)", pids)}
+    check(st2.accepted is True and picks2 == dict(zip(pids, [
+        "keep", "pending", "reject"])),
+        f"C1: 正常路径三组同事务提交 ({picks2})")
+    check(st2.plan is not None and st2.plan.get("applied") == {
+        "keep": 1, "pending": 1, "reject": 1},
+        f"C1: plan 记录实际写入 ({st2.plan and st2.plan.get('applied')})")
+    mu = MarkUndo.get(lib)
+    check(mu.can_undo() is True and mu.last_kind() == "pick",
+          "C1: 成功后仅入栈一步撤销")
+    ent = mu.undo()
+    picks3 = {r["id"]: r["pick"] or "" for r in lib.conn.execute(
+        "SELECT id, pick FROM photos WHERE id IN (?,?,?)", pids)}
+    check(ent and ent.get("ok") and ent.get("n") == 3
+          and all(v == "" for v in picks3.values()),
+          f"C1: 一步撤销还原整批 ({picks3})")
     lib.close()
 
 

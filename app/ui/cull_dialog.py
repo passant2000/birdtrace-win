@@ -582,8 +582,19 @@ class CullDialog(QDialog):
         dlg = AutoCullDialog(self.lib, self.win, list(self._ids), self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._rebuild_scope()      # 保留 _scope: 只重过滤+回到第一张
-            self.status_lab.setText(t("自动预选已应用",
-                                      "Auto preselect applied"))
+            ap = (getattr(dlg, "plan", None) or {}).get("applied") or {}
+            parts = [t(f"保留 {ap.get('keep', 0)}",
+                       f"keep {ap.get('keep', 0)}")]
+            if ap.get("pending"):
+                parts.append(t(f"待定 {ap['pending']}",
+                               f"pending {ap['pending']}"))
+            if ap.get("reject"):
+                parts.append(t(f"不要 {ap['reject']}",
+                               f"drop {ap['reject']}"))
+            summary = t(" · ", " · ").join(parts)
+            self.status_lab.setText(t(
+                f"自动预选已应用：{summary}（可 Ctrl+Z 撤销）",
+                f"Auto preselect applied: {summary} (Ctrl+Z to undo)"))
             self._status_timer.start(2000)
 
     def _auto_toggled(self, on: bool):
