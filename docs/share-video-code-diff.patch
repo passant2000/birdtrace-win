@@ -12,10 +12,10 @@ index 6ecf447..dcff20f 100644
  | Pillow | 13.0.0 | MIT-CMU | requirements.txt |
 diff --git a/app/core/share_video.py b/app/core/share_video.py
 new file mode 100644
-index 0000000..732f886
+index 0000000..15e2b1d
 --- /dev/null
 +++ b/app/core/share_video.py
-@@ -0,0 +1,1704 @@
+@@ -0,0 +1,2069 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频核心合成 + 编码模块（阶段 2，2026-12-19）。
 +
@@ -27,7 +27,7 @@ index 0000000..732f886
 +画面（严格按冻结规格）：
 +  · 读图必须走 Pillow: Image.open → ImageOps.exif_transpose → convert("RGB")；
 +  · 每张照片前景按比例完整显示（不裁主体/不改色/不加滤镜），剩余区域用
-+    同一照片放大铺满 1080x1920 + 高斯模糊做背景填充；
++    同一照片按 contain 对齐镜像延展 + 高斯模糊做背景填充，边缘羽化衔接；
 +  · 中心锚点约 2% 缓慢缩放，缓入缓出（smoothstep ease-in-out）；
 +  · 相邻照片交叉淡化 0.35s（前淡出后淡入 alpha 混合），无黑帧；
 +  · 照片 1-5 张单张 2.8s、6-12 张 2.2s、13+ 张 1.8s；片头 1.5s（标题 +
@@ -76,7 +76,8 @@ index 0000000..732f886
 +
 +from PySide6.QtCore import (QObject, QRectF, QSize, Qt, QThread, QTimer,
 +                            QUrl, Signal, Slot)
-+from PySide6.QtGui import QColor, QImage, QPainter, QPen
++from PySide6.QtGui import (QBrush, QColor, QFontMetrics, QImage,
++                           QLinearGradient, QPainter, QPen)
 +from PySide6.QtMultimedia import (QMediaCaptureSession, QMediaFormat,
 +                                  QMediaRecorder, QVideoFrame,
 +                                  QVideoFrameInput)
@@ -95,7 +96,9 @@ index 0000000..732f886
 +OUTRO_SECONDS = 1.8
 +TRANSITION_SECONDS = 0.35
 +ZOOM_FACTOR = 0.02             # 约 2% 缓慢缩放
-+BG_BLUR_RADIUS = 60.0          # 背景高斯模糊半径(1080x1920 物理 px)
++BG_BLUR_RADIUS = 60.0          # 照片页背景高斯模糊半径(1080x1920 物理 px)
++OUTRO_BG_BLUR_RADIUS = 92.0    # 片尾整幅背景再柔化(避免清晰主体/边缘干扰)
++BG_FEATHER_PX = 96             # 前景照片上下(或左右)边缘羽化过渡宽度
 +DEFAULT_TITLE = "鸟影集"  # i18n:ok
 +
 +PHOTO_SECONDS_SHORT = 2.8      # 1-5 张
@@ -417,11 +420,150 @@ index 0000000..732f886
 +    return QImage(raw, w, h, w * 3, QImage.Format.Format_RGB888).copy()
 +
 +
-+def _prepare_base_image(path: str | Path) -> QImage:
-+    """生成一张照片的静态底图(1080x1920):
++def _contain_geometry(iw: int, ih: int) -> tuple[int, int, int, int]:
++    """contain 完整显示矩形的 (x, y, fw, fh): 至少一轴贴满画布。"""
++    if iw <= 0 or ih <= 0:
++        raise ValueError(f"无效图片尺寸: {iw}x{ih}")  # i18n:ok
++    scale_w = WIDTH / float(iw)
++    scale_h = HEIGHT / float(ih)
++    if scale_w <= scale_h:
++        fw = WIDTH
++        fh = min(HEIGHT, max(1, int(round(ih * scale_w))))
++    else:
++        fh = HEIGHT
++        fw = min(WIDTH, max(1, int(round(iw * scale_h))))
++    return (WIDTH - fw) // 2, (HEIGHT - fh) // 2, fw, fh
 +
-+    · 背景 = 同一照片 cover 放大铺满 1080x1920 + 高斯模糊;
-+    · 前景 = 同一照片 contain 等比完整显示(不裁/不改色/不加滤镜)居中贴上。
++
++def _alpha_ramp(length: int, horizontal: bool):
++    """smoothstep 透明度坡道 (0→255, L 模式): 水平=宽 x 1, 垂直=1 x 高。"""
++    from PIL import Image
++    n = max(1, int(length))
++    vals = bytearray(n)
++    for i in range(n):
++        t = (i + 0.5) / float(n)
++        vals[i] = int(round(255.0 * (t * t * (3.0 - 2.0 * t))))
++    raw = bytes(vals)
++    return Image.frombytes("L", (n, 1) if horizontal else (1, n), raw)
++
++
++def _mirror_extend_vertical(fg, top: int, bottom: int):
++    """用同一张前景上下镜像延展画布(边界像素连续, 供背景模糊)。"""
++    from PIL import Image
++    fw, fh = fg.size
++    out = Image.new("RGB", (fw, top + fh + bottom))
++    out.paste(fg, (0, top))
++    y = top
++    flip = True
++    while y > 0:
++        h = min(y, fh)
++        if flip:
++            strip = fg.crop((0, 0, fw, h)).transpose(
++                Image.Transpose.FLIP_TOP_BOTTOM)
++        else:
++            strip = fg.crop((0, fh - h, fw, fh))
++        y -= h
++        out.paste(strip, (0, y))
++        flip = not flip
++    y = top + fh
++    flip = True
++    while y < out.height:
++        h = min(out.height - y, fh)
++        if flip:
++            strip = fg.crop((0, fh - h, fw, fh)).transpose(
++                Image.Transpose.FLIP_TOP_BOTTOM)
++        else:
++            strip = fg.crop((0, 0, fw, h))
++        out.paste(strip, (0, y))
++        y += h
++        flip = not flip
++    return out
++
++
++def _mirror_extend_horizontal(fg, left: int, right: int):
++    """用同一张前景左右镜像延展画布(超窄竖图两侧留白用)。"""
++    from PIL import Image
++    fw, fh = fg.size
++    out = Image.new("RGB", (left + fw + right, fh))
++    out.paste(fg, (left, 0))
++    x = left
++    flip = True
++    while x > 0:
++        w = min(x, fw)
++        if flip:
++            strip = fg.crop((0, 0, w, fh)).transpose(
++                Image.Transpose.FLIP_LEFT_RIGHT)
++        else:
++            strip = fg.crop((fw - w, 0, fw, fh))
++        x -= w
++        out.paste(strip, (x, 0))
++        flip = not flip
++    x = left + fw
++    flip = True
++    while x < out.width:
++        w = min(out.width - x, fw)
++        if flip:
++            strip = fg.crop((fw - w, 0, fw, fh)).transpose(
++                Image.Transpose.FLIP_LEFT_RIGHT)
++        else:
++            strip = fg.crop((0, 0, w, fh))
++        out.paste(strip, (x, 0))
++        x += w
++        flip = not flip
++    return out
++
++
++def _foreground_feather_mask(fw: int, fh: int, x: int, y: int):
++    """前景贴图边缘羽化遮罩: 仅在有留白的方向做 smoothstep 过渡。
++
++    内部保持 255(原色/细节零改动), 贴边收为 0 融入同图镜像模糊背景,
++    消除 contain 矩形硬边; 不对照片做裁切或调色。
++    """
++    from PIL import Image
++    mask = Image.new("L", (fw, fh), 255)
++    top = max(0, y)
++    bottom = max(0, HEIGHT - (y + fh))
++    left = max(0, x)
++    right = max(0, WIDTH - (x + fw))
++    if not (top or bottom or left or right):
++        return mask
++    if top or bottom:
++        t = min(BG_FEATHER_PX, max(1, fh // 2))
++        if top:
++            ramp = _alpha_ramp(t, horizontal=False).resize(
++                (fw, t), Image.Resampling.NEAREST)
++            mask.paste(ramp, (0, 0))
++        if bottom:
++            ramp = _alpha_ramp(t, horizontal=False).transpose(
++                Image.Transpose.FLIP_TOP_BOTTOM).resize(
++                (fw, t), Image.Resampling.NEAREST)
++            mask.paste(ramp, (0, fh - t))
++    if left or right:
++        w = min(BG_FEATHER_PX, max(1, fw // 2))
++        if left:
++            ramp = _alpha_ramp(w, horizontal=True).resize(
++                (w, fh), Image.Resampling.NEAREST)
++            mask.paste(ramp, (0, 0))
++        if right:
++            ramp = _alpha_ramp(w, horizontal=True).transpose(
++                Image.Transpose.FLIP_LEFT_RIGHT).resize(
++                (w, fh), Image.Resampling.NEAREST)
++            mask.paste(ramp, (fw - w, 0))
++    return mask
++
++
++def _prepare_base_image_layers(
++        path: str | Path, *, soft: bool = False
++) -> tuple[QImage, tuple[int, int, int, int]]:
++    """生成照片底图 + contain 矩形 (x, y, fw, fh)。
++
++    修复 V2 水平分界根因:
++    · V2 背景按 cover 放大并中心裁切, 与 contain 前景不是同一缩放/同一
++      源坐标区域; 在 contain 上下边缘处, 模糊背景显示的是照片中部,
++      前景却从照片顶部开始, 颜色/亮度天然错位, 再叠硬边 paste → 分界。
++    · V3 背景改为同一 contain 前景的镜像延展 + 高斯模糊, 边界像素连续;
++      前景仅在贴边 96px 做 smoothstep 羽化过渡, 内部 255 保持原色。
++    · soft=True 返回整幅镜像延展背景的强化模糊版(片尾用, 无清晰矩形)。
 +    """
 +    from PIL import Image, ImageFilter
 +    im = load_photo_rgb(path)
@@ -429,27 +571,27 @@ index 0000000..732f886
 +    if iw <= 0 or ih <= 0:
 +        raise ValueError(f"无效图片尺寸: {path} ({iw}x{ih})")  # i18n:ok
 +
-+    # 背景: cover 铺满 + 中心裁切 + 高斯模糊
-+    cover = max(WIDTH / iw, HEIGHT / ih)
-+    bw = max(WIDTH, int(math.ceil(iw * cover)))
-+    bh = max(HEIGHT, int(math.ceil(ih * cover)))
-+    bg = im.resize((bw, bh), Image.LANCZOS)
-+    left = max(0, (bw - WIDTH) // 2)
-+    top = max(0, (bh - HEIGHT) // 2)
-+    bg = bg.crop((left, top, left + WIDTH, top + HEIGHT))
-+    bg = bg.filter(ImageFilter.GaussianBlur(BG_BLUR_RADIUS))
-+
-+    # 前景: contain 完整显示, 居中
-+    fit = min(WIDTH / iw, HEIGHT / ih)
-+    fw = max(1, int(round(iw * fit)))
-+    fh = max(1, int(round(ih * fit)))
-+    fw = min(WIDTH, fw)
-+    fh = min(HEIGHT, fh)
++    x, y, fw, fh = _contain_geometry(iw, ih)
 +    fg = im.resize((fw, fh), Image.LANCZOS)
-+    x = (WIDTH - fw) // 2
-+    y = (HEIGHT - fh) // 2
-+    bg.paste(fg, (x, y))
-+    return _pil_to_qimage(bg)
++    canvas = fg
++    if fh < HEIGHT:
++        canvas = _mirror_extend_vertical(canvas, y, HEIGHT - y - fh)
++    if canvas.width < WIDTH:
++        canvas = _mirror_extend_horizontal(canvas, x, WIDTH - x - fw)
++    radius = OUTRO_BG_BLUR_RADIUS if soft else BG_BLUR_RADIUS
++    bg = canvas.filter(ImageFilter.GaussianBlur(radius))
++    if not soft:
++        bg.paste(fg, (x, y), _foreground_feather_mask(fw, fh, x, y))
++    return _pil_to_qimage(bg), (x, y, fw, fh)
++
++
++def _prepare_base_image(path: str | Path, *, soft: bool = False) -> QImage:
++    """生成一张照片的静态底图(1080x1920)。
++
++    照片页/片头: contain 完整前景 + 镜像延展模糊背景(边缘羽化衔接);
++    片尾(soft=True): 整幅镜像延展背景强化模糊(更柔和低调)。
++    """
++    return _prepare_base_image_layers(path, soft=soft)[0]
 +
 +
 +def _draw_photo_zoom(p: QPainter, base: QImage, scale: float) -> None:
@@ -483,6 +625,75 @@ index 0000000..732f886
 +    return out
 +
 +
++# --------------------------------------------------------------------------
++# 照片/遮罩上的轻量文字排版（片头/照片页/片尾统一视觉语言）
++# --------------------------------------------------------------------------
++def _on_photo_text_color(theme_name: str, theme: dict) -> QColor:
++    """半透明深色遮罩上的主文字色: 复用主题浅色(pill_fg/title)。"""
++    return QColor(theme["title"] if theme_name == "dark"
++                  else theme["pill_fg"])
++
++
++def _split_caption(text: str) -> tuple[str, str]:
++    """把 caption_text() 的输出拆成 (鸟种名, 日期) 供分级排版。
++
++    仅解析不改变数据口径: 日期必须匹配 _valid_date/YYYY-MM-DD,
++    其余整串作为鸟种名; 两者都没有返回 ("", "")。
++    """
++    txt = str(text or "").strip()
++    if not txt:
++        return "", ""
++    if " · " in txt:
++        left, right = txt.rsplit(" · ", 1)
++        if _DATE_RE.match(right) and _valid_date(right) is not None:
++            return left, right
++        return txt, ""
++    if _DATE_RE.match(txt) and _valid_date(txt) is not None:
++        return "", txt
++    return txt, ""
++
++
++def _fit_font_size(text: str, base: int, min_size: int, weight: int,
++                   max_width: float) -> int:
++    """单行文字自适应字号: 从 base 向下 2px 试到 min_size（不放大）。"""
++    size = int(base)
++    floor = max(1, min(int(min_size), size))
++    while size > floor:
++        if QFontMetrics(_font(size, weight)).horizontalAdvance(text) \
++                <= max_width:
++            break
++        size -= 2
++    return size
++
++
++def _tone_color(base: QColor, amount: float) -> QColor:
++    """把浅色主文字向深墨色压低 amount (0..1), 返回不透明次级文字色。"""
++    t = _clamp01(amount)
++    ink = (22, 22, 18)
++    return QColor(
++        int(round(base.red() * (1.0 - t) + ink[0] * t)),
++        int(round(base.green() * (1.0 - t) + ink[1] * t)),
++        int(round(base.blue() * (1.0 - t) + ink[2] * t)),
++    )
++
++
++def _draw_text_flat(p: QPainter, rect: QRectF, flags, text: str,
++                    color: QColor) -> None:
++    """无阴影平面文字(片头主视觉/片尾品牌字): 干净、不厚重。"""
++    p.setPen(color)
++    p.drawText(rect, flags, text)
++
++
++def _draw_text_shadowed(p: QPainter, rect: QRectF, flags, text: str,
++                        color: QColor, shadow_alpha: int = 120,
++                        offset: tuple[float, float] = (2.0, 3.0)) -> None:
++    """轻量文字阴影 + 本体(仅照片页小字用, 提升亮/暗背景可读性)。"""
++    p.setPen(QColor(0, 0, 0, int(shadow_alpha)))
++    p.drawText(rect.translated(offset[0], offset[1]), flags, text)
++    p.setPen(color)
++    p.drawText(rect, flags, text)
++
++
 +class FrameComposer:
 +    """按帧合成分享视频画面(纯合成, 不涉及编码/线程)。
 +
@@ -509,6 +720,7 @@ index 0000000..732f886
 +        self.timeline = build_timeline(len(self.materials))
 +
 +        self._cache: "OrderedDict[int, QImage]" = OrderedDict()
++        self._rects: dict[int, tuple[int, int, int, int]] = {}
 +        self._intro_img: QImage | None = None
 +        self._outro_img: QImage | None = None
 +        self._logo: QImage | None = None
@@ -518,6 +730,7 @@ index 0000000..732f886
 +    def close(self) -> None:
 +        """释放全部缓存(模糊底图/片头片尾帧/logo)。"""
 +        self._cache.clear()
++        self._rects.clear()
 +        self._intro_img = None
 +        self._outro_img = None
 +        self._logo = None
@@ -533,6 +746,7 @@ index 0000000..732f886
 +        for k in list(self._cache.keys()):
 +            if k not in keep:
 +                del self._cache[k]
++                self._rects.pop(k, None)
 +
 +    def _base_for(self, photo_index: int) -> QImage:
 +        idx = int(photo_index)
@@ -545,34 +759,122 @@ index 0000000..732f886
 +        path = str(m.get("path") or "")
 +        if not path or not Path(path).is_file():
 +            raise FileNotFoundError(f"照片文件不存在: {path or '(空路径)'}")  # i18n:ok
-+        base = _prepare_base_image(path)
++        base, rect = _prepare_base_image_layers(path)
 +        self._cache[idx] = base
++        self._rects[idx] = rect
 +        while len(self._cache) > 2:      # 最多缓存 2 张(当前/转场邻接)
-+            self._cache.popitem(last=False)
++            old_key, _ = self._cache.popitem(last=False)
++            self._rects.pop(old_key, None)
 +        return base
 +
 +    # ---- 单帧元素 ----
-+    def _draw_caption(self, p: QPainter, text: str) -> None:
-+        tc = self.theme
-+        font = _font(58, 700)
-+        p.setFont(font)
-+        fm = p.fontMetrics()
-+        max_text_w = WIDTH - 200
-+        tw = fm.horizontalAdvance(text)
-+        disp = text if tw <= max_text_w else fm.elidedText(
-+            text, Qt.TextElideMode.ElideRight, max_text_w)
-+        tw = min(tw, max_text_w)
-+        pill_h = 104.0
-+        pill_w = tw + 96.0
-+        x = (WIDTH - pill_w) / 2.0
-+        y = HEIGHT - 250.0
++    def _draw_caption(self, p: QPainter, text: str,
++                      photo_rect: tuple[int, int, int, int] | None = None
++                      ) -> None:
++        """照片页轻量信息排版: 构图感知的软渐变 + 左下两级轻文字。
++
++        · 鸟种 48px(600)、日期 30px(400) 低对比次级色, 橄榄细竖条呼应品牌;
++        · 位置不再固定贴底: 信息块在照片下留白带内垂直居中; 满幅/超窄图
++          留白不足时回落到底部安全区(统一规则, 随构图微调);
++        · 深色渐变锚定在信息块周围并平滑收边, 仅作用于下部, 保留原色;
++        · 数据仍来自 caption_text(): species 与 date 都为空时不画。
++        """
++        species, day = _split_caption(text)
++        if not species and not day:
++            return
++
++        cream = _on_photo_text_color(self.theme_name, self.theme)
++        date_color = _tone_color(cream, 0.18)
++        accent = QColor(self.theme["pinyin"])
++        margin_x = 84.0
++        accent_w = 6.0
++        text_x = margin_x + accent_w + 22.0
++        max_w = float(WIDTH) - text_x - margin_x
++        sp_h = 66.0
++        date_h = 44.0
++        gap = 4.0
++        block_h = 0.0
++        if species:
++            block_h += sp_h
++        if day:
++            block_h += date_h
++        if species and day:
++            block_h += gap
++
++        # 统一构图规则: 照片下方留白足够时, 信息块居中于留白带;
++        # 否则(满幅/近满幅图)回落到底部安全区。
++        fg_bottom = float(HEIGHT)
++        if photo_rect is not None:
++            fg_bottom = float(photo_rect[1] + photo_rect[3])
++        band_h = float(HEIGHT) - fg_bottom
++        if band_h >= block_h + 48.0:
++            block_top = fg_bottom + (band_h - block_h) / 2.0
++        else:
++            block_top = float(HEIGHT) - 86.0 - block_h
++        block_top = max(0.0, block_top)
++
++        # 深色渐变锚定在信息块附近: 0 → 文字顶部柔和起雾 → 底部收暗;
++        # 不再用整条固定高度的字幕条遮罩。
++        grad_top = max(0.0, block_top - 280.0)
++        grad_span = max(1.0, float(HEIGHT) - grad_top)
++        t_top = _clamp01((block_top - grad_top) / grad_span)
++        t_bot = min(0.999, max(t_top + 0.01,
++                               (block_top + block_h - grad_top) / grad_span))
++        grad = QLinearGradient(0.0, grad_top, 0.0, float(HEIGHT))
++        grad.setColorAt(0.0, QColor(14, 14, 11, 0))
++        grad.setColorAt(t_top, QColor(14, 14, 11, 94))
++        grad.setColorAt(t_bot, QColor(14, 14, 11, 150))
++        grad.setColorAt(1.0, QColor(14, 14, 11, 176))
++        p.fillRect(QRectF(0.0, grad_top, float(WIDTH), float(HEIGHT) - grad_top),
++                   QBrush(grad))
++
++        y_cursor = block_top
++        species_rect: QRectF | None = None
++        date_rect: QRectF | None = None
++        if species:
++            species_rect = QRectF(text_x, y_cursor, max_w, sp_h)
++            y_cursor += sp_h + (gap if day else 0.0)
++        if day:
++            date_rect = QRectF(text_x, y_cursor, max_w, date_h)
++
++        # 橄榄竖向饰条(与片头饰条/片尾收尾线同一品牌语言, 更细更轻)
++        if species_rect is not None and date_rect is not None:
++            bar_top = species_rect.top() + 8.0
++            bar_bottom = date_rect.bottom() - 8.0
++        elif species_rect is not None:
++            bar_top = species_rect.top() + 10.0
++            bar_bottom = species_rect.bottom() - 10.0
++        else:
++            bar_top = date_rect.top() + 6.0
++            bar_bottom = date_rect.bottom() - 6.0
 +        p.setPen(Qt.PenStyle.NoPen)
-+        p.setBrush(QColor(tc["pill_bg"]))
-+        p.drawRoundedRect(QRectF(x, y, pill_w, pill_h),
-+                          pill_h / 2.0, pill_h / 2.0)
-+        p.setPen(QColor(tc["pill_fg"]))
-+        p.drawText(QRectF(x, y, pill_w, pill_h),
-+                   Qt.AlignmentFlag.AlignCenter, disp)
++        p.setBrush(accent)
++        p.drawRoundedRect(QRectF(margin_x, bar_top, accent_w,
++                                 max(4.0, bar_bottom - bar_top)),
++                          accent_w / 2.0, accent_w / 2.0)
++
++        if species_rect is not None:
++            p.setFont(_font(48, 600))
++            fm = p.fontMetrics()
++            disp = species
++            if fm.horizontalAdvance(disp) > max_w:
++                disp = fm.elidedText(
++                    disp, Qt.TextElideMode.ElideRight, int(max_w))
++            _draw_text_shadowed(
++                p, species_rect,
++                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
++                disp, cream, shadow_alpha=55, offset=(1.5, 2.0))
++        if date_rect is not None:
++            p.setFont(_font(30, 400))
++            fm = p.fontMetrics()
++            disp = day
++            if fm.horizontalAdvance(disp) > max_w:
++                disp = fm.elidedText(
++                    disp, Qt.TextElideMode.ElideRight, int(max_w))
++            _draw_text_shadowed(
++                p, date_rect,
++                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
++                disp, date_color, shadow_alpha=45, offset=(1.0, 1.5))
 +
 +    def render_photo(self, photo_index: int, progress: float) -> QImage:
 +        """渲染一张照片在给定原始进度(0..1)下的整帧(1080x1920)。
@@ -590,74 +892,107 @@ index 0000000..732f886
 +        p = QPainter(out)
 +        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 +        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
++        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 +        _draw_photo_zoom(p, base, scale)
 +        cap = caption_text(self.materials[idx])
 +        if cap:
-+            self._draw_caption(p, cap)
++            self._draw_caption(p, cap, self._rects.get(idx))
 +        p.end()
 +        return out
 +
 +    # ---- 片头 ----
 +    def _render_intro_new(self) -> QImage:
++        """作品集封面式片头: 第一张照片底图 + 柔和遮罩 + 平面分级文字。
++
++        阅读顺序 标题 > 鸟种(最多3个) > 日期范围; 标题用干净无阴影的
++        平面字(138px/700), 鸟种 44px/500、日期 30px/400 并以逐级降调色
++        拉开层级; 不使用厚重投影/海报式大字。
++        """
 +        tc = self.theme
 +        content = intro_content(self.materials, self.top_species, self.title)
 +        title = content["title"]
 +        species = content["species"]
 +        date_txt = content["date_range"]
 +
++        # 封面 = 第一张照片(完整显示 + 模糊背景, 不裁切/不改原色)
++        first_path = str(self.materials[0].get("path") or "")
++        if not first_path or not Path(first_path).is_file():
++            raise FileNotFoundError(
++                f"照片文件不存在: {first_path or '(空路径)'}")  # i18n:ok
++        base = _prepare_base_image(first_path)
 +        img = QImage(WIDTH, HEIGHT, QImage.Format.Format_RGB888)
 +        img.fill(QColor(tc["bg"]))
 +        p = QPainter(img)
 +        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
++        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 +        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-+        cx = WIDTH / 2.0
++        p.drawImage(0, 0, base)
 +
-+        # 顶部橄榄小饰条
++        # 柔和深色遮罩: 全幅轻压 + 底部平滑渐强(为平面字提供足够底色)
++        p.fillRect(QRectF(0, 0, WIDTH, HEIGHT), QColor(16, 16, 13, 66))
++        grad_top = HEIGHT * 0.42
++        grad = QLinearGradient(0.0, grad_top, 0.0, float(HEIGHT))
++        grad.setColorAt(0.0, QColor(16, 16, 13, 0))
++        grad.setColorAt(0.42, QColor(16, 16, 13, 70))
++        grad.setColorAt(0.66, QColor(16, 16, 13, 110))
++        grad.setColorAt(1.0, QColor(16, 16, 13, 205))
++        p.fillRect(QRectF(0, grad_top, WIDTH, HEIGHT - grad_top),
++                   QBrush(grad))
++
++        cream = _on_photo_text_color(self.theme_name, tc)
++        species_color = _tone_color(cream, 0.12)
++        date_color = _tone_color(cream, 0.26)
++        accent = QColor(tc["pinyin"])
++        margin_x = 84.0
++        max_w = float(WIDTH) - margin_x * 2.0
++
++        # 橄榄短饰条(统一品牌语言, 比 V2 更细)
 +        p.setPen(Qt.PenStyle.NoPen)
-+        p.setBrush(QColor(tc["pinyin"]))
-+        p.drawRoundedRect(QRectF(cx - 60, 500, 120, 10), 5, 5)
++        p.setBrush(accent)
++        p.drawRoundedRect(QRectF(margin_x, 1228.0, 84.0, 7.0), 3.5, 3.5)
 +
-+        # 标题
-+        p.setPen(QColor(tc["title"]))
-+        p.setFont(_font(158, 900))
-+        p.drawText(QRectF(40, 560, WIDTH - 80, 240),
-+                   Qt.AlignmentFlag.AlignCenter, title)
-+
-+        # 分隔线(品牌 line 色)
-+        y = 850.0
-+        p.setPen(QPen(QColor(tc["line"]), 3))
-+        p.drawLine(int(cx - 190), int(y), int(cx + 190), int(y))
-+
-+        # 主要鸟种(最多 3 个, 中文名) + 橄榄圆点
-+        y = 920.0
-+        line_h = 104.0
-+        p.setFont(_font(62, 600))
++        # 主标题(平面无阴影; 保持醒目的大字号但收掉厚重立体感)
++        title_size = _fit_font_size(title, 138, 96, 700, max_w)
++        p.setFont(_font(title_size, 700))
 +        fm = p.fontMetrics()
-+        for name in species[:3]:
-+            tw = fm.horizontalAdvance(name)
-+            dot_d = 16.0
-+            gap = 26.0
-+            group_w = dot_d + gap + tw
-+            x0 = cx - group_w / 2.0
-+            p.setPen(Qt.PenStyle.NoPen)
-+            p.setBrush(QColor(tc["pinyin"]))
-+            p.drawEllipse(QRectF(x0, y + (line_h - dot_d) / 2.0, dot_d, dot_d))
-+            p.setPen(QColor(tc["title"]))
-+            p.drawText(QRectF(x0 + dot_d + gap, y, tw + 12, line_h),
-+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-+                       name)
-+            y += line_h
++        title_disp = title
++        if fm.horizontalAdvance(title_disp) > max_w:
++            title_disp = fm.elidedText(
++                title_disp, Qt.TextElideMode.ElideRight, int(max_w))
++        _draw_text_flat(
++            p, QRectF(margin_x, 1258.0, max_w, 178.0),
++            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
++            title_disp, cream)
 +
-+        # 拍摄日期范围(有合法日期才显示)
++        # 次级: 最多 3 个主要鸟种(一行, " · " 分隔; 字号/字重/色阶均低于标题)
++        y = 1452.0
++        species_line = " · ".join(species[:3]) if species else ""
++        if species_line:
++            sp_size = _fit_font_size(species_line, 44, 30, 500, max_w)
++            p.setFont(_font(sp_size, 500))
++            fm = p.fontMetrics()
++            sp_disp = species_line
++            if fm.horizontalAdvance(sp_disp) > max_w:
++                sp_disp = fm.elidedText(
++                    sp_disp, Qt.TextElideMode.ElideRight, int(max_w))
++            _draw_text_flat(
++                p, QRectF(margin_x, y, max_w, 64.0),
++                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
++                sp_disp, species_color)
++            y += 70.0
++
++        # 三级: 拍摄日期范围(有合法日期才显示; 更小更轻更退后)
 +        if date_txt:
-+            if species:
-+                y += 34.0
-+            else:
-+                y = 930.0
-+            p.setPen(QColor(tc["meta"]))
-+            p.setFont(_font(48, 500))
-+            p.drawText(QRectF(40, y, WIDTH - 80, 90),
-+                       Qt.AlignmentFlag.AlignCenter, date_txt)
++            p.setFont(_font(30, 400))
++            fm = p.fontMetrics()
++            date_disp = date_txt
++            if fm.horizontalAdvance(date_disp) > max_w:
++                date_disp = fm.elidedText(
++                    date_disp, Qt.TextElideMode.ElideRight, int(max_w))
++            _draw_text_flat(
++                p, QRectF(margin_x, y, max_w, 46.0),
++                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
++                date_disp, date_color)
 +
 +        p.end()
 +        return img
@@ -683,46 +1018,76 @@ index 0000000..732f886
 +        return self._logo if self._logo is not None else QImage()
 +
 +    def _render_outro_new(self) -> QImage:
++        """片尾: 最后一张照片的柔焦暗化背景 + 整体上移的品牌组合。
++
++        · 背景用 soft=True 的整幅强化模糊 + 更深暗化, 消除清晰矩形与
++          鸟类主体细节干扰;
++        · logo(原尺寸 260px, 不放大) + BirdTrace + 收尾线作为一组垂直
++          排布, 整体放在上三分之一(组内间距收紧, 平面无阴影), 避开
++          背景照片中央鸟类主体。
++        """
 +        tc = self.theme
++        last_path = str(self.materials[-1].get("path") or "")
++        if not last_path or not Path(last_path).is_file():
++            raise FileNotFoundError(
++                f"照片文件不存在: {last_path or '(空路径)'}")  # i18n:ok
++        base = _prepare_base_image(last_path, soft=True)
 +        img = QImage(WIDTH, HEIGHT, QImage.Format.Format_RGB888)
 +        img.fill(QColor(tc["bg"]))
 +        p = QPainter(img)
 +        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 +        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 +        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
++        p.drawImage(0, 0, base)
++
++        # 暗化遮罩: 比 V2 更沉静, 压低背景细节; 保留照片色调/层次
++        p.fillRect(QRectF(0, 0, WIDTH, HEIGHT), QColor(18, 18, 14, 160))
++        grad = QLinearGradient(0.0, 0.0, 0.0, float(HEIGHT))
++        grad.setColorAt(0.0, QColor(18, 18, 14, 28))
++        grad.setColorAt(0.5, QColor(18, 18, 14, 42))
++        grad.setColorAt(1.0, QColor(18, 18, 14, 70))
++        p.fillRect(QRectF(0, 0, WIDTH, HEIGHT), QBrush(grad))
++
 +        cx = WIDTH / 2.0
++        cream = _on_photo_text_color(self.theme_name, tc)
++        accent = QColor(tc["pinyin"])
++
++        # 品牌整体组合: logo(原尺寸) → 品牌名 → 收尾线, 位于上三分之一
++        lockup_top = 410.0
++        logo_h = 260.0
++        gap_logo_name = 28.0
++        brand_h = 142.0
++        brand_top = lockup_top + logo_h + gap_logo_name
++        line_y = brand_top + brand_h + 26.0
 +
 +        logo = self._load_logo_image()
 +        if not logo.isNull():
-+            target_h = 260
++            target_h = int(logo_h)
 +            target_w = max(1, int(round(
 +                logo.width() * target_h / max(1, logo.height()))))
 +            scaled = logo.scaled(target_w, target_h,
 +                                 Qt.AspectRatioMode.KeepAspectRatio,
 +                                 Qt.TransformationMode.SmoothTransformation)
 +            lx = int((WIDTH - scaled.width()) / 2)
-+            p.drawImage(lx, 650, scaled)
-+            name_y = 650 + target_h + 70.0
++            p.drawImage(lx, int(lockup_top), scaled)
 +        else:
-+            # 复用 sharecard 矢量鸟兜底(蓝背橙腹/橄榄枝), 居中
-+            s = 260.0
-+            bottom_y = 910.0
++            # 复用 sharecard 矢量鸟兜底(蓝背橙腹/橄榄枝), 与 PNG 同槽位
++            s = logo_h
++            bottom_y = lockup_top + 0.92 * s
 +            right_x = cx + 0.53 * s
 +            _draw_bird_logo(p, right_x, bottom_y, s)
-+            name_y = bottom_y + 86.0
 +
-+        # BirdTrace 品牌名
-+        p.setPen(QColor(tc["title"]))
-+        p.setFont(_font(120, 800))
-+        p.drawText(QRectF(0, name_y, WIDTH, 170),
-+                   Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
-+                   "BirdTrace")
++        # BirdTrace 品牌名: 平面字, 与 logo 视觉成组(不放大/不加口号)
++        p.setFont(_font(108, 700))
++        _draw_text_flat(
++            p, QRectF(0, brand_top, WIDTH, brand_h),
++            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
++            "BirdTrace", cream)
 +
-+        # 橄榄短横线(品牌色收尾)
-+        line_y = name_y + 200.0
-+        p.setPen(QPen(QColor(tc["pinyin"]), 8,
++        # 橄榄短横线(品牌色收尾, 与组合整体对齐)
++        p.setPen(QPen(accent, 6,
 +                      Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-+        p.drawLine(int(cx - 80), int(line_y), int(cx + 80), int(line_y))
++        p.drawLine(int(cx - 66), int(line_y), int(cx + 66), int(line_y))
 +        p.end()
 +        return img
 +
@@ -3485,10 +3850,10 @@ index fb4d296..1ecb15c 100644
                  dlgs.append(("export", ExportDialog(lib, win)))
 diff --git a/tools/verify_share_video_compose.py b/tools/verify_share_video_compose.py
 new file mode 100644
-index 0000000..fab01a2
+index 0000000..b92248c
 --- /dev/null
 +++ b/tools/verify_share_video_compose.py
-@@ -0,0 +1,1542 @@
+@@ -0,0 +1,1832 @@
 +# -*- coding: utf-8 -*-
 +"""分享视频阶段2(核心合成 + 编码)验证。
 +
@@ -3497,10 +3862,14 @@ index 0000000..fab01a2
 +  · 断言:
 +    ① 时间轴(各数量档位时长/片头片尾/转场/总帧数四舍五入/单张无转场);
 +    ② 单帧尺寸 1080x1920、EXIF 方向正确(竖拍不横躺);
-+    ③ 模糊背景与前景合成(背景非纯色且经高斯模糊、前景原色保留);
++    ③ 模糊背景与前景合成(背景与前景同源对齐/非纯色/高斯模糊、前景原色保留、
++       接缝图 contain 上下边界无水平硬分界);
 +    ④ 缩放随时间变化(中心锚点、约2%、缓入缓出);
 +    ⑤ 转场 alpha 混合(0.35s、单调淡入淡出、无黑帧、与 blend 一致);
-+    ⑥ 片头片尾文字帧(标题/最多3鸟种/日期范围/品牌色/logo兜底)
++    ⑥ 视觉层(V3): 片头=第一张照片封面+柔和遮罩+无阴影平面标题(138px)/
++       鸟种(44px)/日期(30px)三级降调; 片尾=最后一张照片柔焦暗化背景+
++       上移的 logo/品牌名/收尾线整体组合; 照片页=轻量左下文字(鸟种48px/
++       日期30px)+构图感知软渐变(横图留白带居中/竖图回落安全区), 非大字条;
 +       与照片字幕规则(可靠鸟种名 + 有效拍摄日期, 如「白鹭 · 2026-05-10」);
 +    ⑦ 编码出 H.264 MP4(独立 QThread、worker 内创建/销毁媒体对象、
 +       回读时长≈期望、可删除、无音轨);
@@ -3610,6 +3979,80 @@ index 0000000..fab01a2
 +    return all(abs(int(a) - int(b)) <= tol for a, b in zip(rgb, target))
 +
 +
++def tone_rgb(rgb, amount: float):
++    """与渲染层 _tone_color 同公式的独立期望色(浅色向深墨色压暗)。"""
++    ink = (22, 22, 18)
++    t = min(1.0, max(0.0, float(amount)))
++    return tuple(int(round(int(rgb[i]) * (1.0 - t) + ink[i] * t))
++                 for i in range(3))
++
++
++def color_mask(pil, rgb, tol: int = 8):
++    """返回单通道 0/255 掩码: 三通道均落在 rgb±tol 内的像素为 255。"""
++    from PIL import ImageChops
++    masks = []
++    for i, ch in enumerate(pil.split()):
++        t = int(rgb[i])
++        masks.append(ch.point(
++            lambda v, t=t, tol=tol: 255 if abs(v - t) <= tol else 0))
++    return ImageChops.multiply(ImageChops.multiply(masks[0], masks[1]),
++                               masks[2])
++
++
++def text_bands(pil, box, rgb, tol: int = 6, min_pixels: int = 4):
++    """box 内按颜色容差找水平文字带 -> [(y0, y1, height), ...] (整图坐标)。"""
++    crop = pil.crop(box)
++    m = color_mask(crop, rgb, tol)
++    w, h = m.size
++    data = m.tobytes()
++    bands = []
++    cur = None
++    for y in range(h):
++        n = data[y * w:(y + 1) * w].count(255)
++        if n >= min_pixels:
++            if cur is None:
++                cur = [y, y]
++            else:
++                cur[1] = y
++        elif cur is not None:
++            bands.append((box[1] + cur[0], box[1] + cur[1],
++                          cur[1] - cur[0] + 1))
++            cur = None
++    if cur is not None:
++        bands.append((box[1] + cur[0], box[1] + cur[1],
++                      cur[1] - cur[0] + 1))
++    return bands
++
++
++def text_bands_multi(pil, box, rgbs, tol: int = 6, min_pixels: int = 4):
++    """box 内按多组颜色容差(并集)找水平文字带 -> [(y0, y1, height), ...]。"""
++    from PIL import ImageChops
++    crop = pil.crop(box)
++    mask = None
++    for rgb in rgbs:
++        m = color_mask(crop, rgb, tol)
++        mask = m if mask is None else ImageChops.lighter(mask, m)
++    w, h = mask.size
++    data = mask.tobytes()
++    bands = []
++    cur = None
++    for y in range(h):
++        n = data[y * w:(y + 1) * w].count(255)
++        if n >= min_pixels:
++            if cur is None:
++                cur = [y, y]
++            else:
++                cur[1] = y
++        elif cur is not None:
++            bands.append((box[1] + cur[0], box[1] + cur[1],
++                          cur[1] - cur[0] + 1))
++            cur = None
++    if cur is not None:
++        bands.append((box[1] + cur[0], box[1] + cur[1],
++                      cur[1] - cur[0] + 1))
++    return bands
++
++
 +def mk_material(path, taken_at="", cn="", displayable=False, eff_code="",
 +                photo_id=0):
 +    return {
@@ -3641,6 +4084,16 @@ index 0000000..fab01a2
 +    d.rectangle([950, 50, 1150, 250], fill=(240, 220, 40))
 +    out["landscape"] = root / "landscape.png"
 +    im.save(out["landscape"])
++
++    # 接缝回归图 1200x800: 上下橙 / 中间蓝。旧 V2 cover 背景在 contain
++    # 上下边缘处显示的是照片中部的蓝色, 与橙色的前景直接拼接 → 明显横线;
++    # V3 镜像延展+羽化后边界应连续(用于 [3] 接缝断言)。
++    im = Image.new("RGB", (1200, 800), (25, 60, 110))
++    d = ImageDraw.Draw(im)
++    d.rectangle([0, 0, 1199, 199], fill=(230, 100, 40))
++    d.rectangle([0, 600, 1199, 799], fill=(230, 100, 40))
++    out["seam"] = root / "seam_edges.png"
++    im.save(out["seam"])
 +
 +    # 竖图 800x1200
 +    im = Image.new("RGB", (800, 1200))
@@ -3812,7 +4265,7 @@ index 0000000..fab01a2
 +# --------------------------------------------------------------------------
 +def run(app, tmp: Path) -> None:
 +    from app.core import share_video as sv
-+    from PIL import Image, ImageChops
++    from PIL import Image, ImageChops, ImageStat
 +
 +    imgs = make_test_images(tmp)
 +    print(f"测试临时目录: {tmp}")
@@ -3964,6 +4417,34 @@ index 0000000..fab01a2
 +          f"横图上下留白区域=放大模糊背景({len(top_samples)} 种采样色)")
 +    comp.close()
 +
++    # V3 根因回归: 背景与前景同源对齐 + 边缘羽化, 不再有水平硬分界
++    comp = sv.FrameComposer([mk_material(imgs["seam"], displayable=False)],
++                            top_species=[])
++    pil = qimage_to_pil(comp.render_photo(0, 0.0))
++    comp.close()
++    check(near(pil.getpixel((540, 700)), (230, 100, 40), 6)
++          and near(pil.getpixel((540, 960)), (25, 60, 110), 6)
++          and near(pil.getpixel((540, 1200)), (230, 100, 40), 6),
++          "接缝测试图前景原色: 上/下橙, 中蓝")
++    top_bg = pil.getpixel((540, 540))
++    bottom_bg = pil.getpixel((540, 1380))
++    check(near(top_bg, (230, 100, 40), 8)
++          and near(bottom_bg, (230, 100, 40), 8),
++          f"模糊背景与前景同源对齐(上留白 {top_bg} / 下留白 {bottom_bg} "
++          f"= 照片上/下橙, 非旧 V2 cover 中部的蓝)")
++
++    def _row_jump(im, y):
++        a = ImageStat.Stat(im.crop((0, y - 1, 1080, y))).mean
++        b = ImageStat.Stat(im.crop((0, y, 1080, y + 1))).mean
++        return sum(abs(x - z) for x, z in zip(a, b)) / 3.0
++
++    top_jump = max(_row_jump(pil, y) for y in range(596, 605))
++    bottom_jump = max(_row_jump(pil, y) for y in range(1316, 1325))
++    check(top_jump < 6.0 and bottom_jump < 6.0,
++          f"contain 上下边界无水平硬分界(跨 seam 行均值跳变: "
++          f"上 {top_jump:.3f} / 下 {bottom_jump:.3f} < 6, "
++          f"旧 V2 同图跳变 >100)")
++
 +    # ======================================================================
 +    print("\n[4] 缩放动态(中心锚点/约2%/缓入缓出)")
 +    # ======================================================================
@@ -4107,21 +4588,80 @@ index 0000000..fab01a2
 +              "SP1", 8)) == "白鹭",
 +          "无效 taken_at 日期不显示(仅鸟种名, 与 _valid_date 同口径)")
 +
-+    comp = sv.FrameComposer(mats, top, theme="light")
-+    intro = comp.render_intro()
++    def _photo_rgb(theme_name):
++        from PySide6.QtGui import QColor
++        tc = sv.THEMES[theme_name]
++        c = QColor(tc["title"] if theme_name == "dark" else tc["pill_fg"])
++        return (c.red(), c.green(), c.blue())
++
++    cream = _photo_rgb("light")
++    cream_dark = _photo_rgb("dark")
++    olive_light = (138, 148, 85)
++    olive_dark = (168, 179, 110)
++    # V3 文字色阶: 片头 鸟种 12% / 日期 26% 压暗; 照片页日期 18% 压暗
++    intro_sp_rgb = tone_rgb(cream, 0.12)
++    intro_dt_rgb = tone_rgb(cream, 0.26)
++    caption_dt_rgb = tone_rgb(cream, 0.18)
++
++    # ---- 片头 = 封面作品(照片底图 + 柔和遮罩 + 平面标题/鸟种/日期) ----
++    intro_calls = []
++    orig_prepare = sv._prepare_base_image
++
++    def _spy_prepare(path, *args, **kwargs):
++        intro_calls.append(str(path))
++        return orig_prepare(path, *args, **kwargs)
++
++    sv._prepare_base_image = _spy_prepare
++    try:
++        comp = sv.FrameComposer(mats, top, theme="light")
++        intro = comp.render_intro()
++    finally:
++        sv._prepare_base_image = orig_prepare
 +    pil_i = qimage_to_pil(intro)
 +    check(intro.width() == 1080 and intro.height() == 1920,
 +          "片头帧尺寸 1080x1920")
-+    check(pil_i.getpixel((5, 5)) == (240, 239, 228),
-+          f"片头米白底 #F0EFE4 实测 {pil_i.getpixel((5, 5))}")
-+    non_bg = 1080 * 1920 - count_near(pil_i, (240, 239, 228), 1)
-+    check(non_bg > 5000, f"片头含文字/装饰像素 {non_bg} > 5000")
-+    olive = count_near(pil_i, (138, 148, 85), 4)
-+    check(olive > 500,
++    check(intro_calls == [str(mats[0]["path"])],
++          f"片头复用第一张照片 _prepare_base_image: calls={intro_calls}")
++    check(not near(pil_i.getpixel((5, 5)), (240, 239, 228), 20),
++          f"片头不再是纯米白标题页(角落 {pil_i.getpixel((5, 5))})")
++    cpx = pil_i.getpixel((540, 960))
++    check(cpx[0] > 100 and cpx[2] > 100 and cpx[1] < 70,
++          f"片头封面保留第一张照片画面(中心洋红块经遮罩后 {cpx})")
++    intro_top = {pil_i.getpixel((x, y))
++                 for y in range(10, 420, 30) for x in range(10, 1080, 30)}
++    check(len(intro_top) >= 8,
++          f"片头封面背景非纯色(顶部采样 {len(intro_top)} 种颜色)")
++    olive = count_near(pil_i, olive_light, 4)
++    check(olive > 350,
 +          f"片头使用橄榄品牌色 #8A9455 (像素 {olive})")
-+    dark_txt = count_near(pil_i, (46, 46, 40), 8)
-+    check(dark_txt > 5000,
-+          f"片头标题/鸟种深色文字像素 {dark_txt} > 5000")
++    cream_n = count_near(pil_i, cream, 6)
++    check(cream_n > 5000,
++          f"片头遮罩上浅色文字可读(米白文字像素 {cream_n} > 5000)")
++    intro_bands = text_bands_multi(
++        pil_i, (0, 1180, 1080, 1680),
++        [cream, intro_sp_rgb, intro_dt_rgb], 6, 6)
++    check(len(intro_bands) == 3,
++          f"片头三层平面文字: 标题/鸟种/日期范围 (bands={intro_bands})")
++    if len(intro_bands) == 3:
++        check(intro_bands[0][2] > intro_bands[1][2] > intro_bands[2][2],
++              f"片头层级 标题({intro_bands[0][2]}px) > "
++              f"鸟种({intro_bands[1][2]}px) > "
++              f"日期({intro_bands[2][2]}px)")
++        check(sum(cream) > sum(intro_sp_rgb) > sum(intro_dt_rgb),
++              f"片头文字色阶 标题{cream} > 鸟种{intro_sp_rgb} > "
++              f"日期{intro_dt_rgb} (平面降调, 无厚重阴影)")
++    comp_plain = sv.FrameComposer(
++        [mk_material(imgs["landscape"], "", "", False)], [],
++        title="鸟影集")
++    pil_plain = qimage_to_pil(comp_plain.render_intro())
++    plain_bands = text_bands(pil_plain, (0, 1150, 1080, 1700), cream, 6, 6)
++    check(len(plain_bands) == 1,
++          f"片头无鸟种/无日期时仅剩余标题层 (bands={plain_bands})")
++    ch, mean = pil_diff(pil_i, pil_plain)
++    check(ch > 3000 and mean > 0.2,
++          f"片头鸟种+日期来自素材内容(与空白素材差异像素 {ch}, "
++          f"mean {mean:.3f})")
++    comp_plain.close()
 +    tl = comp.timeline
 +    check(sv.plan_frame(tl, 0).kind == "intro"
 +          and sv.plan_frame(tl, tl.total_frames - 1).kind == "outro",
@@ -4134,39 +4674,100 @@ index 0000000..fab01a2
 +    comp_alt.close()
 +    comp_dark = sv.FrameComposer(mats, top, theme="dark")
 +    pil_d = qimage_to_pil(comp_dark.render_intro())
-+    check(pil_d.getpixel((5, 5)) == (35, 35, 32),
-+          f"深色主题底 #232320 实测 {pil_d.getpixel((5, 5))}")
-+    check(count_near(pil_d, (168, 179, 110), 4) > 500,
++    check(count_near(pil_d, olive_dark, 4) > 500,
 +          "深色主题橄榄品牌色 #A8B36E 出现")
++    check(count_near(pil_d, cream_dark, 6) > 5000,
++          "深色主题片头浅色文字可读(#F0EFE4)")
++    ch, mean = pil_diff(pil_i, pil_d)
++    check(ch > 10000 and mean > 0.05,
++          f"浅/深主题片头配色不同(差异像素 {ch}, mean {mean:.3f})")
 +    comp_dark.close()
 +
-+    # 片尾: logo 缺失 → 矢量鸟兜底(传 logo_path="" 强制兜底分支)
++    # ---- 片尾 = 最后一张照片柔焦暗化背景 + 上移的整体品牌组合 ----
++    outro_calls = []
++    outro_soft = []
++
++    def _spy_prepare_o(path, *args, **kwargs):
++        outro_calls.append(str(path))
++        outro_soft.append(bool(kwargs.get("soft", False)))
++        return orig_prepare(path, *args, **kwargs)
++
 +    comp_fb = sv.FrameComposer(mats[:1], top, logo_path="")
-+    outro = comp_fb.render_outro()
++    sv._prepare_base_image = _spy_prepare_o
++    try:
++        outro = comp_fb.render_outro()
++    finally:
++        sv._prepare_base_image = orig_prepare
 +    pil_o = qimage_to_pil(outro)
 +    check(outro.width() == 1080 and outro.height() == 1920,
 +          "片尾帧尺寸 1080x1920")
-+    check(pil_o.getpixel((5, 5)) == (240, 239, 228),
-+          "片尾米白底 #F0EFE4")
++    check(outro_calls == [str(mats[0]["path"])],
++          f"片尾复用最后一张照片 _prepare_base_image: calls={outro_calls}")
++    check(outro_soft == [True],
++          f"片尾背景走柔焦分支 _prepare_base_image(soft=True): {outro_soft}")
++    check(not near(pil_o.getpixel((5, 5)), (240, 239, 228), 20),
++          f"片尾不再是纯米白底(角落 {pil_o.getpixel((5, 5))})")
++    outro_top = {pil_o.getpixel((x, y))
++                 for y in range(10, 480, 30) for x in range(10, 1080, 30)}
++    check(len(outro_top) >= 8,
++          f"片尾照片背景非纯色(顶部采样 {len(outro_top)} 种颜色)")
++    last_calls = []
++
++    def _spy_prepare_l(path, *args, **kwargs):
++        last_calls.append(str(path))
++        return orig_prepare(path, *args, **kwargs)
++
++    comp_last = sv.FrameComposer([mats[0], mats[2]], top, logo_path="")
++    sv._prepare_base_image = _spy_prepare_l
++    try:
++        pil_last = qimage_to_pil(comp_last.render_outro())
++    finally:
++        sv._prepare_base_image = orig_prepare
++    check(last_calls == [str(mats[2]["path"])],
++          f"多张照片时片尾背景取最后一张: calls={last_calls}")
++    ch_last, mean_last = pil_diff(pil_o.crop((0, 0, 1080, 500)),
++                                  pil_last.crop((0, 0, 1080, 500)))
++    check(ch_last > 200000 and mean_last > 5.0,
++          f"片尾背景随最后一张照片变化(顶部差异像素 {ch_last}, "
++          f"mean {mean_last:.2f})")
++    comp_last.close()
++    base_o = qimage_to_pil(orig_prepare(imgs["landscape"]))
++    stat_o = ImageStat.Stat(pil_o.crop((0, 0, 1080, 500)))
++    stat_b = ImageStat.Stat(base_o.crop((0, 0, 1080, 500)))
++    check(sum(stat_o.mean) > 60 and sum(stat_o.mean) < sum(stat_b.mean) * 0.65,
++          f"片尾最后一张照片经柔焦+暗化压暗但仍可见 "
++          f"(mean {sum(stat_o.mean) / 3:.1f} vs 底图 "
++          f"{sum(stat_b.mean) / 3:.1f})")
 +    blue_n = count_near(pil_o, (74, 144, 217), 6)
 +    orange_n = count_near(pil_o, (245, 166, 35), 6)
-+    branch_n = count_near(pil_o, (138, 148, 85), 6)
++    branch_n = count_near(pil_o, olive_light, 6)
 +    check(blue_n > 500 and orange_n > 200 and branch_n > 100,
 +          f"片尾 logo 缺失用矢量鸟兜底: 蓝背 {blue_n} / 橙腹 {orange_n} / "
 +          f"橄榄枝 {branch_n} 像素")
-+    check(count_near(pil_o, (46, 46, 40), 8) > 3000,
-+          "片尾绘制 BirdTrace 品牌名")
++    brand_box = (0, 680, 1080, 880)
++    brand_cream = count_near(pil_o.crop(brand_box), cream, 6)
++    brand_bands = text_bands(pil_o, brand_box, cream, 6, 6)
++    check(brand_cream > 3000 and len(brand_bands) == 1
++          and brand_bands[0][2] >= 60,
++          f"片尾绘制浅色 BirdTrace 品牌名(像素 {brand_cream}, "
++          f"bands={brand_bands})")
++    check(len(brand_bands) == 1 and brand_bands[0][1] < 960,
++          f"片尾 logo+品牌名整体上移到上三分之一, 避开中央鸟类主体 "
++          f"(品牌带 {brand_bands})")
++    check(count_near(pil_o, olive_light, 4) > 1000,
++          "片尾橄榄收尾线/矢量枝使用品牌色")
 +    comp_fb.close()
 +
 +    # 片尾: logo 存在分支(用临时假 logo)
 +    comp_logo = sv.FrameComposer(mats[:1], top, logo_path=imgs["logo"])
 +    pil_l = qimage_to_pil(comp_logo.render_outro())
-+    check(near(pil_l.getpixel((540, 780)), (138, 148, 85), 4),
-+          f"片尾 logo.png 存在时绘制品牌标识 {pil_l.getpixel((540, 780))}")
++    check(near(pil_l.getpixel((540, 520)), olive_light, 4),
++          f"片尾 logo.png 存在时绘制品牌标识 {pil_l.getpixel((540, 520))}")
++    check(not near(pil_l.getpixel((5, 5)), (240, 239, 228), 20),
++          "片尾 logo 分支背景同为照片暗化(非纯色)")
 +    comp_logo.close()
 +
-+    # 照片字幕: 可展示→底部橄榄药丸+鸟种名; 无日期只显鸟种名;
-+    # 有日期附加日期; 不可展示且无日期→不画字幕
++    # ---- 照片页轻量信息: 构图感知软渐变 + 左下鸟种(48px)/日期(30px) ----
 +    comp_yes = sv.FrameComposer(
 +        [mk_material(imgs["square"], cn="白鹭", displayable=True)],
 +        top_species=[])
@@ -4183,37 +4784,91 @@ index 0000000..fab01a2
 +    pil_no = qimage_to_pil(comp_no.render_photo(0, 0.0))
 +    pil_bd = qimage_to_pil(comp_bd.render_photo(0, 0.0))
 +    pil_dt = qimage_to_pil(comp_dt.render_photo(0, 0.0))
-+    olive_yes = count_near(pil_yes, (138, 148, 85), 3)
-+    olive_no = count_near(pil_no, (138, 148, 85), 3)
-+    olive_bd = count_near(pil_bd, (138, 148, 85), 3)
-+    olive_dt = count_near(pil_dt, (138, 148, 85), 3)
-+    check(olive_yes > 1000,
-+          f"无日期可展示鸟种显示中文名药丸(橄榄像素 {olive_yes})")
++    olive_yes = count_near(pil_yes, olive_light, 3)
++    olive_no = count_near(pil_no, olive_light, 3)
++    olive_bd = count_near(pil_bd, olive_light, 3)
++    olive_dt = count_near(pil_dt, olive_light, 3)
++    check(150 < olive_yes < 2000,
++          f"仅鸟种: 轻量左下橄榄细饰条(像素 {olive_yes}, 非 104px 大胶囊)")
 +    check(olive_no == 0,
-+          f"无可靠鸟种且无日期不显示任何字幕(橄榄像素 {olive_no})")
-+    check(olive_bd > 1000 and olive_dt > 1000,
-+          f"鸟种+日期 / 仅日期均画字幕药丸"
++          f"无可靠鸟种且无日期不显示任何字幕/渐变(橄榄像素 {olive_no})")
++    check(350 < olive_bd < 4000 and 100 < olive_dt < 2000,
++          f"鸟种+日期 / 仅日期均绘制轻量信息, 无大圆角胶囊 "
 +          f"(橄榄像素 {olive_bd}/{olive_dt})")
-+    box = (150, 1630, 930, 1800)
++    left_box = (60, 1600, 760, 1870)
++    right_box = (800, 1600, 1080, 1870)
++    cream_yes = count_near(pil_yes.crop(left_box), cream, 6)
++    cream_bd = count_near(pil_bd.crop(left_box), cream, 6)
++    date_dt = count_near(pil_dt.crop(left_box), caption_dt_rgb, 6)
++    check(cream_yes > 1000 and cream_bd > 1800 and date_dt > 400,
++          f"底部左下角文字可读(主文字米白像素 仅鸟种={cream_yes}/"
++          f"两者={cream_bd}; 次级日期色像素={date_dt})")
++    check(count_near(pil_yes.crop(right_box), cream, 6) == 0
++          and count_near(pil_no.crop(left_box), cream, 6) == 0,
++          "照片信息仅左下角排版, 无字幕时无文字")
++    bands_yes = text_bands_multi(pil_yes, left_box, [cream], 6, 4)
++    bands_bd = text_bands_multi(
++        pil_bd, left_box, [cream, caption_dt_rgb], 6, 4)
++    bands_dt = text_bands_multi(
++        pil_dt, left_box, [caption_dt_rgb], 6, 4)
++    check(len(bands_yes) == 1 and len(bands_bd) == 2
++          and len(bands_dt) == 1,
++          f"轻量两级排版: 仅鸟种/两者/仅日期 行数 "
++          f"{len(bands_yes)}/{len(bands_bd)}/{len(bands_dt)}")
++    if len(bands_bd) == 2 and len(bands_yes) == 1 and len(bands_dt) == 1:
++        check(bands_bd[0][2] > bands_bd[1][2]
++              and bands_yes[0][2] > bands_dt[0][2],
++              f"照片文字层级 鸟种({bands_bd[0][2]}px高) > "
++              f"日期({bands_bd[1][2]}px高)")
++        check(bands_bd[0][0] < bands_bd[1][0],
++              "鸟种名在日期上方(主次有序)")
++    d_top = ImageChops.difference(pil_yes.crop((0, 0, 1080, 1340)),
++                                  pil_no.crop((0, 0, 1080, 1340))).convert("L")
++    check(sum(d_top.histogram()[1:]) == 0,
++          "字幕/渐变仅作用于底部, 照片上部保持原色")
++    py = pil_yes.getpixel((540, 1880))
++    pn = pil_no.getpixel((540, 1880))
++    check(sum(py) < sum(pn) * 0.75,
++          f"底部软渐变保证可读(有字幕底部 {py} 暗于无字幕 {pn})")
++    box = (60, 1600, 900, 1870)
 +    d_cap = ImageChops.difference(pil_yes.crop(box),
 +                                  pil_no.crop(box)).convert("L")
 +    changed_cap = sum(d_cap.histogram()[1:])
 +    check(changed_cap > 3000,
-+          f"照片字幕差异集中在底部字幕区(差异像素 {changed_cap})")
-+    d_dt = ImageChops.difference(pil_dt.crop(box),
-+                                 pil_no.crop(box)).convert("L")
-+    changed_dt = sum(d_dt.histogram()[1:])
-+    check(changed_dt > 3000,
-+          f"仅日期字幕与无字幕差异在底部字幕区(差异像素 {changed_dt})")
++          f"照片底部渐变+文字差异集中在底部区域(差异像素 {changed_cap})")
 +    d_date = ImageChops.difference(pil_bd.crop(box),
 +                                   pil_yes.crop(box)).convert("L")
 +    changed_date = sum(d_date.histogram()[1:])
 +    check(changed_date > 3000,
-+          f"照片字幕加入日期后在底部字幕区产生差异(差异像素 {changed_date})")
-+    d_top = ImageChops.difference(pil_yes.crop((0, 0, 1080, 1600)),
-+                                  pil_no.crop((0, 0, 1080, 1600))).convert("L")
-+    check(sum(d_top.histogram()[1:]) == 0,
-+          "无字幕时画面其余区域与可展示帧完全一致")
++          f"照片加入日期后在底部文字区产生差异(差异像素 {changed_date})")
++
++    # V3: 字幕位置随构图统一微调(横图留白带内居中, 竖图回落底部安全区)
++    comp_lp = sv.FrameComposer(
++        [mk_material(imgs["landscape"], "2026-05-10 08:30:00", "白鹭",
++                     True)], top_species=[])
++    comp_pt = sv.FrameComposer(
++        [mk_material(imgs["portrait"], "2026-05-10 08:30:00", "白鹭",
++                     True)], top_species=[])
++    pil_lp = qimage_to_pil(comp_lp.render_photo(0, 0.0))
++    pil_pt = qimage_to_pil(comp_pt.render_photo(0, 0.0))
++    rect_lp = sv._contain_geometry(1200, 800)
++    rect_pt = sv._contain_geometry(800, 1200)
++    lp_bands = text_bands_multi(
++        pil_lp, (0, 1300, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
++    pt_bands = text_bands_multi(
++        pil_pt, (0, 1600, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
++    lp_fg_bottom = rect_lp[1] + rect_lp[3]
++    pt_fg_bottom = rect_pt[1] + rect_pt[3]
++    check(len(lp_bands) == 2 and len(pt_bands) == 2
++          and lp_bands[0][0] > lp_fg_bottom
++          and pt_bands[-1][1] < 1920 - 80
++          and lp_bands[0][0] < pt_bands[0][0],
++          f"字幕位置随构图微调: 横图在照片下留白带(top={lp_bands[:1]} > "
++          f"前景底 {lp_fg_bottom}), 竖图近满幅回落底部安全区 "
++          f"(bottom={pt_bands[-1:]} < 1840, 近前景底 {pt_fg_bottom}), "
++          f"统一规则非固定字幕条")
++    comp_lp.close()
++    comp_pt.close()
 +    for c in (comp_yes, comp_no, comp_bd, comp_dt):
 +        c.close()
 +    comp.close()
