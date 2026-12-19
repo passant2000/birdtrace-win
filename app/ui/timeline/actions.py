@@ -2,8 +2,6 @@
 """时间线动作(c8): 批量分享卡/导出向导/查重/记录中心/静态站/「工具▾」菜单。"""
 from __future__ import annotations
 
-import shutil
-import tempfile
 import threading
 from pathlib import Path
 
@@ -149,7 +147,11 @@ class ActionsMixin:
 
     def _sync_site_cloud(self):
         """同步到云端(2026-12-01): 静态站直传 Cloudflare Pages,
-        wrangler同款直传+增量(check-missing只补缺)。后台线程+进度对话框。"""
+        wrangler同款直传+增量(check-missing只补缺)。
+        2026-12-19(RC1 反馈): 模态进度框改为非模态独立进度小窗+侧栏
+        状态条(app/ui/sync_ui.py), 任务纳管/取消/退出编排见
+        app/ui/sync_task.py——同步期间主窗口照常可用; 确认对话框保持
+        原样, 结果一律走非模态通知(不再弹模态 QMessageBox)。"""
         from ...core import site_sync
         cfg = site_sync.read_config(self.lib)
         if not cfg["account"] or not cfg["token"]:
@@ -159,12 +161,6 @@ class ActionsMixin:
                   "API Token。",
                   "Fill in the Account ID and API token under Settings → "
                   "Cloud sync (static site) first."))
-            return
-        if getattr(self, "_sync_in_progress", False):
-            QMessageBox.information(
-                self, t("正在同步", "Sync in progress"),
-                t("上一次同步还在后台进行，请等它结束。",
-                  "The previous sync is still running; please wait."))
             return
         if QMessageBox.question(
                 self, t("同步到云端", "Sync to cloud"),
@@ -176,97 +172,8 @@ class ActionsMixin:
                   "created automatically on first deploy."),
                 ) != QMessageBox.Yes:
             return
-
-        from PySide6.QtCore import QObject, QUrl
-        from PySide6.QtCore import Signal as QSignal
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtWidgets import QProgressDialog
-
-        class _Worker(QObject):
-            progress = QSignal(int, str)
-            finished = QSignal(bool, str, str, str)   # ok, title, body, url
-
-            def __init__(self, lib, cfg):
-                super().__init__()
-                self.lib = lib
-                self.cfg = cfg
-                self._cancel = threading.Event()
-
-            def cancel(self):
-                self._cancel.set()
-
-            def run(self):
-                from ...core.static_site import build_site
-                tmp = Path(tempfile.mkdtemp(prefix="birdtrace-sync-"))
-                try:
-                    self.progress.emit(2, t("正在生成站点…", "Building site…"))
-                    res = build_site(self.lib, tmp)
-
-                    def cb(stage, done, total, detail):
-                        if stage == "hash":
-                            pct = 5 + int(25 * done / max(total, 1))
-                            self.progress.emit(pct, f"{done}/{total}  {detail}")
-                        elif stage == "upload":
-                            pct = 35 + int(60 * done / max(total, 1))
-                            self.progress.emit(pct, detail)
-                        else:
-                            self.progress.emit(
-                                32 if stage == "missing" else 97, detail)
-
-                    out = site_sync.deploy_folder(
-                        self.cfg["account"], self.cfg["token"],
-                        self.cfg["project"], tmp, progress=cb,
-                        cancel_check=self._cancel.is_set,
-                        state_dir=self.lib.root)
-                    body = site_sync_done_text(res, out)
-                    self.finished.emit(True, t("同步完成", "Sync complete"),
-                                       body, out["project_url"])
-                except site_sync.SyncCancelled:
-                    self.finished.emit(
-                        False, t("已取消", "Cancelled"),
-                        t("同步已取消，站点未上线。",
-                          "Sync cancelled; nothing was published."), "")
-                except Exception as e:      # SyncError与意外错误同样呈现
-                    self.finished.emit(False, t("同步失败", "Sync failed"),
-                                        str(e), "")
-                finally:
-                    shutil.rmtree(tmp, ignore_errors=True)
-
-        self._sync_in_progress = True
-        self._sync_worker = w = _Worker(self.lib, cfg)
-        pd = QProgressDialog("", t("取消", "Cancel"), 0, 100, self)
-        pd.setWindowModality(Qt.WindowModal)
-        pd.setMinimumDuration(300)
-        pd.setMinimumWidth(430)
-
-        def on_prog(pct, label):
-            if not pd.wasCanceled():
-                pd.setValue(min(int(pct), 99))   # 100会让进度框自动收尾
-                pd.setLabelText(label)
-
-        def on_fin(ok, title, body, url):
-            self._sync_in_progress = False
-            pd.cancel()
-            if not ok:
-                QMessageBox.warning(self, title, body)
-                return
-            if not url:
-                QMessageBox.information(self, title, body)
-                return
-            box = QMessageBox(self)
-            box.setWindowTitle(title)
-            box.setText(body)
-            open_btn = box.addButton(t("打开网页", "Open site"),
-                                     QMessageBox.AcceptRole)
-            box.addButton(t("关闭", "Close"), QMessageBox.RejectRole)
-            box.exec()
-            if box.clickedButton() is open_btn:
-                QDesktopServices.openUrl(QUrl(url))
-
-        w.progress.connect(on_prog)
-        w.finished.connect(on_fin)
-        pd.canceled.connect(w.cancel)
-        threading.Thread(target=w.run, daemon=True).start()
+        from ..sync_task import SyncTask
+        SyncTask.start(self.lib, self.win, self)
 
     def _read_file_ratings(self):
         """从照片文件读取星级(2026-12-13): 把其他软件(支持 XMP/EXIF 分级的软件/资源管理器等)

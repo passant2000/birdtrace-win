@@ -436,6 +436,15 @@ class MainWindow(QMainWindow):
         self.status_chip.setAlignment(Qt.AlignHCenter)
         lay.addWidget(self.status_chip)
 
+        # 云端同步状态条(2026-12-19 RC1 反馈, app/ui/sync_task.py 最小接入):
+        # 同步进后台时显示「正在同步到云端 37%」+ 细进度条, 点击回进度小窗;
+        # 默认隐藏。仅创建与两个开关方法, 不动现有布局。
+        from .sync_ui import SyncStatusBar
+        self.sync_status = SyncStatusBar()
+        lay.addWidget(self.sync_status)
+        self.sync_status.setVisible(False)
+        self._sync_status_task = None   # 当前占用状态条的任务(防旧收尾误藏)
+
         # 导航区上下淡出带: 放不下要滚时, 露半截的那一项看着像被压住
         # (150%缩放实测); 朝那一边还能滚就画一条渐变到侧栏底色的过渡带
         self.nav_scroll.viewport().installEventFilter(self)
@@ -444,6 +453,33 @@ class MainWindow(QMainWindow):
 
         self.review_badge_btn = self._nav_buttons["review"]
         return side
+
+    # ---------- 云端同步状态条(sync_task 最小接入, 2026-12-19) ----------
+    def show_sync_status(self, task):
+        """同步任务转后台: 状态条接到任务进度并显示(任务对象自己发进度信号)。"""
+        self._sync_status_task = task
+        self.sync_status.setVisible(True)
+        # 状态条占掉侧栏底部一截后, 当前选中的导航项可能被下缘压住半截
+        # (150%缩放实测「设置」被压); 把它滚回完整可见(没有选中项就跳过)
+        try:
+            cur = next((b for b in self._nav_buttons.values()
+                        if b.isChecked()), None)
+            if cur is not None:
+                self.nav_scroll.ensureWidgetVisible(cur, 0, 8)
+        except Exception:
+            pass
+
+    def hide_sync_status(self, task=None):
+        """同步结束(成功/失败/取消): 收起状态条。
+
+        旧任务的结束回调可能在新任务开始后才执行(finished 信号排队)——
+        报上 task 身份, 只有没人认领(收尾兜底)或正是占用者时才真的藏,
+        不许把新任务刚显示的状态条误藏掉。"""
+        if task is not None and getattr(self, "_sync_status_task",
+                                        None) is not task:
+            return
+        self._sync_status_task = None
+        self.sync_status.setVisible(False)
 
     def _paint_nav_fades(self, vp):
         """导航区顶/底淡出带: 各画一条从侧栏底色渐变到透明的窄带。"""
@@ -855,14 +891,31 @@ class MainWindow(QMainWindow):
             ctl.continue_waiting()
             return
 
+    def _close_sync_windows(self):
+        """放行关闭前收掉云端同步的属主小窗(结果窗/进度窗)。
+
+        两个小窗都挂主窗口名下(有属主的顶层窗不拦
+        quitOnLastWindowClosed, 2026-12-19 验收补), 但主窗口既然关了
+        就不该留着孤窗——Qt 不会因父窗口 hide 自动收起这类子顶层窗,
+        这里显式关掉。幂等、容忍已销毁。"""
+        for attr in ("_sync_result_win", "_sync_progress_win"):
+            try:
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.close()
+            except RuntimeError:
+                pass
+
     def closeEvent(self, e):
         """V12 §3.9: 先拦截关闭，全部后台 worker 停止后才 flush/关库放行。"""
         if self._allow_close:
+            self._close_sync_windows()
             super().closeEvent(e)
             return
         ctl = self._ctl
         if ctl.is_shutdown_completed():
             self._allow_close = True
+            self._close_sync_windows()
             super().closeEvent(e)
             return
         if self._closing_started or ctl.is_shutting_down():
@@ -878,6 +931,7 @@ class MainWindow(QMainWindow):
         if res == "done":
             # 无后台 worker：同步完成 flush+关连接，直接放行
             self._allow_close = True
+            self._close_sync_windows()
             super().closeEvent(e)
             return
         e.ignore()

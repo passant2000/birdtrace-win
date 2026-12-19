@@ -728,6 +728,16 @@ class AppController(QObject):
 
         add("burst", t("连拍分组线程", "Burst grouping"), 3,
             lambda: self.burst_worker, _stop_burst)
+        # 云端同步任务(2026-12-19, RC1 反馈): sync_task.SyncTask 提供
+        # isRunning()/_running 约定与 request_cancel(), 退出前请求取消
+        try:
+            from .ui import sync_task as _sync_task
+        except Exception:
+            _sync_task = None
+        if _sync_task is not None:
+            add("cloud_sync", t("云端同步任务", "Cloud sync task"), 3,
+                lambda: _sync_task.current_task(),
+                lambda task: task.request_cancel())
         # P1-16: 设置页自身的后台线程也纳入统一关闭清单
         try:
             sp = self.win.pages.get("settings")
