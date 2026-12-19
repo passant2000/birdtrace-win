@@ -461,6 +461,13 @@ class BatchShareDialog(QDialog):
         self.open_btn.clicked.connect(self._open_dir)
         self.open_btn.setVisible(False)
         row.addWidget(self.open_btn)
+        # 阶段3: 明确选中照片模式才提供「生成分享视频」; 日期范围模式不创建该按钮
+        if self._photo_ids:
+            self.video_btn = QPushButton(t("生成分享视频",
+                                           "Generate share video"))
+            self.video_btn.setCursor(Qt.PointingHandCursor)
+            self.video_btn.clicked.connect(self._open_video)
+            row.addWidget(self.video_btn)
         row.addStretch(1)
         self.go_btn = QPushButton(t("开始导出", "Start export"))
         self.go_btn.setObjectName("Primary")
@@ -724,6 +731,9 @@ class BatchShareDialog(QDialog):
                  "rounded": self.round_toggle.isChecked(),
                  "name": self.name_edit.text()}
         self.go_btn.setEnabled(False)
+        btn = getattr(self, "video_btn", None)
+        if btn is not None:
+            btn.setEnabled(False)
         self.cancel_btn.setVisible(True)
         self.progress.setVisible(True)
         self.progress.setRange(0, len(cands))
@@ -752,6 +762,9 @@ class BatchShareDialog(QDialog):
         self.progress.setVisible(False)
         self.cancel_btn.setVisible(False)
         self.go_btn.setEnabled(True)
+        btn = getattr(self, "video_btn", None)
+        if btn is not None:
+            btn.setEnabled(True)
         self._exported = list(exported)
         self.open_btn.setVisible(bool(self._exported))
         n, m = len(self._exported), self._export_total
@@ -794,3 +807,20 @@ class BatchShareDialog(QDialog):
         d = self.dir_edit.text().strip()
         if d and os.path.isdir(d):
             os.startfile(d)  # noqa: S606 (Windows shell open)
+
+    # ---------- 阶段3: 生成分享视频(仅明确选中照片模式) ----------
+    def _open_video(self):
+        """按当前明确选中的照片打开分享视频对话框。"""
+        if not self._photo_ids:
+            return
+        if self._worker is not None and self._worker.isRunning():
+            return
+        try:
+            from .share_video_dialog import ShareVideoDialog
+            dlg = ShareVideoDialog(self.lib, self, list(self._photo_ids))
+            dlg.exec()
+        except Exception as e:
+            QMessageBox.warning(
+                self, t("生成分享视频", "Generate share video"),
+                t(f"无法打开分享视频对话框：{e}",
+                  f"Could not open the share video dialog: {e}"))
