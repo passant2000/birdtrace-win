@@ -89,11 +89,16 @@
           (regs.length > 1 ? "+" + (regs.length - 1) : ""));
       }
     }
+    var best = s.best || "";
+    var hasPublic = !!(s.photos && s.photos.length);
+    var phHtml = best
+      ? '<div class="ph"><img loading="lazy" decoding="async" src="' +
+        img(best, 256) + '" ' + (hasPublic ? cardSrcset(best) + " " : "") +
+        'alt="' + esc(nm.main) + '" onerror="imgErr(this)"></div>'
+      : '<div class="ph nophoto" aria-hidden="true"></div>';
     return '<a class="card" href="' + speciesUrl(s.code) +
       (F.r ? "&r=" + encodeURIComponent(F.r) : "") + '">' +
-      '<div class="ph"><img loading="lazy" decoding="async" src="' +
-      img(s.best, 256) + '" ' + cardSrcset(s.best) +
-      ' alt="' + esc(nm.main) + '" onerror="imgErr(this)"></div>' +
+      phHtml +
       '<div class="cap"><div class="cn">' + esc(nm.main) + "</div>" +
       (nm.sub ? '<div class="en">' + esc(nm.sub) + "</div>" : "") +
       '<div class="n">' + esc(sub.join(" · ")) + "</div></div></a>";
@@ -634,6 +639,12 @@
         r[1] + "</b></div>";
     }).join("");
     var PH = 24;
+    // 第5项: 无公开照片鸟种在详情页显示占位图(代表照只用于图鉴卡片
+    // 与生涯清单缩略图, 详情页大图/作品墙不扩散; 也避免 images/.1280)
+    var bigHtml = (s.best && photos.length)
+      ? '<div class="big" data-h="' + esc(s.best) + '" style="' + ratio +
+        '">' + phImg(s.best, 1280, nm.main) + "</div>"
+      : '<div class="big nophoto" aria-hidden="true"></div>';
     var rel = photos.slice(0, PH).map(function (p) {
       return '<div class="ph" data-h="' + esc(p.h) + '">' +
         phImg(p.h, 256, nm.main) + "</div>";
@@ -644,9 +655,7 @@
     host.innerHTML =
       '<div class="crumb"><a href="gallery.html">‹ ' + esc(T.gallery || "") +
       "</a>　/　" + esc(nm.main) + pn + "</div>" +
-      '<div class="detail"><div class="big" data-h="' + esc(s.best) +
-      '" style="' + ratio + '">' + phImg(s.best, 1280, nm.main) +
-      "</div><div><h3>" + esc(nm.main) + "</h3>" +
+      '<div class="detail">' + bigHtml + '<div><h3>' + esc(nm.main) + "</h3>" +
       (nm.sub ? '<div class="en2">' + esc(nm.sub) + "</div>" : "") +
       iucnHtml(s.iucn) +
       '<div class="meta">' + metaRows + "</div>" +
@@ -739,8 +748,9 @@
         '<a href="' + speciesUrl(x.code) + '">' + esc(xnm.main) +
         (xnm.sub ? ' <small style="color:var(--ink3)">' + esc(xnm.sub) +
           "</small>" : "") + "</a>" +
-        '<span>' + esc(x.d) + "</span></div>";
+        '<span class="lfd">' + esc(x.d) + "</span></div>";
     }).join("");
+    var provN = (y.provinces || []).length;
     host.innerHTML =
       '<div class="y4">' +
       '<div><b>' + esc(Number(y.photos) || 0) + "</b><label data-i18n=\"photosYear\">" +
@@ -750,7 +760,10 @@
       '<div><b>' + esc(Number(y.new) || 0) + "</b><label data-i18n=\"newSpecies\">" +
       esc(T.newSpecies || "") + "</label></div>" +
       '<div><b>' + esc(Number(y.days) || 0) + "</b><label data-i18n=\"shootDays\">" +
-      esc(T.shootDays || "") + "</label></div></div>" +
+      esc(T.shootDays || "") + "</label></div>" +
+      '<div class="yprov"><b>' + esc(provN) +
+      '</b><label data-i18n="provincesVisited">' +
+      esc(T.provincesVisited || "") + "</label></div></div>" +
       '<div class="ydual"><div class="legend"><span><i class="a" ' +
       'style="background:var(--accent)"></i>' +
       esc(T.photosYear || "") + '</span><span><i class="d"></i>' +
@@ -761,7 +774,8 @@
       'data-i18n="best18">' + esc(T.best18 || "") +
       '</div><div class="grid ybest" data-list>' + b18 + "</div></div>" +
       '<div class="ylifers"><div class="ct" data-i18n="newList">' +
-      esc(T.newList || "") + "</div>" + lifers + "</div>" +
+      esc(T.newList || "") + '</div><div class="lfgrid">' + lifers +
+      "</div></div>" +
       '<div class="ymapbox" id="ymap"></div>';
     var ymap = document.getElementById("ymap");
     if (ymap && y.map) ymap.innerHTML = y.map;
@@ -884,6 +898,17 @@
       }
     } catch (e) {}
     lbInit();
+    // 时间轴(第6项): 展开按日查看时收起该月照片墙(避免双份内容挤压/
+    // 横向溢出); 深链/点开都同步 mgroup.days-open。缩略图本身 lazy。
+    Array.prototype.forEach.call(document.querySelectorAll("details.days"),
+      function (dt) {
+        var mg = dt.closest(".mgroup");
+        var sync = function () {
+          if (mg) mg.classList.toggle("days-open", dt.open);
+        };
+        dt.addEventListener("toggle", sync);
+        sync();
+      });
     renderGallery();
     renderDetail();
     renderYear();
@@ -941,7 +966,10 @@
       var g = document.getElementById("m-" + ymTarget);
       if (g) {
         var dt = g.querySelector("details");
-        if (dt) dt.open = true;
+        if (dt) {
+          dt.open = true;
+          g.classList.add("days-open");
+        }
         g.scrollIntoView();
       }
     }

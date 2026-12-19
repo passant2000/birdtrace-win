@@ -64,7 +64,7 @@ class CompareDialog(QDialog):
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         top.addWidget(self.mode_combo)
         self.hint_lab = QLabel("")
-        self.hint_lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(self.hint_lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                                     "background:transparent;")
         top.addWidget(self.hint_lab, 1)
         lay.addLayout(top)
@@ -83,7 +83,7 @@ class CompareDialog(QDialog):
             wl.addWidget(v, 1)
             lab = QLabel("")
             lab.setWordWrap(True)
-            lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+            theme.set_inline_style(lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                               "background:transparent;")
             wl.addWidget(lab)
             split.addWidget(w)
@@ -234,7 +234,26 @@ class CompareDialog(QDialog):
         f = self._cur()
         if not f:
             return
-        self.lib.set_pick([f["id"]], pick)
+        confirmed = set()
+        if pick == "reject":
+            from .last_usable import confirm_last_usable, show_blocked
+            ok, confirmed = confirm_last_usable(self, self.lib, [f["id"]])
+            if not ok:
+                return
+        try:
+            if pick == "reject":
+                res = self.lib.set_pick_checked(
+                    [f["id"]], pick, confirmed_risks=confirmed)
+                if not res.get("ok"):
+                    show_blocked(self, res.get("blocked") or [])
+                    return
+            else:
+                self.lib.set_pick([f["id"]], pick)
+        except Exception as exc:
+            self.hint_lab.setText(t(
+                f"标记失败：{exc}（未修改任何记录）",
+                f"Mark failed: {exc} (nothing changed)"))
+            return
         f["pick"] = pick
         self._refresh_ranking()
         self._render()

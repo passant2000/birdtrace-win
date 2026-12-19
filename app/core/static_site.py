@@ -35,6 +35,19 @@ _TMPL = assets_dir() / "templates" / "site"
 # Releases 列表(预发布也出现在列表里; /releases/latest 只认正式版)。
 PROJECT_URL = "https://github.com/passant2000/birdtrace-win"
 DOWNLOAD_URL = PROJECT_URL + "/releases"
+# 网站地址留空/非法时的中性占位（RFC 2606 .example 保留域）：
+# 绝不再回退到维护者站点；同步成功后 site_sync 会把接口返回的真实网址
+# 写入 site_url，后续构建的 canonical/OG/sitemap/robots 全部同源。
+SITE_URL_PLACEHOLDER = "https://your-site.example"
+
+
+def _normalize_site_url(raw) -> str:
+    """规范化用户填写的网站地址：去空白/尾斜杠，仅接受 http(s) 且有主机名；
+    留空或非法返回空串（由调用方决定中性占位），不抛异常。"""
+    u = str(raw or "").strip().rstrip("/")
+    if not re.match(r"^https?://[^\s/]+(?:/[^\s]*)?$", u, re.I):
+        return ""
+    return u
 
 # 站点文案表(规格§七; check_i18n_static 只认 t() 调用内的中文,
 # 字典字面量行尾统一 # i18n:ok)
@@ -82,6 +95,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "photosYear": ("照片", "Photos"),                                # i18n:ok
     "newSpecies": ("新种", "New species"),                            # i18n:ok
     "shootDays": ("拍摄天数", "Shooting days"),                       # i18n:ok
+    "provincesVisited": ("去过的地区", "Places visited"),              # i18n:ok
     "best18": ("年度十八图", "Best 18"),                              # i18n:ok
     "newList": ("今年新种", "New this year"),                         # i18n:ok
     "gear": ("器材", "Gear"),                                        # i18n:ok
@@ -416,6 +430,29 @@ def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
     day_by_ym: dict[str, list[dict]] = {}
     for d in data.get("days") or []:
         day_by_ym.setdefault(d["d"][:7], []).append(d)
+    # 月度全鸟种名单(第6项): 新构建由 db.site_data 直接给 months[].sp;
+    # 旧数据(如离线重建的 gallery.json)没有该字段时用 days[].sp 汇总兜底
+    month_sp: dict[str, list[dict]] = {}
+    for m in months:
+        ym = m["ym"]
+        if m.get("sp"):
+            month_sp[ym] = list(m["sp"])
+            continue
+        agg: dict[str, dict] = {}
+        for d in day_by_ym.get(ym) or []:
+            for x in d.get("sp") or []:
+                c = x.get("code") or ""
+                if not c:
+                    continue
+                row = agg.setdefault(
+                    c, {"code": c, "cn": x.get("cn") or c,
+                        "en": sp_en.get(c) or x.get("en") or "", "n": 0})
+                row["n"] += 1
+                if x.get("cn"):
+                    row["cn"] = x["cn"]
+        month_sp[ym] = [{"code": r["code"], "cn": r["cn"], "en": r["en"]}
+                        for r in sorted(agg.values(),
+                                        key=lambda x: (-x["n"], x["code"]))]
     by_year: dict[str, list[dict]] = {}
     for m in months:
         by_year.setdefault(m["ym"][:4], []).append(m)
@@ -430,6 +467,15 @@ def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
             ns = m.get("ns")
             ns_zh = f' · {ns} {_e(Lz["species"])}' if ns else ""
             ns_en = f' · {ns} {_e(Le["species"])}' if ns else ""
+            msp = month_sp.get(ym) or []
+            msp_html = ""
+            if msp:
+                msp_zh = "、".join(x["cn"] for x in msp)  # i18n:ok
+                msp_en = ", ".join(
+                    (sp_en.get(x["code"]) or x.get("en") or x["cn"])
+                    for x in msp)
+                msp_html = (f'<div class="msp">'
+                            f'{_bi(_e(msp_zh), _e(msp_en))}</div>')
             wall = []
             for p in (m.get("photos") or [])[:12]:
                 p_cn = p.get("cn") or ""
@@ -443,10 +489,11 @@ def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
                     f'onerror="imgErr(this)"></button>')
             day_rows = []
             for d in day_by_ym.get(ym) or []:
-                sps = (d.get("sp") or [])[:6]
+                sps = d.get("sp") or []      # 第6项: 当天鸟种全列, 不再截6
                 sp_zh = "、".join(x["cn"] for x in sps)  # i18n:ok
                 sp_en_txt = ", ".join(
-                    (sp_en.get(x.get("code") or "") or x["cn"]) for x in sps)
+                    (sp_en.get(x.get("code") or "")
+                     or x.get("en") or x["cn"]) for x in sps)
                 thumbs_list = []
                 for p in (d.get("photos") or [])[:4]:
                     p_cn = p.get("cn") or ""
@@ -463,7 +510,7 @@ def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
                 d_en = f'{d["n"]} {_e(Le["unit"])}'
                 day_rows.append(
                     f'<div class="day"><b>{_e(d["d"][5:])}</b>'
-                    f'<span>{_bi(_e(sp_zh), _e(sp_en_txt))}</span>'
+                    f'<span class="dsp">{_bi(_e(sp_zh), _e(sp_en_txt))}</span>'
                     f'<em>{_bi(d_zh, d_en)}</em>'
                     f'<div class="dthumbs" data-list>{thumbs}</div></div>')
             days_html = ""
@@ -485,7 +532,8 @@ def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
                 f'<a class="mlab" href="#m-{ym}">{mon_head}'
                 f'<span class="msub">{mon_sub}</span>'
                 f'<em>{_bi(m_zh, m_en)}</em></a>'
-                f'<div class="entries"><div class="mwall" data-list>'
+                f'<div class="entries">{msp_html}'
+                f'<div class="mwall" data-list>'
                 f'{"".join(wall)}'
                 f"</div>{days_html}</div></div>")
         out.append("</section>")
@@ -494,11 +542,13 @@ def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
 
 # ---------------- 生涯清单页(构建期渲染, 收口与长远 WP-WEB 16.2) ----------------
 def _life_row(li: dict, sp_by_code: dict, L: dict, lang: str) -> str:
-    """生涯清单单行: 序号/缩略图/中英名(或学名)/首见日期。
-    缩略图只引用站点数据里允许上站照片中最早的一张(拒绝片/待定片/
-    低星/离线原图本就不在 data.species 里, 不另查库绕开口径); 该种站上
-    无可用照片则不配图, 也不加链接(站内没有它的页面)。隐私红线: 行内
-    只有名称与日期, 绝无鸟点名/坐标/本地路径。"""
+    """生涯清单单行: 序号/缩略图/中英名(或学名)/拍摄地区(省级)/首见日期。
+    缩略图优先用站点公开照片里最早一张; 无公开照片的鸟种用图鉴代表照
+    (D5 准入, 仅缩略图用途)或同一占位图(.nophoto), 与图鉴卡片一致。
+    第7项: 行内地区只出省级(数据来自 lib.lifer_feed() 首见照片批次的
+    region_display, 绝不含鸟点名/EXIF GPS/精确坐标/本地路径);
+    所有有 code 的行都链接到 species.html(与图鉴一致, 无照片鸟种在
+    图鉴里也有卡片与详情页, 不产生空白页)。"""
     code = li.get("code") or ""
     cn = (li.get("cn") or "").strip()
     en = (li.get("en") or "").strip()
@@ -510,28 +560,39 @@ def _life_row(li: dict, sp_by_code: dict, L: dict, lang: str) -> str:
     sub_en = cn if cn != main_en else (sci if sci != main_en else "")
     name_html = _bi(_e(main_zh), _e(main_en))
     sub_html = (_bi(_e(sub_zh), _e(sub_en)) if sub_zh or sub_en else "")
+    reg = (li.get("region") or "").strip()
+    reg_html = ""
+    if reg:
+        rz = (L.get("regions_zh") or {}).get(reg, reg)
+        re_ = (L.get("regions_en") or {}).get(reg, reg)
+        reg_html = f'<span class="lreg">{_bi(_e(rz), _e(re_))}</span>'
     sp = sp_by_code.get(code)
-    ph_html = '<span class="lph"></span>'
-    if sp and sp.get("photos"):
-        ph = min(sp["photos"], key=lambda p: p.get("d") or "9999-99-99")
-        h = ph.get("h") or ""
-        if h:
-            ph_html = (f'<span class="lph">'
-                       f'{phImg(h, 256, main_zh, alt_attr=_bi_attr("alt", main_zh, main_en, lang))}'
-                       f"</span>")
-    no = li.get("lifer_no")
+    h = ""
     if sp:
+        if sp.get("photos"):
+            ph = min(sp["photos"], key=lambda p: p.get("d") or "9999-99-99")
+            h = ph.get("h") or ""
+        elif sp.get("best"):
+            h = sp["best"]
+    if h:
+        ph_html = (f'<span class="lph">'
+                   f'{phImg(h, 256, main_zh, alt_attr=_bi_attr("alt", main_zh, main_en, lang))}'
+                   f"</span>")
+    else:
+        ph_html = '<span class="lph nophoto" aria-hidden="true"></span>'
+    no = li.get("lifer_no")
+    if code:
         return (f'<a class="lfrow" '
                 f'href="species.html?code={_e(quote(code, safe=""))}">'
                 f'<span class="lno">{no}</span>{ph_html}'
                 f'<span class="lmain"><span class="lnm">{name_html}</span>'
                 + (f'<span class="lsub">{sub_html}</span>' if sub_html else "")
-                + f'</span><span class="ld">{_e(date)}</span></a>')
+                + f'</span>{reg_html}<span class="ld">{_e(date)}</span></a>')
     return (f'<div class="lfrow">'
             f'<span class="lno">{no}</span>{ph_html}'
             f'<span class="lmain"><span class="lnm">{name_html}</span>'
             + (f'<span class="lsub">{sub_html}</span>' if sub_html else "")
-            + f'</span><span class="ld">{_e(date)}</span></div>')
+            + f'</span>{reg_html}<span class="ld">{_e(date)}</span></div>')
 
 
 def _life_html(lifers: list, data: dict, L: dict, lang: str = "zh") -> tuple:
@@ -582,13 +643,26 @@ def _card_html(sp: dict, L: dict, lang: str = "zh") -> str:
     b = sp.get("best") or ""
     sub_name = (f'<div class="en">{_bi(_e(en), _e(cn))}</div>'
                 if cn and en and cn != en else "")
+    if b:
+        # 代表照(无公开照片鸟种)只落 256 档, 不能带 640 srcset(会 404)
+        if sp.get("photos"):
+            srcset = (f'srcset="images/{_url_part(b)}.256.webp 256w, '
+                      f'images/{_url_part(b)}.640.webp 640w" '
+                      f'sizes="(max-width:767px) 50vw, '
+                      f'(max-width:1023px) 33vw, 240px" ')
+        else:
+            srcset = ""
+        ph_html = (
+            f'<div class="ph"><img loading="lazy" decoding="async" '
+            f'src="images/{_url_part(b)}.256.webp" {srcset}'
+            f'{_bi_attr("alt", cn, en, lang)} onerror="imgErr(this)">'
+            f"</div>")
+    else:
+        # 第5项: 无合格代表照(占位图, 绝不生成 images/.256.webp 无效路径)
+        ph_html = '<div class="ph nophoto" aria-hidden="true"></div>'
     return (f'<a class="card" href="species.html?code='
             f'{_e(quote(sp["code"], safe=""))}">'
-            f'<div class="ph"><img loading="lazy" decoding="async" '
-            f'src="images/{b}.256.webp" '
-            f'srcset="images/{b}.256.webp 256w, images/{b}.640.webp 640w" '
-            f'sizes="(max-width:767px) 50vw, (max-width:1023px) 33vw, 240px" '
-            f'{_bi_attr("alt", cn, en, lang)} onerror="imgErr(this)"></div>'
+            + ph_html +
             f'<div class="cap"><div class="cn">{_bi(_e(cn), _e(en))}</div>'
             + sub_name
             + f'<div class="n">{_bi(sub_zh, sub_en)}</div></div></a>')
@@ -914,13 +988,14 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
         pruned += len(items) - len(out)
         return out
 
-    # 鸟种: 照片过滤→count→best顺延→空种整条删除→months重算
+    # 鸟种: 照片过滤→count→best顺延→months重算。第5项(2026-12-19):
+    # 有记录但无公开照片(或公开照片全离线)的鸟种不再整条删除——保留在
+    # 图鉴里; 代表照 best 仅在图鉴卡片/生涯清单缩略图使用, 离线/未落盘
+    # 则清空 best 由前端走占位图(不出现 images/.256.webp 破路径)。
     species = []
     for sp in data.get("species") or []:
-        photos = _keep(sp.get("photos") or [])
-        if not photos:
-            pruned += 1          # 该鸟种照片全部离线: 整种不上站
-            continue
+        raw_photos = sp.get("photos") or []
+        photos = _keep(raw_photos)
         sp["photos"] = photos
         sp["count"] = len(photos)
         # rc(各地区张数)与 count 同口径重算: 剔除后地区分布会变
@@ -932,21 +1007,27 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
             if rg:
                 rc[rg] = rc.get(rg, 0) + 1
         sp["rc"] = rc
-        if sp.get("best") not in have:
-            sp["best"] = photos[0]["h"]
-            # best 顺延后同步灯箱索引: 新 best 也有 1280 档
-            pbh = data.get("photos_by_h")
-            if isinstance(pbh, dict) and sp["best"] in pbh:
-                pbh[sp["best"]]["big"] = 1
-        ds = [p["d"] for p in photos if p.get("d")]
-        if len(ds) == len(photos):
-            arr = [0] * 12
-            for d in ds:
-                try:
-                    arr[int(d[5:7]) - 1] += 1
-                except (ValueError, IndexError):
-                    pass
-            sp["months"] = arr
+        if photos:
+            if sp.get("best") not in have:
+                sp["best"] = photos[0]["h"]
+                # best 顺延后同步灯箱索引: 新 best 也有 1280 档
+                pbh = data.get("photos_by_h")
+                if isinstance(pbh, dict) and sp["best"] in pbh:
+                    pbh[sp["best"]]["big"] = 1
+            ds = [p["d"] for p in photos if p.get("d")]
+            if len(ds) == len(photos):
+                arr = [0] * 12
+                for d in ds:
+                    try:
+                        arr[int(d[5:7]) - 1] += 1
+                    except (ValueError, IndexError):
+                        pass
+                sp["months"] = arr
+        else:
+            # 无公开照片: 代表照(仅代表照用途)若未落盘则清空 → 占位图
+            if sp.get("best") and sp["best"] not in have:
+                sp["best"] = ""
+            sp["months"] = [0] * 12
         species.append(sp)
     data["species"] = species
     data.setdefault("meta", {})["species"] = len(species)
@@ -977,10 +1058,21 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
                 continue
             if not wall:         # 月墙全离线但该月有照片: 从全量补墙
                 wall = [dict(h_info[p["h"]]) for p in live[:12]]
+            sp_counts: dict[str, dict] = {}
+            for p in live:
+                info = h_info[p["h"]]
+                c = info["code"]
+                if not c:
+                    continue
+                row = sp_counts.setdefault(
+                    c, {"code": c, "cn": info["cn"],
+                        "en": info["en"], "n": 0})
+                row["n"] += 1
+            sp_list = [{k: v for k, v in row.items() if k != "n"}
+                       for row in sorted(sp_counts.values(),
+                                         key=lambda x: (-x["n"], x["code"]))]
             months.append({"ym": ym, "n": len(live),
-                           "ns": len({h_info[p["h"]]["code"]
-                                      for p in live
-                                      if h_info[p["h"]]["code"]}),
+                           "ns": len(sp_list), "sp": sp_list,
                            "photos": wall})
         else:
             months.append({**m, "photos": wall})
@@ -1458,7 +1550,8 @@ def _swap_site_dir(work: Path, dest: Path, lib=None, *,
 
 def _validate_site_tree(dest: Path, *, pages: dict, have: set, have640: set,
                         have1280: set, have1920: set,
-                        fixed_shell: set) -> dict:
+                        fixed_shell: set,
+                        rep_only: set | None = None) -> dict:
     """校验输出目录 == 唯一引用集清单（无缺失/无多余）。"""
     expected_images = (
         {f"images/{h}.256.webp" for h in have}
@@ -1466,7 +1559,9 @@ def _validate_site_tree(dest: Path, *, pages: dict, have: set, have640: set,
         | {f"images/{h}.1280.webp" for h in have1280}
         | {f"images/{h}.1920.webp" for h in have1920}
     )
-    missing_1920 = sorted(have - have1920)
+    # 代表照(无公开照片鸟种)只出 256 档, 不要求 1920; 其余上站照片
+    # 仍必须每张都有 1920(灯箱档)。
+    missing_1920 = sorted((have - have1920) - set(rep_only or ()))
     if missing_1920:
         raise RuntimeError(
             "static site photos missing 1920 tier: %s" % missing_1920[:10])
@@ -1507,6 +1602,8 @@ def _validate_site_tree(dest: Path, *, pages: dict, have: set, have640: set,
     data_hashes = set()
     for sp in g.get("species") or []:
         data_hashes |= {p.get("h") for p in sp.get("photos") or []}
+        if sp.get("best"):
+            data_hashes.add(sp.get("best"))
     for key in ("months", "days", "regions", "tags", "collections"):
         for it in g.get(key) or []:
             data_hashes |= {p.get("h") for p in it.get("photos") or []}
@@ -1596,15 +1693,25 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
         y["map"] = _map_svg(y.get("provinces") or [])
 
     # ---- 站点设置(Step5 才有设置界面; get_setting 空默认即可用) ----
-    site_url = ((lib.get_setting("site_url", "") or "").strip()
-                .rstrip("/") or "https://birdtrace.pages.dev")
-    if not re.match(r"^https?://", site_url, re.I):
-        site_url = "https://birdtrace.pages.dev"
+    # 留空/非法时用中性占位，不再回退到维护者站点；canonical/OG/sitemap/
+    # robots 全部从这里这一个 site_url 取值。
+    site_url = (_normalize_site_url(lib.get_setting("site_url", ""))
+                or SITE_URL_PLACEHOLDER)
     hero = data["meta"].get("hero")
     hero_h = (hero or {}).get("h") or ""
 
     # ---- 引用集合: 256 全量 ----
+    # 第5项(2026-12-19): 无公开照片鸟种的代表照只用于图鉴卡片/生涯
+    # 清单缩略图 → 只进 need 出 256 档, 不出 640/1280/1920(不扩大公开面,
+    # 也不进灯箱/精选); 其余公开照片仍按原档位出图。
+    published: set[str] = set()
+    for sp in data["species"]:
+        published |= {p["h"] for p in sp["photos"]}
+    rep_only: set[str] = {
+        sp.get("best") for sp in data["species"]
+        if sp.get("best") and sp.get("best") not in published}
     need: set[str] = {data["meta"]["hero"]["h"]} if hero else set()
+    need |= rep_only
     for sp in data["species"]:
         need |= {p["h"] for p in sp["photos"]}
     for m in data["months"]:
@@ -1621,7 +1728,8 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     # best18∪封面(显示用); 1280=鸟种详情大图(s.best)+hero(首屏/og);
     # 1920=全部上站照片(灯箱一律取 1920)。1280 档不再给 4★/保留/十八图
     # 出——灯箱走 1920 后它只剩 s.best 一处显示用途, 能省则省。 ----
-    bests = {sp["best"] for sp in data["species"]}
+    bests = {sp["best"] for sp in data["species"]
+             if sp.get("best") and sp["best"] not in rep_only}
     mid: set[str] = set(bests)
     for m in data["months"]:
         mid |= {p["h"] for p in m.get("photos") or []}
@@ -1630,9 +1738,11 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     for c in data.get("collections") or []:
         if c.get("cover"):
             mid.add(c["cover"])
+    mid -= rep_only
     big: set[str] = set(bests)
     if hero:
         big.add(hero_h)
+    big -= rep_only
 
     paths: dict[str, str | None] = {}
     for r in lib.conn.execute("SELECT path, file_hash FROM photos"):
@@ -1661,6 +1771,9 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
         else:
             _tick("images", i + 1, n_need)
             continue                      # 无 256 = 无引用(策略§四)
+        if h in rep_only:                 # 仅代表照用途: 只出 256 缩略图
+            _tick("images", i + 1, n_need)
+            continue
         if h in mid:
             t6 = ensure_thumbnail(lib.root, src, h, 640)
             if t6:
@@ -1693,9 +1806,20 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     m = data["meta"]
     n_species = len(data["species"])
 
+    # 生涯清单数据(第7项): 与软件内生涯页同源 lifer_feed()(编号/首见
+    # 时间 + 首见照片的省级地区; 绝不取 spot_name/GPS/精确坐标)。
+    try:
+        lifers_all = lib.lifer_feed()
+    except Exception:
+        try:
+            lifers_all = lib.lifers()
+        except Exception:
+            lifers_all = []
     default_rid = (lib.get_setting("default_region") or "GLOBAL").strip()
     extra_rids = ([default_rid]
                   if default_rid and default_rid != "GLOBAL" else [])
+    extra_rids += [li.get("region_id") for li in lifers_all
+                   if li.get("region_id")]
     Lf = _labels_flat(data, extra_rids)  # 构建期文案(当前语言)
     L = _labels_both(data, extra_rids)   # window.L 双语(app.js 用)
     lang = "zh" if _zh() else "en"
@@ -1762,7 +1886,10 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     # 策展排序(拍板#4): curated 优先, 次键=现有顺序(aesthetic×confidence)——
     # site_data 已按最美排序, Python 稳定排序保序
     Lz, Le = L["zh"], L["en"]
-    feat = sorted(data["species"], key=lambda s: -s.get("curated", 0))
+    # 第5项: 代表照(无公开照片鸟种)只用于图鉴卡片+生涯清单缩略图, 不进
+    # 首页精选鸟种/精华墙——首页只展示有公开照片的鸟种卡片。
+    feat = sorted([s for s in data["species"] if s.get("photos")],
+                  key=lambda s: -s.get("curated", 0))
     feat_html = "".join(_card_html(s, L, lang) for s in feat[:12])
     hx, hy = _hero_pos(m)
     idx_body = _render_body("index.html", {
@@ -1872,12 +1999,9 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     page("about.html", "about", ab_body,
          f"{Lf['about']} · BirdTrace", Lf["description"])
 
-    # ---- 生涯清单(构建期渲染; 数据与软件内生涯页同口径 lifers(),
-    # 缩略图只用站点已上站照片; WP-WEB 16.2) ----
-    try:
-        lifers_all = lib.lifers()
-    except Exception:
-        lifers_all = []
+    # ---- 生涯清单(构建期渲染; 数据与软件内生涯页同口径 lifer_feed(),
+    # 缩略图优先用站点已上站最早照片, 无公开照片用代表照/占位图;
+    # 行内地区只到省级; WP-WEB 16.2 + 第7项) ----
     life_list_html, life_chips = _life_html(lifers_all, data, L, lang)
     life_body = _render_body("life.html", {
         "__L_LIFE__": _e(Lf["life"]),
@@ -1995,7 +2119,8 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None) -> dict:
     fixed_shell.update(ic["src"] for ic in icons_meta)
     manifest_info = _validate_site_tree(
         dest, pages=pages, have=have, have640=have640,
-        have1280=have1280, have1920=have1920, fixed_shell=fixed_shell)
+        have1280=have1280, have1920=have1920, fixed_shell=fixed_shell,
+        rep_only=rep_only)
     _tick("render", 1, 1)
 
     # ---- 文件数与剔除统计(收口与长远 WP-M M4) ----

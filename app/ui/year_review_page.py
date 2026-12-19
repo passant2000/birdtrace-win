@@ -239,8 +239,8 @@ class _MonthDetail(QWidget):
         col = QVBoxLayout()
         col.setSpacing(2)
         self._sum = QLabel("")
-        self._sum.setStyleSheet(
-            f"font-size:13px;font-weight:700;color:{theme.LABEL};"
+        theme.set_inline_style(self._sum,
+            f"font-size:{theme.fpx(13)}px;font-weight:700;color:{theme.LABEL};"
             "background:transparent;")
         col.addWidget(self._sum)
         self._names = _ElidedLabel("", size=11, color=theme.LABEL_2)
@@ -1046,7 +1046,7 @@ class YearReviewPage(QWidget):
         n.setStyleSheet(f"font-size:30px;font-weight:800;"
                         f"color:{theme.LABEL};background:transparent;")
         l = QLabel(lab)
-        l.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(l, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                         "background:transparent;")
         v.addWidget(n)
         v.addWidget(l)
@@ -1186,7 +1186,7 @@ class YearReviewPage(QWidget):
         footer.addStretch(1)
         total = QLabel(t(f"共 {len(new_list)} 种",
                          f"{len(new_list)} species in total"))
-        total.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(total, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                             "background:transparent;")
         footer.addWidget(total)
         self._new_total_lbl = total
@@ -1274,7 +1274,7 @@ class YearReviewPage(QWidget):
                             f"color:{theme.LABEL};background:transparent;")
             v.setWordWrap(False)
             l = QLabel(cap)
-            l.setStyleSheet(f"font-size:11px;color:{theme.LABEL_2};"
+            theme.set_inline_style(l, f"font-size:{theme.fpx(11)}px;color:{theme.LABEL_2};"
                             "background:transparent;")
             box = QVBoxLayout()
             box.setSpacing(0)

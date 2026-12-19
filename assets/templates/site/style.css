@@ -144,6 +144,12 @@ select.chip{padding-right:var(--s3)}
 .card img.missing{visibility:hidden}
 .card .ph.miss::after{content:"◈";position:absolute;inset:0;display:grid;
   place-items:center;color:var(--ink3);font-size:22px;background:var(--chip)}
+/* 第5项: 无合格代表照的统一占位图(图鉴卡片/生涯清单缩略图/详情大图同款) */
+.ph.nophoto::after,.big.nophoto::after,.lph.nophoto::after{
+  content:"◈";position:absolute;inset:0;display:grid;place-items:center;
+  color:var(--ink3);font-size:22px;background:var(--chip)}
+.detail .big.nophoto{position:relative;aspect-ratio:4/4.6}
+.lfrow .lph.nophoto::after{font-size:18px}
 .card .cap{padding:var(--s3) var(--s3) var(--s3)}
 .card .cn{font-size:var(--f-b);font-weight:700}
 .card .en{font-size:var(--f-xs);color:var(--ink3);margin-top:3px}
@@ -192,13 +198,18 @@ select.chip{padding-right:var(--s3)}
 .yearblk{margin-top:var(--s5)}
 .yearh{font-family:var(--serif);font-size:60px;letter-spacing:-.01em;
   margin-top:26px}
-.mgroup{display:grid;grid-template-columns:110px 1fr;gap:26px;
+.mgroup{display:grid;grid-template-columns:110px minmax(0,1fr);gap:26px;
   padding:22px 0;border-top:1px solid var(--line)}
 .mgroup .mlab{font-family:var(--serif);font-size:26px}
 .mgroup .mlab > .msub{display:block;font-size:var(--f-xs);color:var(--ink3);letter-spacing:.16em;margin-top:4px}
 .mgroup .mlab em{font-style:normal;font-size:var(--f-xs);color:var(--ink3);
   display:block;margin-top:6px;letter-spacing:.04em}
-.entries{display:block}
+.entries{display:block;min-width:0}
+/* 第6项: 月份级全部鸟种名(去重)自然换行不横向溢出; 展开日期收起月墙 */
+.msp{font-size:var(--f-s);color:var(--ink2);line-height:1.7;
+  margin-bottom:var(--s2);min-width:0;max-width:100%;
+  overflow-wrap:anywhere;word-break:break-word}
+.mgroup.days-open .mwall{display:none}
 .mwall{display:grid;grid-template-columns:repeat(6,1fr);gap:var(--s1)}
 .mwall .ph{aspect-ratio:1/1;border-radius:var(--r-s);overflow:hidden;
   background:var(--chip);position:relative;cursor:zoom-in;border:none;
@@ -209,10 +220,12 @@ select.chip{padding-right:var(--s3)}
 .mwall .ph img.missing,.dthumbs .ph img.missing{visibility:hidden}
 .days summary{cursor:pointer;color:var(--accent);font-size:var(--f-s);
   margin-top:var(--s3)}
-.day{display:grid;grid-template-columns:56px 1fr auto auto;gap:var(--s3);
-  padding:var(--s2) 0;border-top:1px solid var(--line);font-size:var(--f-s);
-  align-items:center}
-.day em{font-style:normal;color:var(--ink3)}
+.day{display:grid;grid-template-columns:56px minmax(0,1fr) auto auto;
+  gap:var(--s3);padding:var(--s2) 0;border-top:1px solid var(--line);
+  font-size:var(--f-s);align-items:start}
+.day > .dsp{min-width:0;overflow-wrap:anywhere;word-break:break-word;
+  line-height:1.55}
+.day em{font-style:normal;color:var(--ink3);white-space:nowrap}
 .dthumbs{display:flex;gap:var(--s1)}
 .dthumbs .ph{width:48px;height:48px;border-radius:8px;overflow:hidden;
   cursor:zoom-in;border:none;padding:0;background:var(--chip);position:relative}
@@ -287,12 +300,19 @@ select.chip{padding-right:var(--s3)}
 .yruler{display:flex;gap:var(--s2);margin-top:6px}
 .yruler span{flex:1;text-align:center;font-size:var(--f-xs);color:var(--ink3)}
 .rel .grid.ybest{grid-template-columns:repeat(6,1fr)}
+/* 第8项: 今年新种多列网格用足宽度; 中英混排/长名换行不溢出 */
 .ylifers{margin-top:var(--s5)}
+.ylifers .lfgrid{display:grid;grid-template-columns:repeat(auto-fill,
+  minmax(210px,1fr));gap:var(--s1) var(--s4);margin-top:var(--s2)}
 .ylifers .lf{display:flex;gap:var(--s2);align-items:baseline;padding:6px 0;
-  border-bottom:1px solid var(--line);font-size:var(--f-s)}
-.ylifers .lf .new{font-size:var(--f-xs);color:var(--accent);
+  border-bottom:1px solid var(--line);font-size:var(--f-s);min-width:0}
+.ylifers .lf a{min-width:0;overflow-wrap:anywhere;word-break:break-word;
+  line-height:1.45}
+.ylifers .lf a small{white-space:normal}
+.ylifers .lf .new{flex:none;font-size:var(--f-xs);color:var(--accent);
   border:1px solid var(--accent);border-radius:var(--r-pill);padding:0 8px}
-.ylifers .lf span{color:var(--ink3);margin-left:auto}
+.ylifers .lf .lfd{flex:none;color:var(--ink3);margin-left:auto;
+  font-size:var(--f-xs);white-space:nowrap}
 .ymapbox{background:var(--mapbg);border-radius:var(--r-l);overflow:hidden;
   position:relative;margin-top:var(--s4)}
 .ymapbox svg{width:70%;height:auto;margin:0 auto;display:block}
@@ -325,6 +345,9 @@ a.lfrow:hover{background:var(--chip)}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lfrow .lsub{display:block;font-size:var(--f-xs);color:var(--ink3);
   margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lfrow .lreg{flex:0 1 auto;min-width:0;max-width:30%;color:var(--ink2);
+  font-size:var(--f-xs);letter-spacing:.03em;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
 .lfrow .ld{flex:none;color:var(--ink2);font-size:var(--f-s);
   letter-spacing:.03em}
 
@@ -457,11 +480,14 @@ footer .cp-note{opacity:.8}
   .chips::-webkit-scrollbar{display:none}
   .chip{flex:none}
   .search{width:100%;margin-left:0;margin-top:var(--s1)}
-  .mgroup{grid-template-columns:74px 1fr;gap:var(--s4)}
+  .mgroup{grid-template-columns:74px minmax(0,1fr);gap:var(--s4)}
   .mgroup .mlab{font-size:22px}
   .mwall{grid-template-columns:repeat(4,1fr)}
-  .day{grid-template-columns:48px 1fr auto}
+  .day{grid-template-columns:48px minmax(0,1fr) auto}
   .dthumbs{grid-column:1/-1}
+  .ylifers .lfgrid{grid-template-columns:repeat(auto-fill,
+    minmax(150px,1fr));gap:var(--s1) var(--s3)}
+  .lfrow .lreg{max-width:26%}
   .yearh{font-size:44px}
   .grid{grid-template-columns:repeat(2,1fr);gap:var(--s3) var(--s3)}
   .rel .grid.ybest{grid-template-columns:repeat(3,1fr)}

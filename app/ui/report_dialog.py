@@ -175,7 +175,7 @@ class YearlyReportDialog(QFrame):
                             "background:transparent;")
             n.setAlignment(Qt.AlignCenter)
             lb = QLabel(label)
-            lb.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
+            theme.set_inline_style(lb, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
             lb.setAlignment(Qt.AlignCenter)
             cv.addWidget(n)
             cv.addWidget(lb)
@@ -213,11 +213,11 @@ class YearlyReportDialog(QFrame):
                     if tp:
                         thumb.set_pixmap(QPixmap(str(tp)))
                 nm = QLabel(sname(item["cn"], item["en"]))
-                nm.setStyleSheet(f"font-size:13px;font-weight:700;"
+                theme.set_inline_style(nm, f"font-size:{theme.fpx(13)}px;font-weight:700;"
                                  f"color:{theme.LABEL};background:transparent;")
                 nm.setAlignment(Qt.AlignCenter)
                 dt = QLabel(item["date"])
-                dt.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+                theme.set_inline_style(dt, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};"
                                  "background:transparent;")
                 dt.setAlignment(Qt.AlignCenter)
                 cell.addWidget(thumb, 0, Qt.AlignmentFlag.AlignHCenter)

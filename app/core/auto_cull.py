@@ -1,23 +1,30 @@
 # -*- coding: utf-8 -*-
-"""过片自动预选(2026-12-19 重做): 不再做批内百分比配额, 改为与查重取舍
-窗口(app/ui/dup_dialog.py)共用同一套查重分组与「建议保留」规则
-(core/dup_rules.py), 只对重复照片给建议。纯逻辑模块: 不依赖 Qt、不写库,
-便于单测; 界面在 ui/auto_cull_dialog。
+"""过片自动预选(2026-12-19 重做 + 第 11 项已评价照片预选): 不再做批内
+百分比配额, 改为与查重取舍窗口(app/ui/dup_dialog.py)共用同一套查重分组
+与「建议保留」规则(core/dup_rules.py), 只对重复照片给建议。纯逻辑模块:
+不依赖 Qt、不写库, 便于单测; 界面在 ui/auto_cull_dialog。
 
-规则(用户拍板):
-· 候选 = 本次范围里 rating==0 且 pick=='' 且非视频且原图在本机的照片
-  (is_candidate); 已有星级/人工标记的照片一律不碰、不出现在任何写入里。
+规则(用户拍板 + 第 11 项):
+· 候选 = 本次范围里非视频、原图在本机、且未被人工标「不要」(pick!='reject')
+  的照片(is_candidate): 2026-12-19 第 11 项起, 已有星级(rating>0)或已有人工
+  keep/pending 标记的照片也参与自动预选(分组/建议), 但:
+  - 原人工星级不改(本模块只产出 pick 建议, 不写 rating);
+  - 人工 pick 不覆盖(只有 pick=='' 的候选可写入, is_auto_writable);
+  - 已 reject 照片绝不重新进入自动处理候选(由 is_candidate 排除);
+  - 自动建议只写 pick(keep/pending/reject), 绝不触发删除/发布等不可逆操作。
+  纯逻辑模块只产出建议, 不写库。
 · 分组与「建议保留」完全沿用查重取舍窗口: find_duplicates(similar_
   threshold=8) + load_duplicate_groups; 只处理组内候选 ≥2 张的组
   (find_candidate_groups), 恰 1 张候选的组跳过(计入 skipped, 留给查重
   取舍窗口)。
-· 完全相同组(kind=exact): 建议保留 g["keep"](最早导入, 是候选才写),
-  组内其余候选 → 建议不要(exact_dup); 只是建议, 用户点「应用」才写库。
+· 完全相同组(kind=exact): 建议保留 g["keep"](最早导入), 可写入才写;
+  组内其余可写入候选 → 建议不要(exact_dup); 人工已标 keep/pending 的
+  候选项不覆盖; 只是建议, 用户点「应用」才写库。
 · 画面相似组(kind=similar): 只建议保留一张(即 g["keep"], 星级>美学>
   拍摄时间), 组内其余照片不自动淘汰、不写任何标记。
-· 组的「建议保留」那张不是候选时: 它已被标「不要」(pick=reject) → 整组
-  不作任何建议, 列入请手动选择(keep_rejected); 否则(保留/待定/有星级)
-  照常处理, 只是没有需要写「保留」的那张。
+· 组的「建议保留」那张被标「不要」(pick=reject): 整组不作任何建议,
+  列入请手动选择(keep_rejected); 否则(keep/pending 人工标记等)照常处理,
+  只是没有需要写「保留」的那张。
 · 组的「建议保留」那张是候选但识别不到鸟 → 保留落不了库、其余标「不要」
   就没有依据: 整组列入请手动选择(keep_unrecognized), 零写入(exact 与
   similar 同)。
@@ -34,6 +41,8 @@ REASON_EXACT_KEEP = "exact_earliest"
 REASON_SIMILAR_KEEP = "similar_best"
 # exact 组其余候选的「建议不要」原因
 REASON_EXACT_DUP = "exact_dup"
+# 界面上人工修改后「应用」写入的原因(人工取舍最高优先)
+REASON_MANUAL = "manual"
 # 请手动选择的原因: 建议保留那张已被标「不要」 / 建议保留那张识别不到鸟 /
 # similar 组缺评分依据
 WHY_KEEP_REJECTED = "keep_rejected"
@@ -44,12 +53,20 @@ REASON_UNREC = "unrecognized"
 
 
 def is_candidate(row) -> bool:
-    """候选口径(与对话框 _load_rows / 应用前复核共用同一份):
-    rating==0 且 pick=='' 且非视频且原图在本机(missing==0)。"""
-    return (int(row.get("rating") or 0) == 0
-            and not (row.get("pick") or "")
-            and not int(row.get("is_video") or 0)
-            and not int(row.get("missing") or 0))
+    """候选口径(第 11 项扩展, 对话框 _load_rows / 应用前复核共用同一份):
+    非视频且原图在本机且 pick != 'reject' 的照片。
+    · rating>0(已评星)与 pick 为 keep/pending(人工已标记)的照片也参与
+      自动预选/分组; 原星级与人工标记不会被覆盖(见 is_auto_writable);
+    · 已标「不要」(pick==reject) 的照片绝不重新进入候选。"""
+    return (not int(row.get("is_video") or 0)
+            and not int(row.get("missing") or 0)
+            and (row.get("pick") or "") != "reject")
+
+
+def is_auto_writable(row) -> bool:
+    """自动建议可写入的候选: 候选且 pick 为空。人工已标 keep/pending 的
+    候选只参与分组/建议, 绝不被自动建议覆盖; 已 reject 不是候选。"""
+    return is_candidate(row) and not (row.get("pick") or "")
 
 
 def find_candidate_groups(cand_ids: set, groups: list) -> dict:
@@ -66,6 +83,14 @@ def find_candidate_groups(cand_ids: set, groups: list) -> dict:
         elif n == 1:
             skip.append(g)
     return {"process": process, "skip": skip}
+
+
+def _pick_of(pid: int, rows: dict, cands: dict) -> str:
+    """读一张照片当前的人工 pick(组行优先, 组行缺失再退回候选行)。"""
+    r = (rows or {}).get(pid)
+    if r is None:
+        r = (cands or {}).get(pid) or {}
+    return r.get("pick") or ""
 
 
 def plan_auto_cull(cands: dict, groups: list) -> dict:
@@ -85,11 +110,11 @@ def plan_auto_cull(cands: dict, groups: list) -> dict:
      "skipped_groups": 0}            # 占位: 调用方用 find_candidate_groups
                                      # 的 skip 数覆盖(本函数只见被处理的组)
 
-    cands: {pid: 候选行}, 行至少含 id/species_code/aesthetic(星级/标记
-    字段可选——候选按口径已是 rating==0 且 pick==''); groups 的每组须有
-    kind/ids/rows/keep(dup_rules.load_duplicate_groups 的产物), keep 的
-    pick 从组行里读(它不是候选时用来区分 keep_rejected)。纯函数:
-    同输入同输出, 不依赖 Qt, 不写库。"""
+    cands: {pid: 候选行}, 行至少含 id/species_code/aesthetic/rating/pick
+    (rating/pick 用于第 11 项: 已评星可参与、人工 pick 不覆盖); groups 的每组
+    须有 kind/ids/rows/keep(dup_rules.load_duplicate_groups 的产物), keep 的
+    pick 从组行里读(它不是可写入候选时用来区分 keep_rejected / 人工已标记)。
+    纯函数: 同输入同输出, 不依赖 Qt, 不写库。"""
     keep: dict[int, str] = {}
     reject: dict[int, str] = {}
     manual: list[dict] = []
@@ -102,6 +127,7 @@ def plan_auto_cull(cands: dict, groups: list) -> dict:
 
     for g in (groups or []):
         kind = g.get("kind")
+        rows = g.get("rows") or {}
         ids = [int(p) for p in (g.get("ids") or []) if int(p) in cands]
         if len(ids) < 2:            # 防御: 只处理 ≥2 候选的组
             continue
@@ -111,11 +137,12 @@ def plan_auto_cull(cands: dict, groups: list) -> dict:
         else:
             n_sim += 1
         kp = int(g.get("keep") or 0)
-        keep_row = (g.get("rows") or {}).get(kp) or {}
+        keep_row = rows.get(kp) or (cands.get(kp) if kp in cands else {}) or {}
         keep_is_cand = kp in cands
-        # 建议「保留」的那张不是候选: 已被标「不要」→ 整组不动, 请手动选;
-        # 否则(保留/待定/有星级)照常处理, 只是没有需要写「保留」的那张。
-        if not keep_is_cand and (keep_row.get("pick") or "") == "reject":
+        keep_pick = keep_row.get("pick") or ""
+        # 建议「保留」的那张已被标「不要」→ 整组不动, 请手动选;
+        # 否则(人工 keep/pending 或有星级)照常处理, 只是没有需要写「保留」的那张。
+        if keep_pick == "reject":
             manual.append({"ids": list(ids), "why": WHY_KEEP_REJECTED})
             continue
         # 建议「保留」的那张是候选但识别不到鸟: 保留落不了库, 其余再标
@@ -129,14 +156,16 @@ def plan_auto_cull(cands: dict, groups: list) -> dict:
                 and cands[p].get("aesthetic") is None for p in ids):
             manual.append({"ids": list(ids), "why": WHY_NO_SCORES})
             continue
-        # 「保留」: 与查重取舍窗口同一张(g["keep"]), 是候选才写
-        if keep_is_cand:
+        # 「保留」: 与查重取舍窗口同一张(g["keep"]); 是候选且 pick=='' 才写
+        # (人工 keep/pending 的候选保留原 pick, 不覆盖)
+        if keep_is_cand and _pick_of(kp, rows, cands) == "":
             keep[kp] = REASON_EXACT_KEEP if kind == "exact" \
                 else REASON_SIMILAR_KEEP
         if kind == "exact":
-            # 其余候选 → 建议不要(识别不到鸟的不自动淘汰)
+            # 其余可写入候选 → 建议不要(识别不到鸟/人工已标记的不自动淘汰)
             for p in ids:
-                if p != kp and p not in unrec_set:
+                if p != kp and p not in unrec_set \
+                        and _pick_of(p, rows, cands) == "":
                     reject[p] = REASON_EXACT_DUP
         # similar 组其余照片不自动淘汰、不写任何标记
 

@@ -802,21 +802,52 @@ def _deployment_stage(dep) -> tuple[str, str]:
             str(ls.get("status") or "").strip().lower())
 
 
-def _pages_dev_url(item) -> str:
-    """别名/项目子域 → 网址：仅认 *.pages.dev 结尾；裸域名补 https://；
-    其它域/非法字符返回空（不抛异常）。"""
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _is_valid_http_url(url) -> bool:
+    """仅接受 http(s)://主机名[/路径]，拒绝空白、非 http 协议与空主机。"""
+    return bool(re.match(r"^https?://[^\s/]+(?:/[^\s]*)?$",
+                         str(url or "").strip(), re.I))
+
+
+def _alias_url(item) -> str:
+    """API alias / 项目子域 → https 网址：接受 *.pages.dev 与自定义域名；
+    裸域名补 https://；http/其它协议、路径/查询/非法字符返回空（不抛异常）。"""
     a = str(item or "").strip().rstrip("/")
-    if not a.lower().endswith(".pages.dev"):
+    if not a:
         return ""
-    if a.lower().startswith("https://"):
-        return a
-    if a.lower().startswith("http://"):
+    low = a.lower()
+    if low.startswith("https://"):
+        host = a[8:]
+    elif "://" in low:
         return ""
-    labels = a.split(".")
-    if len(labels) < 3 or not all(
-            re.match(r"^[A-Za-z0-9-]+$", x) for x in labels):
+    else:
+        host = a
+    host_l = host.lower()
+    if not host_l or len(host_l) > 253 or any(
+            c in host_l for c in "/?#@: \t\r\n"):
         return ""
-    return f"https://{a.lower()}"
+    labels = host_l.split(".")
+    if len(labels) < 2 or not all(
+            _HOST_LABEL_RE.match(x) for x in labels):
+        return ""
+    return f"https://{host_l}"
+
+
+def _is_pages_dev_url(url) -> bool:
+    """host 是否为 *.pages.dev（用于区分项目默认子域与自定义域名）。"""
+    m = re.match(r"^https?://([^/?#]+)", str(url or "").strip(), re.I)
+    if not m:
+        return False
+    host = m.group(1).lower()
+    return host.endswith(".pages.dev") and len(host.split(".")) >= 3
+
+
+def _pages_dev_url(item) -> str:
+    """兼容旧调用：仅接受 *.pages.dev 的 alias/子域（内部走 _alias_url）。"""
+    u = _alias_url(item)
+    return u if u and _is_pages_dev_url(u) else ""
 
 
 def _prod_alias_from_url(url) -> str:
@@ -838,23 +869,30 @@ def _prod_alias_from_url(url) -> str:
 
 def _resolve_project_url(dep: dict, proj_info, project: str) -> tuple[str, str]:
     """生产网址取值优先级（任何字段缺失都不抛异常）：
-    ① 部署响应 aliases 里第一个 *.pages.dev 项（裸域名补 https://）；
+    ① 部署响应 aliases：自定义域名（非 *.pages.dev）优先，其次第一个
+       合法 *.pages.dev 项（裸域名补 https://）；
     ② 项目信息（get_project/创建返回）的 subdomain 字段（补 https://）；
     ③ 部署 url 去掉部署专属第一段（无法安全拆分则不采用）；
     ④ 以上都取不到才回退 https://{project}.pages.dev
       （*.pages.dev 子域全局唯一，项目名被占用时实际网址可能带随机后缀，
-      回退值仅供兜底展示）。
+      回退值仅供兜底展示，不是接口返回的真实网址）。
     返回 (url, url_source)，url_source ∈ aliases/subdomain/deployment_url/
     fallback。"""
+    alias_urls = []
     for a in (dep or {}).get("aliases") or []:
-        u = _pages_dev_url(a)
+        u = _alias_url(a)
         if u:
+            alias_urls.append(u)
+    for u in alias_urls:                 # 自定义域名优先于默认 *.pages.dev
+        if not _is_pages_dev_url(u):
             return u, "aliases"
+    if alias_urls:
+        return alias_urls[0], "aliases"
     sub = ""
     if isinstance(proj_info, dict):
         sub = str(proj_info.get("subdomain") or "").strip()
     if sub:
-        u = _pages_dev_url(sub)
+        u = _alias_url(sub)
         if u:
             return u, "subdomain"
     u = _prod_alias_from_url((dep or {}).get("url"))
@@ -959,9 +997,37 @@ def _wait_deployment(acc: str, token: str, project: str, dep: dict,
     return _merge_deployment(dep, detail)
 
 
+def save_deployed_site_url(lib, out: dict) -> str:
+    """同步成功后把接口返回的真实部署网址自动写入「网站地址」。
+    返回状态: updated / unchanged / preserved_custom_domain /
+    skipped_no_real_url / error: ...
+    - out["url_source"] 必须是接口真实来源（aliases/subdomain/
+      deployment_url）；fallback 是项目名硬拼的兜底，绝不写入；
+    - 现有 site_url 是非 *.pages.dev 的自定义域名时保留，不覆盖；
+    - 留空或旧 *.pages.dev 地址则更新为接口返回的最终网址；
+    - 写库失败只返回错误状态，不影响已成功的部署。"""
+    if lib is None:
+        return "no_lib"
+    url = str((out or {}).get("project_url") or "").strip().rstrip("/")
+    source = str((out or {}).get("url_source") or "")
+    if source not in ("aliases", "subdomain", "deployment_url") \
+            or not _is_valid_http_url(url):
+        return "skipped_no_real_url"
+    cur = str(lib.get_setting("site_url", "") or "").strip().rstrip("/")
+    if cur and _is_valid_http_url(cur) and not _is_pages_dev_url(cur):
+        return "preserved_custom_domain"
+    if cur == url:
+        return "unchanged"
+    try:
+        lib.set_setting("site_url", url)
+    except Exception as exc:  # noqa: BLE001
+        return f"error: {exc}"
+    return "updated"
+
+
 def deploy_folder(acc: str, token: str, project: str, folder: Path,
                   progress=None, cancel_check=None, *, cleanup: bool = True,
-                  state_dir=None) -> dict:
+                  state_dir=None, lib=None) -> dict:
     """上传文件夹并创建生产部署。
 
     返回 {id,url,aliases,project_url,url_source,cleanup,removed_assets}。
@@ -971,6 +1037,8 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
     新建部署响应缺少分类字段时清理跳过并如实报告，不删除任何旧部署）。
     project_url 按接口返回取值（aliases → 项目 subdomain → 部署 url 去
     部署前缀 → 回退硬拼），url_source 记录实际来源。
+    lib 提供时，成功部署后把真实部署网址自动写入 site_url（见
+    save_deployed_site_url；fallback/失败/超时/取消均不写，自定义域名保留）。
     state_dir 提供时持久化最近部署/资产清单，并记录被撤下/变更的旧资产。
 
     progress(stage, done, total, detail): stage ∈ hash/missing/upload/
@@ -1166,4 +1234,9 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
             state_error = str(exc)
     if state_error:
         out["state_error"] = state_error
+    if lib is not None:
+        try:
+            out["site_url_result"] = save_deployed_site_url(lib, out)
+        except Exception as exc:  # noqa: BLE001 — 设置回写失败不影响部署
+            out["site_url_result"] = f"error: {exc}"
     return out

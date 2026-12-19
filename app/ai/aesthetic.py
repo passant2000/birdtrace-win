@@ -50,6 +50,23 @@ class AestheticScorer:
             return None
         return self.score_chw(x.transpose(2, 0, 1)[None])
 
+    def score_rgb(self, rgb) -> float | None:
+        """鸟裁剪区评分(自动评星 crop_aesthetic): RGB ndarray → 1~10 MOS。
+
+        与 score_file 同一预处理口径(384×384 LANCZOS, 0~1), 但输入改为
+        调用方裁好的鸟区图像; 不触碰/不覆盖整图 aesthetic 语义。
+        空图/解码异常/推理异常返回 None。"""
+        try:
+            from PIL import Image
+            if rgb is None or getattr(rgb, "size", 0) == 0:
+                return None
+            im = Image.fromarray(rgb).resize(
+                (INPUT_SIZE, INPUT_SIZE), Image.LANCZOS)
+            x = self._np.asarray(im, dtype=self._np.float32) / 255.0
+        except Exception:
+            return None
+        return self.score_chw(x.transpose(2, 0, 1)[None])
+
     def score_chw(self, batch: "ndarray") -> float | None:
         """输入NCHW float32(0~1, 未归一化), 图内含归一化, 输出即MOS。"""
         try:

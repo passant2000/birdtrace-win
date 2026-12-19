@@ -1,44 +1,62 @@
 # -*- coding: utf-8 -*-
-"""自动预选对话框(2026-12-19 重做): 过片窗口里对「本次范围里还没打星、
-没标记」的照片按查重组给预选建议——与查重取舍窗口共用分组与「建议保留」
-规则(core/dup_rules.py, 阈值 8), 只动重复照片, 不再做百分比配额(见
-core/auto_cull.py)。
+"""自动预选对话框(2026-12-19 重做 + 第 9/11 项整改): 过片窗口里对本次
+范围里可参与的照片按查重组给预选建议——与查重取舍窗口共用分组与「建议
+保留」规则(core/dup_rules.py, 阈值 8), 只动重复照片, 不再做百分比配额
+(见 core/auto_cull.py)。
 
+· 候选(第 11 项): 非视频、原图在本机、且未被人工标「不要」的照片都参与
+  自动预选(含已评星与人工 keep/pending 标记); 原人工星级不改、人工 pick
+  不覆盖(只写 pick=='' 的候选)、已 reject 不重新进入候选; 自动建议只写
+  pick, 绝不触发删除/发布等不可逆操作;
 · 打开即后台线程跑 find_duplicates + load_duplicate_groups(与查重取舍
   窗口同一口径同一建议), 期间显示「正在查找重复组…」、「应用」禁用;
   线程里用完连接 finally 调 lib.close_thread_conn(); 关对话框先断开
   回调再 wait(带超时), 不留会碰已销毁控件的回调; 候选 <2 张直接给空
   结果不跑线程;
+· 主界面(第 9 项): 直接逐组展示缩略图(完全相同组/画面相似组/识别不到
+  鸟组), 色框+角标标「建议保留」(绿) vs「建议不要」(红), 未建议/未识别
+  灰色/橙色; 点击缩略图复用照片查看器看大图; 每张下方下拉框可在应用前
+  人工改为保留/不要/待定/不处理(人工取舍最高优先, 作废该张自动建议并
+  在应用时优先写入); 人工已标记/已 reject 的照片锁定不可改;
 · 分区预览(数字准确, 数量为 0 的行隐藏): 重复组 X 组 / 完全相同组的
-  其余照片(默认勾选才写「不要」, 可在查重取舍里逐组复核) / 画面相似组
-  其余照片不处理 / 识别不到鸟(三选一默认不处理, 未能识别不等于没有
-  价值) / 请手动选择 / 不在组里的单张;
-· 「应用」: 保留 + 勾选的「不要」+ 识别不到鸟的用户选择, 一次写入
-  (set_pick_groups_atomic + MarkUndo.push_pick 整批一步撤销, Ctrl+Z
-  一次全部还原); 写之前逐张复核此刻仍是候选(rating==0 且 pick==''),
-  不满足的跳过; 失败整体回滚并丢弃撤销步;
+  其余照片(默认勾选才写「不要」, 可在缩略图下逐张修改) / 画面相似组
+  其余照片不处理 / 识别不到鸟(三选一默认不处理, 可逐张修改, 未能识别
+  不等于没有价值) / 请手动选择 / 不在组里的单张;
+· 「应用」: 保留 + 勾选的「不要」+ 识别不到鸟的用户选择 + 人工修改, 一次
+  写入(set_pick_groups_atomic + MarkUndo.push_pick 整批一步撤销, Ctrl+Z
+  一次全部还原); 写之前逐张复核此刻仍是可写候选(rating 任意但 pick=='',
+  非视频/在本机), 不满足的跳过; 失败整体回滚并丢弃撤销步; 批量 reject
+  前按集合效应做「鸟种可用照片归零」保护(第 14 项):
+  protect_last_usable_rejects 只跳过会令某鸟种可用照片归零的 reject,
+  完成后汇总提示;
 · 后台线程引用记在模块级 _LIVE(app/controller.py 退出清单会逐个 stop)。
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
-                               QHBoxLayout, QLabel, QPushButton, QTextEdit,
+from PySide6.QtCore import (QObject, QRunnable, Qt, QThread, QThreadPool,
+                            Signal)
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
+                               QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QScrollArea, QTextEdit,
                                QVBoxLayout, QWidget)
 
 from .. import theme
-from ..core.auto_cull import (REASON_EXACT_KEEP, REASON_SIMILAR_KEEP,
-                              REASON_UNREC, WHY_KEEP_REJECTED,
-                              WHY_KEEP_UNRECOGNIZED, WHY_NO_SCORES,
-                              find_candidate_groups, is_candidate,
-                              plan_auto_cull)
+from ..core.auto_cull import (REASON_EXACT_KEEP, REASON_MANUAL,
+                              REASON_SIMILAR_KEEP, REASON_UNREC,
+                              WHY_KEEP_REJECTED, WHY_KEEP_UNRECOGNIZED,
+                              WHY_NO_SCORES, find_candidate_groups,
+                              is_candidate, plan_auto_cull)
+from ..core.dup_cull import load_photo_rows
 from ..core.dup_rules import load_duplicate_groups
 from ..core.mark_undo import MarkUndo
 from ..i18n import t, tn
+from ..media import ensure_thumbnail
 
 SIMILAR_THRESHOLD = 8      # 与查重取舍窗口默认档一致
+THUMB_SIZE = 256           # 缩略图缓存档位(卡片显示约 168x118, 150% 下足够)
 
 # 运行中的后台扫描线程引用(防 GC; app/controller.py 退出清单会 import
 # 本列表逐个 stop; 线程结束后由 finished 回调移除)
@@ -51,6 +69,35 @@ def _live_discard(w) -> None:
         _LIVE.remove(w)
     except ValueError:
         pass
+
+
+def _effective_plan_sets(plan: dict, dup_checked: bool, unrec_mode: str,
+                         overrides: dict | None) -> tuple[dict, dict, dict]:
+    """按界面当前状态计算最终要写入的 keep/reject/pending 集合:
+    自动建议 + 「建议不要」勾选 + 识别不到鸟默认选择 + 人工逐张修改
+    (人工修改最高优先: 先移除该张自动建议, 再按其选择写入)。"""
+    keep = dict(plan.get("keep") or {})
+    rej = dict(plan.get("reject") or {}) if dup_checked else {}
+    pend = dict(plan.get("pending") or {})
+    unrec = [int(p) for p in (plan.get("unrecognized") or [])]
+    if unrec_mode == "reject":
+        for pid in unrec:
+            rej[pid] = REASON_UNREC
+    elif unrec_mode == "pending":
+        for pid in unrec:
+            pend[pid] = REASON_UNREC
+    for raw_pid, val in (overrides or {}).items():
+        pid = int(raw_pid)
+        keep.pop(pid, None)
+        rej.pop(pid, None)
+        pend.pop(pid, None)
+        if val == "keep":
+            keep[pid] = REASON_MANUAL
+        elif val == "reject":
+            rej[pid] = REASON_MANUAL
+        elif val == "pending":
+            pend[pid] = REASON_MANUAL
+    return keep, rej, pend
 
 
 class _DupScanWorker(QThread):
@@ -86,6 +133,232 @@ class _DupScanWorker(QThread):
             pass       # 界面已销毁(关对话框超时后的自然收尾): 丢弃结果
 
 
+class _ThumbSignals(QObject):
+    ready = Signal(int, object)      # pid, QImage(None=拿不到图)
+
+
+class _ThumbJob(QRunnable):
+    """后台生成/读取一张缩略图(时间线/查重窗口同套路: 线程池+信号回传;
+    绝不碰数据库和控件)。"""
+
+    def __init__(self, root, pid, path, fhash, size, sig, stop):
+        super().__init__()
+        self._root, self._pid, self._path = root, pid, path
+        self._fhash, self._size = fhash, size
+        self._sig, self._stop = sig, stop
+
+    def run(self):
+        img = None
+        try:
+            if not self._stop.get("stop"):
+                tp = ensure_thumbnail(self._root, self._path, self._fhash,
+                                      self._size)
+                if tp is not None:
+                    img = QImage(str(tp))
+        except Exception:
+            img = None
+        if self._stop.get("stop"):
+            return
+        try:
+            self._sig.ready.emit(self._pid, img)
+        except RuntimeError:
+            pass
+
+
+class _ThumbView(QFrame):
+    """可点击缩略图区域: 点击请求看大图; 左上角浮角标显示建议/人工状态。"""
+
+    clicked = Signal()
+    W = 168
+    H = 118
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("AutoCullThumb")
+        self.setFixedSize(self.W, self.H)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(
+            f"QFrame#AutoCullThumb {{ background:{theme.FILL};"
+            " border-radius:8px; }")
+        self.img = QLabel(self)
+        self.img.setGeometry(0, 0, self.W, self.H)
+        self.img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        theme.set_inline_style(self.img, f"color:{theme.LABEL_3};font-size:{theme.fpx(11)}px;"
+                               "background:transparent;border:none;")
+        self.img.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.badge = QLabel(self)
+        self.badge.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.badge.move(6, 6)
+        self.badge.hide()
+        self.loaded = False
+        self.setToolTip(t("点击缩略图查看大图", "Click thumbnail to view full photo"))
+
+    def set_image(self, pm: QPixmap | None):
+        if pm is None or pm.isNull():
+            self.img.setPixmap(QPixmap())
+            self.img.setText(t("无缩略图", "No thumbnail"))
+            self.loaded = False
+            return
+        self.img.setPixmap(pm.scaled(
+            self.W, self.H, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation))
+        self.img.setText("")
+        self.loaded = True
+
+    def set_badge(self, text: str, bg: str, fg: str):
+        self.badge.setText(text)
+        theme.set_inline_style(self.badge,
+            f"background:{bg};color:{fg};border-radius:7px;"
+            f"padding:2px 6px;font-size:{theme.fpx(11)}px;font-weight:600;"
+            "border:none;")
+        self.badge.adjustSize()
+        self.badge.show()
+        self.badge.raise_()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
+class _AutoCullTile(QFrame):
+    """一张照片的缩略图卡片: 缩略图(点击看大图) + 状态角标 + 人工取舍下拉框。"""
+
+    view_requested = Signal(int)
+    decision_changed = Signal(int, object)
+
+    def __init__(self, pid: int, meta: dict, writable: bool, parent=None):
+        super().__init__(parent)
+        self.pid = int(pid)
+        self.meta = dict(meta or {})
+        self.writable = bool(writable)
+        self.state: dict = {}
+        self._syncing = False
+        self.setObjectName("AutoCullTile")
+        self.setFixedWidth(186)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(9, 9, 9, 9)
+        lay.setSpacing(5)
+        self.thumb_view = _ThumbView(self)
+        self.thumb_view.clicked.connect(
+            lambda: self.view_requested.emit(self.pid))
+        lay.addWidget(self.thumb_view, 0,
+                      Qt.AlignmentFlag.AlignHCenter)
+        full = Path(str(self.meta.get("path") or "")).name or str(pid)
+        self.full_name = full
+        shown = full if len(full) <= 24 else full[:10] + "…" + full[-12:]
+        self.name_lab = QLabel(shown, self)
+        self.name_lab.setToolTip(str(self.meta.get("path") or ""))
+        self.name_lab.setFixedWidth(168)
+        theme.set_inline_style(self.name_lab,
+            f"color:{theme.LABEL};font-size:{theme.fpx(12)}px;background:transparent;"
+            "border:none;")
+        lay.addWidget(self.name_lab, 0, Qt.AlignmentFlag.AlignHCenter)
+        extra = []
+        rating = int(self.meta.get("rating") or 0)
+        if rating > 0:
+            extra.append("★" * rating)
+        sp = self.meta.get("sp_cn") or self.meta.get("sp_en") or ""
+        if sp:
+            extra.append(str(sp))
+        self.info_lab = QLabel(" · ".join(extra), self)
+        self.info_lab.setFixedWidth(168)
+        theme.set_inline_style(self.info_lab,
+            f"color:{theme.LABEL_2};font-size:{theme.fpx(11)}px;background:transparent;"
+            "border:none;")
+        self.info_lab.setVisible(bool(extra))
+        lay.addWidget(self.info_lab, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.lock_lab = None
+        self.decision_combo = None
+        if self.writable:
+            self.decision_combo = QComboBox(self)
+            self.decision_combo.setFixedWidth(168)
+            self.decision_combo.addItem("", None)
+            for key, label in (("keep", t("保留", "Keep")),
+                               ("reject", t("不要", "Reject")),
+                               ("pending", t("待定", "Pending")),
+                               ("none", t("不处理", "Leave"))):
+                self.decision_combo.addItem(label, key)
+            self.decision_combo.currentIndexChanged.connect(self._on_combo)
+            lay.addWidget(self.decision_combo, 0,
+                          Qt.AlignmentFlag.AlignHCenter)
+        else:
+            self.lock_lab = QLabel("", self)
+            self.lock_lab.setFixedWidth(168)
+            self.lock_lab.setWordWrap(True)
+            theme.set_inline_style(self.lock_lab,
+                f"color:{theme.LABEL_2};font-size:{theme.fpx(11)}px;"
+                "background:transparent;border:none;")
+            lay.addWidget(self.lock_lab, 0, Qt.AlignmentFlag.AlignHCenter)
+
+    def _on_combo(self, idx: int):
+        if self._syncing:
+            return
+        data = self.decision_combo.itemData(idx)
+        self.decision_changed.emit(self.pid, data)
+
+    def apply_state(self, state: dict, auto_label: str,
+                    locked_text: str = ""):
+        self.state = dict(state)
+        self.thumb_view.set_badge(state.get("badge") or "",
+                                  state.get("badge_bg") or theme.LABEL_3,
+                                  state.get("badge_fg") or "#FFFFFF")
+        self.setStyleSheet(
+            f"QFrame#AutoCullTile {{ background:{theme.BG};"
+            f" border:{int(state.get('border_w') or 2)}px solid "
+            f"{state.get('color') or theme.LABEL_3}; border-radius:12px; }}")
+        if self.decision_combo is not None:
+            self._syncing = True
+            try:
+                self.decision_combo.setItemText(0, auto_label)
+                override = state.get("override")
+                idx = 0
+                if override is not None:
+                    found = self.decision_combo.findData(override)
+                    idx = found if found >= 0 else 0
+                self.decision_combo.setCurrentIndex(idx)
+                self.decision_combo.setToolTip(auto_label)
+            finally:
+                self._syncing = False
+        if self.lock_lab is not None:
+            self.lock_lab.setText(locked_text or "")
+
+
+class _GroupCard(QFrame):
+    """一组照片的卡片: 标题 + 缩略图网格(每行最多 4 张)。"""
+
+    def __init__(self, kind: str, header: str, parent=None):
+        super().__init__(parent)
+        self.kind = kind
+        self.ids: list[int] = []
+        self.tiles: list[_AutoCullTile] = []
+        self.header = header
+        self.setObjectName("Card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(8)
+        self.header_lab = QLabel(header, self)
+        self.header_lab.setWordWrap(True)
+        theme.set_inline_style(self.header_lab,
+            f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;font-weight:600;"
+            "background:transparent;border:none;")
+        lay.addWidget(self.header_lab)
+        self.grid_host = QWidget(self)
+        self.grid = QGridLayout(self.grid_host)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(10)
+        lay.addWidget(self.grid_host)
+
+    def add_tiles(self, tiles: list, cols: int = 4):
+        self.tiles = list(tiles)
+        for i, tl in enumerate(tiles):
+            self.grid.addWidget(
+                tl, i // cols, i % cols,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+
+
 class AutoCullDialog(QDialog):
     def __init__(self, lib, win, ids: list[int], parent=None):
         super().__init__(parent or win)
@@ -93,60 +366,79 @@ class AutoCullDialog(QDialog):
         self.win = win
         self._ids = [int(i) for i in (ids or [])]
         self._rows: dict[int, dict] = {}     # 候选: id → 行数据
+        self._meta: dict[int, dict] = {}     # 展示元数据: id → 行(路径/哈希等)
         self._proc_groups: list[dict] = []   # 被处理的组(find_candidate_groups)
         self._plan: dict | None = None       # 扫描完成后的计划(界面用)
+        self._overrides: dict[int, str] = {}  # 人工逐张修改 pid → 决定
+        self._tiles: dict[int, _AutoCullTile] = {}
+        self._group_cards: list[_GroupCard] = []
+        self._group_by_pid: dict[int, list[int]] = {}
+        self._unrec_card: _GroupCard | None = None
+        self._unrec_ids: list[int] = []
+        self._n_rated = self._n_marked = self._n_excluded = 0
         self._worker: _DupScanWorker | None = None
         self.plan: dict | None = None        # 应用后给调用方看
+        # 缩略图后台加载
+        self._thumb_sig = _ThumbSignals(self)
+        self._thumb_sig.ready.connect(self._thumb_ready)
+        self._thumb_cache: dict[str, QPixmap | None] = {}
+        self._thumb_req: set[str] = set()
+        self._thumb_pending: set[int] = set()
+        self._thumb_pending_fh: dict[str, list[int]] = {}
+        self._thumb_stop = {"stop": False}
+        self._closing = False
         self.setWindowTitle(t("自动预选", "Auto preselect"))
+        # 窗口级模态(不是应用级): 仍挡住父过片窗口, 但允许点缩略图打开的
+        # 非模态照片查看器正常交互(应用级模态会把查看器一起锁住)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setModal(True)
-        self.setMinimumSize(480, 240)    # 高度下限: 内容自适应, 不留大片空白
+        self.setMinimumSize(840, 520)    # 缩略图主界面: 够宽放下一行多张
         self._build_ui()
         self._load_rows()
         self._start_scan()
         self._refresh()
-        self._fit_height()
+        self._fit_size()
 
     # ---------- UI ----------
-    def _fit_height(self):
-        """高度贴合内容: 宽度固定 620, 高度按布局 heightForWidth 计算
-        (下限=setMinimumSize 的 240; 640 兜底)。分区显隐变化后重调,
-        不大片空白也不裁切。"""
-        w = 620
-        self.resize(w, self.height())
-        lay = self.layout()
-        m = lay.contentsMargins()
-        try:
-            h = lay.heightForWidth(w - m.left() - m.right()) \
-                + m.top() + m.bottom()
-        except Exception:
-            h = 0
-        if h <= 0:
-            h = self.sizeHint().height()
-        self.resize(w, max(self.minimumHeight(), min(h, 640)))
+    def _fit_size(self):
+        """窗口大小: 宽度够 4 张卡片, 高度按屏幕可用区域封顶(150% 下也
+        不超出屏幕); 不靠无限缩小字号。"""
+        w, h = 980, 660
+        scr = QApplication.primaryScreen()
+        if scr is not None:
+            ag = scr.availableGeometry()
+            w = min(w, max(self.minimumWidth(), int(ag.width() * 0.92)))
+            h = min(h, max(self.minimumHeight(), int(ag.height()) - 50))
+        self.resize(w, h)
 
-    # ---------- UI ----------
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(8)
 
-        # ① 说明行: 处理未处理的 N 张, 已处理的 M 张不动
+        # ① 说明行: 参与候选 N 张(含已评星/人工标记), 其余不动
         self.desc_lab = QLabel("")
         self.desc_lab.setWordWrap(True)
-        self.desc_lab.setStyleSheet("font-size:14px;font-weight:600;"
-                                    "background:transparent;")
+        theme.set_inline_style(self.desc_lab,
+            f"font-size:{theme.fpx(14)}px;font-weight:600;color:{theme.LABEL};"
+            "background:transparent;")
         root.addWidget(self.desc_lab)
         self.hint_lab = QLabel(t(
             "与查重取舍共用同一套分组与建议（完全相同＝内容指纹一样的"
-            "文件；画面相似＝同一个月里画面接近，按「标准」档）：只动"
-            "重复照片；画面相似组只建议留一张，其余由你决定。",
+            "文件；画面相似＝同一个月里画面接近，按「标准」档）。主界面"
+            "逐组显示缩略图：绿框「建议保留」、红框「建议不要」；点击"
+            "缩略图看大图；应用前可在每张下方改为保留/不要/待定/不处理"
+            "（人工取舍优先；原星级与人工标记不会被覆盖）。",
             "Same grouping and suggestions as Compare & cull (identical "
-            "= files with the same content hash; similar = same month "
-            "and close in look, Standard tier): only duplicates are "
-            "touched; for similar groups one keep is suggested, the "
-            "rest is your call."))
+            "= same content hash; similar = same month and close in look, "
+            "Standard tier). Thumbnails are shown per group: green = keep "
+            "suggested, red = reject suggested; click a thumbnail for the "
+            "full photo; before applying you can change any photo to "
+            "keep/reject/pending/leave (your choice wins; original star "
+            "ratings and manual marks are never overwritten)."))
         self.hint_lab.setWordWrap(True)
-        self.hint_lab.setObjectName("Hint")
+        theme.set_inline_style(self.hint_lab,
+            f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
         root.addWidget(self.hint_lab)
 
         sep = QFrame()
@@ -157,13 +449,14 @@ class AutoCullDialog(QDialog):
 
         # ② 等待态
         self.busy_lab = QLabel(t("正在查找重复组…", "Finding duplicate groups…"))
-        self.busy_lab.setStyleSheet("font-size:13px;background:transparent;")
+        theme.set_inline_style(self.busy_lab, f"font-size:{theme.fpx(13)}px;background:transparent;")
         root.addWidget(self.busy_lab)
 
         # ③ 分区预览(数量为 0 的行隐藏; 文案在 _refresh 里按数字重写)
         self.grp_lab = QLabel("")
         self.grp_lab.setWordWrap(True)
-        self.grp_lab.setStyleSheet("font-size:13px;background:transparent;")
+        theme.set_inline_style(self.grp_lab,
+            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.grp_lab)
 
         self.dup_chk = QCheckBox("")
@@ -173,12 +466,14 @@ class AutoCullDialog(QDialog):
 
         self.sim_lab = QLabel("")
         self.sim_lab.setWordWrap(True)
-        self.sim_lab.setStyleSheet("font-size:13px;background:transparent;")
+        theme.set_inline_style(self.sim_lab,
+            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.sim_lab)
 
         self.unrec_lab = QLabel("")
         self.unrec_lab.setWordWrap(True)
-        self.unrec_lab.setStyleSheet("font-size:13px;background:transparent;")
+        theme.set_inline_style(self.unrec_lab,
+            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.unrec_lab)
         self.unrec_row = QWidget(self)      # 下拉行整行随数量显隐
         ur = QHBoxLayout(self.unrec_row)
@@ -190,17 +485,21 @@ class AutoCullDialog(QDialog):
             self.unrec_combo.addItem(txt, key)
         self.unrec_combo.currentIndexChanged.connect(self._refresh)
         ur.addWidget(self.unrec_combo)
+        ur.addWidget(QLabel(t("（也可在下方逐张修改）",
+                              "(or change photo by photo below)"), self))
         ur.addStretch(1)
         root.addWidget(self.unrec_row)
 
         self.manual_lab = QLabel("")
         self.manual_lab.setWordWrap(True)
-        self.manual_lab.setStyleSheet("font-size:13px;background:transparent;")
+        theme.set_inline_style(self.manual_lab,
+            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.manual_lab)
 
         self.singles_lab = QLabel("")
         self.singles_lab.setWordWrap(True)
-        self.singles_lab.setStyleSheet("font-size:13px;background:transparent;")
+        theme.set_inline_style(self.singles_lab,
+            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};background:transparent;")
         root.addWidget(self.singles_lab)
 
         self.note_lab = QLabel("")
@@ -208,14 +507,30 @@ class AutoCullDialog(QDialog):
         self.note_lab.setObjectName("Hint")
         self.note_lab.setVisible(False)
         root.addWidget(self.note_lab)
-        self.empty_lab = QLabel(t("没有可应用的建议。", "No suggestions to apply."))
+        self.empty_lab = QLabel(t(
+            "还没有可应用的选择（可在缩略图下选择保留/不要/待定）。",
+            "Nothing to apply yet (choose keep/reject/pending below a "
+            "thumbnail)."))
         self.empty_lab.setWordWrap(True)
-        self.empty_lab.setStyleSheet(f"color:{theme.ORANGE};"
-                                     "font-size:13px;background:transparent;")
+        theme.set_inline_style(self.empty_lab, f"color:{theme.ORANGE};"
+                                     f"font-size:{theme.fpx(13)}px;background:transparent;")
         self.empty_lab.setVisible(False)
         root.addWidget(self.empty_lab)
 
-        root.addStretch(1)
+        # ④ 缩略图主界面(逐组卡片; 可滚动)
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_content = QWidget(self.scroll)
+        self.cards_lay = QVBoxLayout(self.scroll_content)
+        self.cards_lay.setContentsMargins(0, 0, 4, 0)
+        self.cards_lay.setSpacing(10)
+        self.cards_lay.addStretch(1)
+        self.scroll.setWidget(self.scroll_content)
+        self.scroll.setVisible(False)
+        root.addWidget(self.scroll, 1)
 
         btn_row = QHBoxLayout()
         self.detail_btn = QPushButton(t("查看明细…", "Details…"))
@@ -239,28 +554,38 @@ class AutoCullDialog(QDialog):
 
     # ---------- 数据 ----------
     def _load_rows(self):
-        """候选 = 本次范围里 rating==0 且 pick=='' 且非视频且原图在本机
-        的照片; 其余(已有星级/标记等)一律不动。"""
+        """候选(第 11 项): 本次范围里非视频/原图在本机/未标「不要」的照片
+        (含已评星与人工 keep/pending 标记); 原星级与人工 pick 不覆盖。"""
         self._rows = {}
         for r in self.lib.cull_candidates(self._ids):
             if not is_candidate(r):
                 continue
             self._rows[int(r["id"])] = r
         n = len(self._rows)
-        m = len(self._ids) - n
+        total = len(self._ids)
+        excluded = total - n
+        self._n_rated = sum(1 for r in self._rows.values()
+                            if int(r.get("rating") or 0) > 0)
+        self._n_marked = sum(1 for r in self._rows.values()
+                             if (r.get("pick") or ""))
+        self._n_excluded = excluded
         self.desc_lab.setText(t(
-            f"处理本次过片范围里还没打星、没标记的 {n} 张；"
-            f"已有星级/标记的 {m} 张不动。",
-            f"Processes the {n} unprocessed photos in this culling range; "
-            f"the {m} already rated/marked photos stay untouched."))
+            f"本次过片范围 {total} 张：可参与自动预选 {n} 张（其中已评星 "
+            f"{self._n_rated} 张、人工已标记 {self._n_marked} 张；星级与"
+            f"人工标记不修改），已标「不要」/视频/原图不在本机 {excluded} "
+            "张不动。",
+            f"{total} photos in this culling range: {n} can take part in "
+            f"auto preselect ({self._n_rated} rated, {self._n_marked} "
+            f"manually marked; stars and manual marks are not changed); "
+            f"{excluded} rejected/video/offline photo(s) stay untouched."))
         if n == 0:
             self.hint_lab.setText(t(
                 "这个范围里没有可自动预选的照片。",
                 "No photos here can be auto-preselected."))
 
     def _cands(self) -> dict[int, dict]:
-        """候选 → plan_auto_cull 用的 {id: 行}(键沿用旧口径; 新规则只用
-        鸟种/美学/评分, 其余字段保留不碍事)。"""
+        """候选 → plan_auto_cull 用的 {id: 行}(含 rating/pick: 第 11 项
+        已评星参与、人工 pick 不覆盖)。"""
         out: dict[int, dict] = {}
         for pid, r in self._rows.items():
             out[pid] = {
@@ -273,6 +598,8 @@ class AutoCullDialog(QDialog):
                 "confidence": r["confidence"],
                 "has_bird": bool(r["species_code"]),
                 "rec_fail": int(r["rec_fail"] or 0),
+                "rating": int(r.get("rating") or 0),
+                "pick": r.get("pick") or "",
             }
         return out
 
@@ -307,7 +634,7 @@ class AutoCullDialog(QDialog):
                 f"Failed to find duplicate groups: {out['error']}"))
             self.note_lab.setVisible(True)
             self._refresh()
-            self._fit_height()
+            self._fit_size()
             return
         picked = find_candidate_groups(set(self._rows),
                                        out.get("groups") or [])
@@ -315,14 +642,381 @@ class AutoCullDialog(QDialog):
         plan = plan_auto_cull(self._cands(), picked["process"])
         plan["skipped_groups"] = len(picked["skip"])
         self._plan = plan
+        self._overrides = {}
+        self._build_cards()
         self._refresh()
-        self._fit_height()      # 分区行出现后高度再贴合一次
+        self._fit_size()      # 缩略图卡片出现后高度再定一次
 
     @staticmethod
     def _empty_plan() -> dict:
         return {"keep": {}, "reject": {}, "pending": {}, "manual": [],
                 "unrecognized": [], "singles": 0,
                 "groups": {"exact": 0, "similar": 0}, "skipped_groups": 0}
+
+    # ---------- 缩略图卡片 ----------
+    def _ensure_meta(self, ids):
+        """补齐展示元数据(路径/哈希/星级/标记/鸟种): 组行通常已带,
+        未识别等散图用 load_photo_rows 一次取回。"""
+        need = sorted({int(p) for p in ids if int(p) not in self._meta})
+        for i in range(0, len(need), 500):
+            chunk = need[i:i + 500]
+            try:
+                rows = load_photo_rows(self.lib, chunk)
+            except Exception:
+                rows = {}
+            for pid, row in rows.items():
+                self._meta.setdefault(int(pid), dict(row))
+        for pid in need:
+            if pid not in self._meta:
+                row = dict(self._rows.get(pid) or {})
+                if not row:
+                    row = {"id": pid, "path": "", "file_hash": "",
+                           "rating": 0, "pick": "", "is_video": 0}
+                self._meta[pid] = row
+
+    def _clear_cards(self):
+        while self.cards_lay.count() > 1:
+            it = self.cards_lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+        self._tiles = {}
+        self._group_cards = []
+        self._group_by_pid = {}
+        self._unrec_card = None
+        self._unrec_ids = []
+
+    def _group_header(self, g: dict, p: dict) -> str:
+        kind = g.get("kind") or "exact"
+        ids = [int(x) for x in (g.get("ids") or [])]
+        cand_ids = [pid for pid in ids if pid in self._rows]
+        n_all = len(ids)
+        n_cand = len(cand_ids)
+        if kind == "exact":
+            base = tn(f"完全相同 · {n_all} 张",
+                      f"Identical · {n_all} photo",
+                      f"Identical · {n_all} photos", n_all)
+        else:
+            base = tn(f"画面相似 · {n_all} 张",
+                      f"Similar · {n_all} photo",
+                      f"Similar · {n_all} photos", n_all)
+        if n_cand != n_all:
+            base += t(f"（参与预选 {n_cand} 张）",
+                      f" ({n_cand} in scope)")
+        man = next((m for m in (p.get("manual") or [])
+                    if set(int(x) for x in (m.get("ids") or []))
+                    == set(cand_ids)), None)
+        if man is not None:
+            why = man.get("why")
+            if why == WHY_KEEP_REJECTED:
+                reason = t("请手动选择：建议保留的那张已被标「不要」",
+                           "Needs your call: the suggested keep is rejected")
+            elif why == WHY_KEEP_UNRECOGNIZED:
+                reason = t("请手动选择：建议保留的那张识别不到鸟",
+                           "Needs your call: the suggested keep is "
+                           "unrecognized")
+            else:
+                reason = t("请手动选择：缺少评分",
+                           "Needs your call: no scores")
+            return f"{base} · {reason}"
+        n_keep = sum(1 for pid in cand_ids
+                     if pid in (p.get("keep") or {}))
+        n_rej = sum(1 for pid in cand_ids
+                    if pid in (p.get("reject") or {}))
+        if kind == "exact":
+            parts = []
+            if n_keep:
+                parts.append(t(f"建议保留 {n_keep} 张", f"keep {n_keep}"))
+            if n_rej:
+                parts.append(t(f"建议不要 {n_rej} 张", f"reject {n_rej}"))
+            if not parts:
+                parts.append(t("人工标记不覆盖", "manual marks kept"))
+            return base + t(" · ", " · ") + t(" / ", " / ").join(parts)
+        if n_keep:
+            return base + t(f" · 建议保留 {n_keep} 张，其余由你决定",
+                            f" · keep {n_keep} suggested, rest is your call")
+        return base + t(" · 由你决定", f" · your call")
+
+    def _unrec_header(self, n: int) -> str:
+        return tn(
+            f"识别不到鸟 · {n} 张（未能识别不等于没有价值）",
+            f"Unrecognized · {n} photo (unrecognized does not mean "
+            "worthless)",
+            f"Unrecognized · {n} photos (unrecognized does not mean "
+            "worthless)", n)
+
+    def _build_cards(self):
+        self._clear_cards()
+        p = self._plan or self._empty_plan()
+        # 组行自带展示元数据(load_duplicate_groups), 收集后补缺
+        display_ids: list[int] = []
+        for g in self._proc_groups:
+            for pid in (g.get("ids") or []):
+                pid = int(pid)
+                display_ids.append(pid)
+                row = (g.get("rows") or {}).get(pid)
+                if row:
+                    self._meta[pid] = dict(row)
+        unrec = [int(x) for x in (p.get("unrecognized") or [])]
+        self._unrec_ids = list(unrec)
+        display_ids.extend(unrec)
+        self._ensure_meta(display_ids)
+
+        for g in self._proc_groups:
+            ids = [int(x) for x in (g.get("ids") or [])]
+            if not ids:
+                continue
+            cand_ids = [pid for pid in ids if pid in self._rows]
+            if len(cand_ids) < 2:
+                continue
+            card = _GroupCard(g.get("kind") or "exact",
+                              self._group_header(g, p), self)
+            card.ids = list(ids)
+            tiles = []
+            for pid in ids:
+                meta = self._meta.get(pid) or self._rows.get(pid) or {}
+                writable = (pid in self._rows
+                            and not (meta.get("pick") or ""))
+                tile = _AutoCullTile(pid, meta, writable, card)
+                tile.view_requested.connect(self._open_viewer)
+                tile.decision_changed.connect(self._on_tile_decision)
+                self._tiles[pid] = tile
+                self._group_by_pid[pid] = list(ids)
+                tiles.append(tile)
+                self._request_thumb(pid, meta)
+            card.add_tiles(tiles)
+            self._group_cards.append(card)
+            self.cards_lay.insertWidget(self.cards_lay.count() - 1, card)
+
+        lone = [pid for pid in unrec if pid not in self._tiles]
+        if lone:
+            card = _GroupCard("unrecognized",
+                              self._unrec_header(len(lone)), self)
+            card.ids = list(lone)
+            tiles = []
+            viewer_ids = list(unrec) or list(lone)
+            for pid in lone:
+                meta = self._meta.get(pid) or self._rows.get(pid) or {}
+                writable = (pid in self._rows
+                            and not (meta.get("pick") or ""))
+                tile = _AutoCullTile(pid, meta, writable, card)
+                tile.view_requested.connect(self._open_viewer)
+                tile.decision_changed.connect(self._on_tile_decision)
+                self._tiles[pid] = tile
+                self._group_by_pid[pid] = viewer_ids
+                tiles.append(tile)
+                self._request_thumb(pid, meta)
+            card.add_tiles(tiles)
+            self._unrec_card = card
+            self.cards_lay.insertWidget(self.cards_lay.count() - 1, card)
+
+    def _request_thumb(self, pid: int, meta: dict):
+        pid = int(pid)
+        tile = self._tiles.get(pid)
+        if tile is None:
+            return
+        fhash = str(meta.get("file_hash") or "")
+        path = str(meta.get("path") or "")
+        if not fhash or not path:
+            tile.thumb_view.set_image(None)
+            return
+        # 完全相同组的多张照片共享同一 file_hash: 同一缩略图只跑一个任务,
+        # 完成时统一回填(也避免并发写同一缓存文件互相干扰)。
+        if fhash in self._thumb_cache:
+            tile.thumb_view.set_image(self._thumb_cache[fhash])
+            return
+        self._thumb_pending.add(pid)
+        self._thumb_pending_fh.setdefault(fhash, [])
+        if pid not in self._thumb_pending_fh[fhash]:
+            self._thumb_pending_fh[fhash].append(pid)
+        if fhash in self._thumb_req:
+            return
+        self._thumb_req.add(fhash)
+        QThreadPool.globalInstance().start(_ThumbJob(
+            self.lib.root, pid, path, fhash, THUMB_SIZE,
+            self._thumb_sig, self._thumb_stop))
+
+    def _thumb_ready(self, pid: int, img):
+        pid = int(pid)
+        meta = self._meta.get(pid) or {}
+        fhash = str(meta.get("file_hash") or "")
+        self._thumb_req.discard(fhash)
+        waiters = self._thumb_pending_fh.pop(fhash, [])
+        if pid not in waiters:
+            waiters.append(pid)
+        for p in waiters:
+            self._thumb_pending.discard(int(p))
+        if self._closing:
+            return
+        pm = None if (img is None or img.isNull()) else QPixmap.fromImage(img)
+        self._thumb_cache[fhash] = pm
+        for p in waiters:
+            tile = self._tiles.get(int(p))
+            if tile is not None:
+                try:
+                    tile.thumb_view.set_image(pm)
+                except RuntimeError:
+                    pass
+
+    def _open_viewer(self, pid: int):
+        """点击缩略图: 复用现有非模态照片查看器看大图(组内左右切换)。"""
+        pid = int(pid)
+        ids = list(self._group_by_pid.get(pid) or [pid])
+        if pid not in ids:
+            ids.insert(0, pid)
+        from .viewer import open_photo_viewer
+        open_photo_viewer(self.lib, self.win, pid, ids, owner=self.win)
+
+    def _on_tile_decision(self, pid: int, value):
+        if getattr(self, "_syncing_tiles", False):
+            return
+        pid = int(pid)
+        if value is None:
+            self._overrides.pop(pid, None)
+        else:
+            self._overrides[pid] = str(value)
+        self._refresh()
+
+    def _suggestion_for(self, pid: int) -> str:
+        p = self._plan or {}
+        if pid in (p.get("keep") or {}):
+            return "keep"
+        if pid in (p.get("reject") or {}):
+            return "reject"
+        if pid in set(int(x) for x in (p.get("unrecognized") or [])):
+            return "unrecognized"
+        return "none"
+
+    def _default_decision(self, pid: int) -> str:
+        p = self._plan or {}
+        if pid in (p.get("keep") or {}):
+            return "keep"
+        if pid in (p.get("reject") or {}):
+            return "reject" if self.dup_chk.isChecked() else "none"
+        if pid in set(int(x) for x in (p.get("unrecognized") or [])):
+            mode = self.unrec_combo.currentData()
+            return mode if mode in ("pending", "reject") else "none"
+        return "none"
+
+    def _state_for(self, pid: int) -> dict:
+        pid = int(pid)
+        meta = self._meta.get(pid) or self._rows.get(pid) or {}
+        pick = meta.get("pick") or ""
+        cand = pid in self._rows
+        override = self._overrides.get(pid)
+        suggestion = self._suggestion_for(pid)
+        writable = cand and pick == ""
+        state = {
+            "pid": pid, "suggestion": suggestion, "override": override,
+            "writable": writable, "locked": not writable,
+            "decision": "none", "manual": override is not None,
+            "badge": "", "color": theme.LABEL_3,
+            "badge_bg": theme.LABEL_3, "badge_fg": "#FFFFFF",
+            "border_w": 2, "locked_text": "",
+        }
+        if not cand:
+            state["locked"] = True
+            if pick == "reject":
+                state.update(badge=t("已标不要", "Rejected"),
+                             color=theme.RED, locked_text=t(
+                                 "已标「不要」（不参与自动预选）",
+                                 "Marked reject (excluded)"))
+            elif int(meta.get("is_video") or 0):
+                state.update(badge=t("视频", "Video"),
+                             locked_text=t("视频（不处理）",
+                                           "Video (untouched)"))
+            else:
+                state.update(badge=t("不参与", "Excluded"),
+                             locked_text=t("不参与自动预选",
+                                           "Not eligible"))
+            return state
+        if pick:
+            state["locked"] = True
+            if pick == "keep":
+                state.update(badge=t("人工保留", "Manual keep"),
+                             color=theme.GREEN, locked_text=t(
+                                 "人工已保留（不覆盖）",
+                                 "Manually kept (kept as is)"))
+            elif pick == "pending":
+                state.update(badge=t("人工待定", "Manual pending"),
+                             color=theme.ORANGE, locked_text=t(
+                                 "人工已待定（不覆盖）",
+                                 "Manually pending (kept as is)"))
+            else:
+                state.update(badge=t("人工标记", "Manual mark"),
+                             color=theme.LABEL_3, locked_text=t(
+                                 "人工已标记（不覆盖）",
+                                 "Manually marked (kept as is)"))
+            return state
+        # 可写入候选
+        decision = override if override is not None \
+            else self._default_decision(pid)
+        state["decision"] = decision
+        if override is not None:
+            if override == "keep":
+                state.update(badge=t("人工保留", "Manual keep"),
+                             color=theme.GREEN, badge_bg=theme.GREEN,
+                             badge_fg="#FFFFFF", border_w=3)
+            elif override == "reject":
+                state.update(badge=t("人工不要", "Manual reject"),
+                             color=theme.RED, badge_bg=theme.RED,
+                             badge_fg="#FFFFFF", border_w=3)
+            elif override == "pending":
+                state.update(badge=t("人工待定", "Manual pending"),
+                             color=theme.ORANGE, badge_bg=theme.ORANGE,
+                             badge_fg="#FFFFFF", border_w=3)
+            else:
+                state.update(badge=t("人工不处理", "Manual leave"),
+                             color=theme.LABEL_3, badge_bg=theme.LABEL_3,
+                             badge_fg="#FFFFFF", border_w=2)
+            return state
+        if suggestion == "keep":
+            state.update(badge=t("建议保留", "Keep suggested"),
+                         color=theme.GREEN, badge_bg=theme.GREEN,
+                         badge_fg="#FFFFFF", border_w=3)
+        elif suggestion == "reject":
+            state.update(badge=t("建议不要", "Reject suggested"),
+                         color=theme.RED, badge_bg=theme.RED,
+                         badge_fg="#FFFFFF", border_w=3)
+        elif suggestion == "unrecognized":
+            if decision == "pending":
+                txt = t("未识别 · 待定", "Unrecognized · pending")
+            elif decision == "reject":
+                txt = t("未识别 · 不要", "Unrecognized · reject")
+            else:
+                txt = t("未识别 · 不处理", "Unrecognized · leave")
+            state.update(badge=txt, color=theme.ORANGE,
+                         badge_bg=theme.ORANGE, badge_fg="#FFFFFF",
+                         border_w=2)
+        else:
+            state.update(badge=t("不处理", "Leave"),
+                         color=theme.LABEL_3, badge_bg=theme.LABEL_3,
+                         badge_fg="#FFFFFF", border_w=2)
+        return state
+
+    def _auto_label(self, pid: int, suggestion: str) -> str:
+        if suggestion == "keep":
+            return t("按建议：保留", "By suggestion: keep")
+        if suggestion == "reject":
+            if self.dup_chk.isChecked():
+                return t("按建议：不要", "By suggestion: reject")
+            return t("按建议：不要（未应用）",
+                     "By suggestion: reject (not applied)")
+        if suggestion == "unrecognized":
+            lbl = self.unrec_combo.currentText()
+            return t(f"未识别：{lbl}", f"Unrecognized: {lbl}")
+        return t("按建议：不处理", "By suggestion: leave")
+
+    def _update_tiles(self):
+        self._syncing_tiles = True
+        try:
+            for pid, tile in self._tiles.items():
+                state = self._state_for(pid)
+                tile.apply_state(state,
+                                 self._auto_label(pid, state["suggestion"]),
+                                 state.get("locked_text") or "")
+        finally:
+            self._syncing_tiles = False
 
     # ---------- 刷新(③④分区数字与按钮) ----------
     @staticmethod
@@ -350,18 +1044,15 @@ class AutoCullDialog(QDialog):
         }
 
     def _bottom_counts(self) -> tuple[int, int, int]:
-        """④底部按钮的 X/Y/Z: 保留 + 不要(勾选的 exact 建议 + 识别不到鸟
-        选「不要」) + 待定(识别不到鸟选「待定」)。"""
+        """④底部按钮的 X/Y/Z: 保留 + 不要 + 待定(按当前勾选/下拉/人工修改
+        计算, 与 _apply 同一口径)。"""
         p = self._plan
         if p is None:
             return 0, 0, 0
-        y = len(p.get("reject") or {}) if self.dup_chk.isChecked() else 0
-        g = len(p.get("unrecognized") or [])
-        mode = self.unrec_combo.currentData()
-        if mode == "reject":
-            y += g
-        z = g if mode == "pending" else 0
-        return len(p.get("keep") or {}), y, z
+        keep, rej, pend = _effective_plan_sets(
+            p, bool(self.dup_chk.isChecked()), self.unrec_combo.currentData(),
+            getattr(self, "_overrides", None) or {})
+        return len(keep), len(rej), len(pend)
 
     def _refresh(self):
         ready = self._plan is not None
@@ -380,14 +1071,15 @@ class AutoCullDialog(QDialog):
         if st["f"] > 0:
             self.dup_chk.setText(t(
                 f"完全相同组的其余照片 {st['f']} 张 → 建议标「不要」"
-                f"（可在查重取舍里逐组复核）",
+                f"（可在下方逐张修改）",
                 f"{st['f']} photos in identical groups → suggest "
-                "\"reject\" (review group by group in Compare & cull)"))
+                "\"reject\" (or change photo by photo below)"))
         self.sim_lab.setVisible(ready and st["b"] > 0)
         if st["b"] > 0:
             self.sim_lab.setText(t(
-                "画面相似组的其余照片不处理，留给你决定。",
-                "Other photos in similar groups stay untouched — your call."))
+                "画面相似组的其余照片不处理，留给你决定（可在下方逐张修改）。",
+                "Other photos in similar groups stay untouched — your call "
+                "(change photo by photo below)."))
         has_unrec = ready and st["g"] > 0
         self.unrec_lab.setVisible(has_unrec)
         self.unrec_row.setVisible(has_unrec)
@@ -422,6 +1114,11 @@ class AutoCullDialog(QDialog):
                 f"不在重复组里的单张照片 {st['s']} 张：不处理。",
                 f"{st['s']} standalone photos (in no duplicate group): "
                 "untouched."))
+        # 缩略图主界面: 有卡片才显示
+        has_cards = bool(self._group_cards or self._unrec_card)
+        self.scroll.setVisible(ready and has_cards)
+        if ready:
+            self._update_tiles()
         # ④底部: 应用按钮文案与可用性(为 0 的项不显示; 全 0 禁用并提示)
         x, y, z = self._bottom_counts()
         seg = []
@@ -439,7 +1136,7 @@ class AutoCullDialog(QDialog):
         any_sugg = bool(ready and (x or y or z))
         self.apply_btn.setEnabled(any_sugg)
         self.empty_lab.setVisible(ready and not any_sugg)
-        self.detail_btn.setEnabled(bool(self._proc_groups))
+        self.detail_btn.setEnabled(bool(self._proc_groups or self._unrec_ids))
 
     # ---------- ⑤ 明细 ----------
     def _show_detail(self):
@@ -482,7 +1179,8 @@ class AutoCullDialog(QDialog):
             rows = g.get("rows") or {}
 
             def nm(pid, _rows=rows):
-                row = self._rows.get(pid) or _rows.get(pid) or {}
+                row = (self._meta.get(pid) or self._rows.get(pid)
+                       or _rows.get(pid) or {})
                 return Path(row.get("path") or "").name or str(pid)
 
             kp = next((p for p, v in (self._plan["keep"] or {}).items()
@@ -509,11 +1207,17 @@ class AutoCullDialog(QDialog):
         lone = sorted(unrec - grouped)      # 未入重复组的识别不到鸟
         if lone:
             names = t("、", ", ").join(
-                Path((self._rows.get(p) or {}).get("path") or "").name
-                or str(p) for p in lone)
+                Path((self._meta.get(p) or self._rows.get(p) or {})
+                     .get("path") or "").name or str(p) for p in lone)
             lines.append(t(
                 f"识别不到鸟（未入重复组，由你选择处理方式）：{names}",
                 f"Unrecognized (not in any group, your call): {names}"))
+        if self._overrides:
+            lines.append(t("　　已人工修改：",
+                           "    Manually changed: ")
+                         + t("、", ", ").join(
+                             f"{Path((self._meta.get(p) or {}).get('path') or '').name or p}"
+                             f"→{v}" for p, v in sorted(self._overrides.items())))
         skipped = int(self._plan.get("skipped_groups") or 0)
         if skipped:
             lines.append(t(
@@ -544,51 +1248,69 @@ class AutoCullDialog(QDialog):
         p = self._plan
         if not p:
             return
-        keep = dict(p.get("keep") or {})
-        rej = dict(p.get("reject") or {}) if self.dup_chk.isChecked() else {}
-        pend = dict(p.get("pending") or {})
-        mode = self.unrec_combo.currentData()
-        if mode == "reject":
-            for pid in p.get("unrecognized") or []:
-                rej[pid] = REASON_UNREC
-        elif mode == "pending":
-            for pid in p.get("unrecognized") or []:
-                pend[pid] = REASON_UNREC
+        keep, rej, pend = _effective_plan_sets(
+            p, bool(self.dup_chk.isChecked()), self.unrec_combo.currentData(),
+            getattr(self, "_overrides", None) or {})
         if not (keep or rej or pend):
             return
-        # 写之前再次复核: 每张此刻仍满足候选条件(rating==0 且 pick=='',
-        # 且非视频/在本机), 不满足的跳过。
-        ids_all = sorted(set(keep) | set(rej) | set(pend))
-        still = set()
-        for r in self.lib.cull_candidates(ids_all):
-            if is_candidate(r):
-                still.add(int(r["id"]))
-        kept = [pid for pid in sorted(keep) if pid in still]
-        rejn = [pid for pid in sorted(rej) if pid in still]
-        pendn = [pid for pid in sorted(pend) if pid in still]
-        if not (kept or rejn or pendn):
-            self.note_lab.setText(t(
-                "没有可应用的建议（这些照片刚被处理过）。",
-                "No suggestions to apply (the photos were just processed)."))
-            self.note_lab.setVisible(True)
-            return
-        # 撤销记录只覆盖真正写入的那批(复核后仍在候选里的 id)
-        ids_all = sorted(set(kept) | set(rejn) | set(pendn))
-        groups: dict[str, list[int]] = {"keep": kept, "pending": pendn,
-                                        "reject": rejn}
-        # C1: keep/pending/reject 三组同一事务原子提交; 失败整体回滚且
-        # 撤销记录与成功提交一致(不留下虚假的撤销步)。
-        mu = MarkUndo.get(self.lib)
-        mu.push_pick(ids_all, "", label=t("自动预选", "Auto preselect"))
+        state = {"mu": None, "ids": [],
+                 "protected": {"skipped": [], "risks": []},
+                 "out": None}
+
+        def _apply_inner():
+            # 写之前再次复核: 每张此刻仍满足可写候选条件(pick=='', 非视频/
+            # 在本机; 第 11 项: 不覆盖人工 pick, 已 reject 不是候选),
+            # 不满足的跳过。
+            ids_now = sorted(set(keep) | set(rej) | set(pend))
+            still = set()
+            for r in self.lib.cull_candidates(ids_now):
+                if is_candidate(r) and not (r.get("pick") or ""):
+                    still.add(int(r["id"]))
+            kept = [pid for pid in sorted(keep) if pid in still]
+            rejn = [pid for pid in sorted(rej) if pid in still]
+            pendn = [pid for pid in sorted(pend) if pid in still]
+            if not (kept or rejn or pendn):
+                return "empty"
+            # 批量拒绝的集合效应保护: 按本批次拟落标后的最终状态模拟,
+            # 只跳过会让某鸟种可用照片归零的 reject; pending/keep 不减少
+            # 可用照片数、不因本规则跳过。一张照片多鸟种按每种分别判断;
+            # 同鸟种多张同批 reject 整体判断跳过其一。
+            if rejn and hasattr(self.lib, "protect_last_usable_rejects"):
+                prot = self.lib.protect_last_usable_rejects(rejn)
+                rejn = [int(x) for x in (prot.get("reject") or [])]
+                state["protected"] = {
+                    "skipped": [int(x) for x in (prot.get("skipped") or [])],
+                    "risks": list(prot.get("risks") or []),
+                }
+            final_ids = sorted(set(kept) | set(rejn) | set(pendn))
+            if final_ids:
+                mu = MarkUndo.get(self.lib)
+                mu.push_pick(final_ids, "",
+                             label=t("自动预选", "Auto preselect"))
+                state["mu"] = mu
+                state["ids"] = final_ids
+                groups: dict[str, list[int]] = {
+                    "keep": kept, "pending": pendn, "reject": rejn}
+                if hasattr(self.lib, "set_pick_groups_atomic"):
+                    self.lib.set_pick_groups_atomic(groups)
+                else:
+                    for tier in ("keep", "pending", "reject"):
+                        if groups[tier]:
+                            self.lib.set_pick(groups[tier], tier)
+            state["out"] = (kept, rejn, pendn)
+            return "ok"
+
+        # C1: 复核/保护/keep+pending+reject 写入同一事务原子提交; 失败
+        # 整体回滚且撤销记录与成功提交一致(不留下虚假的撤销步)。
         try:
-            if hasattr(self.lib, "set_pick_groups_atomic"):
-                self.lib.set_pick_groups_atomic(groups)
+            if hasattr(self.lib, "batch_transaction"):
+                with self.lib.batch_transaction():
+                    outcome = _apply_inner()
             else:
-                for tier in ("keep", "pending", "reject"):
-                    if groups[tier]:
-                        self.lib.set_pick(groups[tier], tier)
+                outcome = _apply_inner()
         except Exception as exc:
-            mu.discard_last(kind="pick", ids=ids_all)
+            if state["mu"] is not None:
+                state["mu"].discard_last(kind="pick", ids=state["ids"])
             try:
                 self.note_lab.setText(t(
                     f"应用自动预选失败：{exc}（未修改任何照片）",
@@ -598,12 +1320,48 @@ class AutoCullDialog(QDialog):
             except Exception:
                 pass
             return
+        if outcome == "empty":
+            self.note_lab.setText(t(
+                "没有可应用的建议（这些照片刚被处理过）。",
+                "No suggestions to apply (the photos were just processed)."))
+            self.note_lab.setVisible(True)
+            return
+        kept, rejn, pendn = state["out"]
         plan = dict(p)
         plan["keep"] = {pid: keep[pid] for pid in kept}
         plan["reject"] = {pid: rej[pid] for pid in rejn}
         plan["pending"] = {pid: pend[pid] for pid in pendn}
         plan["applied"] = {"keep": len(kept), "pending": len(pendn),
                            "reject": len(rejn)}
+        skipped = list(state["protected"]["skipped"])
+        plan["protected_skipped"] = len(skipped)
+        plan["protected_ids"] = skipped
+        plan["protected_risks"] = list(state["protected"]["risks"])
+        if skipped:
+            note = t(f"{len(skipped)} 张被保护照片已跳过，需手动确认",
+                     f"{len(skipped)} protected photo(s) skipped — "
+                     "confirm manually")
+            plan["protected_note"] = note
+            try:
+                self.note_lab.setText(note)
+                self.note_lab.setVisible(True)
+            except Exception:
+                pass
+            try:
+                self.protected_skipped = len(skipped)
+                self.protected_ids = skipped
+                self.protected_note = note
+            except Exception:
+                pass
+            # 汇总提示(非模态, 不逐张弹窗): 主窗口右下角通知一条; 过片
+            # 窗口的状态行也会带上这句(见 cull_dialog._auto_preselect)
+            win = getattr(self, "win", None)
+            if win is not None:
+                try:
+                    from .notify_popup import NotifyPopup
+                    NotifyPopup.show(win, note, ms=6000)
+                except Exception:
+                    pass
         self.plan = plan
         self.accept()
 
@@ -612,6 +1370,12 @@ class AutoCullDialog(QDialog):
         """关闭安全: 后台扫描线程先断开回调再等待(带超时); 超时后线程
         自然收尾(结果信号已断开, emit 也兜 RuntimeError), 不会碰已销毁
         的控件; 引用挂在 _LIVE 由退出清单兜底。"""
+        self._closing = True
+        self._thumb_stop["stop"] = True
+        try:
+            self._thumb_sig.ready.disconnect(self._thumb_ready)
+        except (TypeError, RuntimeError):
+            pass
         w = self._worker
         if w is not None:
             w.stop()

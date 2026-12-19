@@ -35,6 +35,9 @@ mock site_sync._api 覆盖五种场景:
   [24] 分页上限 25（2026-12-19 真实接口实测，DEPLOY_PAGE_SIZE=25）：
        >25 条部署按 25/页多页清理成功；假列表接口按真实约束拒绝
        per_page>25 / page<1（400/8000024），越界页 200+空数组
+  [25] 同步成功后自动写 site_url：接口 aliases/subdomain/自定义域名写入；
+       fallback(项目名拼接)不写；部署失败/接口失败不改写；已有自定义域名
+       site_url 保留不被覆盖；旧 *.pages.dev 地址会被真实网址更新
 注: [2] 首次部署全链的调用顺序断言已按新行为更新——部署前先 GET 项目
 信息(ensure_project)、部署后新增轮询部署详情; 原按调用索引(fa.calls[1])
 的定位改为按调用类型定位。
@@ -660,9 +663,9 @@ def main():
               f'{o["project_url"]}/{o["url_source"]}')
         o = run17({"id": "d3",
                    "url": "https://dep123.birdtrace.pages.dev",
-                   "aliases": ["gallery.example.com"]},
+                   "aliases": ["not a valid alias"]},
                   {"name": proj}, "d3")
-        check("[17c] deployment_url 去掉部署段",
+        check("[17c] deployment_url 去掉部署段(非法 alias 忽略)",
               o["project_url"] == "https://birdtrace.pages.dev"
               and o["url_source"] == "deployment_url",
               f'{o["project_url"]}/{o["url_source"]}')
@@ -671,6 +674,14 @@ def main():
         check("[17d] fallback",
               o["project_url"] == "https://birdtrace.pages.dev"
               and o["url_source"] == "fallback",
+              f'{o["project_url"]}/{o["url_source"]}')
+        o = run17({"id": "d5",
+                   "url": "https://dep123.birdtrace.pages.dev",
+                   "aliases": ["gallery.example.com"]},
+                  {"name": proj, "subdomain": "birdtrace.pages.dev"}, "d5")
+        check("[17e] 自定义域名 alias 优先于 *.pages.dev",
+              o["project_url"] == "https://gallery.example.com"
+              and o["url_source"] == "aliases",
               f'{o["project_url"]}/{o["url_source"]}')
 
     # [18] 轮询期间 cancel_check=True → SyncCancelled
@@ -963,6 +974,131 @@ def main():
               and js24.get("result_info", {}).get("count") == 0
               and js24.get("result_info", {}).get("total_pages") == 2,
               f"(result_info={js24.get('result_info')})")
+
+    # [25] 同步成功后自动写 site_url
+    print("[25] 同步成功自动写入网站地址(接口真实网址)")
+    class SiteLib:
+        def __init__(self, site_url=""):
+            self.store = {}
+            if site_url:
+                self.store["site_url"] = site_url
+            self.writes = []
+
+        def get_setting(self, k, d=""):
+            return self.store.get(k, d)
+
+        def set_setting(self, k, v):
+            self.writes.append((k, v))
+            self.store[k] = v
+
+    def run25(lib_obj, dep_resp=None, proj_resp=None, dep_id="d25",
+              fail_step=None):
+        r = Router()
+        r.add("GET", f"/pages/projects/{proj}",
+              proj_resp or {"name": proj})
+        r.add("GET", "/upload-token", {"jwt": "J"})
+        if fail_step == "api":
+            r.add("POST", "/check-missing",
+                  ss.SyncError("HTTP 500", status=500))
+        else:
+            r.add("POST", "/check-missing", [])
+            r.add("POST", "/upsert-hashes", {})
+            r.add("POST", f"/pages/projects/{proj}/deployments",
+                  dep_resp or {"id": dep_id, "url": "u", "aliases": []})
+            detail = {"id": dep_id,
+                      "latest_stage": {"name": "deploy",
+                                       "status": "failure"}}
+            if fail_step != "deploy_fail":
+                detail = {"id": dep_id,
+                          "latest_stage": {"name": "deploy",
+                                           "status": "success"}}
+            r.add("GET", f"/deployments/{dep_id}", detail)
+        ss._api = r
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "a.html").write_text("<html>A</html>",
+                                             encoding="utf-8")
+            try:
+                with fast_poll():
+                    out = ss.deploy_folder(
+                        acc, tok, proj, Path(td), cleanup=False,
+                        lib=lib_obj)
+                return out, None
+            except Exception as exc:  # noqa: BLE001
+                return None, exc
+
+    fl25a = SiteLib()
+    out25a, err25a = run25(fl25a, dep_resp={
+        "id": "d25", "url": "https://abc123.birdtrace.pages.dev",
+        "aliases": ["https://birdtrace-real.pages.dev"]})
+    check("[25a] 成功把接口 aliases 真实网址写入 site_url",
+          err25a is None
+          and fl25a.store.get("site_url")
+          == "https://birdtrace-real.pages.dev"
+          and out25a.get("site_url_result") == "updated"
+          and fl25a.store.get("site_url") != "https://birdtrace.pages.dev",
+          f"({fl25a.store.get('site_url')})")
+
+    fl25b = SiteLib()
+    out25b, err25b = run25(fl25b, dep_resp={
+        "id": "d25", "url": "u", "aliases": []},
+        proj_resp={"name": proj, "subdomain": "birdtrace-xyz.pages.dev"})
+    check("[25b] 项目名被占加后缀: 写接口 subdomain 而非项目名拼接",
+          err25b is None
+          and fl25b.store.get("site_url") == "https://birdtrace-xyz.pages.dev"
+          and out25b.get("url_source") == "subdomain",
+          f"({fl25b.store.get('site_url')})")
+
+    fl25c = SiteLib()
+    out25c, err25c = run25(fl25c, dep_resp={
+        "id": "d25", "url": "u", "aliases": []},
+        proj_resp={"name": proj})
+    check("[25c] fallback(项目名拼接)不写入 site_url",
+          err25c is None and out25c.get("url_source") == "fallback"
+          and "site_url" not in fl25c.store
+          and out25c.get("site_url_result") == "skipped_no_real_url")
+
+    fl25d = SiteLib("https://birds.example.com")
+    out25d, err25d = run25(fl25d, dep_resp={
+        "id": "d25", "url": "https://abc123.birdtrace.pages.dev",
+        "aliases": ["https://birdtrace.pages.dev"]})
+    check("[25d] 已有自定义域名 site_url 不被覆盖",
+          err25d is None
+          and fl25d.store.get("site_url") == "https://birds.example.com"
+          and out25d.get("site_url_result") == "preserved_custom_domain")
+
+    fl25e = SiteLib()
+    out25e, err25e = run25(fl25e, dep_resp={
+        "id": "d25", "url": "https://abc123.birdtrace.pages.dev",
+        "aliases": ["gallery.example.com"]})
+    check("[25e] 接口返回自定义域名 alias: 作为最终网址写入 site_url",
+          err25e is None
+          and out25e.get("project_url") == "https://gallery.example.com"
+          and fl25e.store.get("site_url") == "https://gallery.example.com",
+          f"({fl25e.store.get('site_url')})")
+
+    fl25f = SiteLib("https://old-birdtrace.pages.dev")
+    out25f, err25f = run25(fl25f, fail_step="deploy_fail")
+    check("[25f] 部署失败: 不改写 site_url",
+          out25f is None and isinstance(err25f, ss.SyncError)
+          and fl25f.store.get("site_url")
+          == "https://old-birdtrace.pages.dev",
+          f"(err={err25f!r})")
+
+    fl25g = SiteLib()
+    out25g, err25g = run25(fl25g, fail_step="api")
+    check("[25g] 接口失败: 不写入 site_url",
+          out25g is None and isinstance(err25g, ss.SyncError)
+          and "site_url" not in fl25g.store,
+          f"(err={err25g!r})")
+
+    fl25h = SiteLib("https://birdtrace.pages.dev")
+    out25h, err25h = run25(fl25h, dep_resp={
+        "id": "d25", "url": "https://abc123.birdtrace.pages.dev",
+        "aliases": ["https://birdtrace-xyz.pages.dev"]})
+    check("[25h] 旧 *.pages.dev 地址被接口真实网址更新",
+          err25h is None
+          and fl25h.store.get("site_url") == "https://birdtrace-xyz.pages.dev",
+          f"({fl25h.store.get('site_url')})")
 
     # 汇总
     print()

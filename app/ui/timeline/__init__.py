@@ -205,8 +205,8 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         act_h.setContentsMargins(0, 0, 0, 0)
         act_h.setSpacing(8)
         self._chips_active = QLabel()
-        self._chips_active.setStyleSheet(
-            f"font-size:12px;color:{theme.ORANGE};background:transparent;")
+        theme.set_inline_style(self._chips_active,
+            f"font-size:{theme.fpx(12)}px;color:{theme.ORANGE};background:transparent;")
         self._chips_active_clear = QPushButton(t("显示全部", "Show all"))
         self._chips_active_clear.setObjectName("Chip")
         self._chips_active_clear.setCursor(Qt.PointingHandCursor)
@@ -221,7 +221,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         foot_h.setContentsMargins(0, 0, 0, 0)
         foot_h.setSpacing(8)
         self._chips_tip = QLabel()
-        self._chips_tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+        theme.set_inline_style(self._chips_tip, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};"
                                       "background:transparent;")
         self._chips_tip.setWordWrap(True)
         self._chips_toggle = QPushButton()
@@ -509,7 +509,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             else:
                 ot.setText(f"📴 {txt}")
             ot.setWordWrap(True)
-            ot.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+            theme.set_inline_style(ot, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
                              "background:transparent;")
             oh.addWidget(ot, 1)
             self._add_content(ob)
@@ -524,7 +524,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                           "are not at their recorded location (moved, renamed, "
                           "deleted, or the paths belong to another computer)."))
             mt.setWordWrap(True)
-            mt.setStyleSheet(f"font-size:13px;color:{theme.ORANGE};"
+            theme.set_inline_style(mt, f"font-size:{theme.fpx(13)}px;color:{theme.ORANGE};"
                              "background:transparent;")
             mh.addWidget(mt, 1)
             rb = QPushButton(t("重新链接…", "Relink…"))
@@ -538,7 +538,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                              "No photos yet · Add your first bird photo on the "
                              "\"Import\" page"))
             empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f"color:{theme.LABEL_2};font-size:15px;padding:60px;")
+            theme.set_inline_style(empty, f"color:{theme.LABEL_2};font-size:{theme.fpx(15)}px;padding:60px;")
             self._add_content(empty)
             self._keep_scroll = 0
             self._tl_sig = self._data_sig()

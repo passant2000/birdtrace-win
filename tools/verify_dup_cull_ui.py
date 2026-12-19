@@ -4,18 +4,20 @@
 夹具库(临时目录自建自删, 不碰真实图库): 标准阈值下恰好 3 组画面相似、
 0 组完全相同——s 族 4 张(shift 0/6/12/18)、m 族 2 张(0/4)、l 族 3 张
 (1.0/1.25/1.5); s 族预置最后一张 pick=reject(「不要」态)。
+D1=A 口径(组内任意一张有 pick 即已处理): 含预置 reject 的 s 组属「已处理」,
+默认「未取舍」视图只剩未标记的 m/l 两组; 截 s 组需切到「已处理」视图。
 
 截图(浅色/深色 × 100%/150%, 每组合 4 张 PNG):
-  grid_{theme}_{scale}.png            s 组网格: 一块蓝色焦点框(选中态)、
-                                      一块变暗红✕(不要态), 底部可见
-                                      「标为不要」按钮与快捷键提示行;
+  grid_{theme}_{scale}.png            s 组(已处理视图)网格: 一块蓝色焦点框
+                                      (选中态)、一块变暗红✕(不要态), 底部
+                                      可见「标为不要」按钮与快捷键提示行;
   cmp2_{theme}_{scale}.png            2 张组的择优对比视图(左最优右挑战者);
   cmp4_{theme}_{scale}.png            4 张组的择优对比视图;
   grid_after_pgdn_{theme}_{scale}.png 对比中按 PgDn 换组后的网格
                                       (R1: 对比已退出、无残留画面)。
 
 用法: .venv/Scripts/python.exe -X utf8 tools/verify_dup_cull_ui.py
-      [--out-dir D:/tmp2/_rc1_fix_evidence/b_dup/shots]
+      [--out-dir data/_accept/dup_ui_shots]
 真 Windows 平台跑(会短暂弹窗); 截图用 widget.grab(), 等待用 QTest.qWait,
 不用嵌套 QEventLoop; QT_SCALE_FACTOR 在 QApplication 创建前设置(子进程)。
 """
@@ -190,8 +192,31 @@ def one(theme: str, scale: str, out_dir: Path) -> int:
             return ok
 
         out_dir.mkdir(parents=True, exist_ok=True)
-        # ---- ① s 组(4 张)网格: 焦点蓝框 + 预置「不要」块 + 底部按钮行 ----
-        g_s = next(g for g in dlg._visible if pids["s0"] in g["ids"])
+
+        def set_stage(idx: int):
+            """切换 未取舍/已处理 分段(按钮点击=真实路径, 触发 _refilter)。"""
+            dlg.seg_stage.buttons[idx].click()
+            QTest.qWait(80)
+
+        def find_group(key: str):
+            return next((g for g in dlg._visible
+                         if pids[key] in g["ids"]), None)
+
+        # D1=A: 默认「未取舍」视图只剩未标记的 m/l 两组; s 组(含 s3 reject)
+        # 属已处理, 不在默认视图里。
+        if (len(dlg._visible) != 2
+                or any(pids["s0"] in g["ids"] for g in dlg._visible)):
+            print("FAIL: D1=A 口径: 默认未取舍视图应只剩 m/l 两组", flush=True)
+            return 1
+        # ---- ① s 组(4 张)网格: 切到「已处理」视图再找 s 组 ----
+        set_stage(1)
+        if dlg._stage != 1:
+            print("FAIL: 未能切到已处理视图", flush=True)
+            return 1
+        g_s = find_group("s0")
+        if g_s is None:
+            print("FAIL: 已处理视图找不到 s 组(含预置 reject)", flush=True)
+            return 1
         dlg._select(dlg._visible.index(g_s))
         if not qwait_tiles(dlg):
             print("FAIL: s 组缩略图未就绪", flush=True)
@@ -199,10 +224,14 @@ def one(theme: str, scale: str, out_dir: Path) -> int:
         QTest.mouseClick(dlg._tiles[0], Qt.LeftButton, Qt.NoModifier,
                          dlg._tiles[0].rect().center())
         QTest.qWait(60)
-        ok1 = grab("grid", "网格: 第1块蓝色焦点框(选中), 第4块变暗红✕(不要), "
-                          "底部「标为不要」按钮与快捷键提示行")
-        # ---- ② 2 张组对比视图 ----
-        g_m = next(g for g in dlg._visible if pids["m0"] in g["ids"])
+        ok1 = grab("grid", "网格(已处理视图): 第1块蓝色焦点框(选中), "
+                          "第4块变暗红✕(不要), 底部「标为不要」按钮与快捷键提示行")
+        # ---- ② 2 张组对比视图(切回默认「未取舍」视图) ----
+        set_stage(0)
+        g_m = find_group("m0")
+        if g_m is None:
+            print("FAIL: 未取舍视图找不到 m 组", flush=True)
+            return 1
         dlg._select(dlg._visible.index(g_m))
         qwait_tiles(dlg)
         if not dlg.cmp_btn.isEnabled():
@@ -214,9 +243,26 @@ def one(theme: str, scale: str, out_dir: Path) -> int:
             return 1
         ok2 = grab("cmp2", "2 张组对比: 左=当前最优(m0) 右=挑战者(m1), "
                            "顶部进度行, 底部退出对比按钮")
-        QTest.keyClick(dlg, Qt.Key_Escape)       # Esc 退出对比
+        # ---- ④ 对比中按 PgDn 换组后的网格(R1: 立刻退出对比) ----
+        # 未取舍视图顺序 m → l: 在 m 组对比中 PgDn → 换到 l 组并退出对比
+        QTest.keyClick(dlg, Qt.Key_PageDown)
         QTest.qWait(60)
-        # ---- ③ 4 张组对比视图 ----
+        if dlg._cmp_on or dlg.gv.stack.currentIndex() != 0:
+            print("FAIL: PgDn 后未退出对比", flush=True)
+            return 1
+        cur_grp = dlg._cur_group()
+        if cur_grp is None or pids["l0"] not in cur_grp["ids"]:
+            print("FAIL: PgDn 后未换到 l 组", flush=True)
+            return 1
+        qwait_tiles(dlg)
+        ok4 = grab("grid_after_pgdn", "对比中按 PgDn → 回到 l 组(3 张)网格"
+                                      "(R1: 对比已退出, 无残留画面)")
+        # ---- ③ 4 张组对比视图(切回「已处理」视图) ----
+        set_stage(1)
+        g_s = find_group("s0")
+        if g_s is None:
+            print("FAIL: 已处理视图找不到 s 组", flush=True)
+            return 1
         dlg._select(dlg._visible.index(g_s))
         qwait_tiles(dlg)
         QTest.keyClick(dlg, Qt.Key_C)
@@ -225,15 +271,8 @@ def one(theme: str, scale: str, out_dir: Path) -> int:
             return 1
         ok3 = grab("cmp4", "4 张组对比: 左最优=第1张 右挑战者=第2张 "
                            "(预置「不要」的第4张不参与)")
-        # ---- ④ 对比中按 PgDn 换组后的网格(R1: 立刻退出对比) ----
-        QTest.keyClick(dlg, Qt.Key_PageDown)
+        QTest.keyClick(dlg, Qt.Key_Escape)       # Esc 退出对比
         QTest.qWait(60)
-        if dlg._cmp_on or dlg.gv.stack.currentIndex() != 0:
-            print("FAIL: PgDn 后未退出对比", flush=True)
-            return 1
-        qwait_tiles(dlg)
-        ok4 = grab("grid_after_pgdn", "对比中按 PgDn → 回到 m 组(2 张)网格"
-                                      "(R1: 对比已退出, 无残留画面)")
         QTest.keyClick(dlg, Qt.Key_Escape)       # 关闭(无改动也安全)
         QTest.qWait(60)
         return 0 if (ok1 and ok2 and ok3 and ok4) else 1
@@ -260,7 +299,7 @@ def one(theme: str, scale: str, out_dir: Path) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir",
-                    default="D:/tmp2/_rc1_fix_evidence/b_dup/shots")
+                    default="data/_accept/dup_ui_shots")
     ap.add_argument("--one", action="store_true")
     ap.add_argument("--theme", default="light", choices=("light", "dark"))
     ap.add_argument("--scale", default="100", choices=("100", "150"))

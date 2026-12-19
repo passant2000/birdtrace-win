@@ -9,9 +9,10 @@
 ⑤ meta 鸟点存在且经纬度/城市正确, 照片挂在对应点上;
 ⑥ 缩略图存在(导入链生成的512px webp, 走 app.media 查);
 ⑦ 照片已复制进库(库内path都落在 <out> 下, 不引用源文件夹);
-⑧ 菜单项可用性随示例库目录存在与否(源码运行兼容
-   packaging/dist/sample_library), 置灰时给「这个包里没有带示例库」;
-⑨ 启动命令拼装正确(源码模式; stub subprocess.Popen, 不真起第二实例)。
+⑧ 侧栏入口已移除(不含「打开示例库」), 底层 _sample_library_dir 目录解析
+   保留(源码运行兼容 packaging/dist/sample_library);
+⑨ 底层 open_sample_library 启动命令拼装正确(直接调用; stub subprocess.Popen,
+   不真起第二实例)。
 
 自包含: 全部产物放 data/_sample_library/, 结束整个删除; 真实窗口平台跑
 (不设QT_QPA_PLATFORM), 过程中会短暂弹窗; 不跑模型。
@@ -212,8 +213,8 @@ def check_library():
 
 
 def check_menu(app):
-    """[8][9] 菜单项可用状态与启动命令(真实主窗口; Popen打桩)。"""
-    print("[8] 菜单项可用性随示例库目录存在与否")
+    """[8][9] 侧栏入口移除与底层启动命令(真实主窗口; Popen打桩)。"""
+    print("[8] 侧栏无示例库入口 / 底层目录解析随存在与否")
     from app.controller import AppController
     from app.ui.main_window import MainWindow, _sample_library_dir
 
@@ -235,15 +236,11 @@ def check_menu(app):
         win1.show()
         app.processEvents()
         keys = list(win1._nav_buttons.keys())
-        check("sample" in keys and "help" in keys,
-              "导航里有「打开示例库」项")
-        check(keys.index("sample") == keys.index("help") + 1,
-              "「打开示例库」紧跟「帮助」下方")
-        btn = win1._nav_buttons["sample"]
-        check(btn.text() == "打开示例库", f"文案 (得{btn.text()!r})")
-        check(not btn.isEnabled(), "包里没带示例库目录时置灰")
-        check(btn.toolTip() == "这个包里没有带示例库",
-              f"置灰提示 (得{btn.toolTip()!r})")
+        check("sample" not in keys and "help" in keys,
+              "侧栏不含「打开示例库」项")
+        check(all("示例库" not in b.text()
+                  for b in win1._nav_buttons.values()),
+              "侧栏按钮文案无「示例库」")
         check(_sample_library_dir() is None, "目录解析=无")
         win1.close()
         app.processEvents()
@@ -253,22 +250,22 @@ def check_menu(app):
         win2 = MainWindow(ui_lib, PROJ / "assets")
         win2.show()
         app.processEvents()
-        btn2 = win2._nav_buttons["sample"]
-        check(btn2.isEnabled(), "目录存在(packaging/dist/sample_library)时可用")
+        keys2 = list(win2._nav_buttons.keys())
+        check("sample" not in keys2,
+              "目录存在时侧栏仍不出现「打开示例库」")
         check(_sample_library_dir() == mk,
               f"源码运行识别构建产物目录 (得{_sample_library_dir()})")
-        check(not btn2.toolTip(), "可用时没有置灰提示")
 
         print("[9] 启动命令拼装(源码模式, Popen打桩不真起第二实例)")
         calls = []
         orig = subprocess.Popen
         subprocess.Popen = lambda cmd, **kw: calls.append((cmd, kw))
         try:
-            btn2.click()
+            win2.open_sample_library()
             app.processEvents()
         finally:
             subprocess.Popen = orig
-        check(len(calls) == 1, f"点击只发起一次进程 (得{len(calls)}次)")
+        check(len(calls) == 1, f"调用只发起一次进程 (得{len(calls)}次)")
         if calls:
             cmd, kw = calls[0]
             check(cmd == [sys.executable, "-X", "utf8", "-m", "app.main",

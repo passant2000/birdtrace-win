@@ -1,20 +1,25 @@
 # -*- coding: utf-8 -*-
-"""自动预选验证(2026-12-19 重做后): 纯逻辑层自测, 不启动界面(UI 层另见
-tools/verify_auto_cull_dialog.py, 真实窗口)。覆盖:
-· is_candidate 口径: rating/pick/is_video/missing 过滤(已有星级/标记的
-  照片不是候选);
-· find_candidate_groups: 组内候选 ≥2 处理 / 恰 1 跳过 / 0 丢弃;
+"""自动预选验证(2026-12-19 重做 + 第 11 项已评价照片预选): 纯逻辑层
+自测, 不启动界面(UI 层另见 tools/verify_auto_cull_dialog.py, 真实窗口)。覆盖:
+· is_candidate 口径(第 11 项扩展): 非视频/原图在本机/未标「不要」的照片
+  都是候选——已评星(rating>0)与人工 keep/pending 标记也参与; 已 reject
+  绝不重新进入候选; is_auto_writable 只允许 pick=='' 的候选被自动写入;
+· find_candidate_groups: 组内候选 ≥2 处理 / 恰 1 跳过 / 0 丢弃; 已评星
+  成员计入候选; 已 reject 成员不计入候选;
 · plan_auto_cull: exact 组建议保留=最早导入(added_at 最小, 并列取小 id)
-  且其余候选进 reject(exact_dup); similar 组只给一张 keep(星级>美学>
-  拍摄时间的优先级各至少一例)、其余候选不出现在任何写入集合; keep 不是
-  候选且 pick=reject → manual(keep_rejected) 且整组零写入; keep 不是候选
-  且 pick 为 ''/keep → 照常处理且没有给它写保留; similar 组候选全无星级
-  无美学 → manual(no_scores); exact 组全无评分照常; 识别不到鸟 →
-  unrecognized 且没有任何自动写入; 单张候选 → singles 计数零写入;
-  确定性(乱序两次一致);
+  且其余可写候选进 reject(exact_dup); similar 组只给一张 keep(星级>美学>
+  拍摄时间的优先级各至少一例)、其余候选不出现在任何写入集合; keep 已被
+  标 reject → manual(keep_rejected) 且整组零写入; keep 是人工 keep/pending
+  候选 → 不覆盖、不写保留、其余可写候选照常; 组内人工已标 keep/pending
+  的候选不被建议不要覆盖; 人工星级不改(plan 不产出 rating 写入);
+  similar 组候选全无星级无美学 → manual(no_scores); 有已评星成员则不再
+  no_scores; exact 组全无评分照常; 识别不到鸟 → unrecognized 且没有任何
+  自动写入(即使有星级); 单张候选 → singles 计数零写入; 确定性(乱序两次
+  一致); 自动建议只产出 pick 集合、源码不调用删除/评分写入等接口;
 · 与真实查重管线的一致性: 临时库上 find_duplicates + load_duplicate_
   groups + find_candidate_groups + plan 的 keep 与 dup_rules.suggest_keep
-  同一张; 已有星级/标记的照片不在候选、不在任何写入;
+  同一张; 已评星/人工标记的候选参与建议但原星级/原人工 pick 原样,
+  已 reject 不在候选、不在任何写入;
 · 纯函数: 模块不 import Qt(源码无 PySide6); 不写库(只读检查);
 · MarkUndo: push_pick(label=「自动预选」) 整批一步撤销还原。
 
@@ -87,38 +92,62 @@ def written_ids(plan):
 
 # ---------- [A] is_candidate / find_candidate_groups ----------
 def test_candidate_filter():
-    from app.core.auto_cull import find_candidate_groups, is_candidate
+    from app.core.auto_cull import (find_candidate_groups, is_auto_writable,
+                                    is_candidate)
 
-    print("[A] is_candidate 口径 / find_candidate_groups 筛选")
+    print("[A] is_candidate 口径(第 11 项) / is_auto_writable / 组筛选")
     check(is_candidate({"rating": 0, "pick": "", "is_video": 0,
                         "missing": 0}), "全空的行是候选")
-    check(not is_candidate({"rating": 3, "pick": "", "is_video": 0,
-                            "missing": 0}), "已有星级 → 不是候选")
-    check(not is_candidate({"rating": 0, "pick": "keep", "is_video": 0,
-                            "missing": 0}), "已有保留标记 → 不是候选")
+    check(is_candidate({"rating": 3, "pick": "", "is_video": 0,
+                        "missing": 0}),
+          "已有星级 → 仍参与候选(第 11 项扩展)")
+    check(is_candidate({"rating": 0, "pick": "keep", "is_video": 0,
+                        "missing": 0}), "人工保留标记 → 参与候选(不覆盖)")
+    check(is_candidate({"rating": 0, "pick": "pending", "is_video": 0,
+                        "missing": 0}), "人工待定标记 → 参与候选(不覆盖)")
     check(not is_candidate({"rating": 0, "pick": "reject", "is_video": 0,
-                            "missing": 0}), "已有不要标记 → 不是候选")
-    check(not is_candidate({"rating": 0, "pick": "pending", "is_video": 0,
-                            "missing": 0}), "已有待定标记 → 不是候选")
+                            "missing": 0}), "已标「不要」→ 不是候选")
+    check(not is_candidate({"rating": 4, "pick": "reject", "is_video": 0,
+                            "missing": 0}),
+          "已评星但标「不要」→ 不得重新进入候选")
     check(not is_candidate({"rating": 0, "pick": "", "is_video": 1,
                             "missing": 0}), "视频 → 不是候选")
     check(not is_candidate({"rating": 0, "pick": "", "is_video": 0,
                             "missing": 1}), "原图不在本机 → 不是候选")
+    check(not is_candidate({"rating": 3, "pick": "keep", "is_video": 1,
+                            "missing": 0}), "视频即使有星级/标记也不是候选")
     check(is_candidate({"rating": None, "pick": None, "is_video": None,
                         "missing": None}), "NULL 字段按 0/'' 处理")
 
+    check(is_auto_writable({"rating": 3, "pick": "", "is_video": 0,
+                            "missing": 0}), "已评星且 pick 为空 → 可自动写")
+    check(not is_auto_writable({"rating": 3, "pick": "keep", "is_video": 0,
+                                "missing": 0}), "人工保留 → 不可自动写")
+    check(not is_auto_writable({"rating": 0, "pick": "pending",
+                                "is_video": 0, "missing": 0}),
+          "人工待定 → 不可自动写")
+    check(not is_auto_writable({"rating": 0, "pick": "reject",
+                                "is_video": 0, "missing": 0}),
+          "已标不要 → 不可自动写")
+
     g3 = exact_group([1, 2, 3], {1: row(1), 2: row(2), 3: row(3)})
-    g1 = exact_group([7, 8], {7: row(7), 8: row(8, rating=4)})   # 8 有星级
-    g0 = exact_group([9, 10], {9: row(9), 10: row(10)})          # 0 候选
-    picked = find_candidate_groups({1, 2, 7}, [g3, g1, g0])
-    check([g["key"] for g in picked["process"]] == [g3["key"]],
-          "候选 ≥2 的组进 process")
-    check([g["key"] for g in picked["skip"]] == [g1["key"]],
-          "恰 1 候选的组进 skip(留给查重取舍窗口)")
+    # 8 有星级但 pick='' → 第 11 项起计入候选, 与 7 共 2 张 → process
+    g1 = exact_group([7, 8], {7: row(7), 8: row(8, rating=4)})
+    # 11 已被标「不要」→ 不是候选, 只剩 10 一张 → skip
+    g_skip = exact_group([10, 11], {10: row(10),
+                                    11: row(11, pick="reject")})
+    g0 = exact_group([9, 12], {9: row(9), 12: row(12)})          # 0 候选
+    picked = find_candidate_groups({1, 2, 7, 8, 10}, [g3, g1, g_skip,
+                                                      g0])
+    check([g["key"] for g in picked["process"]] == [g3["key"], g1["key"]],
+          "候选 ≥2 的组进 process(已评星成员计入候选)")
+    check([g["key"] for g in picked["skip"]] == [g_skip["key"]],
+          "恰 1 候选的组进 skip(已 reject 不计入候选, 留给查重取舍)")
     check(g0 not in picked["process"] and g0 not in picked["skip"],
           "0 候选的组不返回")
-    check(all(g is g3 or g is g1 for g in picked["process"]
-              + picked["skip"]), "原组 dict 原样透传(不改组)")
+    check(all(g is g3 or g is g1 or g is g_skip
+              for g in picked["process"] + picked["skip"]),
+          "原组 dict 原样透传(不改组)")
     check(find_candidate_groups(set(), [g3]) == {"process": [], "skip": []},
           "空候选集 → 全部不返回")
 
@@ -165,21 +194,39 @@ def test_plan_exact():
           f"exact 全无评分照常 keep+reject (got keep={p['keep']} "
           f"reject={p['reject']} manual={p['manual']})")
 
+    # 第 11 项: 已评星成员参与 exact 组(最早导入的已评星照建议保留;
+    # 其余已评星候选建议不要); plan 不产出 rating 写入、原星级不改
+    rows = {1: row(1, rating=3, added_at="2026-12-01 09:00:00"),
+            2: row(2, added_at="2026-12-02 09:00:00"),
+            3: row(3, rating=2, added_at="2026-12-03 09:00:00")}
+    g = exact_group([1, 2, 3], rows)
+    cands = {1: cand(1, rating=3), 2: cand(2), 3: cand(3, rating=2)}
+    p = plan_auto_cull(cands, [g])
+    check(p["keep"] == {1: REASON_EXACT_KEEP}
+          and p["reject"] == {2: REASON_EXACT_DUP, 3: REASON_EXACT_DUP},
+          f"已评星候选参与 exact 建议 (got keep={p['keep']} "
+          f"reject={p['reject']})")
+    check("rating" not in p and "ratings" not in p,
+          "plan 只有 pick 建议集合, 没有 rating 写入(原人工星级不改)")
+
 
 def test_plan_similar():
     from app.core.auto_cull import (REASON_SIMILAR_KEEP, plan_auto_cull)
 
     print("[B2] similar 组: 只一张 keep(星级>美学>拍摄时间), 其余零写入")
-    # ① 星级优先: 3★ 的那张是建议保留(它不是候选 → 不写入, 整组零写入)
+    # ① 星级优先: 3★ 的那张是建议保留(第 11 项: 已评星也是候选 → 写入)
     rows = {1: row(1, rating=0, aes=9.0, taken_at="2026-12-01 08:00:00"),
             2: row(2, rating=3, aes=1.0, taken_at="2026-12-01 08:05:00"),
             3: row(3, rating=0, aes=9.0, taken_at="2026-12-01 08:02:00")}
     g = sim_group([1, 2, 3], rows)
     check(g["keep"] == 2, "星级优先: 组建议保留=3★ 那张")
-    cands = {1: cand(1, aes=9.0), 3: cand(3, aes=9.0)}   # 2★ 有星级非候选
+    cands = {1: cand(1, aes=9.0), 2: cand(2, aes=1.0, rating=3),
+             3: cand(3, aes=9.0)}       # 第 11 项: 已评星照片参与候选
     p = plan_auto_cull(cands, [g])
-    check(p["keep"] == {} and p["reject"] == {} and p["pending"] == {},
-          "keep 不是候选(pick='') → 照常处理且没有写保留, 其余不淘汰")
+    check(p["keep"] == {2: REASON_SIMILAR_KEEP},
+          f"已评星候选被建议保留 (got {p['keep']})")
+    check(written_ids(p) == {2},
+          "其余候选不出现在任何写入集合(不自动淘汰)")
     check(p["groups"] == {"exact": 0, "similar": 1} and p["manual"] == [],
           "similar 组计数=1, 无 manual")
 
@@ -209,19 +256,33 @@ def test_plan_similar():
     check(p["keep"] == {2: REASON_SIMILAR_KEEP} and written_ids(p) == {2},
           "时间优先: keep=拍摄最早, 其余候选零写入")
 
+    # ④ similar 组里人工已标 keep/pending 的候选: 参与分组但不被覆盖
+    rows = {1: row(1, aes=6.0, pick="keep"),
+            2: row(2, aes=9.0),
+            3: row(3, aes=8.0, pick="pending")}
+    g = sim_group([1, 2, 3], rows)
+    cands = {1: cand(1, aes=6.0, pick="keep"), 2: cand(2, aes=9.0),
+             3: cand(3, aes=8.0, pick="pending")}
+    p = plan_auto_cull(cands, [g])
+    check(g["keep"] == 2 and p["keep"] == {2: REASON_SIMILAR_KEEP}
+          and written_ids(p) == {2},
+          f"人工 keep/pending 候选不被覆盖 (got keep={p['keep']} "
+          f"written={written_ids(p)})")
+    check(p["manual"] == [], "人工标记候选照常处理不转 manual")
+
 
 def test_plan_keep_not_candidate():
     from app.core.auto_cull import (REASON_EXACT_DUP, WHY_KEEP_REJECTED,
                                     plan_auto_cull)
 
-    print("[B3] keep 不是候选: reject → keep_rejected; ''/keep → 照常")
+    print("[B3] keep 被标不要 → keep_rejected; 人工 keep/pending → 不覆盖")
     # exact 组, 建议保留那张已被标「不要」→ 整组零写入, manual(keep_rejected)
     rows = {1: row(1, added_at="2026-12-01 09:00:00", pick="reject"),
             2: row(2, added_at="2026-12-02 09:00:00"),
             3: row(3, added_at="2026-12-03 09:00:00")}
     g = exact_group([1, 2, 3], rows)
     check(g["keep"] == 1, "建议保留=最早导入(那张已被标不要)")
-    cands = {2: cand(2), 3: cand(3)}     # 1 已标记, 不在候选
+    cands = {2: cand(2), 3: cand(3)}     # 1 已标记 reject, 不是候选
     p = plan_auto_cull(cands, [g])
     check(p["manual"] == [{"ids": [2, 3], "why": WHY_KEEP_REJECTED}],
           f"manual(keep_rejected) 且 ids=组内候选 (got {p['manual']})")
@@ -239,24 +300,53 @@ def test_plan_keep_not_candidate():
     check(p["manual"] and p["manual"][0]["why"] == WHY_KEEP_REJECTED
           and not written_ids(p), "similar 组 keep 被标不要 → 整组零写入")
 
-    # keep 不是候选但 pick=''(只打了星级) → exact 照常: 其余候选进 reject
-    rows = {1: row(1, rating=4, added_at="2026-12-01 09:00:00"),
+    # 第 11 项: keep 是已评星候选但已有人工 pick='keep' → 不覆盖, 也不写
+    # 保留; 其余空 pick 的候选照常建议不要
+    rows = {1: row(1, rating=4, pick="keep",
+                   added_at="2026-12-01 09:00:00"),
             2: row(2, added_at="2026-12-02 09:00:00"),
             3: row(3, added_at="2026-12-03 09:00:00")}
     g = exact_group([1, 2, 3], rows)
-    check(g["keep"] == 1 and g["rows"][1]["pick"] == "",
-          "建议保留=最早导入(它有星级但没标记)")
-    p = plan_auto_cull({2: cand(2), 3: cand(3)}, [g])
+    check(g["keep"] == 1, "建议保留=最早导入(已评星且人工保留)")
+    p = plan_auto_cull({1: cand(1, rating=4, pick="keep"), 2: cand(2),
+                        3: cand(3)}, [g])
     check(p["keep"] == {} and p["reject"] == {2: REASON_EXACT_DUP,
                                               3: REASON_EXACT_DUP}
           and p["manual"] == [],
-          "keep 有星级未标记 → 照常处理: 没给它写保留, 其余候选建议不要")
+          f"keep 人工保留 → 不覆盖不写保留, 其余空 pick 候选建议不要 "
+          f"(got keep={p['keep']} reject={p['reject']} manual={p['manual']})")
 
-    # keep 不是候选且 pick=keep(已有保留标记) → 照常处理, 无 keep 写入
+    # keep 人工待定 → 同样不覆盖, 其余空 pick 候选建议不要
+    rows = {1: row(1, rating=2, pick="pending",
+                   added_at="2026-12-01 09:00:00"),
+            2: row(2, added_at="2026-12-02 09:00:00")}
+    g = exact_group([1, 2], rows)
+    p = plan_auto_cull({1: cand(1, rating=2, pick="pending"),
+                        2: cand(2)}, [g])
+    check(p["keep"] == {} and p["reject"] == {2: REASON_EXACT_DUP},
+          f"keep 人工待定 → 不覆盖, 其余建议不要 (got {p['keep']}/"
+          f"{p['reject']})")
+
+    # exact 组里非 keep 的成员已有人工 keep/pending → 不被建议不要覆盖
+    rows = {1: row(1, added_at="2026-12-01 09:00:00"),
+            2: row(2, pick="pending", added_at="2026-12-02 09:00:00"),
+            3: row(3, pick="keep", added_at="2026-12-03 09:00:00"),
+            4: row(4, rating=3, added_at="2026-12-04 09:00:00")}
+    g = exact_group([1, 2, 3, 4], rows)
+    p = plan_auto_cull({1: cand(1), 2: cand(2, pick="pending"),
+                        3: cand(3, pick="keep"), 4: cand(4, rating=3)}, [g])
+    check(g["keep"] == 1 and p["keep"] == {1: "exact_earliest"}
+          and p["reject"] == {4: REASON_EXACT_DUP},
+          f"人工 keep/pending 成员不被建议不要 (got keep={p['keep']} "
+          f"reject={p['reject']})")
+
+    # similar 组 keep 已有人工保留标记 → 不写保留, 其余不动
     rows = {1: row(1, pick="keep", aes=9.0), 2: row(2, aes=8.0)}
     g = sim_group([1, 2], rows)
-    p = plan_auto_cull({2: cand(2, aes=8.0)}, [g])
-    check(p["keep"] == {} and p["reject"] == {} and p["manual"] == [],
+    p = plan_auto_cull({1: cand(1, aes=9.0, pick="keep"),
+                        2: cand(2, aes=8.0)}, [g])
+    check(g["keep"] == 1 and p["keep"] == {} and p["reject"] == {}
+          and p["manual"] == [],
           "keep 已被标保留 → 照常处理(无需写保留), similar 其余不动")
 
 
@@ -279,6 +369,17 @@ def test_plan_manual_no_scores():
     check(p2["manual"] == [] and len(p2["keep"]) == 1
           and written_ids(p2) == set(p2["keep"]),
           "有一个候选有美学分 → 照常只建议保留一张")
+    # 第 11 项: 组内有已评星候选(有星级) → 同样有依据, 不再 no_scores
+    rows_r = {1: row(1, rating=3, aes=None), 2: row(2, aes=None),
+              3: row(3, aes=None)}
+    g_r = sim_group([1, 2, 3], rows_r)
+    cands_r = {1: cand(1, rating=3, aes=None), 2: cand(2, aes=None),
+               3: cand(3, aes=None)}
+    p_r = plan_auto_cull(cands_r, [g_r])
+    check(g_r["keep"] == 1 and p_r["manual"] == []
+          and p_r["keep"] == {1: "similar_best"},
+          f"已评星候选提供评分依据 → 照常建议保留 (got keep={p_r['keep']} "
+          f"manual={p_r['manual']})")
     # exact 组不受 no_scores 影响(见 B1 末例), 这里只确认组计数口径
     p3 = plan_auto_cull(cands, [])
     check(p3["manual"] == [] and p3["groups"] == {"exact": 0, "similar": 0}
@@ -342,6 +443,11 @@ def test_plan_unrecognized_and_singles():
     check(p3["unrecognized"] == [5] and p3["singles"] == 0
           and not written_ids(p3),
           "识别不到鸟的单张计 unrecognized, 不计 singles")
+    # 第 11 项: 已评星但识别不到鸟 → 仍单列 unrecognized, 零自动写入
+    p5 = plan_auto_cull({6: cand(6, species="", rating=4),
+                         7: cand(7, species="", pick="keep")}, [])
+    check(p5["unrecognized"] == [6, 7] and not written_ids(p5),
+          "已评星/人工标记的识别不到鸟仍单列且零自动写入")
 
 
 def test_plan_misc():
@@ -476,6 +582,9 @@ def test_fixture_pipeline():
         for k in ("ex_a", "ex_b", "ex_c"):
             lib.add_records(pids[k], [{"species_code": code,
                                        "confidence": 0.9}])
+        # 第 11 项: ex_b 已评星(3★, pick=''), ex_c 人工保留(pick='keep')
+        lib.set_rating([pids["ex_b"]], 3)
+        lib.set_pick([pids["ex_c"]], "keep")
         # similar 组: 同月哈希接近(美学最高者保留), 距离用 16 位 hex 直接定;
         # 文件内容逐张微移保证 file_hash 不同(否则会进 exact 层)
         h_sim = ("00000000000000ff", "00000000000000f0", "000000000000000f")
@@ -485,7 +594,10 @@ def test_fixture_pipeline():
                           phash=h_sim[1], aes=8.5)
         pids["s_c"] = add(make("s", lambda: green(2)), dt="2026-12-05 08:02:00",
                           phash=h_sim[2], aes=None)
-        # 单张 + 识别不到鸟 + 已有星级 + 已有标记(后两张不是候选);
+        # s_b 已评星(4★, pick=''), s_c 人工待定(pick='pending')
+        lib.set_rating([pids["s_b"]], 4)
+        lib.set_pick([pids["s_c"]], "pending")
+        # 单张 + 识别不到鸟 + 已有星级 + 已有标记(最后一张 reject 不是候选);
         # 内容逐张微移保证 file_hash 互不相同(否则会凑成 exact 组)
         pids["solo"] = add(make("u", lambda: gray(0)), dt="2026-12-06 08:00:00",
                            phash="5555555555555555")
@@ -504,9 +616,9 @@ def test_fixture_pipeline():
 
         res = lib.find_duplicates(similar_threshold=8)
         groups = load_duplicate_groups(lib, res)
-        picked = find_candidate_groups({pids[k] for k in
-                                        ("ex_a", "ex_b", "ex_c", "s_a",
-                                         "s_b", "s_c", "solo", "unrec")},
+        candidate_names = ("ex_a", "ex_b", "ex_c", "s_a", "s_b", "s_c",
+                           "solo", "unrec", "rated")
+        picked = find_candidate_groups({pids[k] for k in candidate_names},
                                        groups)
         check(len(picked["process"]) == 2 and len(picked["skip"]) == 0,
               f"被处理 2 组(exact+similar), 无跳过 (got {len(picked['process'])}"
@@ -517,46 +629,71 @@ def test_fixture_pipeline():
                                       pids["ex_c"]}
               and g_exact["keep"] == pids["ex_a"],
               "exact 组建议保留=最早导入那张")
-        check(g_sim["keep"] == pids["s_b"], "similar 组建议保留=美学最高")
-        # 候选口径与对话框一致: rating/pick/is_video/missing 过滤
+        check(g_sim["keep"] == pids["s_b"], "similar 组建议保留=已评星/美学最高")
+        # 候选口径与对话框一致(第 11 项): 非视频/本机/未 reject;
+        # 已评星与人工 keep/pending 都参与, 已 reject 不在候选
         cand_rows = {}
         for r in lib.cull_candidates(list(pids.values())):
             if is_candidate(r):
                 cand_rows[int(r["id"])] = r
-        check(set(cand_rows) == {pids[k] for k in
-                                 ("ex_a", "ex_b", "ex_c", "s_a", "s_b",
-                                  "s_c", "solo", "unrec")},
-              "候选=未打星未标记的 8 张(已有星级/标记的两张不在候选)")
+        check(set(cand_rows) == {pids[k] for k in candidate_names},
+              "候选=9 张(含已评星/人工 keep/pending; 已 reject 不在候选)")
+        check(pids["marked"] not in cand_rows,
+              "已 reject 照片不得重新进入自动处理候选")
         plan = plan_auto_cull(
-            {pid: {"id": pid, "species_code": cand_rows[pid]["species_code"] or "",
+            {pid: {"id": pid,
+                   "species_code": cand_rows[pid]["species_code"] or "",
                    "aesthetic": cand_rows[pid]["aesthetic"],
-                   "rating": 0, "pick": ""} for pid in cand_rows},
+                   "rating": int(cand_rows[pid]["rating"] or 0),
+                   "pick": cand_rows[pid]["pick"] or ""}
+             for pid in cand_rows},
             picked["process"])
         plan["skipped_groups"] = len(picked["skip"])
         check(plan["keep"] == {pids["ex_a"]: REASON_EXACT_KEEP,
                                pids["s_b"]: REASON_SIMILAR_KEEP},
               f"plan keep 与 dup_rules 建议一致 (got {plan['keep']})")
-        check(plan["reject"] == {pids["ex_b"]: REASON_EXACT_DUP,
-                                 pids["ex_c"]: REASON_EXACT_DUP},
-              f"exact 组其余候选进 reject (got {plan['reject']})")
+        check(plan["reject"] == {pids["ex_b"]: REASON_EXACT_DUP},
+              f"exact 组其余可写候选进 reject; 人工保留 ex_c 不覆盖 "
+              f"(got {plan['reject']})")
+        check(pids["ex_c"] not in written_ids(plan)
+              and pids["s_c"] not in written_ids(plan)
+              and pids["rated"] not in written_ids(plan),
+              "人工 keep/pending 与单张已评星不在任何写入里")
         check(plan["unrecognized"] == [pids["unrec"]]
               and pids["unrec"] not in written_ids(plan),
               "识别不到鸟单列且零自动写入")
-        check(plan["singles"] == 1 and plan["singles"] and
-              written_ids(plan).isdisjoint({pids["solo"]}),
-              "单张计 singles, 零写入")
+        check(plan["singles"] == 2 and
+              written_ids(plan).isdisjoint({pids["solo"], pids["rated"]}),
+              "单张(solo + 已评星 rated)计 singles=2, 零写入")
         rated = lib.conn.execute(
             "SELECT rating, pick FROM photos WHERE id=?",
             (pids["rated"],)).fetchone()
+        ex_b = lib.conn.execute(
+            "SELECT rating, pick FROM photos WHERE id=?",
+            (pids["ex_b"],)).fetchone()
+        s_b = lib.conn.execute(
+            "SELECT rating, pick FROM photos WHERE id=?",
+            (pids["s_b"],)).fetchone()
+        ex_c = lib.conn.execute(
+            "SELECT rating, pick FROM photos WHERE id=?",
+            (pids["ex_c"],)).fetchone()
+        s_c = lib.conn.execute(
+            "SELECT rating, pick FROM photos WHERE id=?",
+            (pids["s_c"],)).fetchone()
         marked = lib.conn.execute(
             "SELECT rating, pick FROM photos WHERE id=?",
             (pids["marked"],)).fetchone()
         check(int(rated["rating"]) == 4 and not (rated["pick"] or "")
+              and int(ex_b["rating"]) == 3
+              and int(s_b["rating"]) == 4
+              and (ex_c["pick"] or "") == "keep"
+              and (s_c["pick"] or "") == "pending"
               and (marked["pick"] or "") == "reject",
-              "已有星级/标记的照片不在任何写入里(值原样)")
+              "已评星/人工标记/已 reject 的原值保持原样")
         check(int(lib.conn.execute(
             "SELECT COUNT(*) c FROM photos WHERE rating<>0 OR pick<>''"
-        ).fetchone()["c"]) == 2, "纯逻辑 plan 不写库(库里标记只有预置 2 张)")
+        ).fetchone()["c"]) == 6,
+              "纯逻辑 plan 不写库(库里预置标记 6 张原样)")
     finally:
         try:
             lib.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -572,6 +709,10 @@ def test_pure_and_undo():
     check("PySide6" not in src and "QtWidgets" not in src
           and "QtCore" not in src,
           "auto_cull.py 源码无 Qt 导入(纯函数)")
+    bad_calls = ("remove_photo", "DELETE FROM", "UPDATE photos",
+                 "set_rating", "export_", "publish")
+    check(not any(b in src for b in bad_calls),
+          "自动建议只产出 pick 集合: 源码无删除/评分写入/发布接口调用")
     import app.core.auto_cull as m
     check(not any(v is not None and type(v).__name__.startswith("Q")
                   for v in vars(m).values()),

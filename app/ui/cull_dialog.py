@@ -92,15 +92,15 @@ class CullDialog(QDialog):
         top = QHBoxLayout()
         top.setSpacing(12)
         self.pos_lab = QLabel("")
-        self.pos_lab.setStyleSheet("font-size:15px;font-weight:600;"
+        theme.set_inline_style(self.pos_lab, f"font-size:{theme.fpx(15)}px;font-weight:600;"
                                    "background:transparent;")
         top.addWidget(self.pos_lab)
         self.sp_lab = QLabel("")
-        self.sp_lab.setStyleSheet(f"color:{theme.LABEL};font-size:15px;"
+        theme.set_inline_style(self.sp_lab, f"color:{theme.LABEL};font-size:{theme.fpx(15)}px;"
                                   "font-weight:600;background:transparent;")
         top.addWidget(self.sp_lab)
         self.conf_lab = QLabel("")
-        self.conf_lab.setStyleSheet(f"color:{theme.LABEL_3};font-size:13px;"
+        theme.set_inline_style(self.conf_lab, f"color:{theme.LABEL_3};font-size:{theme.fpx(13)}px;"
                                     "background:transparent;")
         top.addWidget(self.conf_lab)
         top.addStretch(1)
@@ -190,6 +190,24 @@ class CullDialog(QDialog):
                                      "Clear rating (shortcut 0)"))
         self.star_clear.clicked.connect(lambda: self._set_rating(0))
         act_row.addWidget(self.star_clear)
+        # 建议星(SuperPicky V2, D8): 星级旁灰色, 不写 rating; 采纳只写 1–3★
+        self.auto_star_lab = QLabel("")
+        theme.set_inline_style(
+            self.auto_star_lab,
+            f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};"
+            "background:transparent;")
+        act_row.addWidget(self.auto_star_lab)
+        self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
+        self.adopt_btn.setAutoDefault(False)
+        self.adopt_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.adopt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.adopt_btn.setToolTip(t(
+            "一键采纳本张建议星（只采纳 1–3★，0/无鸟不写；不覆盖人工星）",
+            "Adopt this photo's suggested stars (only 1–3★; never overwrites "
+            "a manual rating)"))
+        self.adopt_btn.setVisible(False)
+        self.adopt_btn.clicked.connect(self._adopt_auto_rating)
+        act_row.addWidget(self.adopt_btn)
 
         sep = QFrame()                      # 星级 | 三态 的细分隔线
         sep.setFrameShape(QFrame.Shape.VLine)
@@ -236,12 +254,12 @@ class CullDialog(QDialog):
         v.setContentsMargins(48, 32, 48, 32)
         v.setSpacing(16)
         title = QLabel(t("过片结束", "Culling finished"))
-        title.setStyleSheet("font-size:18px;font-weight:700;"
+        theme.set_inline_style(title, f"font-size:{theme.fpx(18)}px;font-weight:700;"
                             "background:transparent;")
         v.addWidget(title)
         self.sum_lab = QLabel("")
         self.sum_lab.setWordWrap(True)
-        self.sum_lab.setStyleSheet("font-size:14px;background:transparent;")
+        theme.set_inline_style(self.sum_lab, f"font-size:{theme.fpx(14)}px;background:transparent;")
         v.addWidget(self.sum_lab)
         v.addStretch(1)
         grid = QGridLayout()
@@ -388,6 +406,62 @@ class CullDialog(QDialog):
                 "border-radius:8px;padding:3px 8px;}"
                 "QPushButton:checked{color:white;background:%s;"
                 "border:1px solid %s;}" % (theme.SEP, on, on))
+        self._sync_auto_ui()
+
+    def _sync_auto_ui(self):
+        """建议星(auto_rating)灰色显示在星级旁; 可采纳时显示「采纳建议」。"""
+        lab = getattr(self, "auto_star_lab", None)
+        btn = getattr(self, "adopt_btn", None)
+        if lab is None:
+            return
+        photo = self._cur_photo or {}
+        ar = photo.get("auto_rating")
+        reason = str(photo.get("auto_reason") or "")
+        text = ""
+        n_ar = None
+        if ar is not None:
+            try:
+                n_ar = int(ar)
+            except (TypeError, ValueError):
+                n_ar = None
+        if n_ar is not None and 1 <= n_ar <= 3:
+            text = t("建议星 ", "Suggested stars ") + "★" * n_ar
+        elif n_ar == 0:
+            text = t("建议星：淘汰", "Suggested stars: reject")
+        elif n_ar == -1:
+            text = t("建议星：无鸟", "Suggested stars: no bird")
+        elif ar is None and reason == "detection_failed":
+            text = t("建议星：未评分", "Suggested stars: unscored")
+        lab.setText(text)
+        lab.setToolTip(reason)
+        rating = int(photo.get("rating") or 0)
+        show_adopt = bool(n_ar is not None and 1 <= n_ar <= 3
+                          and rating == 0)
+        if btn is not None:
+            btn.setVisible(show_adopt)
+
+    def _adopt_auto_rating(self):
+        """过片窗口采纳本张建议星(1–3★ → rating; 不覆盖人工星)。"""
+        if self._ended or self._cur_photo is None:
+            return
+        pid = self._cur_id()
+        if pid is None:
+            return
+        try:
+            ar_int = int(self._cur_photo.get("auto_rating"))
+        except (TypeError, ValueError):
+            return
+        if not 1 <= ar_int <= 3 or int(self._cur_photo.get("rating") or 0):
+            return
+        mu = MarkUndo.get(self.lib)
+        mu.push_rating([pid], ar_int)
+        n = self.lib.adopt_auto_rating([pid])
+        if not n:
+            mu.discard_last(kind="rating", ids=[pid])
+            return
+        self._cur_photo["rating"] = ar_int
+        self._rating_ops.setdefault(pid, []).append(ar_int)
+        self._after_mark(advance=False)
 
     # ---------- 写入(一律先 MarkUndo 入栈) ----------
     def _set_rating(self, n: int):
@@ -409,8 +483,32 @@ class CullDialog(QDialog):
         if self._ended or self._cur_photo is None:
             return
         pid = self._cur_id()
-        MarkUndo.get(self.lib).push_pick([pid], pick)
-        self.lib.set_pick([pid], pick)   # 不传备注: 批量打三态不清已有备注
+        confirmed = set()
+        if pick == "reject":
+            from .last_usable import confirm_last_usable, show_blocked
+            ok, confirmed = confirm_last_usable(self, self.lib, [pid])
+            if not ok:
+                return
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick([pid], pick)
+        try:
+            if pick == "reject":
+                res = self.lib.set_pick_checked(
+                    [pid], pick, confirmed_risks=confirmed)
+                if not res.get("ok"):
+                    mu.discard_last(kind="pick", ids=[pid])
+                    show_blocked(self, res.get("blocked") or [])
+                    return
+            else:
+                # 不传备注: 批量打三态不清已有备注
+                self.lib.set_pick([pid], pick)
+        except Exception as exc:
+            mu.discard_last(kind="pick", ids=[pid])
+            self.status_lab.setText(t(
+                f"标记失败：{exc}（未修改任何记录）",
+                f"Mark failed: {exc} (nothing changed)"))
+            self._status_timer.start(2500)
+            return
         self._pick_ops.setdefault(pid, []).append(pick)
         self._cur_photo["pick"] = pick
         self._after_mark(advance=bool(pick))
@@ -582,7 +680,8 @@ class CullDialog(QDialog):
         dlg = AutoCullDialog(self.lib, self.win, list(self._ids), self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._rebuild_scope()      # 保留 _scope: 只重过滤+回到第一张
-            ap = (getattr(dlg, "plan", None) or {}).get("applied") or {}
+            plan = getattr(dlg, "plan", None) or {}
+            ap = plan.get("applied") or {}
             parts = [t(f"保留 {ap.get('keep', 0)}",
                        f"keep {ap.get('keep', 0)}")]
             if ap.get("pending"):
@@ -592,10 +691,17 @@ class CullDialog(QDialog):
                 parts.append(t(f"不要 {ap['reject']}",
                                f"drop {ap['reject']}"))
             summary = t(" · ", " · ").join(parts)
+            prot_note = plan.get("protected_note") or ""
+            if not prot_note and plan.get("protected_skipped"):
+                n_p = int(plan.get("protected_skipped") or 0)
+                prot_note = t(
+                    f"{n_p} 张被保护照片已跳过，需手动确认",
+                    f"{n_p} protected photo(s) skipped — confirm manually")
+            tail = (f" · {prot_note}") if prot_note else ""
             self.status_lab.setText(t(
-                f"自动预选已应用：{summary}（可 Ctrl+Z 撤销）",
-                f"Auto preselect applied: {summary} (Ctrl+Z to undo)"))
-            self._status_timer.start(2000)
+                f"自动预选已应用：{summary}（可 Ctrl+Z 撤销）{tail}",
+                f"Auto preselect applied: {summary} (Ctrl+Z to undo){tail}"))
+            self._status_timer.start(2500 if prot_note else 2000)
 
     def _auto_toggled(self, on: bool):
         self._auto_adv = bool(on)

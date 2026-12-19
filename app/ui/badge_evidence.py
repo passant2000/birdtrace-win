@@ -70,12 +70,12 @@ class BadgeEvidenceDialog(QDialog):
                                      34, theme.BLUE, theme.SEG_BG)
                 h.addWidget(pic, 0, Qt.AlignmentFlag.AlignVCenter)
                 lab = QLabel(str(it["label"]))
-            lab.setStyleSheet(f"font-size:13px;color:{theme.LABEL};"
+            theme.set_inline_style(lab, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};"
                               "background:transparent;")
             lab.setWordWrap(True)
             h.addWidget(lab, 1)
             go = QLabel(t("查看 ›", "View ›"))
-            go.setStyleSheet(f"color:{theme.BLUE};font-size:12px;"
+            theme.set_inline_style(go, f"color:{theme.BLUE};font-size:{theme.fpx(12)}px;"
                              "background:transparent;")
             h.addWidget(go)
             row.setCursor(Qt.PointingHandCursor)

@@ -114,7 +114,7 @@ class ZoomableView(QGraphicsView):
             ov = QLabel(self.viewport())
             ov.setWordWrap(True)
             ov.setAlignment(Qt.AlignCenter)
-            ov.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+            theme.set_inline_style(ov, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                              f"background:{theme.CARD};border-radius:10px;"
                              "padding:20px;")
             self._overlay = ov
@@ -288,7 +288,7 @@ class PhotoViewer(QDialog):
         self.info = QLabel("")
         self.info.setWordWrap(True)
         self.info.setTextFormat(Qt.RichText)
-        self.info.setStyleSheet(f"background:transparent;font-size:13px;color:{theme.LABEL_2};")
+        theme.set_inline_style(self.info, f"background:transparent;font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};")
         self.info.setOpenExternalLinks(False)
         self.info.linkActivated.connect(self._path_clicked)
         pl.addWidget(self.info)
@@ -297,8 +297,8 @@ class PhotoViewer(QDialog):
         self.wb_lab = QLabel("")
         self.wb_lab.setWordWrap(True)
         self.wb_lab.setVisible(False)
-        self.wb_lab.setStyleSheet(
-            f"background:transparent;font-size:12px;color:{theme.ORANGE};")
+        theme.set_inline_style(self.wb_lab,
+            f"background:transparent;font-size:{theme.fpx(12)}px;color:{theme.ORANGE};")
         pl.addWidget(self.wb_lab)
 
         pl.addWidget(QLabel(t("识别结果", "Identification results")))
@@ -331,6 +331,23 @@ class PhotoViewer(QDialog):
                                      "Clear rating (shortcut 0)"))
         self.star_clear.clicked.connect(lambda: self._rate(0))
         star_row.addWidget(self.star_clear)
+        # 自动评星建议星(SuperPicky V2, D8): 星级旁灰色显示, 不写入 rating;
+        # 一键采纳只把 1–3★ 写进人工星, -1/0 不写
+        self.auto_star_lab = QLabel("")
+        theme.set_inline_style(
+            self.auto_star_lab,
+            f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_3};"
+            "background:transparent;")
+        star_row.addWidget(self.auto_star_lab)
+        self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
+        self.adopt_btn.setCursor(Qt.PointingHandCursor)
+        self.adopt_btn.setVisible(False)
+        self.adopt_btn.setToolTip(t(
+            "一键采纳本张的建议星（只采纳 1–3★，0/无鸟不写；不覆盖人工星）",
+            "Adopt this photo's suggested stars (only 1–3★; never overwrites "
+            "a manual rating)"))
+        self.adopt_btn.clicked.connect(self._adopt_auto_rating)
+        star_row.addWidget(self.adopt_btn)
         star_row.addStretch(1)
         pl.addLayout(star_row)
 
@@ -364,7 +381,7 @@ class PhotoViewer(QDialog):
         tag_row = QHBoxLayout()
         self.tags_lab = QLabel("")
         self.tags_lab.setWordWrap(True)
-        self.tags_lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(self.tags_lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                                     "background:transparent;")
         tag_row.addWidget(self.tags_lab, 1)
         self.tag_edit_btn = QPushButton(t("标签/作品集…", "Tags…"))
@@ -381,7 +398,7 @@ class PhotoViewer(QDialog):
         cp_row = QHBoxLayout()
         self.cp_lab = QLabel("")
         self.cp_lab.setWordWrap(True)
-        self.cp_lab.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(self.cp_lab, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                                   "background:transparent;")
         cp_row.addWidget(self.cp_lab, 1)
         self.cp_btn = QPushButton(t("版权…", "Copyright…"))
@@ -651,7 +668,7 @@ class PhotoViewer(QDialog):
         from ..theme import icons
         open_link = (icons.markup("folder", "📂", theme.LABEL_3, 16)
                      if icons.available() else t("打开位置", "Show in folder"))
-        head = (f"<span style='font-size:15px;font-weight:700'>"
+        head = (f"<span style='font-size:{theme.scaled_font_px(15)}px;font-weight:700'>"
                 f"{_html.escape(fname)}</span>　"
                 f"<a href='open-path' style='text-decoration:none'>"
                 f"{open_link}</a>")
@@ -713,7 +730,30 @@ class PhotoViewer(QDialog):
             return
         pid = self.ids[self.index]
         note = self.pick_note_edit.text().strip() if pick else ""
-        self.lib.set_pick([pid], pick, note)
+        confirmed = set()
+        if pick == "reject":
+            from .last_usable import confirm_last_usable, show_blocked
+            ok, confirmed = confirm_last_usable(self, self.lib, [pid])
+            if not ok:
+                return
+        if pick == "reject":
+            try:
+                res = self.lib.set_pick_checked(
+                    [pid], pick, confirmed_risks=confirmed, note=note)
+            except Exception as exc:
+                try:
+                    from .notify_popup import NotifyPopup
+                    NotifyPopup.show(self, t(
+                        f"标记失败：{exc}（未修改任何记录）",
+                        f"Mark failed: {exc} (nothing changed)"), ms=5000)
+                except Exception:
+                    pass
+                return
+            if not res.get("ok"):
+                show_blocked(self, res.get("blocked") or [])
+                return
+        else:
+            self.lib.set_pick([pid], pick, note)
         self.photo["pick"] = pick
         self.photo["pick_note"] = note
         self._sync_pick_ui()
@@ -729,8 +769,20 @@ class PhotoViewer(QDialog):
             return
         self._note_pid = None
         pick = self.photo.get("pick") or ""
-        self.lib.set_pick([pid], pick, self.pick_note_edit.text().strip())
-        self.photo["pick_note"] = self.pick_note_edit.text().strip()
+        note = self.pick_note_edit.text().strip()
+        if pick == "reject":
+            from .last_usable import confirm_last_usable, show_blocked
+            ok, confirmed = confirm_last_usable(self, self.lib, [pid])
+            if not ok:
+                return
+            res = self.lib.set_pick_checked(
+                [pid], pick, confirmed_risks=confirmed, note=note)
+            if not res.get("ok"):
+                show_blocked(self, res.get("blocked") or [])
+                return
+        else:
+            self.lib.set_pick([pid], pick, note)
+        self.photo["pick_note"] = note
 
     def _refresh_writeback_status(self):
         """C6: 显示当前照片的文件星级写回失败状态（不撤销库内星级）。"""
@@ -785,7 +837,58 @@ class PhotoViewer(QDialog):
             self.pick_note_edit.setText(
                 (self.photo or {}).get("pick_note") or "")
             self.pick_note_edit.blockSignals(False)
+        self._sync_auto_ui()
         self._refresh_writeback_status()
+
+    def _sync_auto_ui(self):
+        """建议星(auto_rating)灰色显示在星级旁; 可采纳时显示「采纳建议」。"""
+        lab = getattr(self, "auto_star_lab", None)
+        btn = getattr(self, "adopt_btn", None)
+        if lab is None:
+            return
+        photo = self.photo or {}
+        ar = photo.get("auto_rating")
+        reason = str(photo.get("auto_reason") or "")
+        text = ""
+        n_ar = None
+        if ar is not None:
+            try:
+                n_ar = int(ar)
+            except (TypeError, ValueError):
+                n_ar = None
+        if n_ar is not None and 1 <= n_ar <= 3:
+            text = t("建议星 ", "Suggested stars ") + "★" * n_ar
+        elif n_ar == 0:
+            text = t("建议星：淘汰", "Suggested stars: reject")
+        elif n_ar == -1:
+            text = t("建议星：无鸟", "Suggested stars: no bird")
+        elif ar is None and reason == "detection_failed":
+            text = t("建议星：未评分", "Suggested stars: unscored")
+        lab.setText(text)
+        if reason:
+            lab.setToolTip(reason)
+        else:
+            lab.setToolTip("")
+        rating = int(photo.get("rating") or 0)
+        show_adopt = bool(
+            n_ar is not None and 1 <= n_ar <= 3 and rating == 0)
+        if btn is not None:
+            btn.setVisible(show_adopt)
+
+    def _adopt_auto_rating(self):
+        """查看器采纳本张建议星(1–3★ → rating; 不覆盖人工星)。"""
+        if not self.photo:
+            return
+        pid = self.ids[self.index]
+        n = self.lib.adopt_auto_rating([pid])
+        if n:
+            self.photo["rating"] = int(self.photo.get("auto_rating") or 0)
+            self._sync_pick_ui()
+            if self.win is not None and hasattr(self.win, "library_changed"):
+                try:
+                    self.win.library_changed.emit()
+                except Exception:
+                    pass
 
     def _sync_tags_lab(self):
         pid = self.ids[self.index]
@@ -904,7 +1007,7 @@ class PhotoViewer(QDialog):
                 else:
                     main_btn = QPushButton(t("设为主鸟", "Set as main bird"))
                     main_btn.setCursor(Qt.PointingHandCursor)
-                    main_btn.setStyleSheet("QPushButton{font-size:12px;padding:3px 9px;}")
+                    theme.set_inline_style(main_btn, f"QPushButton{{font-size:{theme.fpx(12)}px;padding:3px 9px;}}")
                     main_btn.clicked.connect(
                         lambda _=False, rid=rec["record_id"]: self._set_main(rid))
                     head.addWidget(main_btn)
@@ -916,15 +1019,15 @@ class PhotoViewer(QDialog):
             head.addWidget(title, 1)
             fix = QPushButton(t("改鸟种…", "Change species…"))
             fix.setCursor(Qt.PointingHandCursor)
-            fix.setStyleSheet("QPushButton{font-size:12px;padding:3px 9px;}")
+            theme.set_inline_style(fix, f"QPushButton{{font-size:{theme.fpx(12)}px;padding:3px 9px;}}")
             fix.clicked.connect(lambda _=False, rid=rec["record_id"]:
                                 self._pick_species(rid))
             head.addWidget(fix)
             # 单条删除: 清掉误识的次要鸟(如同种鸟只拍到屁股被认成别的种)
             dele = QPushButton(t("删除", "Delete"))
             dele.setCursor(Qt.PointingHandCursor)
-            dele.setStyleSheet(
-                f"QPushButton{{font-size:12px;padding:3px 9px;color:{theme.RED};}}")
+            theme.set_inline_style(dele,
+                f"QPushButton{{font-size:{theme.fpx(12)}px;padding:3px 9px;color:{theme.RED};}}")
             dele.setToolTip(
                 t("删除这条识别记录（鸟种库同步去掉该鸟种）\n"
                   "适合清掉误识的次要鸟；主鸟用「设为主鸟」调整",
@@ -1063,21 +1166,42 @@ class PhotoViewer(QDialog):
 
     def _remove_photo(self):
         from PySide6.QtWidgets import QMessageBox
-        photo, _ = self.lib.photo_detail(self.ids[self.index])
-        r = QMessageBox.question(
-            self, t("从鸟迹移除", "Remove from BirdTrace"),
-            t("从鸟迹移除这张照片？\n\n"
-              "原始照片文件不会被移动或删除，"
-              "只是鸟迹不再记录它（识别记录、鸟点挂载一并移除）。",
-              "Remove this photo from BirdTrace?\n\n"
-              "The original photo file is not moved or deleted; BirdTrace "
-              "simply stops tracking it (identification records and spot "
-              "links are removed too)."),
-            QMessageBox.Yes | QMessageBox.No)
-        if r != QMessageBox.Yes:
-            return
+        from .last_usable import confirm_last_usable, show_blocked
         pid = self.ids[self.index]
-        self.lib.remove_photo(pid)
+        photo, _ = self.lib.photo_detail(pid)
+        ok, confirmed = confirm_last_usable(
+            self, self.lib, [pid], target="delete")
+        if not ok:
+            return
+        if not confirmed:
+            r = QMessageBox.question(
+                self, t("从鸟迹移除", "Remove from BirdTrace"),
+                t("从鸟迹移除这张照片？\n\n"
+                  "原始照片文件不会被移动或删除，"
+                  "只是鸟迹不再记录它（识别记录、鸟点挂载一并移除）。",
+                  "Remove this photo from BirdTrace?\n\n"
+                  "The original photo file is not moved or deleted; BirdTrace "
+                  "simply stops tracking it (identification records and spot "
+                  "links are removed too)."),
+                QMessageBox.Yes | QMessageBox.No)
+            if r != QMessageBox.Yes:
+                return
+        res = self.lib.remove_photos_checked(
+            [pid], confirmed_risks=confirmed)
+        if not res.get("ok"):
+            if res.get("blocked"):
+                show_blocked(self, res.get("blocked"))
+            else:
+                try:
+                    from .notify_popup import NotifyPopup
+                    NotifyPopup.show(self, t(
+                        f"移除失败：{res.get('error') or 'db_error'}"
+                        "（未修改任何记录）",
+                        f"Remove failed: {res.get('error') or 'db_error'} "
+                        "(nothing changed)"), ms=5000)
+                except Exception:
+                    pass
+            return
         self.ids.pop(self.index)
         if self.index >= len(self.ids):
             self.index = max(0, len(self.ids) - 1)

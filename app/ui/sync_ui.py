@@ -56,8 +56,8 @@ class SyncProgressWindow(QWidget):
         self._stage = QLabel(t("正在准备同步…", "Preparing sync…"))
         self._stage.setWordWrap(True)
         self._stage.setTextFormat(Qt.TextFormat.PlainText)
-        self._stage.setStyleSheet(
-            f"color:{theme.LABEL};font-size:13px;background:transparent;")
+        theme.set_inline_style(self._stage,
+            f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;background:transparent;")
         lay.addWidget(self._stage)
         self._bar = QProgressBar()
         self._bar.setRange(0, 100)
@@ -90,8 +90,8 @@ class SyncProgressWindow(QWidget):
     def showEvent(self, e):
         # 内联配色按当前主题重取(全局QSS随 apply_theme 自动更新,
         # 内联的几处颜色在每次显示时重设, 深浅主题都可读)
-        self._stage.setStyleSheet(
-            f"color:{theme.LABEL};font-size:13px;background:transparent;")
+        theme.set_inline_style(self._stage,
+            f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;background:transparent;")
         super().showEvent(e)
 
     def closeEvent(self, e):
@@ -122,8 +122,8 @@ class SyncStatusBar(QWidget):
         lay.setSpacing(4)
         self._lab = QLabel("")
         self._lab.setTextFormat(Qt.TextFormat.PlainText)
-        self._lab.setStyleSheet(
-            f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
+        theme.set_inline_style(self._lab,
+            f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;background:transparent;")
         self._bar = QProgressBar()
         self._bar.setRange(0, 100)
         self._bar.setValue(0)
@@ -147,8 +147,8 @@ class SyncStatusBar(QWidget):
         super().showEvent(e)
 
     def _apply_style(self):
-        self._lab.setStyleSheet(
-            f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
+        theme.set_inline_style(self._lab,
+            f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;background:transparent;")
         self._bar.setStyleSheet(
             f"QProgressBar{{background:{_prog_bg()};border:none;"
             "border-radius:1px;}"
@@ -221,8 +221,8 @@ class SyncResultWindow(QWidget):
         super().showEvent(e)
 
     def _apply_style(self):
-        self._lab.setStyleSheet(
-            f"color:{theme.LABEL};font-size:13px;background:transparent;")
+        theme.set_inline_style(self._lab,
+            f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;background:transparent;")
 
     def place_over(self, anchor):
         """贴锚点窗口(主窗口)内右下角摆放, 夹在屏幕可见范围内。

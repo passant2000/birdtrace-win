@@ -116,15 +116,15 @@ class HelpDialog(QDialog):
         sv.setContentsMargins(12, 12, 12, 12)
         sv.setSpacing(6)
         cap = QLabel(t("目录", "Contents"))
-        cap.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        theme.set_inline_style(cap, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
                           "font-weight:700;background:transparent;"
                           "padding:2px 4px;")
         sv.addWidget(cap)
         self.chapter_list = QListWidget()
-        self.chapter_list.setStyleSheet(
+        theme.set_inline_style(self.chapter_list,
             "QListWidget{background:transparent;border:none;outline:none;}"
             "QListWidget::item{padding:6px 10px;margin:1px 0;"
-            f"border-radius:8px;font-size:13px;color:{theme.LABEL};}}"
+            f"border-radius:8px;font-size:{theme.fpx(13)}px;color:{theme.LABEL};}}"
             f"QListWidget::item:hover{{background:{theme.HOVER};}}"
             "QListWidget::item:selected{"
             f"background:{theme.BLUE};color:white;font-weight:600;}}")
@@ -150,7 +150,7 @@ class HelpDialog(QDialog):
         bar.setContentsMargins(24, 14, 20, 12)
         bar.setSpacing(6)
         self._title_lbl = QLabel("")
-        self._title_lbl.setStyleSheet(f"color:{theme.LABEL};font-size:18px;"
+        theme.set_inline_style(self._title_lbl, f"color:{theme.LABEL};font-size:{theme.fpx(18)}px;"
                                       "font-weight:700;background:transparent;")
         self._title_lbl.setWordWrap(False)
         self._title_lbl.setMinimumWidth(0)
@@ -159,7 +159,7 @@ class HelpDialog(QDialog):
         bar.addWidget(self._title_lbl, 1)
         btn_qss = (
             f"QPushButton{{background:{theme.FILL};color:{theme.LABEL};"
-            "border:none;padding:4px 0;font-size:13px;font-weight:600;"
+            f"border:none;padding:4px 0;font-size:{theme.fpx(13)}px;font-weight:600;"
             "border-radius:8px;}"
             f"QPushButton:hover{{background:{theme.HOVER};}}"
             f"QPushButton:pressed{{background:{theme.PRESSED};}}"
@@ -170,13 +170,13 @@ class HelpDialog(QDialog):
         self._btn_dec.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_dec.setAutoDefault(False)
         self._btn_dec.setDefault(False)
-        self._btn_dec.setStyleSheet(btn_qss)
+        theme.set_inline_style(self._btn_dec, btn_qss)
         self._btn_dec.clicked.connect(lambda: self._bump_font(-1))
         bar.addWidget(self._btn_dec)
         self._font_lbl = QLabel(f"{self._font_px}px")
         self._font_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._font_lbl.setFixedWidth(40)
-        self._font_lbl.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        theme.set_inline_style(self._font_lbl, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
                                      "background:transparent;")
         bar.addWidget(self._font_lbl)
         self._btn_inc = QPushButton("A+")
@@ -185,7 +185,7 @@ class HelpDialog(QDialog):
         self._btn_inc.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_inc.setAutoDefault(False)
         self._btn_inc.setDefault(False)
-        self._btn_inc.setStyleSheet(btn_qss)
+        theme.set_inline_style(self._btn_inc, btn_qss)
         self._btn_inc.clicked.connect(lambda: self._bump_font(1))
         bar.addWidget(self._btn_inc)
         self._sync_font_buttons()

@@ -47,6 +47,7 @@ class ImportSummaryDialog(QDialog):
         self.cheer = None
         self.b_review = None
         self.b_cull = None
+        self.adoptable_n = self._adoptable_count()
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
@@ -59,7 +60,7 @@ class ImportSummaryDialog(QDialog):
                 f"Congratulations — this batch added {len(self.lifers)} "
                 "life species."))
             self.cheer.setWordWrap(True)
-            self.cheer.setStyleSheet(f"font-size:14px;font-weight:700;"
+            theme.set_inline_style(self.cheer, f"font-size:{theme.fpx(14)}px;font-weight:700;"
                                      f"color:{theme.LABEL};background:transparent;")
             lay.addWidget(self.cheer)
 
@@ -78,14 +79,24 @@ class ImportSummaryDialog(QDialog):
         ]
         for i, (lab, val) in enumerate(rows):
             l1 = QLabel(lab)
-            l1.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+            theme.set_inline_style(l1, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
                              "background:transparent;")
             l2 = QLabel(str(val))
-            l2.setStyleSheet(f"font-size:18px;font-weight:700;"
+            theme.set_inline_style(l2, f"font-size:{theme.fpx(18)}px;font-weight:700;"
                              f"color:{theme.LABEL};background:transparent;")
             g.addWidget(l1, i // 2, (i % 2) * 2)
             g.addWidget(l2, i // 2, (i % 2) * 2 + 1)
         lay.addWidget(card)
+
+        # 自动评星(SuperPicky V2, D8): 导入批已写入建议星(auto_rating),
+        # 提示用户自行确认修改; 不覆盖人工星 rating, 采纳只写 1–3★
+        self.auto_hint = QLabel(t(
+            "已自动评定星级，请自行确认修改",
+            "Star ratings were assigned automatically — please review and "
+            "adjust"))
+        self.auto_hint.setObjectName("Hint")
+        self.auto_hint.setWordWrap(True)
+        lay.addWidget(self.auto_hint)
 
         # 导入失败/警告/纯RAW跳过明细(IMP-004 / 拍板 6.3)；没有则不加控件
         issue_lines = []
@@ -117,7 +128,7 @@ class ImportSummaryDialog(QDialog):
 
         # 生涯新种
         lab = QLabel(t("生涯新种", "Life species"))
-        lab.setStyleSheet(f"font-size:14px;font-weight:700;"
+        theme.set_inline_style(lab, f"font-size:{theme.fpx(14)}px;font-weight:700;"
                           f"color:{theme.LABEL};background:transparent;")
         lay.addWidget(lab)
         if self.lifers:
@@ -126,7 +137,7 @@ class ImportSummaryDialog(QDialog):
         else:
             empty = QLabel(t("这次没有新的生涯鸟种",
                              "No new life species this time"))
-            empty.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+            theme.set_inline_style(empty, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
                                 "background:transparent;")
             lay.addWidget(empty)
         lay.addStretch(1)
@@ -149,6 +160,17 @@ class ImportSummaryDialog(QDialog):
         # 「去待复核」仅在本批有待复核时出现(有待复核时它保持主按钮,
         # 没有时主按钮让给「过片打星…」)
         btns = QHBoxLayout()
+        self.b_adopt = QPushButton(t("一键采纳建议星级",
+                                     "Adopt suggested stars"))
+        self.b_adopt.setCursor(Qt.PointingHandCursor)
+        self.b_adopt.setEnabled(self.adoptable_n > 0)
+        if self.adoptable_n <= 0:
+            self.b_adopt.setToolTip(t(
+                "这一批没有可采纳的建议星（仅采纳 1–3★ 且尚未人工打星的照片）",
+                "No suggested stars to adopt in this batch (only 1–3★ "
+                "unrated photos are adopted)"))
+        self.b_adopt.clicked.connect(self._adopt_auto_rating)
+        btns.addWidget(self.b_adopt)
         btns.addStretch(1)
         self.b_daycard = QPushButton(t("生成今日收获卡",
                                        "Create day's haul card"))
@@ -182,6 +204,47 @@ class ImportSummaryDialog(QDialog):
         self.resize(max(520, hint.width() + 8),
                     max(440, hint.height() + 8))
         self.setMinimumWidth(430)
+
+    # ---------- 自动评星(建议星 / 一键采纳) ----------
+    def _adoptable_count(self) -> int:
+        try:
+            if self.batch_id:
+                return len(self.lib.adoptable_auto_rating_ids(
+                    batch_id=self.batch_id))
+            if self.new_ids:
+                return len(self.lib.adoptable_auto_rating_ids(
+                    photo_ids=self.new_ids))
+            return 0
+        except Exception:
+            return 0
+
+    def _adopt_auto_rating(self):
+        """一键采纳本批建议星: auto_rating 1–3 → 写 rating, -1/0 不写;
+        只填尚未人工打星的照片, 不覆盖人工星。"""
+        try:
+            if self.batch_id:
+                n = self.lib.adopt_auto_rating(batch_id=self.batch_id)
+            elif self.new_ids:
+                n = self.lib.adopt_auto_rating(photo_ids=self.new_ids)
+            else:
+                n = 0
+        except Exception as exc:
+            self.auto_hint.setText(t(
+                f"采纳建议星失败：{exc}（未修改任何照片）",
+                f"Could not adopt suggested stars: {exc} (nothing changed)"))
+            return
+        self.adoptable_n = self._adoptable_count()
+        self.b_adopt.setEnabled(self.adoptable_n > 0)
+        if n:
+            self.auto_hint.setText(t(
+                f"已采纳 {n} 张建议星级，可继续手动修改",
+                f"Adopted suggested stars for {n} photo(s); you can still "
+                "adjust them manually"))
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            try:
+                self.win.library_changed.emit()
+            except Exception:
+                pass
 
     # ---------- 小结查询(SQL写在本文件, 不动 app/db.py) ----------
     def _latest_day(self) -> str | None:
@@ -269,12 +332,12 @@ class ImportSummaryDialog(QDialog):
             pic.setFixedWidth(48)
         h.addWidget(pic)
         name = QLabel(sname(it["cn"], it["en"]))
-        name.setStyleSheet(f"font-size:13px;color:{theme.LABEL};"
+        theme.set_inline_style(name, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};"
                            "background:transparent;")
         h.addWidget(name, 1)
         seen = QLabel(t(f"首见 {it['first_seen'][:10]}",
                         f"First seen {it['first_seen'][:10]}"))
-        seen.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(seen, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                            "background:transparent;")
         h.addWidget(seen)
         return row

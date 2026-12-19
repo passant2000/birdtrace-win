@@ -48,7 +48,7 @@ def _info_row(label: str, value_html: str) -> QWidget:
     h.setContentsMargins(0, 0, 0, 0)
     h.setSpacing(12)
     lab = QLabel(label)
-    lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;background:transparent;")
+    theme.set_inline_style(lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;background:transparent;")
     lab.setFixedWidth(92)
     lab.setAlignment(Qt.AlignTop)
     val = QLabel(value_html)
@@ -56,7 +56,7 @@ def _info_row(label: str, value_html: str) -> QWidget:
     val.setTextFormat(Qt.RichText)
     # 主题感知: 此前硬编码浅色#1C1C1E, 深色主题下图鉴正文与背景同色
     # (2026-11-05用户实测"文字和背景几乎一个颜色")
-    val.setStyleSheet(f"color:{theme.LABEL};font-size:13px;background:transparent;")
+    theme.set_inline_style(val, f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;background:transparent;")
     h.addWidget(lab)
     h.addWidget(val, 1)
     return w
@@ -70,7 +70,7 @@ def _pill(text: str, bg: str, fg: str, icon: str = "", emoji: str = "") -> QLabe
         lab.setTextFormat(Qt.TextFormat.RichText)
     else:
         lab = QLabel(f"{emoji} {text}" if emoji else text)
-    lab.setStyleSheet(f"font-size:12px;font-weight:700;color:{fg};"
+    theme.set_inline_style(lab, f"font-size:{theme.fpx(12)}px;font-weight:700;color:{fg};"
                       f"background:{bg};border-radius:11px;padding:5px 12px;")
     return lab
 
@@ -147,7 +147,7 @@ class _HeatTable(QFrame):
         v.setSpacing(8)
         head = QHBoxLayout()
         title = QLabel(t("地区分布", "Regional abundance"))
-        title.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
+        theme.set_inline_style(title, f"font-size:{theme.fpx(15)}px;font-weight:700;color:{theme.LABEL};"
                             "background:transparent;")
         head.addWidget(title)
         head.addStretch(1)
@@ -159,8 +159,8 @@ class _HeatTable(QFrame):
             else:
                 btn = QPushButton((emoji + " " if emoji else "") + t(*text_pair))
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet(
-                f"font-size:12px;font-weight:600;color:{theme.BLUE};"
+            theme.set_inline_style(btn,
+                f"font-size:{theme.fpx(12)}px;font-weight:600;color:{theme.BLUE};"
                 f"background:{theme.CHIP_BG};border:none;border-radius:10px;"
                 "padding:5px 12px;")
             return btn
@@ -175,7 +175,7 @@ class _HeatTable(QFrame):
         sub = QLabel(t("行=地区 · 色块越深=越常见（按清单频率估算）",
                        "Rows = regions · darker = more common "
                        "(from checklist frequency)"))
-        sub.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+        theme.set_inline_style(sub, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};"
                           "background:transparent;")
         v.addWidget(sub)
 
@@ -193,10 +193,10 @@ class _HeatTable(QFrame):
             name_lab.setObjectName("HeatName")
             name_lab.setFixedWidth(self.NAME_W)
             name_lab.setToolTip(disp)
-            name_lab.setStyleSheet(
+            theme.set_inline_style(name_lab,
                 (f"color:{theme.LABEL};font-weight:700;" if is_default
                  else f"color:{theme.LABEL_2};")
-                + "font-size:12px;background:transparent;")
+                + f"font-size:{theme.fpx(12)}px;background:transparent;")
             fm = name_lab.fontMetrics()
             name_lab.setText(fm.elidedText(disp, Qt.ElideRight, self.NAME_W - 8))
             grid.addWidget(name_lab, r, 0)
@@ -208,7 +208,7 @@ class _HeatTable(QFrame):
             cell.setToolTip(_cell_tip(rid, val))
             grid.addWidget(cell, r, 1)
             tier_lab = QLabel(tier_display(value_tier(val)))
-            tier_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+            theme.set_inline_style(tier_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                    "background:transparent;")
             grid.addWidget(tier_lab, r, 2)
         grid.setColumnStretch(3, 1)
@@ -217,15 +217,15 @@ class _HeatTable(QFrame):
         leg = QHBoxLayout()
         leg.setSpacing(8)
         lo = QLabel(t("少", "Less"))
-        lo.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        theme.set_inline_style(lo, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;background:transparent;")
         grad = QLabel()
         grad.setFixedSize(120, 10)
         grad.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
                            "stop:0 #EDF2DF, stop:1 #55631F);border-radius:4px;")
         hi = QLabel(t("多", "More"))
-        hi.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        theme.set_inline_style(hi, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;background:transparent;")
         note = QLabel(t("浅色 = 无记录", "Pale = no records"))
-        note.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        theme.set_inline_style(note, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;background:transparent;")
         leg.addWidget(lo)
         leg.addWidget(grad)
         leg.addWidget(hi)
@@ -234,7 +234,7 @@ class _HeatTable(QFrame):
         if hidden > 0:
             more = QLabel(t(f"另有 {hidden} 个地区有记录",
                             f"+ {hidden} more regions with records"))
-            more.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+            theme.set_inline_style(more, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
                                "background:transparent;")
             leg.addSpacing(14)
             leg.addWidget(more)
@@ -479,7 +479,7 @@ class SpeciesPage(QWidget):
                            "photos appear here once recognized. No need to wait, "
                            "just check back later."))
             tip.setWordWrap(True)
-            tip.setStyleSheet(f"font-size:13px;color:{theme.BLUE};"
+            theme.set_inline_style(tip, f"font-size:{theme.fpx(13)}px;color:{theme.BLUE};"
                               f"background:{theme.CHIP_BG};border-radius:10px;"
                               "padding:8px 14px;")
             self.content_lay.addWidget(tip)
@@ -488,7 +488,7 @@ class SpeciesPage(QWidget):
             empty = QLabel(t("还没有识别记录 · 先去「导入」页添加照片",
                              "No sightings yet · add photos on the Import page first"))
             empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f"color:{theme.LABEL_2};font-size:15px;padding:60px;")
+            theme.set_inline_style(empty, f"color:{theme.LABEL_2};font-size:{theme.fpx(15)}px;padding:60px;")
             self.content_lay.addWidget(empty)
             self._pending_scroll = 0
             return
@@ -547,12 +547,12 @@ class SpeciesPage(QWidget):
                     cover = pic
         v.addWidget(cover)
         name = QLabel(t("未识别", "Unidentified"))
-        name.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
+        theme.set_inline_style(name, f"font-size:{theme.fpx(15)}px;font-weight:700;color:{theme.LABEL};"
                            "background:transparent;")
         v.addWidget(name)
         meta = QLabel(t(f"{unid['n']} 张 · 不计入鸟种数",
                         f"{unid['n']} photos · not counted as species"))
-        meta.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
+        theme.set_inline_style(meta, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
         meta.setWordWrap(True)
         v.addWidget(meta)
         card.setCursor(Qt.PointingHandCursor)
@@ -590,11 +590,11 @@ class SpeciesPage(QWidget):
         if badges:
             b = QLabel("　".join(badges))
             b.setTextFormat(Qt.TextFormat.RichText)
-            b.setStyleSheet(f"font-size:12px;font-weight:700;color:{theme.OLIVE};"
+            theme.set_inline_style(b, f"font-size:{theme.fpx(12)}px;font-weight:700;color:{theme.OLIVE};"
                             "background:transparent;")
             v.addWidget(b)
         name = QLabel(sname(sp["cn"], sp["en"]))
-        name.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
+        theme.set_inline_style(name, f"font-size:{theme.fpx(15)}px;font-weight:700;color:{theme.LABEL};"
                            "background:transparent;")
         name.setWordWrap(True)
         v.addWidget(name)
@@ -603,11 +603,11 @@ class SpeciesPage(QWidget):
             meta_bits.append(t(IUCN_CN.get(sp["iucn"], sp["iucn"]),
                                IUCN_EN.get(sp["iucn"], sp["iucn"])))
         meta = QLabel("  ·  ".join(meta_bits))
-        meta.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
+        theme.set_inline_style(meta, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
         v.addWidget(meta)
         first = QLabel(t(f"首见 {(sp['first_at'] or '')[:10]}",
                          f"First seen {(sp['first_at'] or '')[:10]}"))
-        first.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
+        theme.set_inline_style(first, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};background:transparent;")
         v.addWidget(first)
         card.setCursor(Qt.PointingHandCursor)
         card.mousePressEvent = lambda e, code=sp["code"]: self._open_detail(code)
@@ -653,13 +653,13 @@ class SpeciesPage(QWidget):
                       "photo to annotate it manually, or use \"Select\" "
                       "to annotate a batch."))
         t2.setWordWrap(True)
-        t2.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};background:transparent;")
+        theme.set_inline_style(t2, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};background:transparent;")
         hv.addWidget(t2)
         self.content_lay.addWidget(head)
         if not photos:
             empty = QLabel(t("没有未识别的照片", "No unidentified photos"))
             empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f"color:{theme.LABEL_2};font-size:15px;padding:40px;")
+            theme.set_inline_style(empty, f"color:{theme.LABEL_2};font-size:{theme.fpx(15)}px;padding:40px;")
             self.content_lay.addWidget(empty)
             self.content_lay.addStretch(1)
             return
@@ -752,7 +752,7 @@ class SpeciesPage(QWidget):
         t1 = QLabel(
             f"<span style='font-size:22px;font-weight:800'>"
             f"{_html.escape(sname(sp_info['cn'], sp_info['en']))}</span>"
-            + (f"　　<span style='font-size:14px;font-weight:700;"
+            + (f"　　<span style='font-size:{theme.scaled_font_px(14)}px;font-weight:700;"
                f"color:{theme.OLIVE}'>{'　'.join(badges)}</span>"
                if badges else ""))
         t1.setTextFormat(Qt.TextFormat.RichText)
@@ -767,7 +767,7 @@ class SpeciesPage(QWidget):
                     # 科名库里只有中文(没有英文字段); 英文界面下不显示, 免得中英混排
                     + (f"    {sp_info['family_cn']}"
                        if sp_info["family_cn"] and _lang() == "zh" else ""))
-        t2.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};background:transparent;")
+        theme.set_inline_style(t2, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};background:transparent;")
         t2.setWordWrap(True)
         hv.addWidget(t2)
         self.content_lay.addWidget(head)
@@ -861,8 +861,8 @@ class SpeciesPage(QWidget):
         if self._sel_mode:
             self._sel_cnt_lbl = QLabel(t(f"已选 {len(self._sel)} 张",
                                          f"{len(self._sel)} selected"))
-            self._sel_cnt_lbl.setStyleSheet(
-                f"font-size:14px;font-weight:700;color:{theme.BLUE};"
+            theme.set_inline_style(self._sel_cnt_lbl,
+                f"font-size:{theme.fpx(14)}px;font-weight:700;color:{theme.BLUE};"
                 "background:transparent;")
             bar.addWidget(self._sel_cnt_lbl)
             self._sel_all_btn = QPushButton(t("全选", "Select all"))
@@ -1186,7 +1186,7 @@ class SpeciesPage(QWidget):
                            "No photos of this species yet · import some and "
                            "they will be recognized"))
             tip.setAlignment(Qt.AlignCenter)
-            tip.setStyleSheet(f"color:{theme.LABEL_2};font-size:14px;padding:40px;")
+            theme.set_inline_style(tip, f"color:{theme.LABEL_2};font-size:{theme.fpx(14)}px;padding:40px;")
             self.content_lay.addWidget(tip)
             return
         scored = [p for p in photos if p.get("aesthetic") is not None]
@@ -1338,7 +1338,7 @@ class SpeciesPage(QWidget):
         bv.setContentsMargins(0, 0, 0, 0)
         bv.setSpacing(6)
         cap = QLabel(t("我的最美照片", "My best photo"))
-        cap.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;font-weight:700;"
+        theme.set_inline_style(cap, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;font-weight:700;"
                           "background:transparent;")
         bv.addWidget(cap)
         best = photos[0]   # photos_of_species已按星级优先(同星级内AI美学降序)
@@ -1474,7 +1474,7 @@ class SpeciesPage(QWidget):
                              "No culture stories yet · the culture library "
                              "covers about 965 species"))
             empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f"color:{theme.LABEL_3};font-size:14px;padding:40px;")
+            theme.set_inline_style(empty, f"color:{theme.LABEL_3};font-size:{theme.fpx(14)}px;padding:40px;")
             self.content_lay.addWidget(empty)
             return
         for a in assocs:
@@ -1486,7 +1486,7 @@ class SpeciesPage(QWidget):
                 lab = QLabel(txt)
                 lab.setTextFormat(Qt.TextFormat.RichText)
                 lab.setWordWrap(True)
-                lab.setStyleSheet(f"color:{theme.OLIVE};font-size:13px;background:transparent;"
+                theme.set_inline_style(lab, f"color:{theme.OLIVE};font-size:{theme.fpx(13)}px;background:transparent;"
                                   "padding:2px 4px;")
                 self.content_lay.addWidget(lab)
         for s in stories:
@@ -1497,23 +1497,23 @@ class SpeciesPage(QWidget):
             v.setSpacing(8)
             if s["categories"]:
                 cat = QLabel(" · ".join(s["categories"]))
-                cat.setStyleSheet(f"color:{theme.OLIVE};font-size:12px;font-weight:700;"
+                theme.set_inline_style(cat, f"color:{theme.OLIVE};font-size:{theme.fpx(12)}px;font-weight:700;"
                                   "background:transparent;")
                 v.addWidget(cat)
             title = QLabel(s["title"] or "")
-            title.setStyleSheet(f"font-size:17px;font-weight:800;color:{theme.LABEL};"
+            theme.set_inline_style(title, f"font-size:{theme.fpx(17)}px;font-weight:800;color:{theme.LABEL};"
                                 "background:transparent;")
             title.setWordWrap(True)
             v.addWidget(title)
             if s["subtitle"]:
                 sub = QLabel(s["subtitle"])
-                sub.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};background:transparent;")
+                theme.set_inline_style(sub, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};background:transparent;")
                 sub.setWordWrap(True)
                 v.addWidget(sub)
             body = QLabel(s["body"].replace("\n", "<br>"))
             body.setWordWrap(True)
             body.setTextFormat(Qt.RichText)
-            body.setStyleSheet(f"color:{theme.LABEL_2};font-size:14px;line-height:150%;"
+            theme.set_inline_style(body, f"color:{theme.LABEL_2};font-size:{theme.fpx(14)}px;line-height:150%;"
                                "background:transparent;")
             v.addWidget(body)
             foot_bits = []
@@ -1529,7 +1529,7 @@ class SpeciesPage(QWidget):
             if foot_bits:
                 foot = QLabel(t("　", "   ").join(foot_bits))
                 foot.setWordWrap(True)
-                foot.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
+                theme.set_inline_style(foot, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};background:transparent;")
                 v.addWidget(foot)
             self.content_lay.addWidget(card)
         self.content_lay.addStretch(1)

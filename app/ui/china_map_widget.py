@@ -567,5 +567,5 @@ def map_legend() -> QLabel:
                   f"Species recorded: {swatch}  ·  wheel zoom / drag pan / "
                   f"double-click reset"))
     lb.setTextFormat(Qt.RichText)
-    lb.setStyleSheet("background:transparent;font-size:12px;")
+    theme.set_inline_style(lb, f"background:transparent;font-size:{theme.fpx(12)}px;")
     return lb

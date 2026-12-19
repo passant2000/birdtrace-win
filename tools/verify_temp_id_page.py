@@ -3,8 +3,9 @@
 
 覆盖:
   [0] 侧栏: _nav()里tools组恰好[临时识别, 查重取舍]且顺序正确;
-      1280×820(100%与150% DPI, 浅/深主题)导航区 verticalScrollBar()==0,
-      「首页」到「打开示例库」全部可见(含最底部的「帮助」)
+      1280×820(100%与150% DPI, 浅/深主题)侧栏允许滚动(不再要求
+      verticalScrollBar()==0), NavItem 不截字/不被压扁, 当前选中项完整可见;
+      「打开示例库」入口已移除
   [1] Ctrl+V粘贴路径 / ←→移动选择 / Delete移除卡片(真实键事件)
   [2] 3张图(含1张无鸟图)→卡片状态正确; 前5名概率条数据=响应top5;
       选中卡片时详情面板内容对应; photos/records 零新增
@@ -289,17 +290,31 @@ def nav_fits(win) -> tuple[int, int, int]:
             win.nav_scroll.viewport().height())
 
 
-def nav_all_visible(win) -> bool:
-    """首页到最后一项的按钮全部完整落在导航可视区内(「帮助」没被挡)。"""
-    vp = win.nav_scroll.viewport()
-    for k, b in win._nav_buttons.items():
-        if win._nav_lay.indexOf(b) < 0:
+def nav_no_clip(win) -> bool:
+    """每个 NavItem 都不截字/不被压扁(侧栏允许滚动后的新语义)。
+
+    横向: 文字 advance 不超过按钮内容宽(QSS padding 左右各 14px);
+    纵向: 高度容纳字体(最小高 30 保留, 宽档字体增大时允许自然增高)。"""
+    for b in win._nav_buttons.values():
+        if win._nav_lay.indexOf(b) < 0 or not b.isVisible():
             continue
-        top = b.mapTo(vp, b.rect().topLeft()).y()
-        bot = b.mapTo(vp, b.rect().bottomRight()).y()
-        if top < 0 or bot > vp.height():
+        fm = b.fontMetrics()
+        if fm.horizontalAdvance(b.text()) > b.width() - 28 + 1:
+            return False
+        if b.height() < max(30, fm.height() + 8 - 1):
             return False
     return True
+
+
+def nav_selected_visible(win) -> bool:
+    """当前选中导航项完整落在导航可视区内(可滚动但不遮住当前页入口)。"""
+    cur = next((b for b in win._nav_buttons.values() if b.isChecked()), None)
+    if cur is None:
+        return False
+    vp = win.nav_scroll.viewport()
+    top = cur.mapTo(vp, cur.rect().topLeft()).y()
+    bot = cur.mapTo(vp, cur.rect().bottomRight()).y()
+    return top >= 0 and bot <= vp.height()
 
 
 def main():
@@ -344,7 +359,7 @@ def main():
     for _ in range(6):
         app.processEvents()
 
-    print("\n[0] 侧栏: tools组 / 1280×820 不滚动")
+    print("\n[0] 侧栏: tools组 / 1280×820 可滚动(不截字+选中可见)")
     from app.ui.main_window import _nav
     keys = [k for k, _l, _g in _nav()]
     tools = [k for k, _l, g in _nav() if g == "tools"]
@@ -353,6 +368,9 @@ def main():
     check(keys.index("tempid") == keys.index("import") + 1
           and keys.index("dupcull") == keys.index("tempid") + 1,
           "tools组位于整理组之后、bottom之前")
+    check("sample" not in keys and "sample" not in win._nav_buttons
+          and all("示例库" not in b.text() for b in win._nav_buttons.values()),
+          "侧栏不再出现「打开示例库」入口")
     from app.i18n import t
     from app.ui import main_window as mw
     check(mw._nav_group_label("tools") == t("工具", "Tools"),
@@ -360,12 +378,14 @@ def main():
     check("tempid" in win.pages and "dupcull" not in win.pages,
           "tempid是页面; dupcull不是页面")
     mx, content_h, vis_h = nav_fits(win)
-    check(mx == 0, f"1280×820 100%浅色 导航区不滚动 (内容自然高{content_h}"
-                   f"/可见高{vis_h}, max={mx})")
-    check(nav_all_visible(win), "「首页」到「打开示例库」全部可见")
+    check(nav_no_clip(win),
+          f"1280×820 100%浅色 NavItem 不截字/不压扁 (可滚动: 内容自然高"
+          f"{content_h}/可见高{vis_h}, max={mx})")
+    check(nav_selected_visible(win), "1280×820 100%浅色 当前选中项完整可见")
     win.switch_to("tempid")
     for _ in range(4):
         app.processEvents()
+    check(nav_selected_visible(win), "切到「临时识别」后选中项完整可见")
     pg = win.pages["tempid"]
     check(pg.isVisible() and pg.body.currentIndex() == 0,
           "切到临时识别页, 显示空状态大投放框")
@@ -1317,7 +1337,10 @@ def main():
     pg_d.add_paths([imgs["batch"][0], imgs["plain"][0]])
     wait_terminal(app, pg_d)
     mx, content_h, vis_h = nav_fits(win_d)
-    check(mx == 0, f"深色主题导航区也不滚动 (内容{content_h}/可见{vis_h})")
+    check(nav_no_clip(win_d),
+          f"深色主题 NavItem 不截字/不压扁 (可滚动: 内容{content_h}/可见{vis_h})")
+    check(nav_selected_visible(win_d),
+          f"深色主题 当前选中项完整可见 (max={mx})")
     grab(win_d, "05_dark.png")
     # B2/B3 100%深色: 自动框+手工框+第2候选选中 / 画框提示态
     it_d = next(it for it in pg_d._items if it.state == "done" and it.records)
@@ -1466,7 +1489,8 @@ def main():
 
 
 def segment_dpi150():
-    """QT_SCALE_FACTOR=1.5子进程: 1280×820逻辑尺寸下导航区不滚动+截图。"""
+    """QT_SCALE_FACTOR=1.5子进程: 1280×820逻辑尺寸下侧栏不截字/选中可见+截图
+    (全局字号自适应后允许侧栏滚动, 不再要求 verticalScrollBar()==0)。"""
     from PySide6.QtWidgets import QApplication
     app = QApplication(sys.argv)
     print(f"dpr = {app.devicePixelRatio()}")
@@ -1493,8 +1517,8 @@ def segment_dpi150():
     ok = True
     mx, content_h, vis_h = nav_fits(win)
     print(f"LIGHT 150%: max={mx} content={content_h} viewport={vis_h}")
-    ok &= mx == 0
-    ok &= nav_all_visible(win)
+    ok &= nav_no_clip(win)
+    ok &= nav_selected_visible(win)
     grab(win, "06_dpi150.png")
     # T2验收: 150%逻辑尺寸下 5行候选+两行操作按钮 也要完整在面板内
     # (夹具库的default_region=CN-YN由父进程写入, 走一次真实识别)
@@ -1596,8 +1620,8 @@ def segment_dpi150():
         app.processEvents()
     mx2, _c, _v = nav_fits(win_d)
     print(f"DARK 150%: max={mx2}")
-    ok &= mx2 == 0
-    ok &= nav_all_visible(win_d)
+    ok &= nav_no_clip(win_d)
+    ok &= nav_selected_visible(win_d)
     grab(win_d, "06_dpi150_dark.png")
     # B2/B3 150%深色: 注入done卡片(不启动识别, 复用已生成的夹具图), 截两张
     pgd = win_d.pages["tempid"]

@@ -197,6 +197,13 @@ class SyncTask(QObject):
                 self._cfg["account"], self._cfg["token"],
                 self._cfg["project"], tmp, progress=deploy_cb,
                 cancel_check=self._cancel.is_set, state_dir=self.lib.root)
+            # 同步成功: 把接口返回的真实部署网址写入「网站地址」
+            # (留空或旧 *.pages.dev 才更新, 自定义域名保留; 失败不影响部署)
+            try:
+                out["site_url_result"] = site_sync.save_deployed_site_url(
+                    self.lib, out)
+            except Exception:   # noqa: BLE001
+                pass
             self._emit_stage("deploy", 1, 1)
             # 详细汇总(2026-12-19 验收补): 正式网址/本次部署/因待定·拒绝·
             # 低星未上站张数/低置信提示不能丢——延迟导入防循环

@@ -134,6 +134,8 @@ class AppController(QObject):
     # (信号本体仍在 MainWindow, controller 经 win.library_changed.emit 触发)
     # 一轮识别收尾且导入已结束(WP-T T4): 导入页据此弹导入小结
     recognition_finished = Signal()
+    # 自动评星收尾(batch_id): 导入小结等自动评星写回后再弹
+    auto_rating_finished = Signal(int)
     # V12 §3.9 统一退出流程
     shutdown_progress = Signal(str, list, float)  # 状态文案, 剩余项名称, 已等待秒
     shutdown_timeout = Signal(list, float)        # 超时: 剩余项名称, 已等待秒
@@ -145,6 +147,8 @@ class AppController(QObject):
         self.worker = None
         self.aes_worker = None
         self.burst_worker = None
+        self.auto_rating_worker = None
+        self._auto_rating_batch = None
         self._regroup_pending = False   # 识别刚完成: 新照片待分组
         self._regroup_unify = False     # 该次分组是否附带鸟种统一
         # V12 §3.9 退出统一停止状态机（可配置超时；默认单线程 5s / 总 15s）
@@ -426,6 +430,9 @@ class AppController(QObject):
         self._regroup_pending = True
         self._regroup_unify = True   # 识别完成: 连拍组鸟种统一(学SP)
         self.start_aesthetic_backfill()
+        # 导入批自动评星(SuperPicky V2, D8): 后台采集头部锐度/裁剪美学并写
+        # auto_rating; 导入小结在 auto_rating_finished 后再弹
+        self._maybe_start_auto_rating()
         # 大量原文件丢失(典型: 引用模式库拷到别的电脑): 明确告知
         missing = summary.get("missing_files", 0)
         if missing and missing >= max(3, summary.get("total", 0) // 2):
@@ -487,6 +494,91 @@ class AppController(QObject):
             if page is not None and hasattr(page, "refresh"):
                 page.refresh()
         self._skipped_pages = set()
+
+    # ---------- 自动评星(SuperPicky V2, D8 新增字段) ----------
+    def _maybe_start_auto_rating(self):
+        """识别收尾后: 对导入页待小结的导入批启动自动评星(没有则跳过)。"""
+        imp = self.win.pages.get("import")
+        if imp is None:
+            return
+        bid = getattr(imp, "_pending_summary_batch", None)
+        if bid is None:
+            return
+        try:
+            self.start_auto_rating(int(bid))
+        except Exception:
+            pass
+
+    def start_auto_rating(self, batch_id: int):
+        """后台对指定导入批跑 V2 自动评星(auto_rating IS NULL 的照片)。"""
+        if self._tasks_blocked():
+            return None
+        if self.auto_rating_worker is not None:
+            try:
+                if self.auto_rating_worker.isRunning():
+                    return self.auto_rating_worker
+            except Exception:
+                pass
+        bid = int(batch_id)
+        try:
+            rows = self.win.lib.pending_auto_rating(bid)
+        except Exception:
+            rows = []
+        if not rows:
+            self._auto_rating_batch = None
+            return None
+        from .core.auto_rating_worker import AutoRatingWorker
+        assets = getattr(self.win, "assets", None)
+        if assets is None:
+            from .paths import assets_dir
+            assets = assets_dir()
+        w = AutoRatingWorker(self.win.lib, bid, assets, parent=self)
+        self.auto_rating_worker = w
+        self._auto_rating_batch = bid
+        w.progress.connect(self._auto_rating_progress)
+        w.finished_all.connect(self._auto_rating_done)
+        w.start()
+        self._update_status()
+        return w
+
+    def is_auto_rating_running_for(self, batch_id) -> bool:
+        """指定导入批的自动评星是否仍在跑(导入小结等它写回后再弹)。"""
+        if batch_id is None:
+            return False
+        w = self.auto_rating_worker
+        if w is None:
+            return False
+        try:
+            if self._auto_rating_batch is None or int(self._auto_rating_batch) != int(batch_id):
+                return False
+            return bool(w.isRunning())
+        except Exception:
+            return False
+
+    def _auto_rating_progress(self, done: int, total: int):
+        if self._tasks_blocked():
+            return
+        self._auto_rating_prog = (done, total)
+        self._update_status()
+
+    def _auto_rating_done(self, res: dict):
+        self.auto_rating_worker = None
+        bid = None
+        if isinstance(res, dict):
+            bid = res.get("batch_id")
+        if bid is None:
+            bid = self._auto_rating_batch
+        self._auto_rating_batch = None
+        if self._tasks_blocked():
+            return
+        self.win.library_changed.emit()
+        self._refresh_skipped()
+        self._update_status()
+        if bid is not None:
+            try:
+                self.auto_rating_finished.emit(int(bid))
+            except Exception:
+                pass
 
     # ---------- 美学评分回填(自 main_window 纯搬家) ----------
     def start_aesthetic_backfill(self):
@@ -719,6 +811,8 @@ class AppController(QObject):
             lambda: self.worker, lambda th: th.stop())
         add("aesthetic", t("美学评分线程", "Aesthetic worker"), 3,
             lambda: self.aes_worker, lambda th: th.stop())
+        add("auto_rating", t("自动评星线程", "Auto-rating worker"), 3,
+            lambda: self.auto_rating_worker, lambda th: th.stop())
 
         def _stop_burst(th):
             fn = getattr(th, "stop", None)

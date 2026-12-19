@@ -11,8 +11,8 @@
   下一个未取舍组 · PgDn 只切组不写库 · 择优对比(→/X/←/K/空格/回车,
   冠军戴皇冠, 已标不要的跳过) · 同步缩放(两边 m11 相等, 误差 1e-6;
   关掉不同步) · ≥9 张组每页 8 张+翻页条+数字键作用于当前页+滚轮翻页
-  (S2/S4) · 撤销本次全部 · 跨会话(S8): 关掉重开, 组落「已取舍」,
-  已取舍视图取消一张重扫后回到未取舍, 新相似照片并入后回未取舍且组头
+  (S2/S4) · 撤销本次全部 · 跨会话(S8): 关掉重开, 组落「已处理」,
+  已处理视图取消一张仍已处理、全清后回到未取舍, 新相似照片并入后组头
   「新加入」提示(S7) · 移入隔离区/移除记录只删会话里标了不要的且原文件
   仍在磁盘 · 关闭有改动时 library_changed 发出(S1) · 英文界面无中文残留。
   2026-12-19 整改(P1/P2/P3): [9b] 单击只选中/双击只查看(R4) · 底部
@@ -322,6 +322,32 @@ def run(app, win, emitted):
           and rows[U]["width"] == 400,
           "load_photo_rows: 字段口径(时间/星级/主鸟/宽高)")
 
+    # ---------- [0b] 未取舍口径: 组内任意一张有 pick = 已处理 ----------
+    print("[0b] 未取舍口径(任意一张有标记=已处理; 全无标记=未处理)")
+
+    class _PDec:
+        def __init__(self, picks):
+            self._marks = picks
+
+        def _pick_now(self, pid):
+            return self._marks.get(pid, "")
+
+    def _decided_of(picks):
+        return DupDialog._is_decided(_PDec(picks), {"ids": list(picks)})
+
+    check(_decided_of({1: "keep", 2: ""}) is True,
+          "口径: 一张保留 + 一张未标 → 已处理")
+    check(_decided_of({1: "", 2: "reject"}) is True,
+          "口径: 一张不要 + 一张未标 → 已处理")
+    check(_decided_of({1: "keep", 2: "reject", 3: ""}) is True,
+          "口径: 混合(保留/不要/未标) → 已处理")
+    check(_decided_of({1: "reject", 2: "reject"}) is True,
+          "口径: 全不要 → 已处理")
+    check(_decided_of({1: "", 2: ""}) is False,
+          "口径: 全未标记 → 未处理")
+    check(_decided_of({1: "pending", 2: ""}) is True,
+          "口径: 一张待定 + 一张未标 → 已处理")
+
     # ---------- [1] 对话框: 扫描/摘要/列表/建议 ----------
     print("[1] 扫描/摘要/列表/建议保留")
     dlg = DupDialog(lib, win)
@@ -347,7 +373,7 @@ def run(app, win, emitted):
     check(dlg._tiles[0].sugg_keep and dlg._tiles[1].sugg_drop
           and not dlg._tiles[1].is_drop,
           "另一块带「建议不要」虚线提示(不代劳)")
-    check("未取舍 4 组 · 已取舍 0 组" in dlg.stat_lab.text(),
+    check("未取舍 4 组 · 已处理 0 组" in dlg.stat_lab.text(),
           f"页脚统计 ({dlg.stat_lab.text()})")
     check(dlg._rows[0]._decided is False and "未标记" in dlg._rows[0]._status,
           "列表行第二行小字=未标记")
@@ -467,7 +493,7 @@ def run(app, win, emitted):
     check(dlg._cur_group() is not None
           and set(dlg._cur_group()["ids"]) != {U, U2},
           "回车后跳到下一个未取舍组")
-    check("未取舍 3 组 · 已取舍 1 组" in dlg.stat_lab.text(),
+    check("未取舍 3 组 · 已处理 1 组" in dlg.stat_lab.text(),
           "页脚统计随取舍更新")
     # 跨文件夹 exact 对也按建议落库(恢复确定性: 后续 PgDn 从 s → m)
     g_ex5 = next(g for g in dlg._visible if set(g["ids"]) == EX_SET)
@@ -494,8 +520,8 @@ def run(app, win, emitted):
     vis6 = [set(g["ids"]) for g in dlg._visible]
     check(vis6 == [S_SET, set(MS)],
           "重扫后未取舍视图=2 组(s/m), 已取舍的 exact 组不出现")
-    check("未取舍 2 组 · 已取舍 2 组" in dlg.stat_lab.text(),
-          "重扫后统计不变(已取舍按库判定, 耐重扫)")
+    check("未取舍 2 组 · 已处理 2 组" in dlg.stat_lab.text(),
+          "重扫后统计不变(已处理按库判定, 耐重扫)")
     dlg.seg_stage.buttons[1].click()
     app.processEvents()
     row_uu = next(r for r in dlg._rows if U in r.g["ids"])
@@ -633,7 +659,7 @@ def run(app, win, emitted):
     app.processEvents()
     check(all(pick_of(lib, p) == "" for p in [U, U2] + MS + [M48]),
           "撤销本次全部: 所有 pick 回到原值")
-    check("未取舍 4 组 · 已取舍 0 组" in dlg.stat_lab.text()
+    check("未取舍 4 组 · 已处理 0 组" in dlg.stat_lab.text()
           and not dlg.undo_all_btn.isVisibleTo(dlg),
           "统计复位, 按钮隐藏")
 
@@ -897,8 +923,8 @@ def run(app, win, emitted):
           == {frozenset({U, U2}), frozenset(EX_SET)}
           and vis2[0] == {U, U2},
           f"默认(未取舍)视图只剩两组 exact (得 {vis2})")
-    check("未取舍 2 组 · 已取舍 2 组" in dlg2.stat_lab.text(),
-          "统计: 未取舍 2 · 已取舍 2")
+    check("未取舍 2 组 · 已处理 2 组" in dlg2.stat_lab.text(),
+          "统计: 未取舍 2 · 已处理 2")
     dlg2.seg_stage.buttons[1].click()
     app.processEvents()
     vis3 = [set(g["ids"]) for g in dlg2._visible]
@@ -906,26 +932,38 @@ def run(app, win, emitted):
           "已取舍视图列出 s/m 两组(原顺序), 可二次取舍")
     check(dlg2._rows[0]._status.count("保留 1") == 1
           and dlg2._rows[0]._status.count("不要 3") == 1,
-          f"已取舍行状态=保留 a · 不要 b ({dlg2._rows[0]._status})")
+          f"已处理行状态=保留 a · 不要 b ({dlg2._rows[0]._status})")
 
-    # ---------- [11] 已取舍视图里取消一张「不要」→ 重扫回到未取舍 ----------
-    print("[11] 已取舍二次取舍 → 回到未取舍")
+    # ---------- [11] 已处理二次取舍: 取消一张仍已处理; 全清后回到未取舍 ----------
+    print("[11] 已处理二次取舍 → 任意一张有标记仍已处理; 全清后回到未取舍")
     dlg2._select(0)
     app.processEvents()
     QTest.keyClick(dlg2, Qt.Key_2)     # s2 取消「不要」→ 恢复成 ''
     app.processEvents()
     check(pick_of(lib, S2) == "" and pick_of(lib, S1) == "keep",
           "S5: 上次会话留下的 reject, 恢复成 ''(另一张的 keep 不动)")
+    g_s2 = group_with(dlg2, S1)
+    check(dlg2._is_decided(g_s2) is True,
+          "S1 仍有 keep → 组仍属已处理(任意一张有标记口径)")
+    # 全部清空(模拟逐张取消) → 全无标记才回到未取舍
+    lib.set_pick([S1, S2, S3, S4], "")
+    for _p in S_SET:
+        dlg2._marks[_p] = ""
     dlg2.seg_stage.buttons[0].click()   # 回到默认的未取舍视图
     app.processEvents()
     dlg2._scan()
     app.processEvents()
     vis4 = [set(g["ids"]) for g in dlg2._visible]
     check(S_SET in vis4 and set(MS) not in vis4,
-          "重扫后 s 族回到未取舍(组内有未标记), m 族仍是已取舍")
+          "全部清空后 s 族回到未取舍(全无标记), m 族仍是已处理")
 
-    # ---------- [12] 新相似照片并入(S7): 回未取舍 + 「新加入」提示 ----------
-    print("[12] 新照片并入: 未取舍 + 组头提示")
+    # ---------- [12] 新相似照片并入(S7): 组头提示「新加入」 ----------
+    print("[12] 新照片并入: 组头提示(有旧标记 → 组仍已处理)")
+    # 先放回两张旧标记(一 keep 一 reject): 并入未标的新照片后组仍已处理
+    lib.set_pick([S1], "keep")
+    lib.set_pick([S3], "reject")
+    dlg2._marks[S1] = "keep"
+    dlg2._marks[S3] = "reject"
     from PIL import Image as _Img
     _Img.open(src / "s1.jpg").save(src / "an1.jpg", quality=70)
     import app.media as media
@@ -943,9 +981,13 @@ def run(app, win, emitted):
     app.processEvents()
     g_new = group_with(dlg2, an1)
     check(g_new is not None and {S1, S2, S3, S4} <= set(g_new["ids"]),
-          "新照片并入同一相似组(未取舍: 组内有未标记)")
+          "新照片并入同一相似组")
     check(pick_of(lib, S1) == "keep" and pick_of(lib, S3) == "reject",
           "旧标记保持不动")
+    check(dlg2._is_decided(g_new) is True,
+          "并入未标记新照片后, 旧标记仍在 → 组仍属已处理")
+    dlg2.seg_stage.buttons[1].click()   # 已处理视图里查看该组
+    app.processEvents()
     select_group(dlg2, g_new)
     app.processEvents()
     check("本组有新加入" in dlg2.gv.hint_lab.text(),

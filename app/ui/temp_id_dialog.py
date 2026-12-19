@@ -69,7 +69,7 @@ class TempIdDialog(QDialog):
             "Take a screenshot then paste, or choose / drop an image — "
             "JPG/PNG/WebP and camera RAW (ARW/CR2/CR3/NEF/RAF/ORF/RW2/DNG/"
             "PEF/SRW) supported — results are not saved to the library"))
-        self.status.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        theme.set_inline_style(self.status, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
                                   "background:transparent;")
         self.status.setWordWrap(True)
         row.addWidget(self.status, 1)

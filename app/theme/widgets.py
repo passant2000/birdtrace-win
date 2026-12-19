@@ -361,8 +361,8 @@ def badge(text: str, color: str | None = None) -> QLabel:
     lb = QLabel(text)
     lb.setObjectName("Badge")
     if color:
-        lb.setStyleSheet(f"color:white;background:{color};border-radius:9px;"
-                         "font-size:12px;font-weight:700;padding:2px 8px;")
+        theme.set_inline_style(lb, f"color:white;background:{color};border-radius:9px;"
+                         f"font-size:{theme.fpx(12)}px;font-weight:700;padding:2px 8px;")
     lb.setAlignment(Qt.AlignCenter)
     return lb
 
@@ -623,7 +623,7 @@ class _DatePopup(QDialog):
         self.cal.setCurrentPage(date.year(), date.month())
         lay.addLayout(self._week_header())
         lay.addWidget(self.cal)
-        self.setStyleSheet(
+        theme.set_inline_style(self,
             f"QDialog#DatePopup{{background:{theme.CARD};"
             f"border:1px solid {theme.CARD_BORDER};border-radius:12px;}}"
             f"QCalendarWidget QWidget{{background:{theme.CARD};"
@@ -638,7 +638,7 @@ class _DatePopup(QDialog):
             f"color:{theme.LABEL};selection-background-color:{theme.BLUE};}}"
             f"QCalendarWidget QHeaderView::section{{background:{theme.CARD};"
             f"color:{theme.LABEL_2};border:none;padding:4px 2px;"
-            f"font-size:12px;}}"
+            f"font-size:{theme.fpx(12)}px;}}"
             f"QCalendarWidget QToolButton{{background:transparent;"
             f"color:{theme.LABEL};border:none;padding:4px 8px;}}")
         self.year_combo.currentIndexChanged.connect(self._sync_page)
@@ -661,8 +661,8 @@ class _DatePopup(QDialog):
             lab = QLabel(t(zh[idx], en[idx]))
             color = theme.RED if idx >= 5 else theme.LABEL_2
             lab.setAlignment(Qt.AlignCenter)
-            lab.setStyleSheet(
-                f"color:{color};font-size:12px;background:transparent;")
+            theme.set_inline_style(lab,
+                f"color:{color};font-size:{theme.fpx(12)}px;background:transparent;")
             row.addWidget(lab, 1)
         return row
 
@@ -713,10 +713,10 @@ class ThemedDateEdit(QPushButton):
         self._refresh()
 
     def _apply_style(self):
-        self.setStyleSheet(
+        theme.set_inline_style(self,
             f"QPushButton#DateEdit{{background:{theme.FILL};"
             f"color:{theme.LABEL};border:none;border-radius:10px;"
-            f"padding:9px 14px;font-size:14px;text-align:left;}}"
+            f"padding:9px 14px;font-size:{theme.fpx(14)}px;text-align:left;}}"
             f"QPushButton#DateEdit:hover{{background:{theme.HOVER};}}"
             f"QPushButton#DateEdit:pressed{{background:{theme.PRESSED};}}"
             f"QPushButton#DateEdit:focus{{border:2px solid {theme.BLUE};"

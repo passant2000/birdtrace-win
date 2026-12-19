@@ -674,7 +674,7 @@ class TempIdPage(QWidget):
                          "library — photos are not imported"))
         for lb in (hint1, hint2):
             lb.setAlignment(Qt.AlignCenter)
-            lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+            theme.set_inline_style(lb, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                              "background:transparent;")
         lay.addWidget(hint1)
         lay.addWidget(hint2)
@@ -697,11 +697,11 @@ class TempIdPage(QWidget):
         bar.setContentsMargins(12, 8, 8, 8)
         bar.setSpacing(8)
         ic = QLabel("⌗")
-        ic.setStyleSheet(f"color:{theme.LABEL_2};font-size:18px;"
+        theme.set_inline_style(ic, f"color:{theme.LABEL_2};font-size:{theme.fpx(18)}px;"
                          "background:transparent;")
         bar.addWidget(ic)
         self.drop_lab = QLabel(self.drop_bar.hint)
-        self.drop_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+        theme.set_inline_style(self.drop_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                                     "background:transparent;")
         # 可压缩(挤了省略号让位给地区选择, 保证投放条一行放得下)
         self.drop_lab.setSizePolicy(QSizePolicy.Policy.Ignored,
@@ -710,7 +710,7 @@ class TempIdPage(QWidget):
         # 识别地区选择(T7): 本页临时选择, 初始=设置的default_region,
         # 不写回设置。外地照片最常见——默认地区会把省外鸟种整条丢掉
         reg_lab = QLabel(t("识别地区", "Region"))
-        reg_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+        theme.set_inline_style(reg_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                               "background:transparent;")
         bar.addWidget(reg_lab)
         self.region_country = QComboBox()
@@ -816,7 +816,7 @@ class TempIdPage(QWidget):
                          "preview, top-5 candidates and file info"))
         e_lab.setWordWrap(True)
         e_lab.setAlignment(Qt.AlignCenter)
-        e_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+        theme.set_inline_style(e_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                             "background:transparent;")
         ev.addWidget(e_lab)
         ev.addStretch(1)
@@ -841,8 +841,8 @@ class TempIdPage(QWidget):
         t5.setContentsMargins(0, 0, 0, 0)
         t5.setSpacing(2)
         self.top5_title = QLabel(t("识别结果（前 5 名）", "Top 5 candidates"))
-        self.top5_title.setStyleSheet(
-            f"color:{theme.LABEL};font-size:13px;font-weight:700;"
+        theme.set_inline_style(self.top5_title,
+            f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;font-weight:700;"
             "background:transparent;")
         t5.addWidget(self.top5_title)
         self.prob_rows: list[_ProbBar] = []
@@ -857,13 +857,13 @@ class TempIdPage(QWidget):
         info = QVBoxLayout()
         info.setSpacing(2)
         self.f_name = QLabel("")
-        self.f_name.setStyleSheet(f"color:{theme.LABEL};font-size:13px;"
+        theme.set_inline_style(self.f_name, f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;"
                                   "font-weight:600;background:transparent;")
         self.f_path = _ElideMiddleLabel()
-        self.f_path.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.f_path, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                   "background:transparent;")
         self.f_region = QLabel("")
-        self.f_region.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.f_region, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                     "background:transparent;")
         info.addWidget(self.f_name)
         info.addWidget(self.f_path)
@@ -1697,7 +1697,7 @@ class _DropTarget(QFrame):
             lb = QLabel(hint)
             lb.setWordWrap(True)
             lb.setAlignment(Qt.AlignCenter)
-            lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:14px;"
+            theme.set_inline_style(lb, f"color:{theme.LABEL_2};font-size:{theme.fpx(14)}px;"
                              "background:transparent;")
             self.lay.addWidget(lb)
 

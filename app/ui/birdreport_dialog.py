@@ -51,7 +51,7 @@ class BirdReportDialog(QDialog):
             "the exported file, never in the BirdTrace database. Check the "
             "official template for the latest columns."))
         hint.setWordWrap(True)
-        hint.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(hint, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                            "background:transparent;")
         lay.addWidget(hint)
 
@@ -80,7 +80,7 @@ class BirdReportDialog(QDialog):
             8, QHeaderView.Stretch)
 
         self.status = QLabel("")
-        self.status.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(self.status, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                                   "background:transparent;")
         lay.addWidget(self.status)
 

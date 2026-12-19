@@ -83,7 +83,7 @@ class ReviewPage(QWidget):
             else:
                 done.setText(t("全部处理完毕 🎉", "All caught up 🎉"))
             done.setAlignment(Qt.AlignCenter)
-            done.setStyleSheet("color:#34C759;font-size:15px;padding:60px;"
+            theme.set_inline_style(done, f"color:#34C759;font-size:{theme.fpx(15)}px;padding:60px;"
                                "background:transparent;")
             self.content_lay.addWidget(done)
             self._cur_id = None
@@ -127,7 +127,7 @@ class ReviewPage(QWidget):
         info = QVBoxLayout()
         name = QLabel(sname(item["cn"], item["en"]))
         # 鸟名=这行最重要的信息, 用主文字色(旧版没设色, 渲染成了灰色)
-        name.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
+        theme.set_inline_style(name, f"font-size:{theme.fpx(15)}px;font-weight:700;color:{theme.LABEL};"
                            "background:transparent;")
         info.addWidget(name)
         conf = float(item["confidence"] or 0)
@@ -143,7 +143,7 @@ class ReviewPage(QWidget):
                      + "</span>")
         sub = QLabel(bits)
         sub.setTextFormat(Qt.TextFormat.RichText)
-        sub.setStyleSheet("font-size:12px;background:transparent;")
+        theme.set_inline_style(sub, f"font-size:{theme.fpx(12)}px;background:transparent;")
         info.addWidget(sub)
         info.addStretch(1)
         h.addLayout(info, 1)

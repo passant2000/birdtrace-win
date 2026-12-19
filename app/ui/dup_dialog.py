@@ -6,9 +6,12 @@
 · exact = 同内容哈希(含重复导入);
 · similar = 同月感知哈希汉距≤阈值(dHash), 三档: 精确6/标准8/宽松12。
 
-核心语义(S5, 2026-12-15 用户拍板): 「已取舍」由**库里的选片标记**决定,
+核心语义(S5, 2026-12-15 用户拍板; 2026-12-19 整改「未取舍」口径):
+「已处理」由**库里的选片标记**决定,
 不用会话字典——
-· 一组算已取舍 ⇔ 组内每一张的 pick ∈ keep/pending/reject;
+· 一组算已处理 ⇔ 组内任意一张的 pick ∈ keep/pending/reject
+  (keep/pending/reject 任一非空即算; 全部未标记才算未处理;
+  「全部不要」也属已处理);
 · 照片块状态直接按库 pick 显示: reject=「不要」(变暗+红框+✕),
   keep/pending 在信息条上带小标; 单击/←→ 只选中(蓝色焦点框),
   空格/数字键/底部按钮切换「不要」↔ 恢复到
@@ -30,9 +33,9 @@
   ≥9 张每页 8 张两行四列+翻页条(‹ ›/照片区滚轮), 数字键作用于当前页,
   其他页的取舍汇总在翻页条上; 左侧列表 «/» 或 Tab 收起(记 prefs),
   满足不了最小宽时自动收起一次;
-· 左列表(S6): 第一行 全部/完全相同/画面相似, 第二行 未取舍/已取舍
-  (默认未取舍); 未取舍组永远排在已取舍组前面; 已取舍组可二次取舍;
-  未取舍视图为空 → 「没有需要取舍的相似照片」+「查看已取舍的 N 组」;
+· 左列表(S6): 第一行 全部/完全相同/画面相似, 第二行 未取舍/已处理
+  (默认未取舍); 未取舍组永远排在已处理组前面; 已处理组可二次取舍;
+  未取舍视图为空 → 「没有需要取舍的相似照片」+「查看已处理的 N 组」;
   组里有标记又有未标记(S7 新照片并入) → 组头提示「本组有新加入的照片」;
 · 次要动作: 移入隔离区(QuarantineDialog)/从库中移除记录(沿用旧确认
   文案与 remove_photo, 只删记录与缩略图, 原始文件绝不动);
@@ -377,7 +380,7 @@ class PhotoTile(QWidget):
 
 class GroupRow(QWidget):
     """左侧组列表一行: 叠3缩略图 + 鸟种名/日期/N张 + 状态小字。
-    decided(全部有标记)的行打勾并稍微变淡(S6)。"""
+    decided(任意一张有标记=已处理)的行打勾并稍微变淡(S6)。"""
 
     H = 60
 
@@ -480,7 +483,7 @@ class GroupRow(QWidget):
                    Qt.AlignVCenter | Qt.AlignRight, self._date)
         p.drawText(QRectF(w - 8 - count_w, 9, count_w, 16),
                    Qt.AlignVCenter | Qt.AlignRight, self._count)
-        # 第二行小字状态: 已取舍打勾(绿) + 摘要
+        # 第二行小字状态: 已处理打勾(绿) + 摘要
         p.setFont(_font(self, 11))
         if self._decided:
             p.setPen(col(theme.GREEN))
@@ -525,27 +528,27 @@ class GroupView(QWidget):
         head = QHBoxLayout()
         head.setSpacing(10)
         self.pos_lab = QLabel("")
-        self.pos_lab.setStyleSheet("font-size:15px;font-weight:700;"
+        theme.set_inline_style(self.pos_lab, f"font-size:{theme.fpx(15)}px;font-weight:700;"
                                    "background:transparent;")
         head.addWidget(self.pos_lab)
         self.sp_lab = QLabel("")
-        self.sp_lab.setStyleSheet(f"font-size:15px;font-weight:700;"
+        theme.set_inline_style(self.sp_lab, f"font-size:{theme.fpx(15)}px;font-weight:700;"
                                   f"color:{theme.LABEL};"
                                   "background:transparent;")
         head.addWidget(self.sp_lab)
         self.range_lab = QLabel("")
-        self.range_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+        theme.set_inline_style(self.range_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                                      "background:transparent;")
         head.addWidget(self.range_lab)
         self.badge_lab = QLabel("")
         head.addWidget(self.badge_lab)
         self.hint_lab = QLabel("")
-        self.hint_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.hint_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                     "background:transparent;")
         head.addWidget(self.hint_lab)
         head.addStretch(1)
         self.folder_lab = QLabel("")
-        self.folder_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.folder_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                       "background:transparent;")
         head.addWidget(self.folder_lab)
         v.addLayout(head)
@@ -573,7 +576,7 @@ class GroupView(QWidget):
         self.next_btn.clicked.connect(lambda: dlg._flip_page(1))
         pager.addWidget(self.next_btn)
         self.page_lab = QLabel("")
-        self.page_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.page_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                     "background:transparent;")
         pager.addWidget(self.page_lab)
         self.page_sum = QLabel("")
@@ -590,7 +593,7 @@ class GroupView(QWidget):
         cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(6)
         self.cmp_prog = QLabel("")
-        self.cmp_prog.setStyleSheet(f"color:{theme.LABEL};font-size:13px;"
+        theme.set_inline_style(self.cmp_prog, f"color:{theme.LABEL};font-size:{theme.fpx(13)}px;"
                                     "font-weight:600;background:transparent;")
         cv.addWidget(self.cmp_prog)
         body = QHBoxLayout()
@@ -598,12 +601,12 @@ class GroupView(QWidget):
         self.view_l = SyncView()
         self.view_l.setMinimumSize(280, 240)
         self.info_l = QLabel("")
-        self.info_l.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.info_l, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                   "background:transparent;")
         self.view_r = SyncView()
         self.view_r.setMinimumSize(280, 240)
         self.info_r = QLabel("")
-        self.info_r.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.info_r, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                   "background:transparent;")
         for view, info in ((self.view_l, self.info_l),
                            (self.view_r, self.info_r)):
@@ -649,9 +652,9 @@ class GroupView(QWidget):
         else:
             txt, col = t("画面相似", "Similar"), theme.BLUE
         self.badge_lab.setText(txt)
-        self.badge_lab.setStyleSheet(
+        theme.set_inline_style(self.badge_lab,
             f"color:white;background:{col};border-radius:9px;"
-            "font-size:12px;font-weight:700;padding:2px 10px;")
+            f"font-size:{theme.fpx(12)}px;font-weight:700;padding:2px 10px;")
 
     def set_header(self, g, pos: int, total: int):
         self.pos_lab.setText(t(f"第 {pos + 1} / {total} 组",
@@ -687,16 +690,16 @@ class GroupView(QWidget):
         if dlg._collapsed:
             self.hint_lab.setText(t("列表已收起：按 Tab 或 » 展开",
                                     "List hidden: Tab or » to show it"))
-            self.hint_lab.setStyleSheet(
-                f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
+            theme.set_inline_style(self.hint_lab,
+                f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;background:transparent;")
             return
         g = dlg._cur_group()
         if g is not None and len(g["ids"]) > PAGE and not dlg._cmp_on:
             self.hint_lab.setText(t(
                 f"这组有 {len(g['ids'])} 张，按 C 两两择优",
                 f"{len(g['ids'])} photos here — press C to compare pairwise"))
-            self.hint_lab.setStyleSheet(
-                f"color:{theme.ORANGE};font-size:12px;background:transparent;")
+            theme.set_inline_style(self.hint_lab,
+                f"color:{theme.ORANGE};font-size:{theme.fpx(12)}px;background:transparent;")
             return
         if g is not None:
             marked = sum(1 for p in g["ids"]
@@ -705,8 +708,8 @@ class GroupView(QWidget):
                 self.hint_lab.setText(t(
                     "本组有新加入的照片（有标记也有未标记）",
                     "New photos joined this group (some marked, some not)"))
-                self.hint_lab.setStyleSheet(
-                    f"color:{theme.ORANGE};font-size:12px;"
+                theme.set_inline_style(self.hint_lab,
+                    f"color:{theme.ORANGE};font-size:{theme.fpx(12)}px;"
                     "background:transparent;")
                 return
         self.hint_lab.setText("")
@@ -724,13 +727,13 @@ class _EmptyState(QWidget):
         v.addStretch(2)
         self.big = QLabel("")
         self.big.setAlignment(Qt.AlignCenter)
-        self.big.setStyleSheet("font-size:18px;font-weight:700;"
+        theme.set_inline_style(self.big, f"font-size:{theme.fpx(18)}px;font-weight:700;"
                                "background:transparent;")
         v.addWidget(self.big)
         self.sub = QLabel("")
         self.sub.setAlignment(Qt.AlignCenter)
         self.sub.setWordWrap(True)
-        self.sub.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+        theme.set_inline_style(self.sub, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                                "background:transparent;")
         v.addWidget(self.sub)
         row = QHBoxLayout()
@@ -768,13 +771,13 @@ class _EmptyState(QWidget):
             self.big.setText(t("没有需要取舍的相似照片",
                                "Nothing left to cull"))
             self.sub.setText(t(
-                "当前视图没有未取舍的组；已取舍的组随时可以回头二次取舍。",
-                "No undecided groups in this view; decided groups can be "
-                "revisited anytime."))
+                "当前视图没有未取舍的组；已处理的组随时可以回头二次取舍。",
+                "No undecided groups in this view; processed groups can "
+                "be revisited anytime."))
             self.rescan_btn.setVisible(True)
             self.see_btn.setText(tn(
-                f"查看已取舍的 {n_dec} 组", f"View {n_dec} decided group",
-                f"View {n_dec} decided groups", n_dec))
+                f"查看已处理的 {n_dec} 组", f"View {n_dec} processed group",
+                f"View {n_dec} processed groups", n_dec))
             self.see_btn.setVisible(True)
         else:
             self.big.setText(t("当前筛选下没有组",
@@ -802,7 +805,7 @@ class DupDialog(QDialog):
         self._user_keep = {}       # 组key → 择优冠军(建议保留覆盖)
         self._ever_dirty = False   # 本次会话动过库(关闭时发 library_changed)
         self._scope = 0            # seg1: 0全部 1完全相同 2画面相似
-        self._stage = 0            # seg2: 0未取舍(默认) 1已取舍
+        self._stage = 0            # seg2: 0未取舍(默认) 1已处理
         self._page = 0
         self._focus = 0
         self._tiles: list[PhotoTile] = []
@@ -879,7 +882,7 @@ class DupDialog(QDialog):
         top = QHBoxLayout()
         top.setSpacing(10)
         self.summary = ElideLabel("")
-        self.summary.setStyleSheet(f"font-size:14px;font-weight:700;"
+        theme.set_inline_style(self.summary, f"font-size:{theme.fpx(14)}px;font-weight:700;"
                                    f"color:{theme.LABEL};"
                                    "background:transparent;")
         top.addWidget(self.summary, 1)
@@ -906,7 +909,7 @@ class DupDialog(QDialog):
             "close perceptual hash within a month. Similar is not duplicate "
             "— decide group by group. Removing deletes the BirdTrace record "
             "only; originals are never touched."))
-        self.hint.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
+        theme.set_inline_style(self.hint, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};"
                                 "background:transparent;")
         root.addWidget(self.hint)
         # 主体: 左列表(可收起) + 右侧主栈
@@ -933,12 +936,12 @@ class DupDialog(QDialog):
         self.seg_scope.changed.connect(self._scope_changed)
         lb.addWidget(self.seg_scope)
         self.seg_stage = SegmentedControl(
-            [t("未取舍", "Open"), t("已取舍", "Done")], current=0, stretch=True)
+            [t("未取舍", "Open"), t("已处理", "Processed")], current=0, stretch=True)
         self.seg_stage.setToolTip(t(
-            "已取舍 = 组内每张照片都有选片标记(保留/待定/不要)；"
-            "已取舍的组随时可以回头二次取舍",
-            "Done = every photo in the group carries a culling mark "
-            "(keep/pending/drop); decided groups can be revisited"))
+            "已处理 = 组内任意一张照片有选片标记(保留/待定/不要)；"
+            "已处理的组随时可以回头二次取舍",
+            "Processed = any photo in the group carries a culling mark "
+            "(keep/pending/drop); processed groups can be revisited"))
         self.seg_stage.changed.connect(self._stage_changed)
         lb.addWidget(self.seg_stage)
         self.list_scroll = QScrollArea()
@@ -967,7 +970,7 @@ class DupDialog(QDialog):
         stat = QHBoxLayout()
         stat.setSpacing(10)
         self.group_lab = QLabel("")
-        self.group_lab.setStyleSheet(f"font-size:13px;color:{theme.LABEL};"
+        theme.set_inline_style(self.group_lab, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL};"
                                      "background:transparent;")
         stat.addWidget(self.group_lab)
         self.stat_lab = QLabel("")
@@ -1048,7 +1051,7 @@ class DupDialog(QDialog):
             "Double-click/V viewer · C pairwise · D keep suggested · "
             "K restore this group · Enter keep-all & next · PgUp/PgDn "
             "group · Tab list · Ctrl+Z undo · Esc close"))
-        self.keys_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+        theme.set_inline_style(self.keys_lab, f"color:{theme.LABEL_2};font-size:{theme.fpx(12)}px;"
                                     "background:transparent;")
         root.addWidget(self.keys_lab)
 
@@ -1158,8 +1161,9 @@ class DupDialog(QDialog):
         return self._marks.get(pid, "")
 
     def _is_decided(self, g) -> bool:
-        """已取舍 ⇔ 组内每一张的 pick ∈ keep/pending/reject。"""
-        return all(self._pick_now(p) in PICKS_MARKED for p in g["ids"])
+        """已处理 ⇔ 组内任意一张的 pick ∈ keep/pending/reject;
+        全无标记才算未处理; 「全部不要」仍属已处理。"""
+        return any(self._pick_now(p) in PICKS_MARKED for p in g["ids"])
 
     def _pick_counts(self, g) -> dict:
         out = {"keep": 0, "pending": 0, "reject": 0}
@@ -1640,10 +1644,19 @@ class DupDialog(QDialog):
     def _mark_drop(self, pid: int):
         if self._pick_now(pid) == "reject":
             return True
+        from .last_usable import confirm_last_usable, show_blocked
+        ok, confirmed = confirm_last_usable(self, self.lib, [pid])
+        if not ok:
+            return False
         mu = MarkUndo.get(self.lib)
         mu.push_pick([pid], "reject")
         try:
-            self.lib.set_pick([pid], "reject")
+            res = self.lib.set_pick_checked(
+                [pid], "reject", confirmed_risks=confirmed)
+            if not res.get("ok"):
+                mu.discard_last(kind="pick", ids=[pid])
+                show_blocked(self, res.get("blocked") or [])
+                return False
         except Exception as exc:
             mu.discard_last(kind="pick", ids=[pid])
             self.set_status(t(f"标记失败：{exc}（未修改任何记录）",
@@ -1795,16 +1808,19 @@ class DupDialog(QDialog):
                if pid != keep and self._pick_now(pid) != "reject"]
         if not ids:
             return
+        from .last_usable import confirm_last_usable, show_blocked
+        ok, confirmed = confirm_last_usable(self, self.lib, ids)
+        if not ok:
+            return
         mu = MarkUndo.get(self.lib)
         mu.push_pick(ids, "reject")
         try:
-            if hasattr(self.lib, "batch_transaction"):
-                with self.lib.batch_transaction():
-                    for pid in ids:
-                        self.lib.set_pick([pid], "reject")
-            else:
-                for pid in ids:
-                    self.lib.set_pick([pid], "reject")
+            res = self.lib.set_pick_checked(
+                ids, "reject", confirmed_risks=confirmed)
+            if not res.get("ok"):
+                mu.discard_last(kind="pick", ids=ids)
+                show_blocked(self, res.get("blocked") or [])
+                return
         except Exception as exc:
             mu.discard_last(kind="pick", ids=ids)
             self.set_status(t(f"采用建议失败：{exc}（未修改任何记录）",
@@ -1832,6 +1848,11 @@ class DupDialog(QDialog):
                 self, t("全部采用建议", "Apply all suggestions"),
                 t("没有可处理的完全相同组。", "No identical groups to process."))
             return
+        ids_all = [pid for ids in todo for pid in ids]
+        from .last_usable import confirm_last_usable, show_blocked
+        ok, confirmed = confirm_last_usable(self, self.lib, ids_all)
+        if not ok:
+            return
         if QMessageBox.question(
                 self, t("全部采用建议", "Apply all suggestions"),
                 t(f"对所有未处理的完全相同组按建议标记？\n\n将把 {n} 张照片"
@@ -1841,17 +1862,15 @@ class DupDialog(QDialog):
                   "original files are never touched)."),
                 QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
-        ids_all = [pid for ids in todo for pid in ids]
         mu = MarkUndo.get(self.lib)
         mu.push_pick(ids_all, "reject")
         try:
-            if hasattr(self.lib, "batch_transaction"):
-                with self.lib.batch_transaction():
-                    for pid in ids_all:
-                        self.lib.set_pick([pid], "reject")
-            else:
-                for pid in ids_all:
-                    self.lib.set_pick([pid], "reject")
+            res = self.lib.set_pick_checked(
+                ids_all, "reject", confirmed_risks=confirmed)
+            if not res.get("ok"):
+                mu.discard_last(kind="pick", ids=ids_all)
+                show_blocked(self, res.get("blocked") or [])
+                return
         except Exception as exc:
             mu.discard_last(kind="pick", ids=ids_all)
             self.set_status(t(f"全部采用建议失败：{exc}（未修改任何记录）",
@@ -1879,6 +1898,11 @@ class DupDialog(QDialog):
         ids = self._session_drop_ids()
         if not ids:
             return
+        from .last_usable import confirm_last_usable, show_blocked
+        ok, confirmed = confirm_last_usable(
+            self, self.lib, ids, target="delete")
+        if not ok:
+            return
         n = len(ids)
         m = self._pre_existing_rejects_all()
         body = t(
@@ -1897,8 +1921,23 @@ class DupDialog(QDialog):
             QMessageBox.Yes | QMessageBox.No)
         if r != QMessageBox.Yes:
             return
-        for pid in ids:
-            self.lib.remove_photo(pid)
+        try:
+            res = self.lib.remove_photos_checked(
+                ids, confirmed_risks=confirmed)
+        except Exception as exc:
+            self.set_status(t(f"移除失败：{exc}（未修改任何记录）",
+                              f"Remove failed: {exc} (nothing changed)"))
+            return
+        if not res.get("ok"):
+            if res.get("blocked"):
+                show_blocked(self, res.get("blocked"))
+            else:
+                self.set_status(t(
+                    f"移除失败：{res.get('error') or 'db_error'}"
+                    "（未修改任何记录）",
+                    f"Remove failed: {res.get('error') or 'db_error'} "
+                    "(nothing changed)"))
+            return
         self._ever_dirty = True
         if hasattr(self.win, "library_changed"):
             try:
@@ -1945,7 +1984,7 @@ class DupDialog(QDialog):
         n_dec = sum(1 for g in self._groups if self._is_decided(g))
         n_open = len(self._groups) - n_dec
         lab_stage = [t(f"未取舍 ({n_open})", f"Open ({n_open})"),
-                     t(f"已取舍 ({n_dec})", f"Done ({n_dec})")]
+                     t(f"已处理 ({n_dec})", f"Processed ({n_dec})")]
         for seg, labs in ((self.seg_scope, lab_scope),
                           (self.seg_stage, lab_stage)):
             for b, txt in zip(seg.buttons, labs):
@@ -1954,8 +1993,8 @@ class DupDialog(QDialog):
                 b.setMinimumWidth(b.sizeHint().width())
         nd = len(self._changed_ids() & set(self._drop_ids()))
         self.stat_lab.setText(t(
-            f"未取舍 {n_open} 组 · 已取舍 {n_dec} 组 · 本次标记不要 {nd} 张",
-            f"{n_open} open · {n_dec} done · {nd} dropped this session"))
+            f"未取舍 {n_open} 组 · 已处理 {n_dec} 组 · 本次标记不要 {nd} 张",
+            f"{n_open} open · {n_dec} processed · {nd} dropped this session"))
 
     def _sync_status(self):
         g = self._cur_group()
@@ -2349,7 +2388,9 @@ class DupDialog(QDialog):
             self._cmp_exit()      # 残留态防御
             return
         self._cmp_push_hist(undrop=ch)
-        self._mark_drop(ch)
+        if not self._mark_drop(ch):
+            self._cmp_hist.pop()      # 用户取消/复核中止: 不前进也不留历史
+            return
         self._cmp_queue.pop(self._cmp_idx)
         self._cmp_seen += 1
         self._cmp_load()

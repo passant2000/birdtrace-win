@@ -185,8 +185,11 @@
 - **用到的部分**：用户把生成的静态网站发布到自己的 Cloudflare Pages 项目时，
   程序用**用户在设置页自填**的凭据访问 `api.cloudflare.com`；本项目不内置
   任何 Cloudflare 凭据。
-- **说明**：设置页「我的站点网址」里的 `https://birdtrace.pages.dev`
-  只是默认示例地址，程序不会访问它。
+- **说明**：程序不会访问维护者地址 `https://birdtrace.pages.dev`，也不再
+  把它作为设置页「网站地址」的预填示例或静态站的默认回退地址。设置页
+  「网站地址」留空时，生成的静态站（canonical/OG/sitemap/robots）使用
+  中性占位地址；同步成功后程序会把接口返回的真实部署网址（可能是带随机
+  后缀的 `*.pages.dev` 或你绑定的自定义域名）自动写入「网站地址」。
 - 来源： https://developers.cloudflare.com/pages/ 、 https://api.cloudflare.com
 
 ## 随包分发的代码库

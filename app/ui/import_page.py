@@ -166,6 +166,8 @@ class ImportPage(QWidget):
         ctl = getattr(self.win, "_ctl", None)
         if ctl is not None and hasattr(ctl, "recognition_finished"):
             ctl.recognition_finished.connect(self._maybe_show_summary)
+        if ctl is not None and hasattr(ctl, "auto_rating_finished"):
+            ctl.auto_rating_finished.connect(self._on_auto_rating_finished)
 
     def _build_ui(self):
         # 整页可滚动: 卡片多时不再撑大窗口最小高度(窗口可自由缩小)
@@ -1271,12 +1273,29 @@ class ImportPage(QWidget):
         return txt
 
     # ---------- 导入小结(WP-T T4) ----------
+    def _on_auto_rating_finished(self, batch_id):
+        """自动评星写回完成 → 若该批小结还在等, 继续走弹窗流程。"""
+        if getattr(self, "_pending_summary", None):
+            if batch_id is None or self._pending_summary_batch in (None, batch_id):
+                QTimer.singleShot(0, self._maybe_show_summary)
+
     def _maybe_show_summary(self):
         """识别收尾(controller.recognition_finished): 还有待小结的批次时
         弹 ImportSummaryDialog。每批只弹一次(先清登记); 挂点询问等模态
-        还开着时稍后重试, 不叠着弹。"""
+        还开着时稍后重试, 不叠着弹。导入批自动评星尚未写回时先等
+        auto_rating_finished, 保证小结里的「已自动评定星级」与建议星已就绪。"""
         if not getattr(self, "_pending_summary", None):
             return
+        ctl = getattr(self.win, "_ctl", None)
+        bid_check = getattr(self, "_pending_summary_batch", None)
+        if ctl is not None and bid_check is not None:
+            fn = getattr(ctl, "is_auto_rating_running_for", None)
+            if callable(fn):
+                try:
+                    if fn(bid_check):
+                        return   # auto_rating_finished 会再次调用
+                except Exception:
+                    pass
         from PySide6.QtWidgets import QApplication
         if QApplication.activeModalWidget() is not None:
             QTimer.singleShot(400, self._maybe_show_summary)

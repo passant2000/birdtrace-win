@@ -264,7 +264,7 @@ class MonthViewMixin:
                            f"{year}-{int(month):02d} · {n_ym} photos", n_ym)
                         if month else ym)
         head = QLabel(head_txt)
-        head.setStyleSheet(f"font-size:17px;font-weight:700;color:{theme.LABEL_2};"
+        theme.set_inline_style(head, f"font-size:{theme.fpx(17)}px;font-weight:700;color:{theme.LABEL_2};"
                            "background:transparent;padding:8px 2px 2px 2px;")
         self._add_content(head)
         self._ym_head[ym] = head   # 时间树跳转锚点
@@ -273,7 +273,7 @@ class MonthViewMixin:
             dl = QLabel(tn(f"{int(day_label[8:10])}日 · {n_d} 张",
                            f"Day {int(day_label[8:10])} · {n_d} photo",
                            f"Day {int(day_label[8:10])} · {n_d} photos", n_d))
-            dl.setStyleSheet(f"font-size:14px;font-weight:600;color:{theme.LABEL_3};"
+            theme.set_inline_style(dl, f"font-size:{theme.fpx(14)}px;font-weight:600;color:{theme.LABEL_3};"
                              "background:transparent;padding:2px 2px 0 2px;")
             self._add_content(dl)
 

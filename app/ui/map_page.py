@@ -379,8 +379,8 @@ class MapPickDialog(QDialog):
         # 搜索失败显性提示(无网络/Key失效等)
         self.search_warn = QLabel()
         self.search_warn.setWordWrap(True)
-        self.search_warn.setStyleSheet(
-            f"color:{theme.RED};font-size:12px;background:transparent;")
+        theme.set_inline_style(self.search_warn,
+            f"color:{theme.RED};font-size:{theme.fpx(12)}px;background:transparent;")
         self.search_warn.hide()
         self._searcher.failed.connect(self._on_search_failed)
         self._pois: list[dict] = []
@@ -623,7 +623,7 @@ class SpotDetailDialog(QDialog):
         t2 = QLabel("  ·  ".join(t2_bits))
         if coord:
             t2.setToolTip(t(f"坐标 {coord}", f"Coordinates {coord}"))
-        t2.setStyleSheet(f"font-size:13px;color:{theme.LABEL_2};"
+        theme.set_inline_style(t2, f"font-size:{theme.fpx(13)}px;color:{theme.LABEL_2};"
                          "background:transparent;")
         t2.setWordWrap(True)
         self.head_lay.addWidget(t2)
@@ -707,7 +707,7 @@ class SpotDetailDialog(QDialog):
         self.chips_lay.addStretch(1)
         tip = QLabel(t("点鸟种只看该种；再点一次恢复全部",
                        "Click a species to filter; click again for all"))
-        tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+        theme.set_inline_style(tip, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_3};"
                           "background:transparent;")
         self.chips_lay.addWidget(tip)
 
@@ -805,7 +805,7 @@ class SpotDetailDialog(QDialog):
                     if ym != "—" and ym[5:7].isdigit()
                     else f"{ym} · {len(rs)}")
             lab = QLabel(head)
-            lab.setStyleSheet(f"font-size:15px;font-weight:700;"
+            theme.set_inline_style(lab, f"font-size:{theme.fpx(15)}px;font-weight:700;"
                               f"color:{theme.LABEL};background:transparent;")
             self.grid_lay.addWidget(lab)
             host = QWidget()
@@ -1006,7 +1006,7 @@ class MapPage(QWidget):
         sv.addWidget(self.result_list)
 
         self.list_title = QLabel(t("鸟点", "Birding spots"))
-        self.list_title.setStyleSheet(f"font-size:13px;font-weight:700;"
+        theme.set_inline_style(self.list_title, f"font-size:{theme.fpx(13)}px;font-weight:700;"
                                       f"color:{theme.LABEL_3};background:transparent;")
         sv.addWidget(self.list_title)
         scroll = QScrollArea()
@@ -1070,7 +1070,7 @@ class MapPage(QWidget):
         fit_btn.clicked.connect(self._fit_all)
         bar.addWidget(fit_btn)
         self.pick_chip = QLabel("")
-        self.pick_chip.setStyleSheet(f"font-size:13px;font-weight:600;color:{theme.BLUE};"
+        theme.set_inline_style(self.pick_chip, f"font-size:{theme.fpx(13)}px;font-weight:600;color:{theme.BLUE};"
                                      f"background:{theme.CHIP_BG};border-radius:10px;"
                                      "padding:4px 12px;")
         self.pick_chip.setVisible(False)
@@ -1142,7 +1142,7 @@ class MapPage(QWidget):
                            "creates them automatically\n"
                            "· Or pick a location on the map and press "
                            "“Create spot here”"))
-            tip.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+            theme.set_inline_style(tip, f"color:{theme.LABEL_2};font-size:{theme.fpx(13)}px;"
                               "background:transparent;")
             tip.setWordWrap(True)
             self.spot_list.addWidget(tip)
@@ -1155,7 +1155,7 @@ class MapPage(QWidget):
             tip = QLabel(t("（部分鸟点没有坐标，不显示在地图上）",
                            "(Some spots have no coordinates and are not "
                            "shown on the map)"))
-            tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+            theme.set_inline_style(tip, f"color:{theme.LABEL_3};font-size:{theme.fpx(12)}px;"
                               "background:transparent;")
             self.spot_list.insertWidget(0, tip)
 
@@ -1166,7 +1166,7 @@ class MapPage(QWidget):
         v.setContentsMargins(12, 10, 12, 10)
         v.setSpacing(3)
         name = QLabel(s["name"])
-        name.setStyleSheet(f"font-size:14px;font-weight:700;color:{theme.LABEL};"
+        theme.set_inline_style(name, f"font-size:{theme.fpx(14)}px;font-weight:700;color:{theme.LABEL};"
                            "background:transparent;")
         name.setWordWrap(True)
         v.addWidget(name)
@@ -1177,7 +1177,7 @@ class MapPage(QWidget):
             bits.append(t(f"最近 {(s['last_at'] or '')[:10]}",
                           f"Latest {(s['last_at'] or '')[:10]}"))
         meta = QLabel("  ·  ".join(bits))
-        meta.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
+        theme.set_inline_style(meta, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
         v.addWidget(meta)
         # 坐标是备查信息: 进悬停提示, 不再每张卡占一行(2026-11-30审视)
         tip = t("单击定位到地图 · 双击重命名",
@@ -1246,7 +1246,7 @@ class MapPage(QWidget):
         lay.setContentsMargins(14, 12, 14, 12)
         lay.setSpacing(6)
         name_lab = QLabel(s["name"])
-        name_lab.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
+        theme.set_inline_style(name_lab, f"font-size:{theme.fpx(15)}px;font-weight:700;color:{theme.LABEL};"
                                "background:transparent;")
         name_lab.setWordWrap(True)
         name_lab.setToolTip(t("双击重命名", "Double-click to rename"))
@@ -1259,7 +1259,7 @@ class MapPage(QWidget):
             bits.append(t(f"最近 {(s['last_at'] or '')[:10]}",
                           f"Latest {(s['last_at'] or '')[:10]}"))
         meta = QLabel("  ·  ".join(bits))
-        meta.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
+        theme.set_inline_style(meta, f"font-size:{theme.fpx(12)}px;color:{theme.LABEL_2};background:transparent;")
         lay.addWidget(meta)
         if s.get("lat") is not None:
             # 坐标是备查信息, 不再占一行正文(放到悬停提示里)

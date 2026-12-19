@@ -68,6 +68,35 @@ class KeyPointDetector:
         except Exception:
             return None      # 推理任何异常=无眼点, 走纯SP裁剪
 
+    def detect_full(self, crop_rgb: np.ndarray) -> dict:
+        """完整关键点推理(自动评星用, 三态判定需要原始三路可见度)。
+
+        与 detect() 同一模型/预处理, 但**不吞异常、不把低可见度折算成未检测**:
+        模型缺失/输入为空/推理异常直接抛出, 由调用方标记 detection_failed
+        (未评分、可重试), 绝不静默变成 0 可见度或 angle_poor。
+        返回 {left_eye, right_eye, beak, left_eye_vis, right_eye_vis, beak_vis}。
+        红线: 识别管线仍只走 detect(), 本方法仅供自动评星/清晰度路径。
+        """
+        if crop_rgb is None or getattr(crop_rgb, "size", 0) == 0:
+            raise ValueError("empty keypoint input")
+        if not self.available():
+            raise FileNotFoundError(self.model_path)
+        self._load()
+        pil = Image.fromarray(crop_rgb).resize(
+            (KEYPOINT_INPUT, KEYPOINT_INPUT), Image.BILINEAR)
+        x = np.asarray(pil, dtype=np.float32).transpose(2, 0, 1) / 255.0
+        x = (x - _MEAN) / _STD
+        coords, vis = self.session.run(None, {"input": x[None]})
+        coords, vis = coords[0], vis[0]          # (3,2) (3,)
+        return {
+            "left_eye": (float(coords[0][0]), float(coords[0][1])),
+            "right_eye": (float(coords[1][0]), float(coords[1][1])),
+            "beak": (float(coords[2][0]), float(coords[2][1])),
+            "left_eye_vis": float(vis[0]),
+            "right_eye_vis": float(vis[1]),
+            "beak_vis": float(vis[2]),
+        }
+
 
 # ---- 分享卡框对准保头(0.8.4): 导出路径惰性眼点, 与识别管线零耦合 ----
 _DET = None

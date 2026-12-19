@@ -35,6 +35,7 @@ MAX_VAL = 154016.0             # log 归一化上限(raw ≥ 此值 → 1000 分
 SIZE_COMP_K = 87.4             # 尺寸补偿强度(小 ROI 扣分)
 SIZE_COMP_REF = 300            # ROI 长边 ≥ 300 不补偿
 PAD_RATIO = 0.15               # photo_sharpness: 鸟框四周外扩比例
+LOW_VIS_PENALTY = 0.8          # 双眼均不可见时头部锐度 ×0.8 兜底(不误杀)
 
 # ---- SuperPicky core/iso_sharpness.py 的常量(原值移植) ----
 ISO_BASE = 800                 # 基准 ISO(此值及以下不折算)
@@ -171,6 +172,73 @@ def head_sharpness_score(crop_rgb, eye, vis, beak=None,
             radius = int(max(w, h) * NO_BEAK_RADIUS_RATIO)
         radius = max(10, min(radius, min(w, h) // 2))
         return tenengrad_score(img, circle_mask(h, w, ex_px, ey_px, radius))
+    except Exception:
+        return None
+
+
+def head_sharpness_full(crop_rgb, left_eye, right_eye, beak,
+                        left_eye_vis, right_eye_vis, beak_vis,
+                        box_size: int = 0) -> float | None:
+    """头部锐度(SuperPicky V4.8 `_calculate_head_sharpness` 完整三条路径)。
+
+    自动评星的三态口径:
+    · 双眼都可见(任一 >=0.3): 正常路径; 两眼都可见时选离喙更远的那只眼;
+    · 双眼都不可见(<0.3, low_visibility): 用可见度较高的眼作 fallback,
+      同一套圆形 Sobel 算法, 结果 ×0.8 惩罚(不归零误杀);
+    · 有喙且可见: 半径=眼喙距×1.2; 否则半径=鸟框长边×0.15(最后回退
+      裁剪长边×0.15), 半径 clamp [10, min(w,h)//2]。
+    返回 0–1000 的头部锐度(未乘 ISO 系数, 由调用方乘 iso_sharpness_factor);
+    输入无效/异常返回 None。detection_failed 由调用方在进入本函数前拦截,
+    本函数不把失败折算成 0 可见度。
+    """
+    try:
+        if crop_rgb is None:
+            return None
+        img = np.asarray(crop_rgb)
+        if img.ndim < 2 or img.size == 0:
+            return None
+        h, w = img.shape[:2]
+        if h <= 0 or w <= 0:
+            return None
+        bv = float(beak_vis) if beak_vis is not None else 0.0
+        lv = float(left_eye_vis) if left_eye_vis is not None else 0.0
+        rv = float(right_eye_vis) if right_eye_vis is not None else 0.0
+
+        def _px(pt):
+            return int(float(pt[0]) * w), int(float(pt[1]) * h)
+
+        def _radius(eye_px, beak_pt, use_beak):
+            if use_beak and beak_pt is not None:
+                bx, by = _px(beak_pt)
+                return int(math.hypot(eye_px[0] - bx, eye_px[1] - by)
+                           * RADIUS_MULTIPLIER)
+            if box_size and box_size > 0:
+                return int(box_size * NO_BEAK_RADIUS_RATIO)
+            return int(max(w, h) * NO_BEAK_RADIUS_RATIO)
+
+        if lv < VISIBILITY_THRESHOLD and rv < VISIBILITY_THRESHOLD:
+            # low_visibility 兜底: 用置信度较高的眼 + 同一套圆掩码, ×0.8
+            eye = left_eye if lv >= rv else right_eye
+            eye_px = _px(eye)
+            radius = _radius(eye_px, beak, bv >= VISIBILITY_THRESHOLD)
+            radius = max(10, min(radius, min(w, h) // 2))
+            mask = circle_mask(h, w, eye_px[0], eye_px[1], radius)
+            return tenengrad_score(img, mask) * LOW_VIS_PENALTY
+
+        if lv >= VISIBILITY_THRESHOLD and rv >= VISIBILITY_THRESHOLD:
+            left_dist = math.hypot(left_eye[0] - beak[0], left_eye[1] - beak[1])
+            right_dist = math.hypot(right_eye[0] - beak[0],
+                                    right_eye[1] - beak[1])
+            eye = left_eye if left_dist >= right_dist else right_eye
+        elif lv >= VISIBILITY_THRESHOLD:
+            eye = left_eye
+        else:
+            eye = right_eye
+        eye_px = _px(eye)
+        radius = _radius(eye_px, beak, bv >= VISIBILITY_THRESHOLD)
+        radius = max(10, min(radius, min(w, h) // 2))
+        mask = circle_mask(h, w, eye_px[0], eye_px[1], radius)
+        return tenengrad_score(img, mask)
     except Exception:
         return None
 

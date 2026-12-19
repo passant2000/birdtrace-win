@@ -245,8 +245,10 @@ def main():
           f"=={g['meta']['photos']})")
     check(sum(r["n"] for r in g["regions"]) >= g["meta"]["photos"],
           "sum(regions[].n)>=meta.photos")
-    check(all(s["best"] in {p["h"] for p in s["photos"]} for s in g["species"]),
-          "best 在 photos 清单里")
+    check(all((not s["best"])
+              or s["best"] in {p["h"] for p in s["photos"]}
+              for s in g["species"]),
+          "有公开照片时 best 在 photos 清单里; 无照片种 best 为空(占位)")
     webs_reject = (dest / "images" / f"{h_reject}.1280.webp").exists()
     check(not webs_reject, "reject 高星照片无 1280 档")
     check(g["meta"]["photos"] == 3, f"meta.photos==3 ({g['meta']['photos']})")
@@ -254,7 +256,14 @@ def main():
     # ---------- [5] 置信门 ----------
     print("[5] 置信门")
     codes_in = {s["code"] for s in g["species"]}
-    check(code_lowconf not in codes_in, "低置信独占鸟种不上站")
+    sp_low = next((s for s in g["species"] if s["code"] == code_lowconf), None)
+    check(sp_low is not None and sp_low["count"] == 0
+          and sp_low["best"] == "" and sp_low["photos"] == [],
+          "有记录但无公开照片的鸟种进图鉴: count=0/best空/占位 (第5项)")
+    check(len(g["species"]) == len(lib.lifers()) == 4,
+          f"图鉴鸟种数=有记录鸟种数 ({len(g['species'])}/{len(lib.lifers())})")
+    check(all(s["code"] in codes_in for s in g["species"]),
+          "低置信独占鸟种以占位卡片呈现, 不发布其照片")
     check(g["meta"].get("excluded_species", 0) >= 1,
           f"excluded_species>=1 ({g['meta'].get('excluded_species')})")
 
@@ -267,7 +276,8 @@ def main():
     n1920 = len(list((dest / "images").glob("*.1920.webp")))
     # 预期: 256=上站照片数; 640=best∪月墙∪best18∪封面∩have; 1280=photos_by_h
     # big==1(含 prune 顺延同步, M4 后=鸟种best+hero); 1920=每张上站照片
-    mids = {s["best"] for s in g["species"]}
+    mids = {s["best"] for s in g["species"]
+            if s.get("best") and s.get("photos")}
     for mm in g["months"]:
         mids |= {p["h"] for p in mm["photos"]}
     for y in g["years"]:
@@ -391,6 +401,19 @@ def main():
     check(tml.count('class="mgroup"') >= 1, "时间轴: 月份分组")
     check("<details" in tml, "时间轴: 日级 details 展开")
     check('class="mwall"' in tml and "2026-05" in tml, "时间轴: 月墙+日期")
+    m_msp = re.search(r'<div class="msp">(.*?)</div>', tml, re.S)
+    check(m_msp is not None
+          and all(html.unescape(s["cn"]) in html.unescape(m_msp.group(1))
+                  for s in g["species"] if s["photos"]),
+          "时间轴: 月份级列出当月全部鸟种名(去重全名)")
+    m_dsp = re.search(r'<span class="dsp">(.*?)</span>', tml, re.S)
+    check(m_dsp is not None
+          and all(html.unescape(s["cn"]) in html.unescape(m_dsp.group(1))
+                  for s in g["species"] if s["photos"]),
+          "时间轴: 日级列出当天全部鸟种名")
+    imgs_tml = re.findall(r'<img\b[^>]*>', tml)
+    check(imgs_tml and all('loading="lazy"' in x for x in imgs_tml),
+          f"时间轴: 缩略图全部 lazy 按需加载 ({len(imgs_tml)} 张)")
     rgn = (dest / "regions.html").read_text(encoding="utf-8")
     check(rgn.count("<path") >= 30, f"地区: 省界路径 ({rgn.count('<path')})")
     check('class="dot"' in rgn, "地区: 点位(省域中心)")
@@ -814,14 +837,21 @@ def main():
           "每行都有中文名")
     n_lf_a = life_txt.count('<a class="lfrow"')
     n_lf_d = life_txt.count('<div class="lfrow"')
-    check(n_lf_a == 3 and n_lf_d == 1,
-          f"站上 3 种行有链接、站外 1 种(低置信整种)无链接 "
+    check(n_lf_a == len(lifers_all) and n_lf_d == 0,
+          f"有记录鸟种全部有链接(含无公开照片占位种), 与图鉴一致 "
           f"({n_lf_a}+{n_lf_d})")
+    check(life_txt.count('class="lreg"') == len(lifers_all)
+          and "中国·安徽" in life_txt,
+          f"生涯清单行内地区只到省级 ({life_txt.count('class="lreg"')} 行)")
+    check('class="lph nophoto"' in life_txt,
+          "无公开照片且无代表照的鸟种缩略图走占位图")
     check('href="species.html?code=' in life_txt,
           "行链接沿用图鉴页 URL 形式")
     # 缩略图: 只引用站点已上站照片中最早一张(256 档), 懒加载
     site_first = {}
     for s in g["species"]:
+        if not s["photos"]:
+            continue
         ph = min(s["photos"], key=lambda p: p.get("d") or "9999-99-99")
         site_first[s["code"]] = ph["h"]
     for c in codes[:3]:
@@ -1065,6 +1095,361 @@ def main():
     check(f'images/{h_b1}.256.webp' in life3,
           "生涯清单缩略图引用不受墙序影响")
     lib3.close()
+
+    # ---------- [20] 网站地址: 留空中性占位 / 绝对网址同源 ----------
+    print("[20] 网站地址来源与留空策略")
+    lib.set_setting("site_url", "")
+    dest_def = SITE_OUT / "site_url_default"
+    build_site(lib, dest_def)
+    def_txts = {p.name: p.read_text(encoding="utf-8") for p in dest_def.iterdir()
+                if p.is_file() and p.suffix in (".html", ".xml", ".txt")}
+    check(all("birdtrace.pages.dev" not in txt for txt in def_txts.values()),
+          "site_url 留空: 全站 HTML/sitemap/robots 不出现维护者地址")
+    ph_url = static_site.SITE_URL_PLACEHOLDER
+    idx_def = (dest_def / "index.html").read_text(encoding="utf-8")
+    sm_def = (dest_def / "sitemap.xml").read_text(encoding="utf-8")
+    rb_def = (dest_def / "robots.txt").read_text(encoding="utf-8")
+    check(f'<link rel="canonical" href="{ph_url}/index.html">' in idx_def
+          and f'<meta property="og:url" content="{ph_url}/index.html">'
+          in idx_def
+          and f'<meta property="og:image" content="{ph_url}/' in idx_def
+          and f"Sitemap: {ph_url}/sitemap.xml" in rb_def
+          and f"<loc>{ph_url}/index.html</loc>" in sm_def,
+          "site_url 留空: canonical/OG/sitemap/robots 统一用中性占位")
+
+    lib.set_setting("site_url", " https://my.example.com/ ")
+    dest_set = SITE_OUT / "site_url_set"
+    build_site(lib, dest_set)
+    lib.set_setting("site_url", "")
+    idx_set = (dest_set / "index.html").read_text(encoding="utf-8")
+    sm_set = (dest_set / "sitemap.xml").read_text(encoding="utf-8")
+    rb_set = (dest_set / "robots.txt").read_text(encoding="utf-8")
+    check('<link rel="canonical" href="https://my.example.com/index.html">'
+          in idx_set
+          and '<meta property="og:url" '
+              'content="https://my.example.com/index.html">' in idx_set
+          and '<meta property="og:image" '
+              'content="https://my.example.com/' in idx_set
+          and "https://my.example.com//" not in idx_set
+          and "<loc>https://my.example.com/index.html</loc>" in sm_set
+          and "https://my.example.com//" not in sm_set
+          and "Sitemap: https://my.example.com/sitemap.xml" in rb_set
+          and "birdtrace.pages.dev" not in idx_set + sm_set + rb_set,
+          "site_url 设置后: canonical/OG/sitemap/robots 同源、去尾斜杠、"
+          "无维护者地址")
+
+    lib.set_setting("site_url", "javascript:alert(1)")
+    dest_bad = SITE_OUT / "site_url_bad"
+    build_site(lib, dest_bad)
+    lib.set_setting("site_url", "")
+    idx_bad = (dest_bad / "index.html").read_text(encoding="utf-8")
+    check("javascript:" not in idx_bad
+          and "birdtrace.pages.dev" not in idx_bad
+          and ph_url in idx_bad,
+          "非法 site_url 协议: 回落中性占位(非维护者地址)")
+
+    # ---------- [21] 第4项 精选作品多样性 ----------
+    print("[21] 精选作品多样性: 连拍去重 + 同鸟种限量 + 质量补位")
+    from collections import Counter
+    from app import db as _dbmod
+    check(_dbmod.SITE_FEATURED_PER_SPECIES == 2,
+          "精选作品同鸟种限量参数存在(初始候选默认2, 可传参覆盖)")
+    D4 = PROJ / "data/_site_check_featured"
+    if D4.exists():
+        shutil.rmtree(D4)
+    D4.mkdir(parents=True)
+    lib4 = Library(D4)
+    lib4.fill_species()
+    lib4.conn.execute(
+        "INSERT INTO batches(mode,dest,region_id,count) "
+        "VALUES('copy',?, 'CN-AH', 99)", (str(D4 / "src"),))
+    bid4 = lib4.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()["id"]
+    sp4 = lib4.conn.execute(
+        "SELECT code FROM species ORDER BY code LIMIT 12").fetchall()
+    codes4 = [r["code"] for r in sp4]
+    from PIL import Image as _ImgF
+
+    def add_d4(name: str, code: str, dt: str, aest: float,
+               gid: str = "") -> int:
+        import hashlib
+        pth = D4 / f"{name}.jpg"
+        seed = hashlib.md5(name.encode()).digest()
+        im = _ImgF.new("RGB", (120 + seed[0] % 17, 90 + seed[1] % 13),
+                       (seed[2], seed[3], seed[4]))
+        im.save(pth, quality=80)
+        pid = lib4.add_photo(str(pth), media.file_hash(pth),
+                             pth.stat().st_size, pth.stat().st_mtime,
+                             im.size[0], im.size[1], bid4)
+        lib4.conn.execute(
+            "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)", (pid, dt))
+        lib4.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,"
+            "source) VALUES(?,?,1,0.95,'detect')", (pid, code))
+        lib4.conn.execute(
+            "UPDATE photos SET rating=5, pick='', group_id=? WHERE id=?",
+            (gid, pid))
+        lib4.set_aesthetic(pid, aest)
+        return pid
+
+    a_pids = [add_d4(f"a{i}", codes4[0], f"2026-03-01 08:00:0{i}",
+                     9.5 - i * 0.1,
+                     "gA" if i < 2 else ("gB" if i == 2 else ""))
+             for i in range(4)]
+    for si in range(1, 12):
+        for j in range(3):
+            add_d4(f"s{si}_{j}", codes4[si],
+                   f"2026-04-{si + 1:02d} 08:00:0{j}",
+                   8.0 - si * 0.02 - j * 0.01)
+    lib4.conn.commit()
+    rows4 = lib4.conn.execute(
+        "SELECT p.id pid, p.file_hash h, v.eff_code code, p.group_id gid "
+        "FROM photos p JOIN v_records v ON v.photo_id=p.id AND v.rank=1"
+    ).fetchall()
+    by_pid4 = {r["pid"]: dict(r) for r in rows4}
+    by_h4 = {r["h"]: dict(r) for r in rows4}
+    ha = [by_pid4[x]["h"] for x in a_pids]
+    sd4 = lib4.site_data()
+    f4 = sd4["featured"]
+    fh4 = [x["h"] for x in f4]
+    cnt4 = Counter(by_h4[h]["code"] for h in fh4)
+    check(len(fh4) == 24,
+          f"候选充足时仍取满24格 ({len(fh4)})")
+    check(len(cnt4) == 12 and max(cnt4.values()) <= 2,
+          f"同鸟种限量: 12种每种最多2张、24格覆盖12种 (max={max(cnt4.values())})")
+    gsel = [by_h4[h]["gid"] for h in fh4 if by_h4[h]["gid"]]
+    check(len(gsel) == len(set(gsel)),
+          "连拍去重: 同 group_id 至多入选1张")
+    check(ha[0] in fh4 and ha[1] not in fh4 and ha[2] in fh4
+          and ha[3] not in fh4,
+          "组内只留质量序最前帧; 同种超2张的后续照片被限流")
+    check(all(by_h4[h]["gid"] != "gA" or h == ha[0] for h in fh4),
+          "gA 连拍组仅封面帧入选")
+    sd4_c1 = lib4.site_data(featured_per_species=1)
+    fh4_c1 = [x["h"] for x in sd4_c1["featured"]]
+    check(len(fh4_c1) == 24 and ha[1] in fh4_c1,
+          "限量参数可调(per=1): 候选不足按原质量序补位回24格")
+    sd4_c3 = lib4.site_data(featured_per_species=3)
+    fh4_c3 = [x["h"] for x in sd4_c3["featured"]]
+    cnt4_c3 = Counter(by_h4[h]["code"] for h in fh4_c3)
+    check(len(fh4_c3) == 24 and cnt4_c3[codes4[0]] == 3
+          and ha[3] in fh4_c3,
+          "限量参数可调(per=3): 同种可入选3张 (不写死)")
+    sd4_lim = lib4.site_data(featured_limit=5, featured_per_species=2)
+    check(len(sd4_lim["featured"]) == 5,
+          "featured_limit 可调且生效 (5)")
+    lib4.close()
+
+    # ---------- [22] 第5项 代表照准入 + 占位图 + 链接 ----------
+    print("[22] 图鉴代表照(D5) + 占位图 + 无照片种链接")
+    check(not _dbmod.site_rep_admissible("reject", 5)
+          and not _dbmod.site_rep_admissible("reject", 1)
+          and _dbmod.site_rep_admissible("keep", 1)
+          and _dbmod.site_rep_admissible("pending", 0)
+          and _dbmod.site_rep_admissible("", 2)
+          and _dbmod.site_rep_admissible("", 0),
+          "D5 准入: reject 最高优先级(绝不绕过); keep/pending/1-2★ 仅代表照可用")
+    D5 = PROJ / "data/_site_check_rep"
+    if D5.exists():
+        shutil.rmtree(D5)
+    D5.mkdir(parents=True)
+    lib5 = Library(D5)
+    lib5.fill_species()
+    lib5.copyright_defaults_set(creator="代表照测试",
+                                copyright_notice="未经许可不得转载。")
+    lib5.conn.execute(
+        "INSERT INTO batches(mode,dest,region_id,count) "
+        "VALUES('copy',?, 'CN-BJ', 6)", (str(D5 / "src"),))
+    bid5 = lib5.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()["id"]
+    sp5 = lib5.conn.execute(
+        "SELECT code, cn FROM species ORDER BY code LIMIT 5").fetchall()
+    codes5 = [r["code"] for r in sp5]
+    from PIL import Image as _ImgR
+
+    def add_d5(name: str, code: str, rating: int, pick: str) -> int:
+        import hashlib
+        pth = D5 / f"{name}.jpg"
+        seed = hashlib.md5(name.encode()).digest()
+        im = _ImgR.new("RGB", (130 + seed[0] % 17, 100 + seed[1] % 13),
+                       (seed[2], seed[3], seed[4]))
+        im.save(pth, quality=80)
+        pid = lib5.add_photo(str(pth), media.file_hash(pth),
+                             pth.stat().st_size, pth.stat().st_mtime,
+                             im.size[0], im.size[1], bid5)
+        lib5.conn.execute(
+            "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+            (pid, f"2026-07-0{rating + 1} 09:00:00"))
+        lib5.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,"
+            "source) VALUES(?,?,1,0.9,'detect')", (pid, code))
+        lib5.conn.execute(
+            "UPDATE photos SET rating=?, pick=? WHERE id=?",
+            (rating, pick, pid))
+        lib5.set_aesthetic(pid, 7.0)
+        return pid
+
+    p_pub = add_d5("pub", codes5[0], 5, "")
+    p_pend = add_d5("pend", codes5[1], 0, "pending")
+    p_low = add_d5("low", codes5[2], 1, "")
+    p_rej = add_d5("rej", codes5[3], 5, "reject")
+    p_klow = add_d5("klow", codes5[4], 1, "keep")
+    lib5.conn.commit()
+    spot5 = lib5.create_spot("秘密鸟点", 39.9, 116.4)
+    lib5.set_photos_spot([p_pub, p_pend, p_low, p_rej, p_klow], spot5)
+    lib5.conn.commit()
+    h5 = {r["pid"]: r["h"] for r in lib5.conn.execute(
+        "SELECT id pid, file_hash h FROM photos")}
+    h_pub, h_pend, h_low = h5[p_pub], h5[p_pend], h5[p_low]
+    h_rej, h_klow = h5[p_rej], h5[p_klow]
+    dest5 = SITE_OUT / "site_rep"
+    ret5 = build_site(lib5, dest5)
+    g5 = json.loads((dest5 / "gallery.json").read_text(encoding="utf-8"))
+    sp5_by = {x["code"]: x for x in g5["species"]}
+    check(len(g5["species"]) == 5 and g5["meta"]["species"] == 5,
+          "5 个有记录鸟种全部进图鉴")
+    check(sp5_by[codes5[0]]["count"] == 1
+          and sp5_by[codes5[0]]["best"] == h_pub,
+          "有公开照片种: 代表照=公开最佳")
+    check(sp5_by[codes5[1]]["count"] == 0
+          and sp5_by[codes5[1]]["best"] == h_pend,
+          "pending 仅作代表照: 公开count=0, best=代表照")
+    check(sp5_by[codes5[2]]["count"] == 0
+          and sp5_by[codes5[2]]["best"] == h_low
+          and sp5_by[codes5[4]]["best"] == h_klow,
+          "1★ 未标记/keep 仅作代表照")
+    check(sp5_by[codes5[3]]["best"] == "",
+          "reject 任何情况不得作代表照 → best 为空(占位)")
+    feat5 = {x["h"] for x in g5["featured"]}
+    check(feat5 == {h_pub},
+          f"代表照不进首页精选(featured 只有公开4★+像) ({len(feat5)})")
+    check(all(h not in g5["photos_by_h"]
+              for h in (h_pend, h_low, h_rej, h_klow)),
+          "代表照/拒绝片不写 photos_by_h(不公开元数据)")
+    img5 = dest5 / "images"
+    check(all((img5 / f"{h}.256.webp").is_file()
+              for h in (h_pend, h_low, h_klow)),
+          "代表照只出 256 缩略图")
+    check(all(not list(img5.glob(f"{h}.640.webp"))
+              and not list(img5.glob(f"{h}.1280.webp"))
+              and not list(img5.glob(f"{h}.1920.webp"))
+              for h in (h_pend, h_low, h_klow)),
+          "代表照不出 640/1280/1920(仅图鉴卡片+生涯清单缩略图用途)")
+    check(not list(img5.glob(f"{h_rej}.*")),
+          "reject 不出任何图片档")
+    idx5 = (dest5 / "index.html").read_text(encoding="utf-8")
+    check(all(h not in idx5 for h in (h_pend, h_low, h_rej, h_klow))
+          and "nophoto" not in idx5,
+          "首页不出现无公开照片种/代表照(只进图鉴卡片+生涯清单)")
+    life5 = (dest5 / "life.html").read_text(encoding="utf-8")
+    check(life5.count('<a class="lfrow"') == 5
+          and life5.count('<div class="lfrow"') == 0,
+          "生涯清单 5 种全部有链接(含无公开照片种, 不产生空白页)")
+    check(life5.count('class="lreg"') == 5
+          and "中国·北京" in life5 and "秘密鸟点" not in life5
+          and "39.9" not in life5 and "116.4" not in life5,
+          "生涯清单地区只到省级(中国·北京), 无鸟点名/GPS/坐标")
+    check(life5.count('class="lph nophoto"') == 1,
+          "生涯清单: 无合格代表照种用占位图, 有代表照种用其缩略图")
+    check(f'images/{h_pend}.256.webp' in life5
+          and f'images/{h_low}.256.webp' in life5
+          and f'images/{h_klow}.256.webp' in life5,
+          "生涯清单缩略图使用代表照(D5)")
+    appjs5 = (dest5 / "app.js").read_text(encoding="utf-8")
+    check("ph nophoto" in appjs5 and "big nophoto" in appjs5,
+          "app.js 图鉴卡片/详情页 best 为空走占位图(非 images/.256.webp)")
+    all_txt5 = "".join(p.read_text(encoding="utf-8", errors="ignore")
+                       for p in dest5.rglob("*")
+                       if p.is_file() and p.suffix in (".html", ".js", ".css"))
+    check("images/.256.webp" not in all_txt5
+          and "images/.640.webp" not in all_txt5
+          and "images/.1280.webp" not in all_txt5,
+          "全站不生成无效空 hash 图片路径")
+    check(ret5.get("species") == 5, f"返回 species=5 ({ret5.get('species')})")
+    lib5.close()
+
+    # ---------- [23] 第6项 时间轴月全鸟种 + 日全列 + lazy + 收起月墙 ----------
+    print("[23] 时间轴: 月全鸟种/日全列/懒加载/展开收起月墙")
+    D6 = PROJ / "data/_site_check_timeline"
+    if D6.exists():
+        shutil.rmtree(D6)
+    D6.mkdir(parents=True)
+    lib6 = Library(D6)
+    lib6.fill_species()
+    lib6.copyright_defaults_set(creator="时间轴测试")
+    lib6.conn.execute(
+        "INSERT INTO batches(mode,dest,region_id,count) "
+        "VALUES('copy',?, 'CN-SH', 9)", (str(D6 / "src"),))
+    bid6 = lib6.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()["id"]
+    sp6 = lib6.conn.execute(
+        "SELECT code, cn FROM species ORDER BY code LIMIT 9").fetchall()
+    from PIL import Image as _ImgT
+    for i, r in enumerate(sp6):
+        pth = D6 / f"t{i}.jpg"
+        im = _ImgT.new("RGB", (140, 100), (20 * i, 100, 160 - 10 * i))
+        im.save(pth, quality=80)
+        pid = lib6.add_photo(str(pth), media.file_hash(pth),
+                             pth.stat().st_size, pth.stat().st_mtime,
+                             im.size[0], im.size[1], bid6)
+        lib6.conn.execute(
+            "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+            (pid, f"2026-11-25 09:00:{i:02d}"))
+        lib6.conn.execute(
+            "INSERT INTO records(photo_id,species_code,rank,confidence,"
+            "source) VALUES(?,?,1,0.9,'detect')", (pid, r["code"]))
+        lib6.set_aesthetic(pid, 6.0 + i * 0.1)
+    lib6.conn.commit()
+    dest6 = SITE_OUT / "site_timeline"
+    build_site(lib6, dest6)
+    g6 = json.loads((dest6 / "gallery.json").read_text(encoding="utf-8"))
+    m6 = g6["months"][0]
+    check(m6["ym"] == "2026-11" and m6["ns"] == 9
+          and len(m6.get("sp") or []) == 9
+          and len({x["code"] for x in m6["sp"]}) == 9,
+          "months[].sp: 当月9种去重全名单")
+    tml6 = (dest6 / "timeline.html").read_text(encoding="utf-8")
+    m_msp6 = re.search(r'<div class="msp">(.*?)</div>', tml6, re.S)
+    m_dsp6 = re.search(r'<span class="dsp">(.*?)</span>', tml6, re.S)
+    cn6 = [html.unescape(r["cn"]) for r in sp6]
+    check(m_msp6 is not None
+          and all(x in html.unescape(m_msp6.group(1)) for x in cn6),
+          "时间轴月份级直接列出当月全部9种鸟名(去重)")
+    check(m_dsp6 is not None
+          and all(x in html.unescape(m_dsp6.group(1)) for x in cn6),
+          "时间轴展开日期当天鸟种名全列(不再截前6种)")
+    imgs6 = re.findall(r'<img\b[^>]*>', tml6)
+    check(imgs6 and all('loading="lazy"' in x for x in imgs6),
+          f"时间轴缩略图全部 loading=lazy ({len(imgs6)})")
+    css6 = (dest6 / "style.css").read_text(encoding="utf-8")
+    app6 = (dest6 / "app.js").read_text(encoding="utf-8")
+    check(".mgroup.days-open .mwall" in css6
+          and "days-open" in app6 and "details.days" in app6,
+          "展开按日详情时收起月份照片墙(days-open 同步)")
+    check("overflow-wrap:anywhere" in css6 and ".day > .dsp" in css6
+          and "grid-template-columns:110px minmax(0,1fr)" in css6,
+          "时间轴长鸟种名单自然换行不横向溢出")
+    lib6.close()
+
+    # ---------- [24] 第7/8项 生涯清单地区 + 年度回顾地区数/多列网格 ----------
+    print("[24] 生涯清单地区 + 年度回顾地区数与多列网格")
+    lf_feed = lib.lifer_feed()
+    check(all(li.get("region_id") for li in lf_feed),
+          "lifer_feed 提供 region_id(省级取数来源)")
+    check("provincesVisited" in L["zh"]
+          and L["zh"]["provincesVisited"] == "去过的地区"
+          and bool(L["en"].get("provincesVisited")),
+          "年度回顾「去过的地区」标签 zh/en 齐")
+    check("provincesVisited" in appjs and "y.provinces" in appjs
+          and "yprov" in appjs,
+          "年度回顾顶部统计渲染去过的地区数(口径=provinces 省级)")
+    check("lfgrid" in appjs and ".ylifers .lfgrid" in css_txt
+          and "repeat(auto-fill" in css_txt and "minmax(210px,1fr)" in css_txt,
+          "今年新种改为多列网格(用足宽度)")
+    check("overflow-wrap:anywhere" in css_txt
+          and "word-break:break-word" in css_txt
+          and ".ylifers .lf .lfd" in css_txt,
+          "年度回顾中英混排/长名换行不溢出、日期不挤")
+    check(all(isinstance(y.get("provinces"), list) for y in g["years"])
+          and len(g["years"][0]["provinces"]) == 1,
+          "年度 provinces 数据已有(省级)供顶部统计使用")
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

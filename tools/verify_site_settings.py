@@ -23,14 +23,17 @@ def check(cond, msg):
 class FakeLib:
     root = PROJ / "data"  # 任意存在目录(migration 尺寸统计用)
 
-    def __init__(self):
+    def __init__(self, fail_keys=None):
         self.store = {}
         self.writes = []
+        self.fail_keys = set(fail_keys or ())
 
     def get_setting(self, k, d=""):
         return self.store.get(k, d)
 
     def set_setting(self, k, v):
+        if k in self.fail_keys:
+            raise OSError(f"simulated write failure: {k}")
         self.writes.append((k, v))
         self.store[k] = v
 
@@ -49,7 +52,7 @@ class FakeLib:
 
 def main():
     from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QLabel
     app = QApplication(sys.argv)
     from app import i18n
     from app.ui.settings_page import SettingsPage
@@ -68,8 +71,13 @@ def main():
     check(hasattr(sp, "site_title_edit") and hasattr(sp, "site_bio_edit")
           and hasattr(sp, "site_url_edit"), "三个输入控件存在")
     check(sp.site_title_edit.placeholderText() != "", "站名占位含回落提示")
-    check(sp.site_url_edit.placeholderText().startswith("https://"),
-          "网址占位为 https")
+    check(sp.site_url_edit.placeholderText().startswith("https://")
+          and "birdtrace.pages.dev" not in sp.site_url_edit.placeholderText(),
+          "网址占位为中性 https 示例(不再指向维护者站)")
+    hints0 = "\n".join(w.text() for w in sp.findChildren(QLabel))
+    check("建议改自己的项目名，被占会加随机后缀" in hints0
+          and "birdtrace.pages.dev" not in hints0,
+          "项目名提示改「被占会加随机后缀」且无维护者地址")
 
     print("[2] 保存路径")
     sp.site_title_edit.setText("  我的鸟站  ")
@@ -216,6 +224,108 @@ def main():
         (map_creds.AMAP_WEB_KEY, map_creds.AMAP_JS_KEY,
          map_creds.AMAP_JS_SECRET,
          site_sync.DEFAULT_CF_ACCOUNT, site_sync.DEFAULT_CF_TOKEN) = saved_keys
+
+    print("[8] 三格凭据保存反馈: 成功清空+占位 / 重开不回填")
+    saved_ph = "已保存（不显示）——留空保持，输入新值替换"
+    lib3 = FakeLib()
+    sp3 = SettingsPage(lib3, None)
+    sp3.jskey_edit.setText(" js-key-1 ")
+    sp3.jssec_edit.setText(" js-sec-1 ")
+    ok_js = sp3._save_js_key()
+    check(ok_js is True and lib3.get_setting("map_js_key") == "js-key-1"
+          and lib3.get_setting("map_js_secret") == "js-sec-1",
+          "JS Key/安全密钥保存成功落库(strip)")
+    check(sp3.jskey_edit.text() == "" and sp3.jssec_edit.text() == ""
+          and sp3.jskey_edit.placeholderText() == saved_ph
+          and sp3.jssec_edit.placeholderText() == saved_ph,
+          "JS Key/安全密钥保存成功清空输入并改「已保存」占位")
+    sp3.cf_acc_edit.setText(" acc-xyz ")
+    ok_acc = sp3._save_cf_account()
+    check(ok_acc is True and lib3.get_setting("cf_account_id") == "acc-xyz",
+          "Account ID 保存成功落库(strip)")
+    check(sp3.cf_acc_edit.text() == ""
+          and sp3.cf_acc_edit.placeholderText() == saved_ph,
+          "Account ID 保存成功清空输入并改「已保存」占位")
+    sp3.cf_tok_edit.setText(" tok-xyz ")
+    ok_tok = sp3._save_cf_token()
+    check(ok_tok is True and sp3.cf_tok_edit.text() == ""
+          and sp3.cf_tok_edit.placeholderText() == saved_ph
+          and lib3.get_setting("cf_pages_token"),
+          "API Token 保存成功清空输入并改「已保存」占位")
+
+    sp3_re = SettingsPage(lib3, None)
+    check(sp3_re.jskey_edit.text() == "" and sp3_re.jssec_edit.text() == ""
+          and sp3_re.cf_acc_edit.text() == ""
+          and sp3_re.cf_tok_edit.text() == ""
+          and sp3_re.jskey_edit.placeholderText() == saved_ph
+          and sp3_re.jssec_edit.placeholderText() == saved_ph
+          and sp3_re.cf_acc_edit.placeholderText() == saved_ph
+          and sp3_re.cf_tok_edit.placeholderText() == saved_ph,
+          "重开设置页不回填密钥值且三格占位显示已保存")
+    check(sp3_re.jskey_edit.echoMode() == QLineEdit.Password
+          and sp3_re.jssec_edit.echoMode() == QLineEdit.Password
+          and sp3_re.cf_tok_edit.echoMode() == QLineEdit.Password,
+          "重开设置页密钥类保持 password 模式不回显")
+
+    print("[9] 凭据保存失败: 保留输入、不显示成功")
+    lib4 = FakeLib()
+    sp4 = SettingsPage(lib4, None)
+    ph_j4 = sp4.jskey_edit.placeholderText()
+    ph_s4 = sp4.jssec_edit.placeholderText()
+    ph_a4 = sp4.cf_acc_edit.placeholderText()
+    ph_t4 = sp4.cf_tok_edit.placeholderText()
+    lib4.fail_keys = {"map_js_key", "map_js_secret",
+                      "cf_account_id", "cf_pages_token"}
+    sp4.jskey_edit.setText("bad-key")
+    sp4.jssec_edit.setText("bad-sec")
+    ok4 = sp4._save_js_key()
+    check(ok4 is False and "map_js_key" not in lib4.store
+          and "map_js_secret" not in lib4.store
+          and sp4.jskey_edit.text() == "bad-key"
+          and sp4.jssec_edit.text() == "bad-sec"
+          and sp4.jskey_edit.placeholderText() == ph_j4
+          and sp4.jssec_edit.placeholderText() == ph_s4,
+          "JS Key/安全密钥写库失败: 保留输入、占位不变(不显示已保存)")
+    sp4.cf_acc_edit.setText("bad-acc")
+    ok4a = sp4._save_cf_account()
+    check(ok4a is False and "cf_account_id" not in lib4.store
+          and sp4.cf_acc_edit.text() == "bad-acc"
+          and sp4.cf_acc_edit.placeholderText() == ph_a4,
+          "Account ID 写库失败: 保留输入、占位不变(不显示已保存)")
+    sp4.cf_tok_edit.setText("bad-tok")
+    ok4t = sp4._save_cf_token()
+    check(ok4t is False and "cf_pages_token" not in lib4.store
+          and sp4.cf_tok_edit.text() == "bad-tok"
+          and sp4.cf_tok_edit.placeholderText() == ph_t4
+          and "已保存" not in sp4.cf_tok_edit.placeholderText(),
+          "API Token 写库失败: 保留输入、占位不变(不显示已保存)")
+
+    # 两格同时填、第二格失败: 第一格回滚、两格输入都保留
+    lib5 = FakeLib()
+    lib5.store["map_js_secret"] = "old-sec"
+    sp5 = SettingsPage(lib5, None)
+    ph_j5 = sp5.jskey_edit.placeholderText()
+    lib5.fail_keys = {"map_js_secret"}
+    sp5.jskey_edit.setText("new-key")
+    sp5.jssec_edit.setText("new-sec")
+    ok5 = sp5._save_js_key()
+    check(ok5 is False and lib5.store.get("map_js_key", "") == ""
+          and lib5.store.get("map_js_secret") == "old-sec"
+          and sp5.jskey_edit.text() == "new-key"
+          and sp5.jssec_edit.text() == "new-sec"
+          and sp5.jskey_edit.placeholderText() == ph_j5,
+          "JS Key 部分写库失败: 回滚已写项并保留全部输入")
+
+    # 留空保持已存 Account ID, 不清空
+    lib6 = FakeLib()
+    lib6.store["cf_account_id"] = "keep-acc"
+    sp6 = SettingsPage(lib6, None)
+    ph6 = sp6.cf_acc_edit.placeholderText()
+    ok6 = sp6._save_cf_account()
+    check(ok6 is True and lib6.store["cf_account_id"] == "keep-acc"
+          and sp6.cf_acc_edit.placeholderText() == ph6
+          and ph6 == saved_ph,
+          "Account ID 留空保持已存值(不清空)")
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))
     return 1 if FAILED["v"] else 0

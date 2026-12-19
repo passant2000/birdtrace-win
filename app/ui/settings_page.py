@@ -886,13 +886,17 @@ class SettingsPage(QWidget):
         self.jskey_edit = QLineEdit("")
         self.jskey_edit.setFixedWidth(520)
         self.jskey_edit.setEchoMode(QLineEdit.Password)   # Key不明文回显
-        self.jskey_edit.setPlaceholderText(
-            t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
-              "Built-in key (hidden) works out of the box; leave blank "
-              "to keep, type to replace")
-            if bi["js"] else
-            t("请填写自己申请的高德 JS API Key",
-              "Enter your own Amap JS API key"))
+        if (self.lib.get_setting("map_js_key", "") or "").strip():
+            self.jskey_edit.setPlaceholderText(
+                self._cred_saved_placeholder())
+        else:
+            self.jskey_edit.setPlaceholderText(
+                t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
+                  "Built-in key (hidden) works out of the box; leave blank "
+                  "to keep, type to replace")
+                if bi["js"] else
+                t("请填写自己申请的高德 JS API Key",
+                  "Enter your own Amap JS API key"))
         self.jskey_edit.editingFinished.connect(self._save_js_key)
         row6.addWidget(lab6)
         row6.addWidget(self.jskey_edit)
@@ -905,13 +909,17 @@ class SettingsPage(QWidget):
         self.jssec_edit = QLineEdit("")
         self.jssec_edit.setFixedWidth(520)
         self.jssec_edit.setEchoMode(QLineEdit.Password)
-        self.jssec_edit.setPlaceholderText(
-            t("已内置（隐藏）；与高德JS Key成对使用，留空保持",
-              "Built-in (hidden); paired with the Amap JS key, leave "
-              "blank to keep")
-            if bi["js"] else
-            t("与上面的 JS Key 一起填写（安全密钥）",
-              "Enter together with the JS key above (security code)"))
+        if (self.lib.get_setting("map_js_secret", "") or "").strip():
+            self.jssec_edit.setPlaceholderText(
+                self._cred_saved_placeholder())
+        else:
+            self.jssec_edit.setPlaceholderText(
+                t("已内置（隐藏）；与高德JS Key成对使用，留空保持",
+                  "Built-in (hidden); paired with the Amap JS key, leave "
+                  "blank to keep")
+                if bi["js"] else
+                t("与上面的 JS Key 一起填写（安全密钥）",
+                  "Enter together with the JS key above (security code)"))
         self.jssec_edit.editingFinished.connect(self._save_js_key)
         row7.addWidget(lab7)
         row7.addWidget(self.jssec_edit)
@@ -1098,7 +1106,9 @@ class SettingsPage(QWidget):
         self.site_url_edit = QLineEdit()
         self.site_url_edit.setFixedWidth(520)
         self.site_url_edit.setText(self.lib.get_setting("site_url", "") or "")
-        self.site_url_edit.setPlaceholderText("https://birdtrace.pages.dev")
+        self.site_url_edit.setPlaceholderText(
+            t("https://your-site.example（同步成功后自动填写）",
+              "https://your-site.example (filled automatically after sync)"))
         self.site_url_edit.editingFinished.connect(self._save_site_url)
         st_row3 = QHBoxLayout()
         st_row3.addWidget(st_url)
@@ -1107,10 +1117,17 @@ class SettingsPage(QWidget):
         form_st.addLayout(st_row3)
         st_hint = QLabel(t(
             "用于静态站与线上站：站名显示在首页大标题、浏览器标签与页脚；"
-            "留空时用版权信息里的署名。改动后重新生成或同步站点生效。",
+            "留空时用版权信息里的署名。网站地址用于 canonical、分享卡片、"
+            "sitemap 与 robots 的绝对链接；留空时用中性占位地址，同步成功后"
+            "自动填入接口返回的真实部署网址（也支持自定义域名）。"
+            "改动后重新生成或同步站点生效。",
             "Used by the static site and the online site: the title appears "
             "as the home headline, in browser tabs and in the footer; leave "
-            "blank to use the copyright credit. Regenerate or sync to apply."))
+            "blank to use the copyright credit. Site URL is the base for "
+            "canonical, share-card, sitemap and robots absolute links; when "
+            "blank a neutral placeholder is used, and a successful cloud "
+            "sync fills in the real deployed URL returned by the API (custom "
+            "domains are supported too). Regenerate or sync to apply."))
         st_hint.setObjectName("Hint")
         st_hint.setWordWrap(True)
         form_st.addWidget(st_hint)
@@ -1126,8 +1143,7 @@ class SettingsPage(QWidget):
         self.cf_acc_edit.setFixedWidth(520)
         if self.lib.get_setting("cf_account_id", ""):
             self.cf_acc_edit.setPlaceholderText(
-                t("已保存（不显示）——留空保持，输入新值替换",
-                  "Saved (hidden) — leave blank to keep, type to replace"))
+                self._cred_saved_placeholder())
         else:
             self.cf_acc_edit.setPlaceholderText(
                 t("已内置（隐藏）——留空保持，输入新值替换",
@@ -1150,9 +1166,7 @@ class SettingsPage(QWidget):
         self.cf_tok_edit.setEchoMode(QLineEdit.Password)
         if self.lib.get_setting("cf_pages_token", ""):
             self.cf_tok_edit.setPlaceholderText(
-                t("已保存（不显示）——留空保持，输入新值替换",
-                  "A token is saved (hidden) — leave blank to keep, "
-                  "type to replace"))
+                self._cred_saved_placeholder())
         else:
             self.cf_tok_edit.setPlaceholderText(
                 t("已内置（隐藏），开箱可用；留空保持，输入新值替换",
@@ -1173,6 +1187,15 @@ class SettingsPage(QWidget):
         self.cf_proj_edit = QLineEdit(
             self.lib.get_setting("cf_pages_project", "") or "birdtrace")
         self.cf_proj_edit.setFixedWidth(520)
+        self.cf_proj_edit.setPlaceholderText(
+            t("建议改自己的项目名，被占会加随机后缀",
+              "Use your own project name; if taken, a random suffix is added"))
+        self.cf_proj_edit.setToolTip(
+            t("建议改自己的项目名，被占会加随机后缀。最终部署网址以接口返回"
+              "为准，并自动写入「网站地址」。",
+              "Use your own project name; if taken, a random suffix is "
+              "added. The final deployment URL comes from the API and is "
+              "saved to Site URL automatically."))
         self.cf_proj_edit.editingFinished.connect(self._save_cf_project)
         row_p.addWidget(lab_p)
         row_p.addWidget(self.cf_proj_edit)
@@ -1195,23 +1218,29 @@ class SettingsPage(QWidget):
         if bi["cf_acc"] and bi["cf_tok"]:
             sync_hint = QLabel(t(
                 "「时间线 → 工具 → 同步到云端…」把静态站发布到 Cloudflare Pages，"
-                "网址 = https://<项目名>.pages.dev，\n增量上传（只传新图）。"
-                "凭据已内置，换机零配置；也可粘贴自己的 Account ID / Token 覆盖。"
-                "首次部署自动创建项目。",
+                "项目名可自定义（建议改自己的项目名，被占会加随机后缀），"
+                "最终网址以接口返回为准并自动写入「网站地址」；\n增量上传"
+                "（只传新图）。凭据已内置，换机零配置；也可粘贴自己的 "
+                "Account ID / Token 覆盖。首次部署自动创建项目。",
                 "Timeline → Tools → Sync to cloud publishes the static site to "
-                "Cloudflare Pages at https://<project>.pages.dev,\nwith "
-                "incremental uploads. Credentials are built in (works on any "
-                "machine); you can paste your own Account ID / Token to "
+                "Cloudflare Pages. The project name is customizable — use your "
+                "own name (if taken, a random suffix is added); the final URL "
+                "comes from the API and is saved to Site URL automatically,\n"
+                "with incremental uploads. Credentials are built in (works on "
+                "any machine); you can paste your own Account ID / Token to "
                 "override. The project is created automatically on first sync."))
         else:
             sync_hint = QLabel(t(
                 "「时间线 → 工具 → 同步到云端…」把静态站发布到 Cloudflare Pages，"
-                "网址 = https://<项目名>.pages.dev，\n增量上传（只传新图）。"
-                "需要填写你自己的 Account ID / Token（Cloudflare 免费注册，"
-                "申请方法见下方链接）。首次部署自动创建项目。",
+                "项目名可自定义（建议改自己的项目名，被占会加随机后缀），"
+                "最终网址以接口返回为准并自动写入「网站地址」；\n增量上传"
+                "（只传新图）。需要填写你自己的 Account ID / Token（Cloudflare "
+                "免费注册，申请方法见下方链接）。首次部署自动创建项目。",
                 "Timeline → Tools → Sync to cloud publishes the static site to "
-                "Cloudflare Pages at https://<project>.pages.dev,\nwith "
-                "incremental uploads. You need your own Account ID / Token "
+                "Cloudflare Pages. The project name is customizable — use your "
+                "own name (if taken, a random suffix is added); the final URL "
+                "comes from the API and is saved to Site URL automatically,\n"
+                "with incremental uploads. You need your own Account ID / Token "
                 "(Cloudflare is free to sign up — see How to apply below). "
                 "The project is created automatically on first sync."))
         sync_hint.setObjectName("Hint")
@@ -1608,6 +1637,11 @@ class SettingsPage(QWidget):
               "A custom key is saved (hidden) — leave blank to keep, "
               "type to replace"))
 
+    def _cred_saved_placeholder(self) -> str:
+        """三格(JS Key / 安全密钥 / Account ID)统一成功态占位文案。"""
+        return t("已保存（不显示）——留空保持，输入新值替换",
+                 "Saved (hidden) — leave blank to keep, type to replace")
+
     # ---- 同步到云端(静态站, Cloudflare Pages) ----
     def _save_site_title(self):
         self.lib.set_setting("site_title", self.site_title_edit.text().strip())
@@ -1621,19 +1655,29 @@ class SettingsPage(QWidget):
 
     def _save_cf_account(self):
         from ..core import site_sync
-        site_sync.save_account(self.lib, self.cf_acc_edit.text())
+        txt = self.cf_acc_edit.text().strip()
+        if not txt:
+            return True     # 留空=保持现状(内置或已存), 不清空
+        try:
+            site_sync.save_account(self.lib, txt)
+        except Exception:   # noqa: BLE001 — 写库失败: 不显示成功, 保留输入
+            return False
+        self.cf_acc_edit.clear()
+        self.cf_acc_edit.setPlaceholderText(self._cred_saved_placeholder())
+        return True
 
     def _save_cf_token(self):
         from ..core import site_sync
         txt = self.cf_tok_edit.text().strip()
         if not txt:
-            return          # 留空=保持现状, 不清空
-        site_sync.save_token(self.lib, txt)
+            return True     # 留空=保持现状, 不清空
+        try:
+            site_sync.save_token(self.lib, txt)
+        except Exception:   # noqa: BLE001 — 写库失败: 不显示成功, 保留输入
+            return False
         self.cf_tok_edit.clear()
-        self.cf_tok_edit.setPlaceholderText(
-            t("已保存（不显示）——留空保持，输入新值替换",
-              "A token is saved (hidden) — leave blank to keep, "
-              "type to replace"))
+        self.cf_tok_edit.setPlaceholderText(self._cred_saved_placeholder())
+        return True
 
     def _save_cf_project(self):
         from ..core import site_sync
@@ -1950,13 +1994,35 @@ class SettingsPage(QWidget):
     def _save_js_key(self):
         k = self.jskey_edit.text().strip()
         s = self.jssec_edit.text().strip()
+        if not k and not s:
+            return True     # 留空=保持现状(内置或已存)
+        # 写库失败时回滚已写入的项并保留全部输入, 不显示成功态
+        old = {"map_js_key": self.lib.get_setting("map_js_key", ""),
+               "map_js_secret": self.lib.get_setting("map_js_secret", "")}
+        written: list[str] = []
+        try:
+            if k:
+                self.lib.set_setting("map_js_key", k)
+                written.append("map_js_key")
+            if s:
+                self.lib.set_setting("map_js_secret", s)
+                written.append("map_js_secret")
+        except Exception:   # noqa: BLE001
+            for key in reversed(written):
+                try:
+                    self.lib.set_setting(key, old.get(key, ""))
+                except Exception:   # noqa: BLE001
+                    pass
+            return False
         if k:
-            self.lib.set_setting("map_js_key", k)
+            self.jskey_edit.clear()
+            self.jskey_edit.setPlaceholderText(
+                self._cred_saved_placeholder())
         if s:
-            self.lib.set_setting("map_js_secret", s)
-        # 留空=保持现状(内置或已存), 不清空; 保存后清输入框
-        self.jskey_edit.clear()
-        self.jssec_edit.clear()
+            self.jssec_edit.clear()
+            self.jssec_edit.setPlaceholderText(
+                self._cred_saved_placeholder())
+        return True
 
     def _retry_video_thumbs(self):
         from PySide6.QtWidgets import QMessageBox

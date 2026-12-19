@@ -405,11 +405,26 @@ class SelectBarMixin:
         if not ids:
             return
         hidden = self._hidden_selected_count()
+        confirmed = set()
+        if pick == "reject":
+            from ..last_usable import confirm_last_usable, show_blocked
+            ok, confirmed = confirm_last_usable(self, self.lib, ids)
+            if not ok:
+                return
         mu = self._mark_undo()
         if mu is not None:
             mu.push_pick(ids, pick)     # 改库之前入栈(TL2)
         try:
-            self.lib.set_pick(ids, pick)
+            if pick == "reject":
+                res = self.lib.set_pick_checked(
+                    ids, pick, confirmed_risks=confirmed)
+                if not res.get("ok"):
+                    if mu is not None:
+                        mu.discard_last(kind="pick", ids=ids)
+                    show_blocked(self, res.get("blocked") or [])
+                    return
+            else:
+                self.lib.set_pick(ids, pick)
         except Exception as exc:
             if mu is not None:
                 mu.discard_last(kind="pick", ids=ids)
@@ -713,21 +728,41 @@ class SelectBarMixin:
         ids = self._existing_ids(ids)
         if not ids:
             return
-        r = QMessageBox.question(
-            self, t("从鸟迹移除", "Remove from BirdTrace"),
-            t(f"从鸟迹移除选中的 {len(ids)} 张照片？\n\n"
-              "原始照片文件不会被移动或删除，只是鸟迹不再记录它们"
-              "（识别记录、鸟点挂载一并移除）。",
-              f"Remove the {len(ids)} selected photos from BirdTrace?\n\n"
-              "The original photo files will not be moved or deleted; "
-              "BirdTrace simply stops tracking them (recognition records "
-              "and hotspot links are removed too).")
-            + self._batch_scope_note(),
-            QMessageBox.Yes | QMessageBox.No)
-        if r != QMessageBox.Yes:
+        from ..last_usable import confirm_last_usable, show_blocked
+        ok, confirmed = confirm_last_usable(
+            self, self.lib, ids, target="delete")
+        if not ok:
             return
-        for pid in ids:
-            self.lib.remove_photo(pid)
+        if not confirmed:
+            r = QMessageBox.question(
+                self, t("从鸟迹移除", "Remove from BirdTrace"),
+                t(f"从鸟迹移除选中的 {len(ids)} 张照片？\n\n"
+                  "原始照片文件不会被移动或删除，只是鸟迹不再记录它们"
+                  "（识别记录、鸟点挂载一并移除）。",
+                  f"Remove the {len(ids)} selected photos from BirdTrace?\n\n"
+                  "The original photo files will not be moved or deleted; "
+                  "BirdTrace simply stops tracking them (recognition records "
+                  "and hotspot links are removed too).")
+                + self._batch_scope_note(),
+                QMessageBox.Yes | QMessageBox.No)
+            if r != QMessageBox.Yes:
+                return
+        res = self.lib.remove_photos_checked(
+            list(ids), confirmed_risks=confirmed)
+        if not res.get("ok"):
+            if res.get("blocked"):
+                show_blocked(self, res.get("blocked"))
+            else:
+                try:
+                    from ..notify_popup import NotifyPopup
+                    NotifyPopup.show(self.win, t(
+                        f"移除失败：{res.get('error') or 'db_error'}"
+                        "（未修改任何记录）",
+                        f"Remove failed: {res.get('error') or 'db_error'} "
+                        "(nothing changed)"), ms=4000)
+                except Exception:
+                    pass
+            return
         self._selected.clear()
         self._sync_sel_ui()
         self.win.library_changed.emit()
@@ -949,12 +984,12 @@ class SelectBarMixin:
         sb.setContentsMargins(16, 10, 16, 10)
         sb.setSpacing(8)
         self.sel_count = QLabel(t("已选 0 张", "0 selected"))
-        self.sel_count.setStyleSheet(
-            f"font-size:14px;font-weight:700;color:{theme.BLUE};background:transparent;")
+        theme.set_inline_style(self.sel_count,
+            f"font-size:{theme.fpx(14)}px;font-weight:700;color:{theme.BLUE};background:transparent;")
         sb.addWidget(self.sel_count)
         self.sel_hidden_lbl = QLabel("")
-        self.sel_hidden_lbl.setStyleSheet(
-            f"font-size:13px;color:{theme.ORANGE};background:transparent;")
+        theme.set_inline_style(self.sel_hidden_lbl,
+            f"font-size:{theme.fpx(13)}px;color:{theme.ORANGE};background:transparent;")
         self.sel_hidden_lbl.setVisible(False)
         sb.addWidget(self.sel_hidden_lbl)
         self.all_btn = QPushButton(t("全选", "Select all"))
@@ -1357,14 +1392,30 @@ class SelectBarMixin:
         直接改不弹通知(规格: 撤销只覆盖时间线多选与过片两处)。"""
         if not ids:
             return
+        idl = list(ids)
+        confirmed = set()
+        if pick == "reject":
+            from ..last_usable import confirm_last_usable, show_blocked
+            ok, confirmed = confirm_last_usable(self, self.lib, idl)
+            if not ok:
+                return
         mu = self._mark_undo() if self._select_mode else None
         if mu is not None:
-            mu.push_pick(list(ids), pick)   # 改库之前入栈(TL2)
+            mu.push_pick(idl, pick)   # 改库之前入栈(TL2)
         try:
-            self.lib.set_pick(list(ids), pick)
+            if pick == "reject":
+                res = self.lib.set_pick_checked(
+                    idl, pick, confirmed_risks=confirmed)
+                if not res.get("ok"):
+                    if mu is not None:
+                        mu.discard_last(kind="pick", ids=idl)
+                    show_blocked(self, res.get("blocked") or [])
+                    return
+            else:
+                self.lib.set_pick(idl, pick)
         except Exception as exc:
             if mu is not None:
-                mu.discard_last(kind="pick", ids=list(ids))
+                mu.discard_last(kind="pick", ids=idl)
             try:
                 from ..notify_popup import NotifyPopup
                 NotifyPopup.show(self.win, t(
