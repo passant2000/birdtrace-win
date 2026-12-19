@@ -470,7 +470,7 @@ def test_c2_dup(app, base: Path):
         def _pick_now(self, pid):
             return self._marks.get(pid, "")
 
-        def _after_change(self):
+        def _after_change(self, **_kw):
             pass
 
         def set_status(self, text, *_a, **_k):
