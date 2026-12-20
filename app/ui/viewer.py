@@ -868,26 +868,46 @@ class PhotoViewer(QDialog):
             lab.setToolTip(reason)
         else:
             lab.setToolTip("")
-        rating = int(photo.get("rating") or 0)
-        show_adopt = bool(
-            n_ar is not None and 1 <= n_ar <= 3 and rating == 0)
+        from ..core.auto_rating import is_adoptable_suggestion
+        show_adopt = is_adoptable_suggestion(ar, photo.get("rating"))
         if btn is not None:
             btn.setVisible(show_adopt)
 
     def _adopt_auto_rating(self):
-        """查看器采纳本张建议星(1–3★ → rating; 不覆盖人工星)。"""
+        """查看器采纳本张建议星(1–3★ → rating; 不覆盖人工星)。
+
+        操作时再校验: 点击时重读库内当前 auto_rating/rating, 不依赖打开
+        查看器时的快照(防另一窗口改了评分后覆盖/显示陈旧)。"""
         if not self.photo:
             return
+        from ..core.auto_rating import is_adoptable_suggestion
         pid = self.ids[self.index]
+        state = self.lib.auto_rating_state(pid)
+        if state is None:
+            return
+        self.photo["auto_rating"] = state.get("auto_rating")
+        self.photo["auto_reason"] = state.get("auto_reason")
+        self.photo["rating"] = int(state.get("rating") or 0)
+        if not is_adoptable_suggestion(state.get("auto_rating"),
+                                       state.get("rating")):
+            self._sync_pick_ui()
+            return
         n = self.lib.adopt_auto_rating([pid])
         if n:
-            self.photo["rating"] = int(self.photo.get("auto_rating") or 0)
+            self.photo["rating"] = int(state.get("auto_rating") or 0)
             self._sync_pick_ui()
             if self.win is not None and hasattr(self.win, "library_changed"):
                 try:
                     self.win.library_changed.emit()
                 except Exception:
                     pass
+        else:
+            # 选中→写入之间状态又变了: 重读并以库内为准刷新 UI
+            st2 = self.lib.auto_rating_state(pid) or {}
+            self.photo["auto_rating"] = st2.get("auto_rating")
+            self.photo["auto_reason"] = st2.get("auto_reason")
+            self.photo["rating"] = int(st2.get("rating") or 0)
+            self._sync_pick_ui()
 
     def _sync_tags_lab(self):
         pid = self.ids[self.index]

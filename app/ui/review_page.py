@@ -70,7 +70,9 @@ class ReviewPage(QWidget):
             if it.widget():
                 it.widget().deleteLater()
         queue = self.lib.review_queue()
-        self.title.set_title(t(f"待复核 · {len(queue)} 张", f"Pending review · {len(queue)}"))
+        # 标题「张」= 照片数(COUNT(DISTINCT photo_id)), 多鸟照片不重复计数
+        n_photos = self.lib.review_pending_counts()["photos"]
+        self.title.set_title(t(f"待复核 · {n_photos} 张", f"Pending review · {n_photos}"))
         self._rows = []
         if not queue:
             from ..theme import icons
@@ -343,8 +345,9 @@ class ReviewPage(QWidget):
         if not self._rows:
             self.refresh()              # 空列表: 走「全部处理完毕」
             return
-        self.title.set_title(t(f"待复核 · {len(self._rows)} 张",
-                               f"Pending review · {len(self._rows)}"))
+        n_photos = self.lib.review_pending_counts()["photos"]
+        self.title.set_title(t(f"待复核 · {n_photos} 张",
+                               f"Pending review · {n_photos}"))
         ids = [x["item"]["record_id"] for x in self._rows]
         if self._relocate is not None:
             nxt = self._relocate[0]

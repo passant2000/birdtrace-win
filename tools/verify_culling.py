@@ -311,12 +311,16 @@ v.close()
 from app.ui.compare_dialog import CompareDialog
 cd = CompareDialog(lib, win, pids[0])
 check(len(cd.frames) == 4, "对比载入全组4帧")
-check(len(cd.ranked) == 4 and cd.rec_state == "ok",
-      "稳妥模式: 主体尺度差异未超阈→不触发降级, 正常排序")
+# pids[2] 此时 pick='reject': 推荐候选排除它, 但 frames 仍保留供A格查看
+check(len(cd.ranked) == 3 and cd.rec_state == "ok"
+      and pids[2] not in [f["id"] for f in cd.ranked],
+      "稳妥模式: 推荐排除reject(全组仍4帧可看), 正常排序")
 cd._mode_changed(0)
 st0 = cd.rec_state
 cd.mode_combo.setCurrentIndex(2)
-check(len(cd.ranked) == 3 and cd.rec_state == "loose", "宽松模式: 荐3张")
+check(len(cd.ranked) == 3 and cd.rec_state == "loose"
+      and pids[2] not in [f["id"] for f in cd.ranked],
+      "宽松模式: 荐3张(不含reject)")
 cd.mode_combo.setCurrentIndex(1)
 check(cd.rec_state == "ok", "辅助模式: 正常排序")
 cd._rate(5)
@@ -399,6 +403,13 @@ picks_before = {r["id"]: (r["pick"] or "") for r in
                 lib.conn.execute("SELECT id, pick FROM photos")}
 dd = DupDialog(lib, win)
 app.processEvents()
+import time as _time
+_t0 = _time.time()
+while _time.time() - _t0 < 10:
+    app.processEvents()
+    if "正在扫描" not in dd.summary.text():
+        break
+    _time.sleep(0.01)
 check("完全相同 2 组 · 画面相似 1 组" in dd.summary.text(),
       f"查重对话框扫描+摘要(层1+层2) (got {dd.summary.text()})")
 check([g["kind"] for g in dd._groups] == ["exact", "exact", "similar"],

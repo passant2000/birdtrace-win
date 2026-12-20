@@ -6,7 +6,8 @@
 生涯新种: 批内出现的鸟种中, 全库该鸟种的主鸟记录全部落在这批里的
 ——即这批带来了它的首见; 库里已有该种、这次补了张更早日期的照片时
 首见日期提前但不算新种(规格验收 A/B/C/D 场景)。
-按规格要求, 小结的查询 SQL 直接写在本文件, 不动 app/db.py。
+其余小结查询 SQL 写在本文件; 待复核计数统一复用 db.review_pending_counts,
+与导航/首页/状态栏同口径(全 rank, 照片数按张去重)。
 """
 from __future__ import annotations
 
@@ -380,9 +381,21 @@ class ImportSummaryDialog(QDialog):
         except Exception:
             return 0
 
+    def _recheck_before_adopt(self) -> bool:
+        """操作时再校验: 采纳前一键前重查当前可采纳数(不依赖打开小结时快照)。"""
+        self.adoptable_n = self._adoptable_count()
+        self.b_adopt.setEnabled(self.adoptable_n > 0)
+        return self.adoptable_n > 0
+
     def _adopt_auto_rating(self):
         """一键采纳本批建议星: auto_rating 1–3 → 写 rating, -1/0 不写;
-        只填尚未人工打星的照片, 不覆盖人工星。"""
+        只填尚未人工打星的照片, 不覆盖人工星。点击时先重查可采纳状态。"""
+        if not self._recheck_before_adopt():
+            self.auto_hint.setText(t(
+                "当前没有可采纳的建议星（可能已在其它窗口处理）",
+                "No suggested stars left to adopt (may have been handled "
+                "in another window)"))
+            return
         try:
             if self.batch_id:
                 n = self.lib.adopt_auto_rating(batch_id=self.batch_id)
@@ -436,13 +449,9 @@ class ImportSummaryDialog(QDialog):
                     "JOIN photos p ON p.id=vr.photo_id "
                     "WHERE p.batch_id=? AND vr.rank=1",
                     (batch_id,)).fetchone()[0]
-        # 待复核口径与导航「待复核 ● N」一致, 限定这批、按张数去重
-        pending = q("SELECT COUNT(DISTINCT vr.photo_id) FROM v_records vr "
-                    "JOIN photos p ON p.id=vr.photo_id "
-                    "WHERE p.batch_id=? AND vr.rank=1 AND vr.reviewed=0 "
-                    "AND vr.confirmed_code IS NULL "
-                    "AND (vr.confidence<0.5 OR vr.source='whole')",
-                    (batch_id,)).fetchone()[0]
+        # 待复核口径统一走 db.review_pending_counts(全 rank, 照片数),
+        # 与导航角标/首页/状态栏同源; 限定本批
+        pending = self.lib.review_pending_counts(batch_id=batch_id)["photos"]
         nobird = q("SELECT COUNT(*) FROM photos p WHERE p.batch_id=? AND "
                    "NOT EXISTS (SELECT 1 FROM records r WHERE r.photo_id=p.id)",
                    (batch_id,)).fetchone()[0]

@@ -375,10 +375,7 @@ class HomePage(QWidget):
             return
         n_photos = self.lib.conn.execute(
             "SELECT COUNT(*) c FROM photos").fetchone()["c"]
-        n_review = self.lib.conn.execute(
-            "SELECT COUNT(*) c FROM records WHERE rank=1 AND reviewed=0 "
-            "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
-        ).fetchone()["c"]
+        n_review = self.lib.review_pending_counts()["photos"]
         done = (
             n_photos > 0,                                  # ① 导入第一批照片
             n_photos > 0 and n_review == 0,                # ② 处理待复核
@@ -439,10 +436,8 @@ class HomePage(QWidget):
 
     # ---------- 待办(WP-Q2): 数字行=可点跳转, 0的行不显示, 全0整卡不显示 ----------
     def _todo_card(self):
-        n_review = self.lib.conn.execute(
-            "SELECT COUNT(*) c FROM records WHERE rank=1 AND reviewed=0 "
-            "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
-        ).fetchone()["c"]
+        n_review = self.lib.review_pending_counts()["photos"]
+        n_adopt = self.lib.adoptable_auto_rating_count()
         n_pending = self.lib.conn.execute(
             "SELECT COUNT(*) c FROM photos WHERE pick='pending'").fetchone()["c"]
         n_uncull = self.lib.conn.execute(
@@ -453,6 +448,9 @@ class HomePage(QWidget):
         if n_review:
             rows.append((n_review, t("待复核", "Pending review"),
                          lambda: self.win.switch_to("review")))
+        if n_adopt:
+            rows.append((n_adopt, t("待采纳建议", "Suggested stars to adopt"),
+                         self._go_adoptable))
         if n_pending:
             rows.append((n_pending, t("待定", "Pending"), self._go_pending))
         if n_uncull:
@@ -494,6 +492,14 @@ class HomePage(QWidget):
             host.setLayout(row)
             v.addWidget(host)
         self.content_lay.addWidget(card)
+
+    def _go_adoptable(self):
+        """看待采纳建议星照片: 时间线「有建议星未采纳」筛选。"""
+        fn = getattr(self.win, "show_timeline_filtered", None)
+        if callable(fn):
+            fn(suggest=True)
+        else:
+            self.win.switch_to("timeline")
 
     def _go_pending(self):
         """看待定照片: 主窗口有筛选跳转接口就用之(WP-Q2)。"""
@@ -591,10 +597,7 @@ class HomePage(QWidget):
         hl = QLabel(t("快速开始", "Quick start"))
         hl.setObjectName("CardTitle")
         v.addWidget(hl)
-        n_review = self.lib.conn.execute(
-            "SELECT COUNT(*) c FROM records WHERE rank=1 AND reviewed=0 "
-            "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
-        ).fetchone()["c"]
+        n_review = self.lib.review_pending_counts()["photos"]
         row = QHBoxLayout()
         row.setSpacing(10)
         # 主按钮=导入照片(新用户的第一步)。原主按钮写着"时间线 · 静态站 ·

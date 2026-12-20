@@ -414,11 +414,12 @@ def main():
     check(cd._b_cur() is not None and cd._b_cur()["id"] == cur_before,
           f"B 格尽量保持原推荐照片 ({cur_before})")
     check(cd.frames[cd.a_idx]["id"] == pC, "用户当前 A 格浏览不重置")
-    # 改选片为拒绝 → 重排到末位
+    # 改选片为拒绝 → 推荐候选排除(仍留在 frames, A 格可查看/比较)
     cd._pick("reject")
     wait(100)
-    check(cd.ranked[-1]["id"] == pC,
-          f"选片拒绝后重算排序(拒绝片末位) ({[f['id'] for f in cd.ranked]})")
+    check(pC not in [f["id"] for f in cd.ranked]
+          and any(f["id"] == pC for f in cd.frames),
+          f"选片拒绝后推荐候选排除(拒绝片不进推荐, 仍可A格查看) ({[f['id'] for f in cd.ranked]})")
     # 保留 keep（无星）→ 档位4 排到 5★? no; pB default 3; keep tier4 排在默认无星前
     cd._pick("keep")
     wait(100)

@@ -32,8 +32,9 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
-from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel,
-                               QMessageBox, QProgressBar, QPushButton,
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout,
+                               QLabel, QMessageBox, QProgressBar, QPushButton,
                                QVBoxLayout)
 
 from .. import theme
@@ -66,9 +67,20 @@ def _load_decoder():
         return None, str(exc)
 
 
+def _load_publish_preview():
+    try:
+        from ..core.share_video import (build_publish_preview,
+                                        get_safe_zone_template)
+        return build_publish_preview, get_safe_zone_template, ""
+    except Exception as exc:        # 预览不可用不应阻塞生成/保存
+        return None, None, str(exc)
+
+
 QMediaPlayer, QVideoWidget, _MEDIA_IMPORT_ERROR = _load_media_classes()
 ShareVideoEncoder, _ENCODER_IMPORT_ERROR = _load_encoder_class()
 load_photo_rgb, _DECODER_IMPORT_ERROR = _load_decoder()
+publish_preview_render, get_safe_zone_template, _PUBLISH_PREVIEW_IMPORT_ERROR = \
+    _load_publish_preview()
 
 # 阶段键(界面文字统一由 stage_text 走 t())
 STAGE_CHECK = "check"
@@ -293,8 +305,71 @@ class _MaterialCheckWorker(QObject):
                     pass
 
 
+class _PreviewRenderWorker(QObject):
+    """后台渲染导出前关键帧预览（成片同一合成器 + 可选平台叠加层）。
+
+    只读渲染一张关键帧；任何异常/缺失只回传错误信息，绝不阻塞生成/保存。
+    """
+
+    done = Signal(object)   # result dict
+
+    def __init__(self, material: dict, renderer, template,
+                 overlay: bool, show_safe_zone: bool,
+                 cancel_event: threading.Event, request_id: int):
+        super().__init__()
+        self._material = dict(material or {})
+        self._renderer = renderer
+        self._template = template
+        self._overlay = bool(overlay)
+        self._show_safe_zone = bool(show_safe_zone)
+        self._cancel_event = cancel_event
+        self._request_id = int(request_id)
+        self.thread_ref: QThread | None = None
+        self.result: dict = {}
+
+    @Slot()
+    def run(self) -> None:
+        result = {"ok": False, "image": None, "error": "",
+                  "request_id": self._request_id, "cancelled": False}
+        try:
+            if self._cancel_event.is_set():
+                result["cancelled"] = True
+            elif self._renderer is None:
+                raise RuntimeError(t("预览渲染器不可用",
+                                     "Preview renderer unavailable"))
+            elif self._template is None:
+                raise RuntimeError(t("安全区模板不可用",
+                                     "Safe-zone template unavailable"))
+            else:
+                img = self._renderer(
+                    [dict(self._material)], template=self._template,
+                    overlay=self._overlay,
+                    show_safe_zone=self._show_safe_zone)
+                if self._cancel_event.is_set():
+                    result["cancelled"] = True
+                elif img is None or img.isNull():
+                    raise RuntimeError(t("预览图像为空",
+                                         "Preview image is empty"))
+                else:
+                    result["ok"] = True
+                    result["image"] = img
+        except Exception as exc:
+            result["error"] = f"{type(exc).__name__}: {exc}"
+        self.result = result
+        try:
+            self.done.emit(result)
+        except Exception:
+            pass
+        thread = self.thread_ref
+        if thread is not None:
+            try:
+                thread.quit()
+            except Exception:
+                pass
+
+
 class ShareVideoDialog(QDialog):
-    """照片 → 分享视频(素材检查 → 生成 → 预览 → 保存)。"""
+    """照片 → 分享视频(素材检查 → 导出前预览 → 生成 → 成片预览 → 保存)。"""
 
     def __init__(self, lib, win, photo_ids: list[int] | None = None):
         super().__init__(win)
@@ -328,6 +403,13 @@ class ShareVideoDialog(QDialog):
         self._preview_error_text = ""
         self.last_error = ""
 
+        # 导出前关键帧预览(后台渲染；失败只提示，不阻塞生成/保存)
+        self._publish_preview_thread: QThread | None = None
+        self._publish_preview_worker: _PreviewRenderWorker | None = None
+        self._publish_preview_cancel: threading.Event | None = None
+        self._publish_preview_req = 0
+        self._publish_preview_error = ""
+
         self.setWindowTitle(t("生成分享视频", "Generate share video"))
         self.setModal(True)
         self.setMinimumWidth(560)
@@ -346,6 +428,53 @@ class ShareVideoDialog(QDialog):
         self.material_label.setWordWrap(True)
         mc.addWidget(self.material_label)
         lay.addWidget(mat_card)
+
+        # 导出前预览(素材检查通过后显示；叠加层/安全区仅为初始参考)
+        self.publish_card, pub = make_card(
+            t("导出前预览", "Pre-export preview"))
+        self.publish_image_label = QLabel(t("正在生成预览…",
+                                            "Generating preview…"))
+        self.publish_image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.publish_image_label.setMinimumSize(270, 480)
+        self.publish_image_label.setMaximumSize(300, 480)
+        self.publish_image_label.setStyleSheet(
+            "background:#000;color:#bbb;border-radius:8px;")
+        pub.addWidget(self.publish_image_label, 1,
+                      Qt.AlignmentFlag.AlignHCenter)
+        pub_opts = QHBoxLayout()
+        self.overlay_cb = QCheckBox(t(
+            "平台叠加层（初始参考）", "Platform overlay (initial reference)"))
+        self.overlay_cb.setChecked(True)
+        self.overlay_cb.toggled.connect(self._on_preview_options_changed)
+        pub_opts.addWidget(self.overlay_cb)
+        self.safe_zone_cb = QCheckBox(t("安全区边界", "Safe-zone guide"))
+        self.safe_zone_cb.setChecked(False)
+        self.safe_zone_cb.toggled.connect(self._on_preview_options_changed)
+        pub_opts.addWidget(self.safe_zone_cb)
+        pub_opts.addStretch(1)
+        pub.addLayout(pub_opts)
+        self.publish_note_label = QLabel(t(
+            "叠加层与安全区为初始参考、未经平台验证（非官方规范）；"
+            "主体避让仅尽力利用已有识别框/眼点数据，不保证眼睛/鸟头始终可见；"
+            "无可靠主体定位时保持原布局，人工调整是正式退路。",
+            "Overlay and safe zones are an initial reference, "
+            "not platform-verified (not an official spec); subject avoidance "
+            "only uses existing detection boxes/eye points where available "
+            "and does not guarantee the eyes/head stay visible; without a "
+            "reliable subject location the original layout is kept, and "
+            "manual adjustment remains the formal fallback."))
+        self.publish_note_label.setObjectName("Hint")
+        self.publish_note_label.setWordWrap(True)
+        pub.addWidget(self.publish_note_label)
+        self.publish_error_label = QLabel()
+        self.publish_error_label.setObjectName("Hint")
+        self.publish_error_label.setWordWrap(True)
+        self.publish_error_label.setStyleSheet(
+            f"color:{theme.RED};background:transparent;")
+        self.publish_error_label.setVisible(False)
+        pub.addWidget(self.publish_error_label)
+        self.publish_card.setVisible(False)
+        lay.addWidget(self.publish_card)
 
         # 成片预览(生成完成前隐藏)
         self.preview_card, pc = make_card(t("成片预览", "Preview"))
@@ -635,12 +764,14 @@ class ShareVideoDialog(QDialog):
             self.material_label.setText(
                 t(f"素材检查失败：{e}", f"Material check failed: {e}"))
             self.generate_btn.setEnabled(False)
+            self._clear_publish_preview()
             return
         if not self._materials:
             self.material_label.setText(t(
                 "没有可用于分享视频的照片",
                 "No photos available for the share video"))
             self.generate_btn.setEnabled(False)
+            self._clear_publish_preview()
             return
         if self._skipped > 0:
             self.material_label.setText(tn(
@@ -658,6 +789,172 @@ class ShareVideoDialog(QDialog):
                 f"{n} photo selected for the share video.",
                 f"{n} photos selected for the share video.", n))
         self.generate_btn.setEnabled(True)
+        self.publish_card.setVisible(True)
+        if not self._close_after:
+            self._start_publish_preview()
+
+    # ---------- 导出前预览 ----------
+    def _on_preview_options_changed(self, *_args):
+        """叠加层/安全区开关变化 → 重新异步渲染预览（不阻塞 GUI）。"""
+        if self._checking or not self._materials:
+            return
+        if self.publish_card.isHidden():
+            return
+        self._start_publish_preview()
+
+    def _clear_publish_preview(self):
+        self._stop_publish_preview()
+        self.publish_card.setVisible(False)
+        self.publish_image_label.clear()
+        self._publish_preview_error = ""
+        self.publish_error_label.setText("")
+        self.publish_error_label.setVisible(False)
+
+    def _show_publish_preview_error(self, message: str):
+        """导出前预览失败: 只在本区域提示，不影响生成/保存按钮与流程。"""
+        self._publish_preview_error = message
+        pm = self.publish_image_label.pixmap()
+        if pm is None or pm.isNull():
+            self.publish_image_label.setText(t(
+                "预览不可用（不影响生成/保存）",
+                "Preview unavailable (generation/saving is not affected)"))
+        self.publish_error_label.setText(message)
+        self.publish_error_label.setVisible(True)
+
+    def _release_publish_preview_worker(self, wait_ms: int = 5000):
+        thread = self._publish_preview_thread
+        worker = self._publish_preview_worker
+        self._publish_preview_thread = None
+        self._publish_preview_worker = None
+        self._publish_preview_cancel = None
+        stopped = True
+        if thread is not None:
+            try:
+                if thread.isRunning():
+                    thread.quit()
+                stopped = bool(thread.wait(int(wait_ms)))
+            except Exception:
+                stopped = False
+        if not stopped:
+            # 极端兜底: 线程仍在渲染时不销毁仍在使用的 worker 引用
+            self._publish_preview_worker = worker
+            if thread is not None:
+                try:
+                    thread.finished.connect(thread.deleteLater)
+                except Exception:
+                    pass
+            return
+        self._publish_preview_worker = None
+        del worker
+        if thread is not None:
+            try:
+                thread.deleteLater()
+            except Exception:
+                pass
+
+    def _stop_publish_preview(self, wait_ms: int = 5000):
+        """取消/作废正在进行的导出前预览渲染（结果序号失效）。"""
+        self._publish_preview_req += 1
+        ev = self._publish_preview_cancel
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+        self._release_publish_preview_worker(wait_ms)
+
+    def _start_publish_preview(self):
+        if self._checking or not self._materials:
+            return
+        self._stop_publish_preview()
+        self._publish_preview_req += 1
+        req_id = self._publish_preview_req
+        self._publish_preview_error = ""
+        self.publish_error_label.setText("")
+        self.publish_error_label.setVisible(False)
+        renderer = publish_preview_render
+        tpl_getter = get_safe_zone_template
+        if renderer is None or tpl_getter is None:
+            detail = (_PUBLISH_PREVIEW_IMPORT_ERROR
+                      or t("预览组件不可用", "Preview component unavailable"))
+            self._show_publish_preview_error(t(
+                f"预览生成失败：{detail}（不影响生成/保存）",
+                f"Preview failed: {detail} "
+                "(generation/saving is not affected)"))
+            return
+        try:
+            template = tpl_getter()
+        except Exception as e:
+            self._show_publish_preview_error(t(
+                f"预览生成失败：{e}（不影响生成/保存）",
+                f"Preview failed: {e} "
+                "(generation/saving is not affected)"))
+            return
+        material = dict(self._materials[0])
+        self.publish_image_label.setText(t("正在生成预览…",
+                                            "Generating preview…"))
+        try:
+            cancel_event = threading.Event()
+            thread = QThread()
+            thread.setObjectName("BirdTracePublishPreview")
+            worker = _PreviewRenderWorker(
+                material, renderer, template,
+                bool(self.overlay_cb.isChecked()),
+                bool(self.safe_zone_cb.isChecked()),
+                cancel_event, req_id)
+            worker.thread_ref = thread
+            worker.moveToThread(thread)
+            thread.started.connect(worker.run,
+                                   Qt.ConnectionType.QueuedConnection)
+            thread.finished.connect(worker.deleteLater)
+            worker.done.connect(self._on_publish_preview_done,
+                                Qt.ConnectionType.QueuedConnection)
+            self._publish_preview_thread = thread
+            self._publish_preview_worker = worker
+            self._publish_preview_cancel = cancel_event
+            thread.start()
+        except Exception as e:
+            self._release_publish_preview_worker(3000)
+            self._show_publish_preview_error(t(
+                f"预览生成失败：{e}（不影响生成/保存）",
+                f"Preview failed: {e} "
+                "(generation/saving is not affected)"))
+
+    def _on_publish_preview_done(self, result):
+        result = dict(result or {}) if isinstance(result, dict) else {}
+        if result.get("request_id") != self._publish_preview_req:
+            return
+        self._release_publish_preview_worker(3000)
+        if not self._materials:
+            return
+        if result.get("cancelled"):
+            return
+        if not result.get("ok"):
+            detail = str(result.get("error")
+                         or t("未知错误", "Unknown error"))
+            self._show_publish_preview_error(t(
+                f"预览生成失败：{detail}（不影响生成/保存）",
+                f"Preview failed: {detail} "
+                "(generation/saving is not affected)"))
+            return
+        img = result.get("image")
+        try:
+            pix = QPixmap.fromImage(img)
+            if pix.isNull():
+                raise RuntimeError(t("预览图像为空",
+                                     "Preview image is empty"))
+            scaled = pix.scaled(
+                270, 480, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            self.publish_image_label.setPixmap(scaled)
+            self._publish_preview_error = ""
+            self.publish_error_label.setText("")
+            self.publish_error_label.setVisible(False)
+        except Exception as e:
+            self._show_publish_preview_error(t(
+                f"预览生成失败：{e}（不影响生成/保存）",
+                f"Preview failed: {e} "
+                "(generation/saving is not affected)"))
 
     # ---------- 阶段/状态辅助 ----------
     def _set_stage(self, key: str):
@@ -1142,6 +1439,7 @@ class ShareVideoDialog(QDialog):
                 time.sleep(0.05)
 
     def _teardown(self):
+        self._stop_publish_preview()
         if self._checking:
             self._cancel_check()
             self._release_check_worker()

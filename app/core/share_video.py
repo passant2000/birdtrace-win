@@ -44,6 +44,7 @@
 from __future__ import annotations
 
 import gc
+import json
 import math
 import os
 import re
@@ -55,14 +56,15 @@ from dataclasses import dataclass
 from datetime import date as _date
 from pathlib import Path
 
-from PySide6.QtCore import (QObject, QRectF, QSize, Qt, QThread, QTimer,
-                            QUrl, Signal, Slot)
+from PySide6.QtCore import (QObject, QPointF, QRectF, QSize, Qt, QThread,
+                            QTimer, QUrl, Signal, Slot)
 from PySide6.QtGui import (QBrush, QColor, QFontMetrics, QImage,
-                           QLinearGradient, QPainter, QPen)
+                           QLinearGradient, QPainter, QPainterPath, QPen)
 from PySide6.QtMultimedia import (QMediaCaptureSession, QMediaFormat,
                                   QMediaRecorder, QVideoFrame,
                                   QVideoFrameInput)
 
+from ..i18n import t
 from ..paths import assets_dir
 from .sharecard import THEMES, _draw_bird_logo, _font
 
@@ -95,6 +97,178 @@ WATCHDOG_TIMEOUT_MS = 20000    # 送帧看门狗(每成功一帧重置)
 RETRY_DELAY_MS = 10            # 背压重试间隔
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+# --------------------------------------------------------------------------
+# 平台安全区配置（可调整/可扩展；内置模板仅为「初始参考」）
+# --------------------------------------------------------------------------
+# 重要声明:
+#   · 内置坐标只是按竖向短视频常见布局给出的「初始参考」示意，**不是任何
+#     平台的官方规范**，也没有经过真机截图验证；实际遮挡必须以真机截图为准。
+#   · 维护者可通过 make_safe_zone_template(...) 自定义顶部/底部/左下/右侧
+#     遮挡区域，或用 load_safe_zone_templates_file(...) 从 JSON 载入模板。
+#   · 安全区是可选叠加层/提示（预览/验证用），默认不参与成片渲染，不改变
+#     现有成片布局。
+SAFE_ZONE_STATUS_INITIAL = "initial_reference"
+SAFE_ZONE_NOTE = t(
+    "初始参考、未经平台验证（非官方规范）",
+    "Initial reference, not platform-verified (not an official spec)")
+SAFE_ZONE_REGION_KEYS = ("top", "bottom", "bottom_left", "right")
+SAFE_ZONE_REGION_LABELS = {
+    "top": t("顶部", "Top"),
+    "bottom": t("底部", "Bottom"),
+    "bottom_left": t("左下", "Bottom left"),
+    "right": t("右侧", "Right"),
+}
+DEFAULT_SAFE_ZONE_KEY = "initial_reference"
+
+
+@dataclass(frozen=True)
+class SafeZoneRegion:
+    """平台 UI 遮挡区域（x1/y1/x2/y2 为 0..1 归一化画布坐标）。"""
+    key: str
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+    def normalized(self) -> tuple[float, float, float, float]:
+        return (self.x1, self.y1, self.x2, self.y2)
+
+    def rect(self, width: int = WIDTH, height: int = HEIGHT
+             ) -> tuple[float, float, float, float]:
+        return (self.x1 * float(width), self.y1 * float(height),
+                self.x2 * float(width), self.y2 * float(height))
+
+
+@dataclass(frozen=True)
+class SafeZoneTemplate:
+    """一组平台遮挡区域模板。verified=False 表示仅初始参考、未经平台验证。"""
+    key: str
+    name: str
+    regions: tuple[SafeZoneRegion, ...]
+    verified: bool = False
+    note: str = SAFE_ZONE_NOTE
+
+    def region(self, key: str) -> SafeZoneRegion | None:
+        for r in self.regions:
+            if r.key == key:
+                return r
+        return None
+
+    def region_rect(self, key: str, width: int = WIDTH,
+                    height: int = HEIGHT
+                    ) -> tuple[float, float, float, float] | None:
+        r = self.region(key)
+        return r.rect(width, height) if r is not None else None
+
+
+def _valid_norm_rect(v) -> tuple[float, float, float, float] | None:
+    try:
+        x1, y1, x2, y2 = (float(v[0]), float(v[1]),
+                          float(v[2]), float(v[3]))
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+    if not all(math.isfinite(k) for k in (x1, y1, x2, y2)):
+        return None
+    if not (0.0 <= x1 < x2 <= 1.0 and 0.0 <= y1 < y2 <= 1.0):
+        return None
+    return (x1, y1, x2, y2)
+
+
+def make_safe_zone_template(key: str, regions: dict, *, name: str = "",
+                            verified: bool = False,
+                            note: str = SAFE_ZONE_NOTE) -> SafeZoneTemplate:
+    """构建/校验可配置安全区模板（配置机制入口）。
+
+    regions: {区域键: (x1,y1,x2,y2)}，坐标为 0..1 归一化画布比例；
+    允许的键: top / bottom / bottom_left / right（可只给其中一部分）。
+    没有真实平台截图依据时 verified 必须保持 False（UI/代码标注初始参考）。
+    """
+    k = str(key or "").strip()
+    if not k:
+        raise ValueError("安全区模板 key 不能为空")  # i18n:ok
+    if not isinstance(regions, dict):
+        raise ValueError("安全区 regions 必须是字典")  # i18n:ok
+    out: list[SafeZoneRegion] = []
+    for rk, rv in regions.items():
+        rk_s = str(rk)
+        if rk_s not in SAFE_ZONE_REGION_KEYS:
+            raise ValueError(f"未知安全区区域: {rk_s}")  # i18n:ok
+        rect = _valid_norm_rect(rv)
+        if rect is None:
+            raise ValueError(f"安全区区域坐标无效: {rk_s}")  # i18n:ok
+        out.append(SafeZoneRegion(rk_s, *rect))
+    if not out:
+        raise ValueError("安全区模板至少需要一个区域")  # i18n:ok
+    out.sort(key=lambda r: SAFE_ZONE_REGION_KEYS.index(r.key))
+    return SafeZoneTemplate(key=k, name=str(name or k), regions=tuple(out),
+                            verified=bool(verified), note=str(note or ""))
+
+
+def _builtin_safe_zone_templates() -> dict[str, SafeZoneTemplate]:
+    """内置「初始参考」模板（示意值，未经平台验证，非官方规范）。"""
+    return {
+        DEFAULT_SAFE_ZONE_KEY: make_safe_zone_template(
+            DEFAULT_SAFE_ZONE_KEY,
+            {
+                "top": (0.0, 0.0, 1.0, 0.085),
+                "bottom": (0.0, 0.93, 1.0, 1.0),
+                "bottom_left": (0.035, 0.775, 0.74, 0.925),
+                "right": (0.875, 0.44, 1.0, 0.83),
+            },
+            name=t("初始参考模板", "Initial reference template"),
+            verified=False,
+            note=SAFE_ZONE_NOTE,
+        ),
+    }
+
+
+_SAFE_ZONE_TEMPLATES: dict[str, SafeZoneTemplate] = (
+    _builtin_safe_zone_templates())
+
+
+def safe_zone_templates() -> dict[str, SafeZoneTemplate]:
+    """全部可用安全区模板（内置初始参考 + 通过 loader 注册的外部配置）。"""
+    return dict(_SAFE_ZONE_TEMPLATES)
+
+
+def get_safe_zone_template(key: str | None = None) -> SafeZoneTemplate:
+    """按 key 取模板；None/空 = 内置初始参考模板。"""
+    k = str(key or DEFAULT_SAFE_ZONE_KEY)
+    tpl = _SAFE_ZONE_TEMPLATES.get(k)
+    if tpl is None:
+        raise KeyError(f"未知安全区模板: {k}")  # i18n:ok
+    return tpl
+
+
+def load_safe_zone_templates_file(path: str | Path) -> dict[str, SafeZoneTemplate]:
+    """从 JSON 配置载入/注册安全区模板（可配置机制）。
+
+    支持 {"templates": [{"key":..,"name":..,"verified":false,
+    "regions":{"top":[x1,y1,x2,y2],...}}, ...]} 或同结构单模板对象。
+    配置坐标是 0..1 归一化比例；载入即校验，非法配置抛 ValueError。
+    返回本次载入的模板字典（同时注册到进程内模板表）。
+    """
+    p = Path(path)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    items = data.get("templates") if isinstance(data, dict) else data
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, list):
+        raise ValueError("安全区配置必须是模板列表")  # i18n:ok
+    loaded: dict[str, SafeZoneTemplate] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("安全区模板条目必须是对象")  # i18n:ok
+        tpl = make_safe_zone_template(
+            item.get("key", ""), item.get("regions") or {},
+            name=item.get("name", ""),
+            verified=bool(item.get("verified", False)),
+            note=item.get("note", SAFE_ZONE_NOTE))
+        loaded[tpl.key] = tpl
+        _SAFE_ZONE_TEMPLATES[tpl.key] = tpl
+    return loaded
 
 
 def _clamp01(v: float) -> float:
@@ -401,6 +575,198 @@ def _pil_to_qimage(im) -> QImage:
     return QImage(raw, w, h, w * 3, QImage.Format.Format_RGB888).copy()
 
 
+# --------------------------------------------------------------------------
+# 主体保护（仅只读复用已有 box_json / eye_json，不推理、不写库）
+# --------------------------------------------------------------------------
+# 声明: box_json 是主鸟检测框（主体区域），**不是眼睛定位**；避开检测框
+# 只能"尽量"减少文字/渐变遮挡主体，不能据此宣称已保护眼睛/鸟头。
+# eye_json 若已有缓存则作为眼点参考一起避让；没有可靠数据时维持现有
+# 保守布局（contain 居中 + 原字幕规则），人工调整是正式退路。
+SUBJECT_PAD_PX = 40.0             # 主体保护框外扩(1080x1920 物理 px)
+SUBJECT_EYE_RADIUS_PX = 56.0      # 仅眼点缓存时的保护半径
+SUBJECT_BOX_MAX_AREA_FRAC = 0.80  # 近似整图的框不能定位主体→忽略
+
+
+def _parse_eye_normalized(eye_json) -> tuple[float, float] | None:
+    """eye_json 原文 → 整图归一化眼睛点 [ex,ey]；无效返回 None。"""
+    if not eye_json:
+        return None
+    try:
+        v = json.loads(eye_json) if isinstance(eye_json, str) else eye_json
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(v, (list, tuple)) or len(v) < 2:
+        return None
+    try:
+        ex, ey = float(v[0]), float(v[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(ex) and math.isfinite(ey)):
+        return None
+    if not (0.0 <= ex <= 1.0 and 0.0 <= ey <= 1.0):
+        return None
+    return (ex, ey)
+
+
+def _parse_box_xyxy(box_json) -> tuple[float, float, float, float] | None:
+    """box_json 原文 → 原图像素坐标 [x1,y1,x2,y2]；无效返回 None。"""
+    if not box_json:
+        return None
+    try:
+        v = json.loads(box_json) if isinstance(box_json, str) else box_json
+    except (TypeError, ValueError):
+        return None
+    if isinstance(v, dict):
+        try:
+            v = [v["x1"], v["y1"], v["x2"], v["y2"]]
+        except (KeyError, TypeError):
+            return None
+    if not isinstance(v, (list, tuple)) or len(v) < 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (float(v[0]), float(v[1]),
+                          float(v[2]), float(v[3]))
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(k) for k in (x1, y1, x2, y2)):
+        return None
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return (x1, y1, x2, y2)
+
+
+def subject_protected_rects(material: dict | None,
+                            photo_rect: tuple[int, int, int, int] | None,
+                            img_w: int, img_h: int
+                            ) -> list[tuple[float, float, float, float]]:
+    """把已有主体位置数据映射为画面坐标保护矩形（仅用于排版避让）。
+
+    数据口径（均只读，不触发推理、不写库）:
+      · box_json: 主鸟检测框原图像素坐标 [x1,y1,x2,y2]，按 EXIF 转正后的
+        实际解码宽高 img_w/img_h 归一化（与识别管线 load_rgb 同口径）；
+      · eye_json: 整图归一化眼睛点 [ex,ey]（已有缓存，无则不推理）。
+    返回 0..1 画布坐标下已外扩的保护矩形列表；没有有效数据、框近似整图
+    或无效时返回 []，调用方保持现有保守布局。
+    """
+    if not material or photo_rect is None or img_w <= 0 or img_h <= 0:
+        return []
+    rx, ry, fw, fh = (float(photo_rect[0]), float(photo_rect[1]),
+                      float(photo_rect[2]), float(photo_rect[3]))
+    if fw <= 0.0 or fh <= 0.0:
+        return []
+    rects: list[tuple[float, float, float, float]] = []
+
+    def _clip_rect(x1: float, y1: float, x2: float, y2: float,
+                   pad: float) -> tuple[float, float, float, float] | None:
+        x1 -= pad
+        y1 -= pad
+        x2 += pad
+        y2 += pad
+        x1 = max(0.0, x1)
+        y1 = max(0.0, y1)
+        x2 = min(float(WIDTH), x2)
+        y2 = min(float(HEIGHT), y2)
+        if x2 - x1 < 2.0 or y2 - y1 < 2.0:
+            return None
+        return (x1, y1, x2, y2)
+
+    box = _parse_box_xyxy((material or {}).get("box_json"))
+    if box is not None:
+        bx1, by1, bx2, by2 = box
+        nx1 = _clamp01(bx1 / float(img_w))
+        ny1 = _clamp01(by1 / float(img_h))
+        nx2 = _clamp01(bx2 / float(img_w))
+        ny2 = _clamp01(by2 / float(img_h))
+        nw, nh = nx2 - nx1, ny2 - ny1
+        # 近似整图的框（整图兜底/无效定位）不当作可靠主体位置
+        if nw > 0.0 and nh > 0.0 and (nw * nh) <= SUBJECT_BOX_MAX_AREA_FRAC:
+            c = _clip_rect(rx + nx1 * fw, ry + ny1 * fh,
+                           rx + nx2 * fw, ry + ny2 * fh, SUBJECT_PAD_PX)
+            if c is not None:
+                rects.append(c)
+
+    eye = _parse_eye_normalized((material or {}).get("eye_json"))
+    if eye is not None:
+        ex, ey = eye
+        cx = rx + ex * fw
+        cy = ry + ey * fh
+        r = SUBJECT_EYE_RADIUS_PX
+        c = _clip_rect(cx - r, cy - r, cx + r, cy + r, 0.0)
+        if c is not None:
+            rects.append(c)
+    return rects
+
+
+def _rect_intersects(a: tuple[float, float, float, float],
+                     b: tuple[float, float, float, float]) -> bool:
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def _rect_intersection_area(a: tuple[float, float, float, float],
+                            b: tuple[float, float, float, float]) -> float:
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    return w * h if w > 0.0 and h > 0.0 else 0.0
+
+
+def _caption_candidates(default_top: float, block_h: float,
+                        fg_bottom: float, band_h: float,
+                        protected: list[tuple[float, float, float, float]]
+                        ) -> list[float]:
+    """字幕块候选 top 位置（按偏好顺序；仅主体保护启用时尝试避让）。"""
+    cands: list[float] = []
+
+    def add(top: float) -> None:
+        t = float(top)
+        if t < 0.0 or t + block_h > float(HEIGHT):
+            return
+        if any(abs(t - c) < 1e-6 for c in cands):
+            return
+        cands.append(t)
+
+    add(default_top)
+    add(float(HEIGHT) - 36.0 - block_h)
+    if band_h >= block_h + 48.0:
+        add(max(fg_bottom + 24.0, 24.0))
+    for (px1, py1, px2, py2) in protected:
+        add(py1 - 20.0 - block_h)      # 主体上方
+        add(py2 + 16.0)                # 主体下方
+    add(84.0)
+    add(140.0)
+    if not cands:
+        cands.append(max(0.0, float(default_top)))
+    return cands
+
+
+def _choose_caption_top(default_top: float, block_h: float, fg_bottom: float,
+                        band_h: float,
+                        protected: list[tuple[float, float, float, float]]
+                        ) -> float:
+    """在候选位置中选首个不与主体保护框相交的 top；都相交则取重叠最小。"""
+    if not protected:
+        return default_top
+    cands = _caption_candidates(default_top, block_h, fg_bottom, band_h,
+                                protected)
+    block_x1, block_x2 = 84.0, float(WIDTH) - 84.0
+
+    def block_rect(top: float) -> tuple[float, float, float, float]:
+        return (block_x1, top, block_x2, top + block_h)
+
+    for top in cands:
+        b = block_rect(top)
+        if not any(_rect_intersects(b, p) for p in protected):
+            return top
+    best_top = cands[0]
+    best_area = None
+    for top in cands:
+        b = block_rect(top)
+        area = sum(_rect_intersection_area(b, p) for p in protected)
+        if best_area is None or area < best_area - 1e-6:
+            best_area = area
+            best_top = top
+    return best_top
+
+
 def _contain_geometry(iw: int, ih: int) -> tuple[int, int, int, int]:
     """contain 完整显示矩形的 (x, y, fw, fh): 至少一轴贴满画布。"""
     if iw <= 0 or ih <= 0:
@@ -533,10 +899,10 @@ def _foreground_feather_mask(fw: int, fh: int, x: int, y: int):
     return mask
 
 
-def _prepare_base_image_layers(
+def _prepare_base_image_layers_with_size(
         path: str | Path, *, soft: bool = False
-) -> tuple[QImage, tuple[int, int, int, int]]:
-    """生成照片底图 + contain 矩形 (x, y, fw, fh)。
+) -> tuple[QImage, tuple[int, int, int, int], int, int]:
+    """生成照片底图 + contain 矩形 + EXIF转正后的图像宽高。
 
     修复 V2 水平分界根因:
     · V2 背景按 cover 放大并中心裁切, 与 contain 前景不是同一缩放/同一
@@ -563,7 +929,16 @@ def _prepare_base_image_layers(
     bg = canvas.filter(ImageFilter.GaussianBlur(radius))
     if not soft:
         bg.paste(fg, (x, y), _foreground_feather_mask(fw, fh, x, y))
-    return _pil_to_qimage(bg), (x, y, fw, fh)
+    return _pil_to_qimage(bg), (x, y, fw, fh), iw, ih
+
+
+def _prepare_base_image_layers(
+        path: str | Path, *, soft: bool = False
+) -> tuple[QImage, tuple[int, int, int, int]]:
+    """生成照片底图 + contain 矩形 (x, y, fw, fh)（兼容旧签名）。"""
+    qimg, rect, _iw, _ih = _prepare_base_image_layers_with_size(
+        path, soft=soft)
+    return qimg, rect
 
 
 def _prepare_base_image(path: str | Path, *, soft: bool = False) -> QImage:
@@ -572,7 +947,7 @@ def _prepare_base_image(path: str | Path, *, soft: bool = False) -> QImage:
     照片页/片头: contain 完整前景 + 镜像延展模糊背景(边缘羽化衔接);
     片尾(soft=True): 整幅镜像延展背景强化模糊(更柔和低调)。
     """
-    return _prepare_base_image_layers(path, soft=soft)[0]
+    return _prepare_base_image_layers_with_size(path, soft=soft)[0]
 
 
 def _draw_photo_zoom(p: QPainter, base: QImage, scale: float) -> None:
@@ -675,6 +1050,36 @@ def _draw_text_shadowed(p: QPainter, rect: QRectF, flags, text: str,
     p.drawText(rect, flags, text)
 
 
+def _paint_localized_caption_gradient(
+        p: QPainter, block_top: float, block_h: float,
+        protected: list[tuple[float, float, float, float]]) -> None:
+    """字幕上移时的局部深色渐变: 围绕文字块起雾/收暗, 不压暗整段底图。"""
+    g_top = max(0.0, block_top - 200.0)
+    g_bot = min(float(HEIGHT), block_top + block_h + 160.0)
+    for (_px1, py1, _px2, py2) in protected:
+        if py1 >= block_top + block_h - 1.0:
+            g_bot = min(g_bot, py1 - 8.0)
+        if py2 <= block_top + 1.0:
+            g_top = max(g_top, py2 + 8.0)
+    if g_bot <= g_top + 1.0:
+        return
+    span = g_bot - g_top
+    t0 = _clamp01((block_top - g_top) / span)
+    t1 = _clamp01((block_top + block_h - g_top) / span)
+    if t1 < t0:
+        t0, t1 = t1, t0
+    grad = QLinearGradient(0.0, g_top, 0.0, g_bot)
+    if t0 <= 1e-4:
+        grad.setColorAt(0.0, QColor(14, 14, 11, 120))
+    else:
+        grad.setColorAt(0.0, QColor(14, 14, 11, 0))
+        grad.setColorAt(t0, QColor(14, 14, 11, 120))
+    grad.setColorAt(min(0.999, max(t1, t0 + 1e-4)),
+                    QColor(14, 14, 11, 150))
+    grad.setColorAt(1.0, QColor(14, 14, 11, 0))
+    p.fillRect(QRectF(0.0, g_top, float(WIDTH), g_bot - g_top), QBrush(grad))
+
+
 class FrameComposer:
     """按帧合成分享视频画面(纯合成, 不涉及编码/线程)。
 
@@ -702,6 +1107,7 @@ class FrameComposer:
 
         self._cache: "OrderedDict[int, QImage]" = OrderedDict()
         self._rects: dict[int, tuple[int, int, int, int]] = {}
+        self._sizes: dict[int, tuple[int, int]] = {}
         self._intro_img: QImage | None = None
         self._outro_img: QImage | None = None
         self._logo: QImage | None = None
@@ -712,6 +1118,7 @@ class FrameComposer:
         """释放全部缓存(模糊底图/片头片尾帧/logo)。"""
         self._cache.clear()
         self._rects.clear()
+        self._sizes.clear()
         self._intro_img = None
         self._outro_img = None
         self._logo = None
@@ -728,6 +1135,7 @@ class FrameComposer:
             if k not in keep:
                 del self._cache[k]
                 self._rects.pop(k, None)
+                self._sizes.pop(k, None)
 
     def _base_for(self, photo_index: int) -> QImage:
         idx = int(photo_index)
@@ -740,23 +1148,28 @@ class FrameComposer:
         path = str(m.get("path") or "")
         if not path or not Path(path).is_file():
             raise FileNotFoundError(f"照片文件不存在: {path or '(空路径)'}")  # i18n:ok
-        base, rect = _prepare_base_image_layers(path)
+        base, rect, iw, ih = _prepare_base_image_layers_with_size(path)
         self._cache[idx] = base
         self._rects[idx] = rect
+        self._sizes[idx] = (iw, ih)
         while len(self._cache) > 2:      # 最多缓存 2 张(当前/转场邻接)
             old_key, _ = self._cache.popitem(last=False)
             self._rects.pop(old_key, None)
+            self._sizes.pop(old_key, None)
         return base
 
     # ---- 单帧元素 ----
     def _draw_caption(self, p: QPainter, text: str,
-                      photo_rect: tuple[int, int, int, int] | None = None
-                      ) -> None:
+                      photo_rect: tuple[int, int, int, int] | None = None,
+                      protected: list[tuple[float, float, float, float]]
+                      | None = None) -> None:
         """照片页轻量信息排版: 构图感知的软渐变 + 左下两级轻文字。
 
         · 鸟种 48px(600)、日期 30px(400) 低对比次级色, 橄榄细竖条呼应品牌;
         · 位置不再固定贴底: 信息块在照片下留白带内垂直居中; 满幅/超窄图
           留白不足时回落到底部安全区(统一规则, 随构图微调);
+        · 若已有主体位置数据(protected), 在候选位置中优先避开主体框,
+          并尽量让渐变不覆盖主体; 无数据时完全保持原有布局;
         · 深色渐变锚定在信息块周围并平滑收边, 仅作用于下部, 保留原色;
         · 数据仍来自 caption_text(): species 与 date 都为空时不画。
         """
@@ -789,25 +1202,44 @@ class FrameComposer:
             fg_bottom = float(photo_rect[1] + photo_rect[3])
         band_h = float(HEIGHT) - fg_bottom
         if band_h >= block_h + 48.0:
-            block_top = fg_bottom + (band_h - block_h) / 2.0
+            default_top = fg_bottom + (band_h - block_h) / 2.0
         else:
-            block_top = float(HEIGHT) - 86.0 - block_h
-        block_top = max(0.0, block_top)
+            default_top = float(HEIGHT) - 86.0 - block_h
+        default_top = max(0.0, default_top)
+        prot = [tuple(float(k) for k in r)  # type: ignore[misc]
+                for r in (protected or []) if r is not None]
+        # 无可靠主体位置(prot 为空)时 block_top 与原逻辑逐字节一致
+        block_top = _choose_caption_top(
+            default_top, block_h, fg_bottom, band_h, prot)
+        moved_up = bool(prot) and block_top < default_top - 1e-6
 
-        # 深色渐变锚定在信息块附近: 0 → 文字顶部柔和起雾 → 底部收暗;
-        # 不再用整条固定高度的字幕条遮罩。
-        grad_top = max(0.0, block_top - 280.0)
-        grad_span = max(1.0, float(HEIGHT) - grad_top)
-        t_top = _clamp01((block_top - grad_top) / grad_span)
-        t_bot = min(0.999, max(t_top + 0.01,
-                               (block_top + block_h - grad_top) / grad_span))
-        grad = QLinearGradient(0.0, grad_top, 0.0, float(HEIGHT))
-        grad.setColorAt(0.0, QColor(14, 14, 11, 0))
-        grad.setColorAt(t_top, QColor(14, 14, 11, 94))
-        grad.setColorAt(t_bot, QColor(14, 14, 11, 150))
-        grad.setColorAt(1.0, QColor(14, 14, 11, 176))
-        p.fillRect(QRectF(0.0, grad_top, float(WIDTH), float(HEIGHT) - grad_top),
-                   QBrush(grad))
+        if moved_up:
+            # 字幕上移到非底部位置时改用局部渐变, 避免把整段底图压暗
+            _paint_localized_caption_gradient(p, block_top, block_h, prot)
+        else:
+            # 深色渐变锚定在信息块附近: 0 → 文字顶部柔和起雾 → 底部收暗;
+            # 不再用整条固定高度的字幕条遮罩。
+            grad_top = max(0.0, block_top - 280.0)
+            if prot:
+                # 主体位于字幕上方时, 尽量让渐变从主体下缘之后才开始
+                subj_bottom = 0.0
+                for (px1, py1, px2, py2) in prot:
+                    if py2 <= block_top + 1.0:
+                        subj_bottom = max(subj_bottom, py2)
+                if subj_bottom > grad_top:
+                    grad_top = min(block_top, subj_bottom + 8.0)
+            grad_span = max(1.0, float(HEIGHT) - grad_top)
+            t_top = _clamp01((block_top - grad_top) / grad_span)
+            t_bot = min(0.999, max(t_top + 0.01,
+                                   (block_top + block_h - grad_top) / grad_span))
+            grad = QLinearGradient(0.0, grad_top, 0.0, float(HEIGHT))
+            grad.setColorAt(0.0, QColor(14, 14, 11, 0))
+            grad.setColorAt(t_top, QColor(14, 14, 11, 94))
+            grad.setColorAt(t_bot, QColor(14, 14, 11, 150))
+            grad.setColorAt(1.0, QColor(14, 14, 11, 176))
+            p.fillRect(QRectF(0.0, grad_top, float(WIDTH),
+                              float(HEIGHT) - grad_top),
+                       QBrush(grad))
 
         y_cursor = block_top
         species_rect: QRectF | None = None
@@ -877,7 +1309,10 @@ class FrameComposer:
         _draw_photo_zoom(p, base, scale)
         cap = caption_text(self.materials[idx])
         if cap:
-            self._draw_caption(p, cap, self._rects.get(idx))
+            rect = self._rects.get(idx)
+            iw, ih = self._sizes.get(idx, (0, 0))
+            prot = subject_protected_rects(self.materials[idx], rect, iw, ih)
+            self._draw_caption(p, cap, rect, protected=prot)
         p.end()
         return out
 
@@ -1103,6 +1538,275 @@ class FrameComposer:
 def blend_images(prev_img: QImage, next_img: QImage, alpha: float) -> QImage:
     """公开的 alpha 混合助手(供测试/复用): prev*(1-alpha)+next*alpha。"""
     return _blend_images(prev_img, next_img, alpha)
+
+
+# --------------------------------------------------------------------------
+# 导出前发布效果预览（平台 UI 叠加层 + 安全区提示；仅预览，不进入成片）
+# --------------------------------------------------------------------------
+def _overlay_icon_circle(p: QPainter, cx: float, cy: float, r: float) -> None:
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(0, 0, 0, 96))
+    p.drawEllipse(QRectF(cx - r, cy - r, 2.0 * r, 2.0 * r))
+
+
+def _draw_overlay_icon(p: QPainter, kind: str, cx: float, cy: float,
+                       r: float) -> None:
+    """画一个模拟平台互动图标（白线/白填充，位于深色半透明圆内）。"""
+    _overlay_icon_circle(p, cx, cy, r)
+    white = QColor(255, 255, 255, 236)
+    dark = QColor(18, 18, 16, 190)
+    p.setPen(Qt.PenStyle.NoPen)
+    if kind == "like":
+        path = QPainterPath()
+        path.moveTo(QPointF(cx, cy + r * 0.52))
+        path.cubicTo(QPointF(cx - r * 1.30, cy - r * 0.12),
+                     QPointF(cx - r * 0.78, cy - r * 1.00),
+                     QPointF(cx, cy - r * 0.32))
+        path.cubicTo(QPointF(cx + r * 0.78, cy - r * 1.00),
+                     QPointF(cx + r * 1.30, cy - r * 0.12),
+                     QPointF(cx, cy + r * 0.52))
+        path.closeSubpath()
+        p.setBrush(white)
+        p.drawPath(path)
+    elif kind == "comment":
+        p.setBrush(white)
+        bw, bh = r * 1.55, r * 1.12
+        p.drawRoundedRect(QRectF(cx - bw / 2.0, cy - r * 0.68, bw, bh),
+                          r * 0.42, r * 0.42)
+        tail = QPainterPath()
+        tail.moveTo(QPointF(cx - r * 0.36, cy + r * 0.34))
+        tail.lineTo(QPointF(cx - r * 0.48, cy + r * 0.66))
+        tail.lineTo(QPointF(cx + r * 0.02, cy + r * 0.40))
+        tail.closeSubpath()
+        p.setBrush(white)
+        p.drawPath(tail)
+        p.setBrush(dark)
+        for dx in (-0.32, 0.0, 0.32):
+            p.drawEllipse(QRectF(cx + r * dx - r * 0.09,
+                                 cy - r * 0.20,
+                                 r * 0.18, r * 0.18))
+    elif kind == "star":
+        path = QPainterPath()
+        for i in range(10):
+            rad = r * (0.82 if i % 2 == 0 else 0.36)
+            ang = math.radians(-90.0 + i * 36.0)
+            pt = QPointF(cx + rad * math.cos(ang),
+                         cy + rad * math.sin(ang))
+            if i == 0:
+                path.moveTo(pt)
+            else:
+                path.lineTo(pt)
+        path.closeSubpath()
+        p.setBrush(white)
+        p.drawPath(path)
+    else:  # share
+        pen = QPen(white, max(2.5, r * 0.16),
+                   Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                   Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.drawLine(QPointF(cx - r * 0.52, cy + r * 0.42),
+                   QPointF(cx + r * 0.40, cy - r * 0.48))
+        p.drawLine(QPointF(cx - r * 0.04, cy - r * 0.48),
+                   QPointF(cx + r * 0.40, cy - r * 0.48))
+        p.drawLine(QPointF(cx + r * 0.40, cy - r * 0.48),
+                   QPointF(cx + r * 0.40, cy - r * 0.04))
+
+
+def _draw_overlay_avatar(p: QPainter, cx: float, cy: float, r: float) -> None:
+    """模拟账号头像（圆形底 + 简化人像，不含真实用户信息）。"""
+    p.setPen(QPen(QColor(255, 255, 255, 210), max(2.0, r * 0.10)))
+    p.setBrush(QColor(70, 96, 120, 230))
+    p.drawEllipse(QRectF(cx - r, cy - r, 2.0 * r, 2.0 * r))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255, 225))
+    p.drawEllipse(QRectF(cx - r * 0.30, cy - r * 0.52,
+                         r * 0.60, r * 0.60))
+    body = QPainterPath()
+    body.moveTo(QPointF(cx - r * 0.58, cy + r * 0.58))
+    body.cubicTo(QPointF(cx - r * 0.52, cy + r * 0.08),
+                 QPointF(cx + r * 0.52, cy + r * 0.08),
+                 QPointF(cx + r * 0.58, cy + r * 0.58))
+    body.closeSubpath()
+    p.drawPath(body)
+
+
+def draw_platform_overlay(img: QImage, template: SafeZoneTemplate | None = None,
+                          *, width: int | None = None,
+                          height: int | None = None) -> QImage:
+    """在预览帧上叠加平台 UI 模拟元素（仅用于导出前预览，不进入成片）。
+
+    模拟元素: 顶部状态条 / 底部渐变与导航条 / 右侧互动控件 / 左下头像与
+    账号说明。位置来自安全区模板（默认内置「初始参考」模板，未经平台验证）。
+    """
+    tpl = template if template is not None else get_safe_zone_template()
+    if img is None or img.isNull():
+        return img
+    out = img.convertToFormat(QImage.Format.Format_RGB888).copy()
+    out_w = int(width or out.width())
+    out_h = int(height or out.height())
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    wf, hf = float(out_w), float(out_h)
+
+    def _rr(key: str):
+        r = tpl.region(key)
+        if r is None:
+            return None
+        return tuple(v for v in r.rect(out_w, out_h))
+
+    # 顶部: 轻渐变 + 时间/状态占位
+    top = _rr("top")
+    if top is not None:
+        x1, y1, x2, y2 = top
+        grad = QLinearGradient(0.0, y1, 0.0, y2)
+        grad.setColorAt(0.0, QColor(0, 0, 0, 118))
+        grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.fillRect(QRectF(x1, y1, x2 - x1, y2 - y1), QBrush(grad))
+        p.setPen(Qt.PenStyle.NoPen)
+        bar_h = max(14.0, (y2 - y1) * 0.18)
+        p.setBrush(QColor(255, 255, 255, 205))
+        p.drawRoundedRect(QRectF(x1 + max(18.0, wf * 0.033),
+                                 y1 + max(14.0, (y2 - y1) * 0.30),
+                                 max(70.0, wf * 0.10), bar_h),
+                          bar_h / 2.0, bar_h / 2.0)
+        for i in range(3):
+            p.setBrush(QColor(255, 255, 255, 185))
+            p.drawRoundedRect(QRectF(
+                x2 - max(24.0, wf * 0.03) - (i + 1) * max(22.0, wf * 0.028),
+                y1 + max(16.0, (y2 - y1) * 0.32),
+                max(18.0, wf * 0.022), bar_h * 0.72), 3.0, 3.0)
+
+    # 底部: 暗渐变 + 底部导航提示条
+    bottom = _rr("bottom")
+    if bottom is not None:
+        x1, y1, x2, y2 = bottom
+        grad = QLinearGradient(0.0, y1, 0.0, y2)
+        grad.setColorAt(0.0, QColor(0, 0, 0, 0))
+        grad.setColorAt(1.0, QColor(0, 0, 0, 150))
+        p.fillRect(QRectF(x1, y1, x2 - x1, y2 - y1), QBrush(grad))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 220))
+        nav_w = min(240.0, wf * 0.26)
+        nav_h = max(6.0, hf * 0.004)
+        p.drawRoundedRect(QRectF((x1 + x2) / 2.0 - nav_w / 2.0,
+                                 y2 - max(12.0, hf * 0.012) - nav_h,
+                                 nav_w, nav_h),
+                          nav_h / 2.0, nav_h / 2.0)
+
+    # 右侧: 点赞 / 评论 / 收藏 / 分享 互动控件
+    right = _rr("right")
+    if right is not None:
+        x1, y1, x2, y2 = right
+        col_w = x2 - x1
+        cx = (x1 + x2) / 2.0
+        step = (y2 - y1) / 4.0
+        r = max(14.0, min(col_w * 0.30, step * 0.30, 46.0))
+        for i, kind in enumerate(("like", "comment", "star", "share")):
+            cy = y1 + step * (i + 0.5) - step * 0.06
+            _draw_overlay_icon(p, kind, cx, cy, r)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 175))
+            bw = max(18.0, r * 1.05)
+            bh = max(5.0, r * 0.18)
+            p.drawRoundedRect(QRectF(cx - bw / 2.0, cy + r + bh * 1.2,
+                                     bw, bh), bh / 2.0, bh / 2.0)
+
+    # 左下: 头像 + 账号名 + 底部说明占位条
+    bl = _rr("bottom_left")
+    if bl is not None:
+        x1, y1, x2, y2 = bl
+        rw, rh = x2 - x1, y2 - y1
+        r_av = max(16.0, min(36.0, rh * 0.15, rw * 0.07))
+        cx_av = x1 + r_av + max(2.0, rw * 0.01)
+        cy_av = y1 + r_av + max(4.0, rh * 0.05)
+        _draw_overlay_avatar(p, cx_av, cy_av, r_av)
+        p.setPen(QColor(255, 255, 255, 238))
+        p.setFont(_font(max(20, int(round(r_av * 0.82))), 600))
+        tx = cx_av + r_av + max(10.0, rw * 0.018)
+        p.drawText(QRectF(tx, cy_av - r_av, max(20.0, x2 - tx - 8.0),
+                          2.0 * r_av),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   "BirdTrace")
+        p.setPen(Qt.PenStyle.NoPen)
+        line_y = y1 + 2.0 * r_av + max(20.0, rh * 0.10) + 8.0
+        for idx, (frac, alpha) in enumerate(((0.70, 190), (0.52, 150),
+                                             (0.34, 120))):
+            bh = max(9.0, rh * 0.055)
+            y = line_y + idx * (bh + max(8.0, rh * 0.035))
+            if y + bh > y2 - 6.0:
+                break
+            bw = max(24.0, rw * frac)
+            p.setBrush(QColor(255, 255, 255, alpha))
+            p.drawRoundedRect(QRectF(x1, y, bw, bh), bh / 2.0, bh / 2.0)
+
+    p.end()
+    return out
+
+
+def draw_safe_zone_guide(img: QImage, template: SafeZoneTemplate | None = None,
+                         *, width: int | None = None,
+                         height: int | None = None) -> QImage:
+    """在预览帧上画出安全区遮挡范围提示（初始参考、未经平台验证）。"""
+    tpl = template if template is not None else get_safe_zone_template()
+    if img is None or img.isNull():
+        return img
+    out = img.convertToFormat(QImage.Format.Format_RGB888).copy()
+    out_w = int(width or out.width())
+    out_h = int(height or out.height())
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    for region in tpl.regions:
+        x1, y1, x2, y2 = region.rect(out_w, out_h)
+        rect = QRectF(x1, y1, x2 - x1, y2 - y1)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 92, 64, 38))
+        p.drawRect(rect)
+        pen = QPen(QColor(255, 176, 96, 235), 3.0,
+                   Qt.PenStyle.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(rect)
+        tag_w = max(54.0, 13.0 * len(region.key) + 20.0)
+        tag_rect = QRectF(x1 + 10.0, y1 + 10.0, tag_w, 28.0)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 176, 96, 225))
+        p.drawRoundedRect(tag_rect, 6.0, 6.0)
+        p.setPen(QColor(24, 24, 18))
+        p.setFont(_font(16, 600))
+        p.drawText(tag_rect, Qt.AlignmentFlag.AlignCenter, region.key)
+    p.end()
+    return out
+
+
+def build_publish_preview(
+        materials: list[dict],
+        *, template: SafeZoneTemplate | str | None = None,
+        overlay: bool = True, show_safe_zone: bool = False,
+        photo_index: int = 0, progress: float = 0.0,
+        title: str | None = DEFAULT_TITLE, theme: str = "light",
+        logo_path: str | Path | None = None) -> QImage:
+    """生成导出前关键帧预览（成片同一合成器 + 可选平台叠加层/安全区提示）。
+
+    仅用于预览，不写入成片；叠加层/安全区不改变 FrameComposer 成片输出。
+    """
+    mats = [dict(m or {}) for m in (materials or [])]
+    if not mats:
+        raise ValueError("预览至少需要 1 张照片素材")  # i18n:ok
+    idx = max(0, min(int(photo_index), len(mats) - 1))
+    with FrameComposer(mats, top_species=[], title=title, theme=theme,
+                       logo_path=logo_path) as comp:
+        img = comp.render_photo(idx, float(progress))
+    if isinstance(template, str) or template is None:
+        tpl = get_safe_zone_template(template)
+    else:
+        tpl = template
+    if overlay:
+        img = draw_platform_overlay(img, tpl)
+    if show_safe_zone:
+        img = draw_safe_zone_guide(img, tpl)
+    return img
 
 
 # --------------------------------------------------------------------------

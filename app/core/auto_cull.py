@@ -36,6 +36,8 @@
 """
 from __future__ import annotations
 
+from .dup_rules import group_scope_ids
+
 # keep 写入原因: 完全相同组=最早导入 / 画面相似组=星级>美学>拍摄时间
 REASON_EXACT_KEEP = "exact_earliest"
 REASON_SIMILAR_KEEP = "similar_best"
@@ -44,10 +46,11 @@ REASON_EXACT_DUP = "exact_dup"
 # 界面上人工修改后「应用」写入的原因(人工取舍最高优先)
 REASON_MANUAL = "manual"
 # 请手动选择的原因: 建议保留那张已被标「不要」 / 建议保留那张识别不到鸟 /
-# similar 组缺评分依据
+# similar 组缺评分依据 / 建议保留那张在操作范围(日期/过片范围)之外
 WHY_KEEP_REJECTED = "keep_rejected"
 WHY_KEEP_UNRECOGNIZED = "keep_unrecognized"
 WHY_NO_SCORES = "no_scores"
+WHY_KEEP_OUT_OF_SCOPE = "keep_out_of_scope"
 # 识别不到鸟的照片按用户选择写入 pending/reject 时记的原因
 REASON_UNREC = "unrecognized"
 
@@ -137,6 +140,13 @@ def plan_auto_cull(cands: dict, groups: list) -> dict:
         else:
             n_sim += 1
         kp = int(g.get("keep") or 0)
+        # 跨日期/跨范围组(判断服从操作范围约束): 范围外照片可参与比较和
+        # 推荐, 但不能成为本次修改对象; 若建议保留那张在操作范围外, 范围
+        # 内照片无法安全地独立处置 → 整组转人工决定、零写入。
+        if kp not in group_scope_ids(g):
+            manual.append({"ids": list(ids),
+                           "why": WHY_KEEP_OUT_OF_SCOPE})
+            continue
         keep_row = rows.get(kp) or (cands.get(kp) if kp in cands else {}) or {}
         keep_is_cand = kp in cands
         keep_pick = keep_row.get("pick") or ""

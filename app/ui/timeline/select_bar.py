@@ -240,6 +240,8 @@ class SelectBarMixin:
                 lbl.setVisible(False)
         self.spot_btn.setEnabled(n > 0)
         self.selshare_btn.setEnabled(n > 0)
+        if hasattr(self, "auto_rerate_btn"):
+            self.auto_rerate_btn.setEnabled(n > 0)
         self.rm_btn.setEnabled(n > 0)
         self.species_btn.setEnabled(n > 0)
         self.cull_sel_btn.setEnabled(n > 0)
@@ -346,6 +348,74 @@ class SelectBarMixin:
         if d1 > d2:
             d1, d2 = d2, d1
         self._select_date_range(d1, d2, append=chk.isChecked())
+
+    # ---------- 选择集重评(模块二 P1-6) ----------
+
+    def _batch_rerate_auto_rating(self):
+        """选择集重评入口(多选工具条): 先展示完整关联闭包的影响范围
+        (受影响照片数/物种池数/连拍组数), 确认后全池重算建议星。
+
+        闭包含义/计算在 lib.auto_rating_closure(物种池+连拍组传递闭包);
+        重算只写 auto_rating/auto_reason, 人工 rating/pick 保持原值。"""
+        ids = self._valid_selected_ids()
+        if not ids:
+            return
+        try:
+            closure = self.lib.auto_rating_closure(ids)
+        except Exception as exc:
+            QMessageBox.warning(
+                self, t("重新自动评星", "Re-rate suggested stars"),
+                t(f"计算影响范围失败：{exc}", f"Failed to compute scope: {exc}"))
+            return
+        n_photos = len(closure.get("photo_ids") or [])
+        n_species = len(closure.get("species") or [])
+        n_groups = len(closure.get("groups") or [])
+        if not n_photos:
+            return
+        msg = t(
+            f"重新自动评星将影响 {n_photos} 张照片，"
+            f"涉及 {n_species} 个物种池、{n_groups} 个连拍组。\n\n"
+            "将对上述物种池和连拍组内的全部照片，按已存储的指标统一重算"
+            "建议星（auto_rating）；只更新建议星，不会改动人工星级和"
+            "保留/拒绝标记。\n\n继续吗？",
+            f"Re-rating suggested stars will affect {n_photos} photo(s), "
+            f"covering {n_species} species pool(s) and {n_groups} burst "
+            "group(s).\n\nAll photos in those pools and groups are re-scored "
+            "from their stored metrics; only suggested stars (auto_rating) "
+            "change — manual ratings and keep/reject flags stay untouched."
+            "\n\nContinue?")
+        if QMessageBox.question(
+                self, t("重新自动评星", "Re-rate suggested stars"), msg,
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            res = self.lib.rerate_auto_rating(ids)
+        except Exception as exc:
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, t(
+                    f"重新自动评星失败：{exc}（未修改任何记录）",
+                    f"Re-rating failed: {exc} (nothing changed)"), ms=4000)
+            except Exception:
+                pass
+            return
+        # 建议星不在 _data_sig 签名里, 强制重建保证角标/筛选立刻更新
+        self.refresh(force=True)
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            try:
+                self.win.library_changed.emit()
+            except Exception:
+                pass
+        txt = t(
+            f"已重算 {res.get('processed', 0)} 张照片的建议星"
+            f"（改写 {res.get('updated', 0)} 张）",
+            f"Re-scored suggested stars for {res.get('processed', 0)} "
+            f"photo(s) ({res.get('updated', 0)} updated)")
+        try:
+            from ..notify_popup import NotifyPopup
+            NotifyPopup.show(self.win, txt, ms=3500)
+        except Exception:
+            pass
 
     def _select_date_range(self, d1: str, d2: str, append: bool = False):
         """选中拍摄日期在 [d1,d2] 的照片(字符串ISO日期可直接比较)。"""
@@ -1003,6 +1073,19 @@ class SelectBarMixin:
                                    "(optionally adding to the current selection)"))
         self.date_btn.clicked.connect(self._select_by_date)
         sb.addWidget(self.date_btn)
+        # 选择集重评(模块二 P1-6): 选照片后按物种池+连拍组传递闭包全池重算
+        # 建议星(只写 auto_rating/auto_reason, 不碰人工 rating/pick)
+        self.auto_rerate_btn = QPushButton(
+            t("重新自动评星…", "Re-rate suggestions…"))
+        self.auto_rerate_btn.setCursor(Qt.PointingHandCursor)
+        self.auto_rerate_btn.setToolTip(t(
+            "按选中照片的物种池和连拍组传递闭包，对相关全部照片统一重算"
+            "建议星（会先显示影响范围；不改人工星级/保留拒绝标记）",
+            "Re-score suggested stars for every photo in the affected "
+            "species pools and burst groups (shows the scope first; "
+            "manual ratings and keep/reject flags are never changed)"))
+        self.auto_rerate_btn.clicked.connect(self._batch_rerate_auto_rating)
+        sb.addWidget(self.auto_rerate_btn)
         sb.addStretch(1)
         acts = FlowLayout(spacing=8, compact_hint=True)
         sb.addLayout(acts)

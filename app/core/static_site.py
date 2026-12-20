@@ -975,10 +975,44 @@ def _hero_credit(meta: dict) -> str:
     return _bi(" · ".join(bits_zh), " · ".join(bits_en))
 
 
-def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
+def _rep_candidate_hash(cand, code: str, have: set,
+                        check: bool = True) -> str:
+    """回退候选校验: 仅接受仍存在且通过 site_public_eligible 的公开候选.
+
+    支持 Library.site_rep_fallback_candidates 的行(dict, 带谓词字段)与
+    旧式 file_hash 字符串(纯函数单测兼容). dict 行必须重新过公开谓词,
+    确保 pending/低星/reject/其他鸟种记录不会混入回退.
+    """
+    if isinstance(cand, dict):
+        h = cand.get("h") or ""
+        if not h or h not in have:
+            return ""
+        if check:
+            from ..db import site_public_eligible
+            if not site_public_eligible(
+                    cand.get("pick"), cand.get("rating"),
+                    cand.get("is_video", 0),
+                    confidence=cand.get("confidence"),
+                    confirmed_code=cand.get("confirmed_code"),
+                    reviewed=cand.get("reviewed"),
+                    source=cand.get("source"),
+                    species_code=cand.get("species_code"),
+                    current_code=code):
+                return ""
+        return h
+    h = str(cand or "")
+    return h if h and h in have else ""
+
+
+def _prune_missing(data: dict, have: set,
+                   rep_candidates: dict[str, list] | None = None
+                   ) -> tuple[dict, int]:
     """原图离线/视频照片从站点数据整体剔除(修破图: 数据引用了 images/ 下
     不存在的文件 → 请求落到宿主 SPA 回退页返回 HTML 而非图片)。
     have=实际落盘 256 档的 hash 集合(256 是全站引用的那一档)。
+    rep_candidates: {鸟种code: [公开候选行(dict)或 hash(按质量降序)]},
+    仅含当前公开资格范围内的照片(不含 pending/低星/reject); 代表照离线时
+    在其中回退重选, 无候选则留空走占位图(绝不回退到 reject/pending/低星)。
     纯函数, 单独可测; 返回(data, 被剔除引用数)。"""
     pruned = 0
 
@@ -1024,9 +1058,17 @@ def _prune_missing(data: dict, have: set) -> tuple[dict, int]:
                         pass
                 sp["months"] = arr
         else:
-            # 无公开照片: 代表照(仅代表照用途)若未落盘则清空 → 占位图
+            # 无公开照片: 代表照(仅代表照用途)若未落盘则清空; 仅在当前
+            # 公开候选范围内回退重选(不扩大到 pending/低星/reject),
+            # 无合格候选 → 留空占位图。
             if sp.get("best") and sp["best"] not in have:
                 sp["best"] = ""
+            if not sp.get("best") and rep_candidates:
+                code = sp.get("code") or ""
+                cands = rep_candidates.get(code) or []
+                sp["best"] = next(
+                    (h for h in (_rep_candidate_hash(c, code, have)
+                                 for c in cands) if h), "")
             sp["months"] = [0] * 12
         species.append(sp)
     data["species"] = species
@@ -1710,6 +1752,57 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
     hero = data["meta"].get("hero")
     hero_h = (hero or {}).get("h") or ""
 
+    # ---- 构建期代表照离线回退(P1-8) ----
+    # 先按原图是否仍在磁盘预选可用代表照: best 离线时优先用同鸟种仍在
+    # 线的公开照片; 公开照片全离线再查「当前公开候选范围」内的回退候选
+    # (site_public_eligible 按照片 × 当前鸟种记录判定, 不含 pending/低星/
+    # reject)。预选发生在引用集合/档位计算之前, 保证回退代表照正常出档;
+    # 实际落盘仍由 _prune_missing(have) 最终裁决。
+    paths: dict[str, str | None] = {}
+    for r in lib.conn.execute("SELECT path, file_hash FROM photos"):
+        if r["file_hash"]:
+            paths.setdefault(r["file_hash"], r["path"])
+
+    _src_cache: dict[str, bool] = {}
+
+    def _src_ok(h: str) -> bool:
+        if h not in _src_cache:
+            src = paths.get(h)
+            _src_cache[h] = bool(src and Path(src).is_file())
+        return _src_cache[h]
+
+    fb_codes: list[str] = []
+    for sp in data["species"]:
+        best = sp.get("best") or ""
+        if best and _src_ok(best):
+            continue
+        survivor = next((p["h"] for p in sp.get("photos") or []
+                         if _src_ok(p["h"])), "")
+        if survivor:
+            sp["best"] = survivor
+        elif best:
+            fb_codes.append(sp["code"])
+    rep_candidates: dict[str, list] = {}
+    if fb_codes:
+        try:
+            rep_candidates = lib.site_rep_fallback_candidates(fb_codes)
+        except Exception:
+            rep_candidates = {}
+        for sp in data["species"]:
+            code = sp.get("code") or ""
+            if code not in fb_codes:
+                continue
+            cand = ""
+            for c in (rep_candidates.get(code) or []):
+                ch = c.get("h") if isinstance(c, dict) else str(c or "")
+                if not _src_ok(ch):
+                    continue
+                ch = _rep_candidate_hash(c, code, {ch})
+                if ch:
+                    cand = ch
+                    break
+            sp["best"] = cand
+
     # ---- 引用集合: 256 全量 ----
     # 第5项(2026-12-19): 无公开照片鸟种的代表照只用于图鉴卡片/生涯
     # 清单缩略图 → 只进 need 出 256 档, 不出 640/1280/1920(不扩大公开面,
@@ -1754,9 +1847,6 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
         big.add(hero_h)
     big -= rep_only
 
-    paths: dict[str, str | None] = {}
-    for r in lib.conn.execute("SELECT path, file_hash FROM photos"):
-        paths.setdefault(r["file_hash"], r["path"])
     _tick("collect", 1, 1)
     need_sorted = sorted(need)
     n_need = len(need_sorted)
@@ -1807,7 +1897,8 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
 
     _tick("render", 0, 1)
     # 修破图: 未落盘的照片从数据整体剔除, 引用与 images/ 落盘一致
-    data, n_pruned = _prune_missing(data, have)
+    data, n_pruned = _prune_missing(data, have,
+                                    rep_candidates=rep_candidates)
     # big 标志按实际落盘收敛(1280 档=鸟种详情大图/hero 的显示依据)
     pbh = data.get("photos_by_h")
     if isinstance(pbh, dict):

@@ -433,30 +433,47 @@ class CullDialog(QDialog):
             text = t("建议星：未评分", "Suggested stars: unscored")
         lab.setText(text)
         lab.setToolTip(reason)
-        rating = int(photo.get("rating") or 0)
-        show_adopt = bool(n_ar is not None and 1 <= n_ar <= 3
-                          and rating == 0)
+        from ..core.auto_rating import is_adoptable_suggestion
+        show_adopt = is_adoptable_suggestion(ar, photo.get("rating"))
         if btn is not None:
             btn.setVisible(show_adopt)
 
     def _adopt_auto_rating(self):
-        """过片窗口采纳本张建议星(1–3★ → rating; 不覆盖人工星)。"""
+        """过片窗口采纳本张建议星(1–3★ → rating; 不覆盖人工星)。
+
+        操作时再校验: 点击时重读库内当前 auto_rating/rating, 不依赖过片
+        加载时的快照(防另一窗口改了评分后覆盖/显示陈旧)。"""
         if self._ended or self._cur_photo is None:
             return
         pid = self._cur_id()
         if pid is None:
             return
-        try:
-            ar_int = int(self._cur_photo.get("auto_rating"))
-        except (TypeError, ValueError):
+        from ..core.auto_rating import is_adoptable_suggestion
+        state = self.lib.auto_rating_state(pid)
+        if state is None:
             return
-        if not 1 <= ar_int <= 3 or int(self._cur_photo.get("rating") or 0):
+        self._cur_photo["auto_rating"] = state.get("auto_rating")
+        self._cur_photo["auto_reason"] = state.get("auto_reason")
+        self._cur_photo["rating"] = int(state.get("rating") or 0)
+        if not is_adoptable_suggestion(state.get("auto_rating"),
+                                       state.get("rating")):
+            self._sync_mark_ui()
+            return
+        try:
+            ar_int = int(state.get("auto_rating"))
+        except (TypeError, ValueError):
+            self._sync_mark_ui()
             return
         mu = MarkUndo.get(self.lib)
         mu.push_rating([pid], ar_int)
         n = self.lib.adopt_auto_rating([pid])
         if not n:
             mu.discard_last(kind="rating", ids=[pid])
+            st2 = self.lib.auto_rating_state(pid) or {}
+            self._cur_photo["auto_rating"] = st2.get("auto_rating")
+            self._cur_photo["auto_reason"] = st2.get("auto_reason")
+            self._cur_photo["rating"] = int(st2.get("rating") or 0)
+            self._sync_mark_ui()
             return
         self._cur_photo["rating"] = ar_int
         self._rating_ops.setdefault(pid, []).append(ar_int)

@@ -166,14 +166,17 @@ class CompareDialog(QDialog):
         return out
 
     def _recommend(self, mode: str):
-        """返回(排序后frames, 状态)。稳妥: 主体尺度差(框高比极差)>0.5
+        """返回(推荐序列, 状态)。推荐候选排除 pick='reject'(规格V1 §3
+        P0-3, 与查重/自动预选一致); reject 帧仍留在 self.frames, A 格
+        可照常查看/比较, 只是不进入「推荐」侧与推荐列表。
+        稳妥: 主体尺度差(框高比极差)>0.5
         →不推荐(交人工); 宽松: 只标前3。推荐永不自动写标注。
         排序: 标记档位(mark_tier)在前, 同档 美学×把握(2026-12-14:
         5★不再被无星高美学帧压过)。"""
-        scored = sorted(self.frames,
-                        key=lambda f: (-mark_tier(f.get("rating"),
-                                                  f.get("pick")),
-                                       -f["score"]))
+        scored = sorted(
+            [f for f in self.frames if (f.get("pick") or "") != "reject"],
+            key=lambda f: (-mark_tier(f.get("rating"), f.get("pick")),
+                           -f["score"]))
         if mode == "safe":
             ratios = [f["box_ratio"] for f in scored if f["box_ratio"]]
             if len(scored) >= 2 and ratios and (max(ratios) - min(ratios)) > 0.5:

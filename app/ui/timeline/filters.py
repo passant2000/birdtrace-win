@@ -370,12 +370,14 @@ class FiltersMixin:
                         if (p.get("spot_name") or "") == spot_name]
                    for ym, v in raw.items()}
             raw = {ym: v for ym, v in raw.items() if v}
-        # 置信度筛选(1.0冲刺⑤): 待复核<0.5即既有语义
+        # 识别把握筛选: 第1档「待复核」统一走 review_pending_sql 语义
+        # (全 rank: 多鸟照片任意一条记录待复核即筛出; 已确认/已复核的
+        # 低置信记录与 source='whole' 均由同一谓词判定, 不再只看主记录)
         ci = self.conf_filter.currentIndex() if hasattr(self, "conf_filter") else 0
         if ci:
             if ci == 1:
-                raw = {ym: [p for p in v if p.get("main_conf") is not None
-                            and p["main_conf"] < 0.5]
+                pending_ids = self.lib.review_pending_photo_ids()
+                raw = {ym: [p for p in v if p["id"] in pending_ids]
                        for ym, v in raw.items()}
             elif ci == 2:
                 raw = {ym: [p for p in v if (p.get("main_conf") or 0) >= 0.5]
@@ -386,6 +388,15 @@ class FiltersMixin:
             else:            # 无识别
                 raw = {ym: [p for p in v if p.get("main_conf") is None]
                        for ym, v in raw.items()}
+            raw = {ym: v for ym, v in raw.items() if v}
+        # 建议星筛选(模块二 D2): 「有建议星未采纳」复用唯一权威谓词
+        # adoptable_auto_rating_ids()(auto_rating 1–3 且 rating=0, 按 photo)
+        suggest_i = (self.suggest_filter.currentIndex()
+                     if hasattr(self, "suggest_filter") else 0)
+        if suggest_i:
+            adopt_ids = set(self.lib.adoptable_auto_rating_ids())
+            raw = {ym: [p for p in v if p["id"] in adopt_ids]
+                   for ym, v in raw.items()}
             raw = {ym: v for ym, v in raw.items() if v}
         return raw
 
@@ -449,21 +460,31 @@ class FiltersMixin:
         self.conf_filter.setCursor(Qt.PointingHandCursor)
         self.conf_filter.currentIndexChanged.connect(
             lambda _: self.refresh(force=True))
+        # 建议星筛选(模块二): 只收「有建议星未采纳」一档, 与采纳条件同谓词
+        # (auto_rating 1–3 且 rating=0, 按 photo 去重); 收在「更多筛选」面板
+        self.suggest_filter = QComboBox()
+        self.suggest_filter.addItem(t("建议星: 全部", "Suggestions: all"), None)
+        self.suggest_filter.addItem(
+            t("有建议星未采纳", "Unadopted suggestions"), "adoptable")
+        self.suggest_filter.setCursor(Qt.PointingHandCursor)
+        self.suggest_filter.currentIndexChanged.connect(
+            lambda _: self.refresh(force=True))
         # 「更多筛选 ▾」(TL5): 点击弹出面板收纳上面三个低频下拉
         self.more_filter_btn = QToolButton()
         self.more_filter_btn.setObjectName("ToolsBtn")   # 全局QSS带▾箭头
         self.more_filter_btn.setText(t("更多筛选", "More filters"))
         self.more_filter_btn.setCursor(Qt.PointingHandCursor)
         self.more_filter_btn.setToolTip(t(
-            "标签 / 作品集 / 识别把握 筛选", "Filter by tags / collections / "
-            "confidence"))
+            "标签 / 作品集 / 识别把握 / 建议星 筛选",
+            "Filter by tags / collections / confidence / suggestions"))
         self.more_filter_btn.clicked.connect(self._show_more_filters)
         fbar.addWidget(self.more_filter_btn)
         self._fbar_extras: list = []   # 活动胶囊+清除全部(refresh里重建)
         # 筛选记忆(WP-Q1): 任一下拉变化 → 300ms防抖存 tl_filters
         # (读写集中在 _schedule_filter_save / _save_filters_state 等方法)
         for cmb in (self.rating_filter, self.pick_filter, self.tag_filter,
-                    self.col_filter, self.spot_filter, self.conf_filter):
+                    self.col_filter, self.spot_filter, self.conf_filter,
+                    self.suggest_filter):
             cmb.currentIndexChanged.connect(
                 lambda _i: self._schedule_filter_save())
         return fbar
@@ -485,7 +506,9 @@ class FiltersMixin:
             form.setSpacing(8)
             for label, cmb in ((t("标签", "Tags"), self.tag_filter),
                                (t("作品集", "Collections"), self.col_filter),
-                               (t("识别把握", "Confidence"), self.conf_filter)):
+                               (t("识别把握", "Confidence"), self.conf_filter),
+                               (t("建议星", "Suggested stars"),
+                                self.suggest_filter)):
                 cmb.setMinimumWidth(200)
                 form.addRow(label, cmb)
             self._more_panel = panel
@@ -495,10 +518,11 @@ class FiltersMixin:
         panel.show()
 
     def _active_filters(self) -> list:
-        """当前生效的六维筛选(下拉序号>0), [(下拉, 显示文本)]按行序。"""
+        """当前生效的筛选(下拉序号>0), [(下拉, 显示文本)]按行序。"""
         acts = []
         for cmb in (self.rating_filter, self.pick_filter, self.spot_filter,
-                    self.tag_filter, self.col_filter, self.conf_filter):
+                    self.tag_filter, self.col_filter, self.conf_filter,
+                    self.suggest_filter):
             if cmb.currentIndex() > 0:
                 acts.append((cmb, cmb.currentText()))
         return acts
@@ -538,9 +562,10 @@ class FiltersMixin:
             cmb.setCurrentIndex(0)
 
     def _clear_all_filters(self):
-        """「清除全部」(TL5): 六维一起还原为「全部」后刷新一次。"""
+        """「清除全部」(TL5): 全部筛选一起还原为「全部」后刷新一次。"""
         combos = (self.rating_filter, self.pick_filter, self.tag_filter,
-                  self.col_filter, self.spot_filter, self.conf_filter)
+                  self.col_filter, self.spot_filter, self.conf_filter,
+                  self.suggest_filter)
         for c in combos:
             c.blockSignals(True)
             c.setCurrentIndex(0)
@@ -562,7 +587,7 @@ class FiltersMixin:
               if hasattr(self, "pick_filter") else 0)
         fi = (self.conf_filter.currentIndex()
               if hasattr(self, "conf_filter") else 0)
-        return {
+        out = {
             "rating": None if ri == 0 else ("none" if ri == 6 else ri),
             "pick": None if pi == 0 else self._FILTER_PICK[pi - 1],
             "tag": self.tag_filter.currentData(),
@@ -570,13 +595,20 @@ class FiltersMixin:
             "spot": self.spot_filter.currentData(),
             "conf": None if fi == 0 else self._FILTER_CONF[fi - 1],
         }
+        # 兼容既有六维 tl_filters 存储: 建议星筛选未启用时不写键
+        # (旧测试/旧库读到的仍是原六键); 启用时写 "adoptable"
+        si = (self.suggest_filter.currentIndex()
+              if hasattr(self, "suggest_filter") else 0)
+        if si:
+            out["suggest"] = "adoptable"
+        return out
 
     def apply_filters_state(self, d: dict) -> None:
         """恢复六维筛选(WP-Q1): 键缺/值不认得=「全部」。
         只改下拉本身(全程挡信号不刷新), 调用方随后自行 refresh。"""
         combos = [getattr(self, n, None) for n in
                   ("rating_filter", "pick_filter", "tag_filter", "col_filter",
-                   "spot_filter", "conf_filter")]
+                   "spot_filter", "conf_filter", "suggest_filter")]
         for c in combos:
             if c is not None:
                 c.blockSignals(True)
@@ -598,18 +630,25 @@ class FiltersMixin:
                 val = d.get(key)
                 idx = cmb.findData(val) if val is not None else 0
                 cmb.setCurrentIndex(idx if idx >= 0 else 0)
+            # 建议星筛选: 仅 "adoptable" 启用, 缺键/其它值=「全部」
+            s_cmb = getattr(self, "suggest_filter", None)
+            if s_cmb is not None:
+                s_cmb.setCurrentIndex(
+                    1 if d.get("suggest") == "adoptable" else 0)
         finally:
             for c in combos:
                 if c is not None:
                     c.blockSignals(False)
 
     def set_filters(self, rating=None, rating_min=None, pick=None, tag=None,
-                    collection=None, spot=None, conf=None):
+                    collection=None, spot=None, conf=None, suggest=None):
         """程序化设置筛选(WP-Q2 show_timeline_filtered 等调用): 传None=该项不动。
         rating: 1~5=★N+ / "none"=未评星; rating_min: int(★N+);
         pick: "keep"/"pending"/"reject"/"none"(未标);
         conf: "low"/"ge50"/"ge80"/"none"(无识别);
-        tag/collection: id; spot: 鸟点名。设置后刷新一次并存 tl_filters。"""
+        tag/collection: id; spot: 鸟点名;
+        suggest: True="有建议星未采纳", False=清除该项。
+        设置后刷新一次并存 tl_filters。"""
         plan = []
         if rating is not None:
             plan.append((self.rating_filter, self._rating_index(rating)))
@@ -619,6 +658,8 @@ class FiltersMixin:
             plan.append((self.pick_filter, self._pick_index(pick)))
         if conf is not None:
             plan.append((self.conf_filter, self._conf_index(conf)))
+        if suggest is not None:
+            plan.append((self.suggest_filter, 1 if suggest else 0))
 
         def _set_data(combo, val, refresh_fn):
             """按itemData选中; 值还没进下拉(新作品集等)就重填一次再找。"""
@@ -632,9 +673,11 @@ class FiltersMixin:
                 combo.setCurrentIndex(idx)
 
         combos = (self.rating_filter, self.pick_filter, self.tag_filter,
-                  self.col_filter, self.spot_filter, self.conf_filter)
+                  self.col_filter, self.spot_filter, self.conf_filter,
+                  getattr(self, "suggest_filter", None))
         for c in combos:
-            c.blockSignals(True)
+            if c is not None:
+                c.blockSignals(True)
         try:
             for cmb, idx in plan:
                 if idx >= 0:
@@ -644,7 +687,8 @@ class FiltersMixin:
             _set_data(self.spot_filter, spot, self._refresh_spot_filter)
         finally:
             for c in combos:
-                c.blockSignals(False)
+                if c is not None:
+                    c.blockSignals(False)
         self.refresh(force=True)
         self._save_filters_state()
 

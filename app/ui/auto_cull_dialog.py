@@ -33,9 +33,10 @@
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import (QObject, QRunnable, Qt, QThread, QThreadPool,
+from PySide6.QtCore import (QDate, QObject, QRunnable, Qt, QThread, QThreadPool,
                             Signal)
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
@@ -46,14 +47,18 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 from .. import theme
 from ..core.auto_cull import (REASON_EXACT_KEEP, REASON_MANUAL,
                               REASON_SIMILAR_KEEP, REASON_UNREC,
-                              WHY_KEEP_REJECTED, WHY_KEEP_UNRECOGNIZED,
-                              WHY_NO_SCORES, find_candidate_groups,
-                              is_candidate, plan_auto_cull)
+                              WHY_KEEP_OUT_OF_SCOPE, WHY_KEEP_REJECTED,
+                              WHY_KEEP_UNRECOGNIZED, WHY_NO_SCORES,
+                              find_candidate_groups, is_candidate,
+                              plan_auto_cull)
 from ..core.dup_cull import load_photo_rows
-from ..core.dup_rules import load_duplicate_groups
+from ..core.dup_rules import (group_scope_ids, has_shot_time,
+                              in_shot_date_range, load_duplicate_groups)
 from ..core.mark_undo import MarkUndo
+from ..db import DuplicateScanCancelled
 from ..i18n import t, tn
 from ..media import ensure_thumbnail
+from ..theme.widgets import ThemedDateEdit
 
 SIMILAR_THRESHOLD = 8      # 与查重取舍窗口默认档一致
 THUMB_SIZE = 256           # 缩略图缓存档位(卡片显示约 168x118, 150% 下足够)
@@ -103,28 +108,51 @@ def _effective_plan_sets(plan: dict, dup_checked: bool, unrec_mode: str,
 class _DupScanWorker(QThread):
     """后台查重组扫描: find_duplicates + load_duplicate_groups 一次跑完
     (与查重取舍窗口同一口径), 结果(纯 dict)经 got 信号回界面线程;
-    退出前 finally 关闭本线程的 thread-local 数据库连接。"""
+    退出前 finally 关闭本线程的 thread-local 数据库连接。
+    date_from/date_to: 可选日期范围(与查重窗口同一范围语义, 默认全库);
+    stop() 协作取消(find_duplicates 检查取消标志并抛
+    DuplicateScanCancelled); progress 透传扫描进度。"""
 
-    got = Signal(object)       # {"groups": [...], "error": ""}
+    got = Signal(object)       # {"groups": [...], "res": {...}, "error": ""}
+    progress = Signal(int, int, str)
 
-    def __init__(self, lib, parent=None):
+    def __init__(self, lib, date_from=None, date_to=None, parent=None):
         super().__init__(parent)
         self.lib = lib
-        self._stop = False
+        self.date_from = (date_from or "").strip() or None
+        self.date_to = (date_to or "").strip() or None
+        self._cancel = threading.Event()
 
     def stop(self):
-        """app 退出/关对话框时请求快停: find_duplicates 是一次大查询停
-        不到半路, 但可跳过后续的行装载提前收尾。"""
-        self._stop = True
+        """app 退出/关对话框/改范围时请求取消(可中途停)。"""
+        self._cancel.set()
 
     def run(self):
-        out = {"groups": [], "error": ""}
+        out = {"groups": [], "res": None, "error": "", "cancelled": False,
+               "date_from": self.date_from or "",
+               "date_to": self.date_to or ""}
+
+        def _prog(done, total, stage=""):
+            try:
+                self.progress.emit(int(done), int(total), str(stage))
+            except RuntimeError:
+                pass
+
         try:
-            res = self.lib.find_duplicates(similar_threshold=SIMILAR_THRESHOLD)
-            if not self._stop:
+            res = self.lib.find_duplicates(
+                similar_threshold=SIMILAR_THRESHOLD,
+                date_from=self.date_from, date_to=self.date_to,
+                progress=_prog, cancel=self._cancel)
+            if self._cancel.is_set():
+                out["cancelled"] = True
+            else:
+                out["res"] = res
                 out["groups"] = load_duplicate_groups(self.lib, res)
+        except DuplicateScanCancelled:
+            out["cancelled"] = True
         except Exception as exc:
-            out = {"groups": [], "error": str(exc)}
+            out = {"groups": [], "res": None, "error": str(exc),
+                   "cancelled": False}
         finally:
             self.lib.close_thread_conn()
         try:
@@ -360,12 +388,21 @@ class _GroupCard(QFrame):
 
 
 class AutoCullDialog(QDialog):
-    def __init__(self, lib, win, ids: list[int], parent=None):
+    def __init__(self, lib, win, ids: list[int], parent=None, *,
+                 date_from=None, date_to=None):
         super().__init__(parent or win)
         self.lib = lib
         self.win = win
         self._ids = [int(i) for i in (ids or [])]
-        self._rows: dict[int, dict] = {}     # 候选: id → 行数据
+        self._all_rows: dict[int, dict] = {}  # 本次过片范围内的全部行(含日期)
+        self._rows: dict[int, dict] = {}     # 候选(操作范围内): id → 行数据
+        self._op_ids: set[int] = set(self._ids)  # 操作范围(可被修改)
+        self._missing_time = 0               # 范围启用时缺拍摄时间的张数
+        self._res_scope: dict = {}           # find_duplicates 的 scope 元信息
+        self._scan_seq = 0
+        self._scan_ui_ready = False
+        self._init_date_from = date_from
+        self._init_date_to = date_to
         self._meta: dict[int, dict] = {}     # 展示元数据: id → 行(路径/哈希等)
         self._proc_groups: list[dict] = []   # 被处理的组(find_candidate_groups)
         self._plan: dict | None = None       # 扫描完成后的计划(界面用)
@@ -377,6 +414,7 @@ class AutoCullDialog(QDialog):
         self._unrec_ids: list[int] = []
         self._n_rated = self._n_marked = self._n_excluded = 0
         self._worker: _DupScanWorker | None = None
+        self._workers: set = set()           # 全部在途扫描线程(含被取代的)
         self.plan: dict | None = None        # 应用后给调用方看
         # 缩略图后台加载
         self._thumb_sig = _ThumbSignals(self)
@@ -394,6 +432,9 @@ class AutoCullDialog(QDialog):
         self.setModal(True)
         self.setMinimumSize(840, 520)    # 缩略图主界面: 够宽放下一行多张
         self._build_ui()
+        if self._init_date_from or self._init_date_to:
+            self._set_date_widgets(self._init_date_from, self._init_date_to)
+        self._scan_ui_ready = True
         self._load_rows()
         self._start_scan()
         self._refresh()
@@ -440,6 +481,41 @@ class AutoCullDialog(QDialog):
         self.hint_lab.setStyleSheet(
             f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
         root.addWidget(self.hint_lab)
+        self._hint_default = self.hint_lab.text()
+
+        # 日期范围(默认全库; 与查重窗口同一范围语义: 范围内可修改, 范围外
+        # 只作比较/推荐上下文; 无拍摄时间不入操作集并单独提示)
+        drow = QHBoxLayout()
+        drow.setSpacing(8)
+        self.scope_chk = QCheckBox(t("按拍摄日期范围", "Shoot date range"))
+        self.scope_chk.setToolTip(t(
+            "只允许修改拍摄日期在范围内的照片（两端均包含）；范围外照片"
+            "仍参与查重判断（exact 全局跨月 / similar 同月完整上下文），"
+            "但只作比较与推荐参考、不会被修改。",
+            "Only photos taken within the range (inclusive) may be changed; "
+            "out-of-range photos still take part in duplicate detection "
+            "but are never modified."))
+        drow.addWidget(self.scope_chk)
+        lo, hi = self._library_date_bounds()
+        self.date_from_edit = ThemedDateEdit(lo)
+        self.date_to_edit = ThemedDateEdit(hi)
+        for ed, d in ((self.date_from_edit, lo), (self.date_to_edit, hi)):
+            ed.setDateRange(lo, hi)
+            ed.setDate(d)
+            ed.setEnabled(False)
+            ed.dateChanged.connect(self._date_changed)
+        drow.addWidget(QLabel(t("从", "From"), self))
+        drow.addWidget(self.date_from_edit)
+        drow.addWidget(QLabel(t("到", "To"), self))
+        drow.addWidget(self.date_to_edit)
+        drow.addStretch(1)
+        self.scope_chk.toggled.connect(self._date_range_toggled)
+        root.addLayout(drow)
+        self.scope_lab = QLabel("")
+        self.scope_lab.setWordWrap(True)
+        self.scope_lab.setObjectName("Hint")
+        self.scope_lab.setVisible(False)
+        root.addWidget(self.scope_lab)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -553,14 +629,166 @@ class AutoCullDialog(QDialog):
         root.addLayout(btn_row)
 
     # ---------- 数据 ----------
+    def _library_date_bounds(self):
+        today = QDate.currentDate()
+        lo = hi = today
+        try:
+            row = self.lib.conn.execute(
+                "SELECT MIN(substr(COALESCE(e.dt_original, p.added_at),1,10)) a, "
+                "MAX(substr(COALESCE(e.dt_original, p.added_at),1,10)) b "
+                "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id").fetchone()
+            if row is not None:
+                qa = QDate.fromString(str(row["a"] or "")[:10], "yyyy-MM-dd")
+                qb = QDate.fromString(str(row["b"] or "")[:10], "yyyy-MM-dd")
+                if qa.isValid():
+                    lo = qa
+                if qb.isValid():
+                    hi = qb
+        except Exception:
+            pass
+        if lo > hi:
+            lo, hi = hi, lo
+        return lo, hi
+
+    def _set_date_widgets(self, date_from=None, date_to=None):
+        if not getattr(self, "scope_chk", None):
+            return
+        lo, hi = self._library_date_bounds()
+        s1 = str(date_from or "").strip()[:10]
+        s2 = str(date_to or "").strip()[:10]
+        q1 = QDate.fromString(s1, "yyyy-MM-dd") if s1 else lo
+        q2 = QDate.fromString(s2, "yyyy-MM-dd") if s2 else hi
+        if not q1.isValid():
+            q1 = lo
+        if not q2.isValid():
+            q2 = hi
+        if q1 > q2:
+            q1, q2 = q2, q1
+        mn = min(lo, q1)
+        mx = max(hi, q2)
+        self.scope_chk.blockSignals(True)
+        self.scope_chk.setChecked(True)
+        self.scope_chk.blockSignals(False)
+        for ed, q in ((self.date_from_edit, q1), (self.date_to_edit, q2)):
+            ed.blockSignals(True)
+            ed.setDateRange(mn, mx)
+            ed.setDate(q)
+            ed.setEnabled(True)
+            ed.blockSignals(False)
+
+    def _date_enabled(self) -> bool:
+        return bool(getattr(self, "scope_chk", None)
+                    and self.scope_chk.isChecked())
+
+    def _date_range(self) -> tuple[str | None, str | None]:
+        if not self._date_enabled():
+            return None, None
+        d1 = self.date_from_edit.date().toString("yyyy-MM-dd")
+        d2 = self.date_to_edit.date().toString("yyyy-MM-dd")
+        if d1 > d2:
+            d1, d2 = d2, d1
+        return d1, d2
+
+    def set_date_range(self, date_from=None, date_to=None, *,
+                       rescan: bool = True):
+        """设置日期范围(两者皆空=全库; 否则启用并重扫/重算候选)。"""
+        if not (date_from or date_to):
+            if getattr(self, "scope_chk", None):
+                self.scope_chk.blockSignals(True)
+                self.scope_chk.setChecked(False)
+                self.scope_chk.blockSignals(False)
+                self.date_from_edit.setEnabled(False)
+                self.date_to_edit.setEnabled(False)
+        else:
+            self._set_date_widgets(date_from, date_to)
+        if rescan and self._scan_ui_ready:
+            self._reload_for_scope()
+
+    def _date_range_toggled(self, on: bool):
+        on = bool(on)
+        if getattr(self, "date_from_edit", None) is not None:
+            self.date_from_edit.setEnabled(on)
+            self.date_to_edit.setEnabled(on)
+        if self._scan_ui_ready:
+            self._reload_for_scope()
+
+    def _date_changed(self, _d=None):
+        if self._scan_ui_ready and self._date_enabled():
+            self._reload_for_scope()
+
+    def _reload_for_scope(self):
+        """日期范围变化: 重算候选与操作范围, 清旧结果并重新后台扫描。"""
+        self._load_rows()
+        self._plan = None
+        self._proc_groups = []
+        self._overrides = {}
+        self._clear_cards()
+        self._start_scan()
+        self._refresh()
+        self._fit_size()
+
+    def _update_scope_lab(self):
+        lab = getattr(self, "scope_lab", None)
+        if lab is None:
+            return
+        d1, d2 = self._date_range()
+        if d1 or d2:
+            op = len(self._op_ids)
+            ctx = max(0, len(self._ids) - op)
+            text = t(
+                f"操作范围：拍摄日期 {d1 or '…'} ~ {d2 or '…'}（范围内 "
+                f"{op} 张，本次可能被修改 {len(self._rows)} 张；范围外 "
+                f"{ctx} 张仅作比较参考，不会被修改）",
+                f"Scope: shoot date {d1 or '…'} ~ {d2 or '…'} ({op} in "
+                f"range, up to {len(self._rows)} may be changed; {ctx} "
+                "outside range are comparison context only and are never "
+                "modified)")
+            if self._missing_time:
+                text += t(
+                    f"；有 {self._missing_time} 张照片因缺少拍摄时间未纳入"
+                    "本次操作范围",
+                    f"; {self._missing_time} photo(s) excluded because they "
+                    "lack a shooting date")
+        else:
+            text = t(f"操作范围：本次过片范围 {len(self._ids)} 张（本次可能"
+                     f"被修改 {len(self._rows)} 张）",
+                     f"Scope: {len(self._ids)} photos in this culling range "
+                     f"(up to {len(self._rows)} may be changed)")
+        lab.setText(text)
+        lab.setVisible(bool(text))
+
     def _load_rows(self):
         """候选(第 11 项): 本次范围里非视频/原图在本机/未标「不要」的照片
-        (含已评星与人工 keep/pending 标记); 原星级与人工 pick 不覆盖。"""
-        self._rows = {}
+        (含已评星与人工 keep/pending 标记); 原星级与人工 pick 不覆盖。
+        启用日期范围时: 操作范围 = 过片范围 ∩ 日期范围(两端均含; 无拍摄
+        时间不纳入并计数); 范围外的过片照片仍可能作为判断上下文出现在组
+        里, 但不在候选/可修改集合中。"""
+        d1, d2 = self._date_range()
+        range_on = bool(d1 or d2)
+        self._all_rows = {}
         for r in self.lib.cull_candidates(self._ids):
-            if not is_candidate(r):
-                continue
-            self._rows[int(r["id"])] = r
+            self._all_rows[int(r["id"])] = r
+        def _has_dt(r):
+            # 与 find_duplicates 同口径: EXIF dt_original 空=无拍摄时间,
+            # 不用导入时间 added_at 顶替。
+            if "dt_original" in r:
+                return has_shot_time(r.get("dt_original"))
+            return has_shot_time(r.get("taken_at"))
+
+        if range_on:
+            op_ids = {pid for pid, r in self._all_rows.items()
+                      if _has_dt(r)
+                      and in_shot_date_range(r.get("taken_at"), d1, d2)}
+            missing = sum(1 for r in self._all_rows.values() if not _has_dt(r))
+        else:
+            op_ids = set(self._ids)
+            missing = 0
+        self._op_ids = set(op_ids)
+        self._missing_time = int(missing)
+        self._rows = {}
+        for pid, r in self._all_rows.items():
+            if pid in self._op_ids and is_candidate(r):
+                self._rows[pid] = r
         n = len(self._rows)
         total = len(self._ids)
         excluded = total - n
@@ -578,10 +806,14 @@ class AutoCullDialog(QDialog):
             f"auto preselect ({self._n_rated} rated, {self._n_marked} "
             f"manually marked; stars and manual marks are not changed); "
             f"{excluded} rejected/video/offline photo(s) stay untouched."))
+        default_hint = getattr(self, "_hint_default", None)
         if n == 0:
             self.hint_lab.setText(t(
                 "这个范围里没有可自动预选的照片。",
                 "No photos here can be auto-preselected."))
+        elif default_hint is not None:
+            self.hint_lab.setText(default_hint)
+        self._update_scope_lab()
 
     def _cands(self) -> dict[int, dict]:
         """候选 → plan_auto_cull 用的 {id: 行}(含 rating/pick: 第 11 项
@@ -605,29 +837,78 @@ class AutoCullDialog(QDialog):
 
     def _start_scan(self):
         """候选 <2 张: 直接给空结果(任何组都凑不满 2 张候选); 否则后台
-        线程跑查重, 期间「应用」禁用(见 _refresh 的 plan None 分支)。"""
+        线程跑查重(带当前日期范围), 期间「应用」禁用(见 _refresh 的
+        plan None 分支)。改日期范围/再次调用会取消旧线程, 旧结果按代数
+        丢弃。"""
+        self._scan_seq += 1
+        seq = self._scan_seq
+        for old in list(getattr(self, "_workers", set())):
+            try:
+                old.stop()
+            except Exception:
+                pass
+        if getattr(self, "_worker", None) is not None:
+            self._worker = None
+        self.busy_lab.setText(t("正在查找重复组…",
+                                "Finding duplicate groups…"))
         if len(self._rows) < 2:
-            self._on_scan({"groups": [], "error": ""})
+            self._on_scan({"groups": [], "res": None, "error": ""},
+                          _seq=seq)
             return
-        w = _DupScanWorker(self.lib)
+        d1, d2 = self._date_range()
+        w = _DupScanWorker(self.lib, d1, d2)
         self._worker = w
+        self._workers.add(w)
         _LIVE.append(w)
-        w.got.connect(self._on_scan)
-        w.finished.connect(lambda _w=w: _live_discard(_w))
+        w.got.connect(lambda out, _s=seq: self._on_scan(out, _seq=_s))
+        w.progress.connect(
+            lambda d, tot, st, _s=seq: self._on_scan_progress(_s, d, tot, st))
+
+        def _fin(_w=w):
+            try:
+                self._workers.discard(_w)
+            except Exception:
+                pass
+            _live_discard(_w)
+
+        w.finished.connect(_fin)
         self.busy_lab.setVisible(True)
         w.start()
 
-    def _on_scan(self, out: dict):
-        w = self._worker
+    def _on_scan_progress(self, seq, done, total, stage):
+        if seq != self._scan_seq or stage == "cached":
+            return
+        if getattr(self, "_closing", False):
+            return
+        pct = 0
+        if total and total > 0:
+            pct = max(0, min(99, int(done * 100 / total)))
+        try:
+            self.busy_lab.setText(
+                t(f"正在查找重复组… {pct}%",
+                  f"Finding duplicate groups… {pct}%"))
+        except RuntimeError:
+            pass
+
+    def _on_scan(self, out: dict, _seq=None):
+        if _seq is not None and _seq != self._scan_seq:
+            return
+        if getattr(self, "_closing", False):
+            return
+        w = getattr(self, "_worker", None)
         if w is not None:
-            try:
-                w.got.disconnect(self._on_scan)
-            except (TypeError, RuntimeError):
-                pass
             _live_discard(w)
             self._worker = None
+        self.busy_lab.setText(t("正在查找重复组…",
+                                "Finding duplicate groups…"))
         self.busy_lab.setVisible(False)
+        if out.get("cancelled"):
+            self._res_scope = {}
+            self._plan = self._empty_plan()
+            self._refresh()
+            return
         if out.get("error"):
+            self._res_scope = {}
             self._plan = self._empty_plan()
             self.note_lab.setText(t(
                 f"查找重复组失败：{out['error']}",
@@ -636,8 +917,14 @@ class AutoCullDialog(QDialog):
             self._refresh()
             self._fit_size()
             return
-        picked = find_candidate_groups(set(self._rows),
-                                       out.get("groups") or [])
+        self._res_scope = (out.get("res") or {}).get("scope") or {}
+        groups = out.get("groups") or []
+        # 过片范围也是操作范围: 组内可修改集合收敛到 本次范围 ∩ 日期范围;
+        # 范围外/无拍摄时间照片只作比较与推荐上下文(不可修改)。
+        for g in groups:
+            g["scope_ids"] = [int(p) for p in (g.get("ids") or [])
+                              if int(p) in self._op_ids]
+        picked = find_candidate_groups(set(self._rows), groups)
         self._proc_groups = picked["process"]
         plan = plan_auto_cull(self._cands(), picked["process"])
         plan["skipped_groups"] = len(picked["skip"])
@@ -715,6 +1002,10 @@ class AutoCullDialog(QDialog):
                 reason = t("请手动选择：建议保留的那张识别不到鸟",
                            "Needs your call: the suggested keep is "
                            "unrecognized")
+            elif why == WHY_KEEP_OUT_OF_SCOPE:
+                reason = t("请手动选择：建议保留的那张在操作范围外",
+                           "Needs your call: the suggested keep is outside "
+                           "the operation scope")
             else:
                 reason = t("请手动选择：缺少评分",
                            "Needs your call: no scores")
@@ -850,7 +1141,15 @@ class AutoCullDialog(QDialog):
             return
         pm = None if (img is None or img.isNull()) else QPixmap.fromImage(img)
         self._thumb_cache[fhash] = pm
-        for p in waiters:
+        done_pids = {int(p) for p in waiters}
+        # 日期范围/范围切换后重建卡片时, 新卡片可能复用了同 hash 的在途
+        # 任务: 按 hash 回填所有当前卡片, 不只看旧 waiters。
+        for p, tile in list(self._tiles.items()):
+            m = self._meta.get(p) or {}
+            if str(m.get("file_hash") or "") == fhash:
+                done_pids.add(int(p))
+        for p in done_pids:
+            self._thumb_pending.discard(int(p))
             tile = self._tiles.get(int(p))
             if tile is not None:
                 try:
@@ -916,7 +1215,14 @@ class AutoCullDialog(QDialog):
         }
         if not cand:
             state["locked"] = True
-            if pick == "reject":
+            if pid not in self._op_ids:
+                state.update(
+                    badge=t("范围外", "Out of scope"),
+                    color=theme.LABEL_3,
+                    locked_text=t(
+                        "日期/过片操作范围外（仅作比较参考，不修改）",
+                        "Outside the operation scope (context only)"))
+            elif pick == "reject":
                 state.update(badge=t("已标不要", "Rejected"),
                              color=theme.RED, locked_text=t(
                                  "已标「不要」（不参与自动预选）",
@@ -1039,6 +1345,8 @@ class AutoCullDialog(QDialog):
             "k": sum(1 for m in man if m.get("why") == WHY_KEEP_REJECTED),
             "ku": sum(1 for m in man
                       if m.get("why") == WHY_KEEP_UNRECOGNIZED),
+            "ko": sum(1 for m in man
+                      if m.get("why") == WHY_KEEP_OUT_OF_SCOPE),
             "m": sum(1 for m in man if m.get("why") == WHY_NO_SCORES),
             "s": int(p.get("singles") or 0),
         }
@@ -1099,6 +1407,10 @@ class AutoCullDialog(QDialog):
                 parts.append(t(
                     f"建议保留的那张识别不到鸟 {st['ku']} 组",
                     f"{st['ku']} with the suggested keep unrecognized"))
+            if st.get("ko"):
+                parts.append(t(
+                    f"建议保留的那张在操作范围外 {st['ko']} 组",
+                    f"{st['ko']} with the suggested keep outside scope"))
             if st["m"]:
                 parts.append(t(f"缺少评分 {st['m']} 组",
                                f"{st['m']} without scores"))
@@ -1171,6 +1483,11 @@ class AutoCullDialog(QDialog):
                         f"{head}｜请手动选择：建议保留的那张识别不到鸟",
                         f"{head} | Needs your call: the suggested keep "
                         "is unrecognized"))
+                elif man["why"] == WHY_KEEP_OUT_OF_SCOPE:
+                    lines.append(t(
+                        f"{head}｜请手动选择：建议保留的那张在操作范围外",
+                        f"{head} | Needs your call: the suggested keep is "
+                        "outside the operation scope"))
                 else:
                     lines.append(t(
                         f"{head}｜请手动选择：缺少评分",
@@ -1263,8 +1580,10 @@ class AutoCullDialog(QDialog):
             # 不满足的跳过。
             ids_now = sorted(set(keep) | set(rej) | set(pend))
             still = set()
+            op_ids = getattr(self, "_op_ids", None)
             for r in self.lib.cull_candidates(ids_now):
-                if is_candidate(r) and not (r.get("pick") or ""):
+                if (op_ids is None or int(r["id"]) in op_ids) \
+                        and is_candidate(r) and not (r.get("pick") or ""):
                     still.add(int(r["id"]))
             kept = [pid for pid in sorted(keep) if pid in still]
             rejn = [pid for pid in sorted(rej) if pid in still]
@@ -1376,12 +1695,23 @@ class AutoCullDialog(QDialog):
             self._thumb_sig.ready.disconnect(self._thumb_ready)
         except (TypeError, RuntimeError):
             pass
-        w = self._worker
-        if w is not None:
-            w.stop()
+        ws = list(getattr(self, "_workers", set()))
+        if self._worker is not None and self._worker not in ws:
+            ws.append(self._worker)
+        for w in ws:
             try:
-                w.got.disconnect(self._on_scan)
-            except (TypeError, RuntimeError):
+                w.stop()
+            except Exception:
                 pass
-            w.wait(10000)
+        for w in ws:
+            try:
+                w.wait(10000)
+            except Exception:
+                pass
+            _live_discard(w)
+        try:
+            self._workers.clear()
+        except Exception:
+            pass
+        self._worker = None
         super().done(r)

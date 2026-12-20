@@ -78,6 +78,29 @@ REASON_RECOGNITION_FAILED = "recognition_failed"
 REASON_RESULT_INCOMPLETE = "result_incomplete"
 
 
+def is_adoptable_suggestion(auto_rating, rating) -> bool:
+    """「可采纳建议星」的唯一权威判断(与 db.ADOPTABLE_AUTO_RATING_SQL 同义):
+    建议星 1–3★ 且尚无人工星(rating 0/NULL)。-1/0/NULL 不可采纳; 已有人工星
+    不覆盖。列表展示与采纳点击时都复用这一判定。"""
+    if isinstance(auto_rating, bool):
+        return False
+    try:
+        ar = int(auto_rating)
+    except (TypeError, ValueError):
+        return False
+    if auto_rating is not None:
+        try:
+            if float(auto_rating) != ar:
+                return False
+        except (TypeError, ValueError):
+            return False
+    try:
+        rt = int(rating or 0)
+    except (TypeError, ValueError):
+        rt = 0
+    return 1 <= ar <= 3 and rt == 0
+
+
 def _num(v) -> Optional[float]:
     """转 float; None/非数值/NaN/Inf 返回 None。"""
     if v is None or isinstance(v, bool):

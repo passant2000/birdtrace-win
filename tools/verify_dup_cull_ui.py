@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PROJ = Path(__file__).resolve().parent.parent
@@ -111,13 +112,18 @@ def build_fixture(root: Path):
 
 # ---------- 等待助手(QTest.qWait, 不用嵌套 QEventLoop) ----------
 def qwait_scan(dlg) -> bool:
+    """等后台查重扫描完成: 用 processEvents+sleep(QTest.qWait 期间
+    Python 线程/线程池会被饿住, 参见 verify_auto_cull_dialog.wait_thumbs)。"""
     from PySide6.QtTest import QTest
-    for _ in range(200):
+    from PySide6.QtWidgets import QApplication
+    t0 = time.time()
+    while time.time() - t0 < 30:
+        QApplication.processEvents()
         s = dlg.summary.text()
         if s and ("正在扫描" not in s) and ("Scanning" not in s):
             QTest.qWait(50)
             return True
-        QTest.qWait(20)
+        time.sleep(0.01)
     return False
 
 

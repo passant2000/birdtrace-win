@@ -432,12 +432,14 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                         if (p.get("spot_name") or "") == spot_name]
                    for ym, v in raw.items()}
             raw = {ym: v for ym, v in raw.items() if v}
-        # 置信度筛选(1.0冲刺⑤): 待复核<0.5即既有语义
+        # 识别把握筛选: 第1档「待复核」统一走 review_pending_sql 语义
+        # (全 rank: 多鸟照片任意一条记录待复核即筛出; 已确认/已复核的
+        # 低置信记录与 source='whole' 均由同一谓词判定, 不再只看主记录)
         ci = self.conf_filter.currentIndex() if hasattr(self, "conf_filter") else 0
         if ci:
             if ci == 1:
-                raw = {ym: [p for p in v if p.get("main_conf") is not None
-                            and p["main_conf"] < 0.5]
+                pending_ids = self.lib.review_pending_photo_ids()
+                raw = {ym: [p for p in v if p["id"] in pending_ids]
                        for ym, v in raw.items()}
             elif ci == 2:
                 raw = {ym: [p for p in v if (p.get("main_conf") or 0) >= 0.5]
@@ -449,11 +451,20 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                 raw = {ym: [p for p in v if p.get("main_conf") is None]
                        for ym, v in raw.items()}
             raw = {ym: v for ym, v in raw.items() if v}
+        # 建议星筛选(模块二 D2): 「有建议星未采纳」走唯一权威谓词
+        # adoptable_auto_rating_ids()(auto_rating 1–3 且 rating=0, 按 photo)
+        sug = (self.suggest_filter.currentIndex()
+               if hasattr(self, "suggest_filter") else 0)
+        if sug:
+            adopt_ids = set(self.lib.adoptable_auto_rating_ids())
+            raw = {ym: [p for p in v if p["id"] in adopt_ids]
+                   for ym, v in raw.items()}
+            raw = {ym: v for ym, v in raw.items() if v}
         # 全选口径(2026-12-13修): 有任一筛选生效(鸟种胶囊/评分/选片/标签/
-        # 作品集/鸟点/置信度)时「全选」只选当前筛选出的照片; _visible_ids
-        # 取连拍折叠之前的raw
+        # 作品集/鸟点/置信度/建议星)时「全选」只选当前筛选出的照片;
+        # _visible_ids 取连拍折叠之前的raw
         self._view_narrowed = bool(self._tl_sp) or bool(
-            ri or pi or ti or ci_col or si or ci)
+            ri or pi or ti or ci_col or si or ci or sug)
         self._visible_ids = {p["id"] for v in raw.values() for p in v}
         # 显示顺序(连拍折叠之前, TL3过片入口按此顺序处理全部可见照片)
         self._visible_order = [p["id"] for v in raw.values() for p in v]

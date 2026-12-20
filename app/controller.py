@@ -489,10 +489,7 @@ class AppController(QObject):
         if not text:
             return
         # 与 _update_status 同一条待复核口径(只为决定是否给按钮, 不改文案)
-        review_n = self.win.lib.conn.execute(
-            "SELECT COUNT(*) FROM records WHERE rank=1 AND reviewed=0 "
-            "AND confirmed_code IS NULL AND (confidence<0.5 OR "
-            "source='whole')").fetchone()[0]
+        review_n = self.win.lib.review_pending_counts()["photos"]
         from .ui.notify_popup import NotifyPopup
         if review_n:
             NotifyPopup.show(self.win, text, t("去待复核", "Review now"),
@@ -957,6 +954,19 @@ class AppController(QObject):
                     items.append({
                         "key": "sharpness_%d" % id(w),
                         "name": t("清晰度计算线程", "Sharpness worker"),
+                        "stage": 3, "get": (lambda w=w: w),
+                        "stop_fn": (lambda th: th.stop()),
+                        "stop_requested": False, "stop_at": None, "obj": w,
+                    })
+        except Exception:
+            pass
+        try:
+            from .ui import dup_dialog as _dd_mod
+            for w in list(getattr(_dd_mod, "_LIVE", []) or []):
+                if self._is_running_obj(w):
+                    items.append({
+                        "key": "dup_scan_%d" % id(w),
+                        "name": t("查重扫描线程", "Duplicate scan worker"),
                         "stage": 3, "get": (lambda w=w: w),
                         "stop_fn": (lambda th: th.stop()),
                         "stop_requested": False, "stop_at": None, "obj": w,
@@ -1444,10 +1454,7 @@ class AppController(QObject):
                       "Likely cause: the original files were moved or "
                       "deleted (in reference mode)"))
                 return
-            review_n = self.win.lib.conn.execute(
-                "SELECT COUNT(*) FROM records WHERE rank=1 AND reviewed=0 "
-                "AND confirmed_code IS NULL AND (confidence<0.5 OR "
-                "source='whole')").fetchone()[0]
+            review_n = self.win.lib.review_pending_counts()["photos"]
             extra = (t(f"待复核 {review_n} 张", f"{review_n} pending review")
                      if review_n else t("全部识别把握高", "All high confidence"))
             self.win.status_chip.setText(

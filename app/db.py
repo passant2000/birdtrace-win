@@ -33,9 +33,18 @@ AUTO_RATING_COLUMNS = (
     ("auto_reason", "TEXT"),        # auto_reason: angle_poor/low_sharpness/...
 )
 
+# 「可采纳建议星」的唯一权威谓词(建议星全局入口计数/筛选/采纳共用)。
+# 只针对 photos 单表: auto_rating 1–3 且尚无人工星(rating 0/NULL);
+# 按 photos 行计数/筛选天然按 photo 去重, 多鸟记录不重复计数。
+ADOPTABLE_AUTO_RATING_SQL = "auto_rating IN (1,2,3) AND IFNULL(rating,0)=0"
+
 # 鸟种资产版本: species_catalog/overrides/labels/iucn 变更时递增,
 # 启动时发现不一致就重刷 species 表(旧库也能吃到中文名等修正)。
 SPECIES_DATA_VERSION = "2026-11-04a"
+
+
+class DuplicateScanCancelled(Exception):
+    """查重扫描收到取消请求(不返回半截结果, 由调用方按需忽略)。"""
 
 
 def load_iucn_status() -> dict:
@@ -205,13 +214,150 @@ def mark_tier(rating, pick: str = "") -> int:
     return 2 if r == 2 else 1
 
 
-# 站点口径(收口与长远 WP-M M4「网站只同步精华」): 非视频 + 非拒绝/待定
-# + 非1★/2★低星; 没评星、没标记的照片照常上站。pm 大查询里的
-# file_hash IS NOT NULL 与置信门(CONF_OK)仍是各自条件, 不并入本片段。
-# 所有站点查询统一引用, 防漏改。
-SITE_OK_SQL = ("IFNULL(p.is_video,0)=0 "
-               "AND (p.pick IS NULL OR p.pick NOT IN ('reject','pending')) "
-               "AND IFNULL(p.rating,0) NOT IN (1,2)")
+# 站点公开/代表照权威谓词(整合升级 V1 §4 / P0-4).
+#
+# 三个判断层独立:
+#   · 待复核状态: review_pending_sql() —— 只回答记录是否需要人工确认;
+#   · 照片公开资格: site_public_eligible() —— 照片 × 对应鸟种记录能否公开;
+#   · 代表照适格性: site_representative_eligible() —— 能否担任当前鸟种
+#     的代表照(先走公开资格, 再应用 D5 的仅代表照例外).
+# 所有站点输出路径统一调用此处生成的 SQL/函数, 不再各自内联片段.
+#
+# 公开资格(照片侧): 非视频; pick 仅允许空/NULL 或 keep(未知非空 pick 与
+# reject/pending 一律禁止, 与代表照谓词保持防御一致); rating 非 1/2★.
+# 公开资格(记录侧): 保留原置信门(confirmed_code 非空或 confidence>=0.5),
+# 再排除 review_pending_sql() 命中的待复核记录 —— 对齐待复核口径:
+# source='whole' 的高置信未复核不再漏上站; detect 高置信未确认仍可用,
+# 已确认的低置信仍可用, 低置信未确认仍不外发(不扩大任何现有边界).
+SITE_PHOTO_PUBLIC_SQL = (
+    "(IFNULL({p}.is_video,0)=0 "
+    "AND IFNULL({p}.pick,'') IN ('','keep') "
+    "AND IFNULL({p}.rating,0) NOT IN (1,2))")
+
+
+def site_photo_public_sql(p: str = "p") -> str:
+    """site_public_eligible 的照片侧 SQL 片段(由同一规则生成)."""
+    return SITE_PHOTO_PUBLIC_SQL.format(p=p)
+
+
+def site_record_public_sql(v: str = "v") -> str:
+    """site_public_eligible 的记录侧 SQL 片段(置信门 ∩ 非待复核)."""
+    return (f"(({v}.confirmed_code IS NOT NULL OR {v}.confidence>=0.5) "
+            f"AND COALESCE(({review_pending_sql(v)}),0)=0)")
+
+
+def site_public_eligible_sql(p: str = "p", v: str = "v") -> str:
+    """照片公开资格 SQL: 照片 × 对应鸟种记录(单一权威口径)."""
+    return (f"({site_photo_public_sql(p)} "
+            f"AND {site_record_public_sql(v)})")
+
+
+def site_representative_eligible_sql(p: str = "p", v: str = "v") -> str:
+    """代表照适格性 SQL: 先过公开资格, 再应用 D5 的仅代表照例外.
+
+    D5 例外(仅代表照用途, 不进入公开照片): keep/pending; 未标记 1-2★.
+    reject/未知 pick/视频永远排除; 记录侧仍按当前鸟种记录过置信门与待复核门.
+    """
+    pub = site_public_eligible_sql(p, v)
+    exc = (f"(IFNULL({p}.is_video,0)=0 "
+           f"AND {site_record_public_sql(v)} "
+           f"AND (IFNULL({p}.pick,'') IN ('keep','pending') "
+           f"OR (IFNULL({p}.pick,'')='' "
+           f"AND IFNULL({p}.rating,0) IN (1,2))))")
+    return f"({pub} OR {exc})"
+
+
+def _site_photo_public_ok(pick, rating, is_video=0) -> bool:
+    if int(is_video or 0):
+        return False
+    pk = "" if pick is None else str(pick)
+    if pk not in ("", "keep"):
+        return False
+    return int(rating or 0) not in (1, 2)
+
+
+def _site_record_public_ok(confidence=None, confirmed_code=None,
+                           reviewed=0, source=None) -> bool:
+    """与 site_record_public_sql 同语义的 Python 判断(保留 SQL 三值逻辑)."""
+    old_gate = (confirmed_code is not None
+                or (confidence is not None and float(confidence) >= 0.5))
+    if not old_gate:
+        return False
+    pending = (reviewed is not None and int(reviewed) == 0
+               and confirmed_code is None
+               and ((confidence is not None and float(confidence) < 0.5)
+                    or source == "whole"))
+    return not pending
+
+
+def _site_species_ok(species_code, current_code) -> bool:
+    if species_code is None and current_code is None:
+        return True
+    if species_code is None or current_code is None:
+        return False
+    return str(species_code) == str(current_code)
+
+
+def site_public_eligible(pick=None, rating=None, is_video=0, *,
+                         confidence=1.0, confirmed_code=None,
+                         reviewed=0, source="detect",
+                         species_code=None, current_code=None) -> bool:
+    """照片公开资格唯一权威谓词(照片 × 对应鸟种记录).
+
+    参数取照片字段(pick/rating/is_video)与对应鸟种记录字段
+    (confidence/confirmed_code/reviewed/source); species_code 与
+    current_code 同时给出时要求当前展示鸟种即该记录鸟种.
+    默认记录上下文=高置信 detect 未确认记录(仅供省略记录字段的直接调用);
+    站点查询总是传入真实记录字段并由同一规则生成 SQL.
+    """
+    if not _site_species_ok(species_code, current_code):
+        return False
+    if not _site_photo_public_ok(pick, rating, is_video):
+        return False
+    return _site_record_public_ok(confidence, confirmed_code,
+                                  reviewed, source)
+
+
+def site_representative_eligible(pick=None, rating=None, is_video=0, *,
+                                 confidence=1.0, confirmed_code=None,
+                                 reviewed=0, source="detect",
+                                 species_code=None, current_code=None) -> bool:
+    """代表照适格性唯一权威谓词(针对当前展示鸟种).
+
+    第一层依赖公开资格: 先调用 site_public_eligible(); 对公开不合格但
+    D5 明确允许仅作代表照的情形再放行:
+      · pick=keep / pick=pending(任何星级, 仅代表照用途);
+      · pick 未标记且 rating=1/2★(仅代表照用途).
+    reject 永远排除; 未知非空 pick 排除; 视频排除; 记录侧待复核/低置信门
+    与公开资格共用同一规则.
+    """
+    if int(is_video or 0):
+        return False
+    if not _site_species_ok(species_code, current_code):
+        return False
+    if not _site_record_public_ok(confidence, confirmed_code,
+                                  reviewed, source):
+        return False
+    pk = "" if pick is None else str(pick)
+    if pk == "reject":
+        return False
+    if site_public_eligible(
+            pick, rating, is_video, confidence=confidence,
+            confirmed_code=confirmed_code, reviewed=reviewed, source=source,
+            species_code=species_code, current_code=current_code):
+        return True
+    r = int(rating or 0)
+    if pk in ("keep", "pending"):
+        return True
+    if pk == "" and r in (1, 2):
+        return True
+    return False
+
+
+# 兼容旧常量/函数名: 旧调用方与既有单测仍可引用; 新代码一律调用上面两个
+# 权威谓词. SITE_OK_SQL 等价于公开资格的照片侧片段(不含记录门, 供明确只判
+# 照片属性的旧统计调用; 站点输出路径均使用 site_public_eligible_sql).
+SITE_OK_SQL = site_photo_public_sql("p")
 
 # 精选作品多样性(2026-12-19 第4项): 默认「每种最多 2 张」只是初始候选,
 # 最终值待维护者按真实数据定稿; 不在算法内部写死——site_data() 的
@@ -222,33 +368,14 @@ SITE_FEATURED_PER_SPECIES = 2
 
 
 def site_rep_admissible(pick, rating, is_video=0) -> bool:
-    """图鉴代表照准入(D5 维护者拍板, 判断顺序: reject 最高优先级→其他
-    pick→星级/上站规则)。
+    """兼容旧入口: 等价 site_representative_eligible(高置信 detect 记录).
 
-    · reject: 任何情况都不得作代表照(先排除, 低星/keep 等状态不能绕过);
-    · keep / pending: 可作代表照(pending 仅限代表照用途);
-    · 未标记: 按 SITE_OK_SQL(非视频/非 reject/pending/非 1-2★);
-    · 1-2★: 允许仅限代表照用途;
-    · 视频永远不作代表照(没有静态封面)。
-    代表照只用于图鉴卡片缩略图 + 生涯清单缩略图, 不进首页精选/精华墙。
+    D5 准入(与权威谓词一致): reject 最高优先级永不通过; 视频不通过;
+    keep/pending 可作代表照(仅代表照用途); 未标记 1-2★ 允许作代表照
+    (仅代表照用途, 不进公开照片); 未标记 0/3/4/5★ 与公开资格一致;
+    未知非空 pick 不擅自放行. 代表照只用于图鉴卡片/生涯清单缩略图.
     """
-    if int(is_video or 0):
-        return False
-    pk = pick or ""
-    r = int(rating or 0)
-    if pk == "reject":                     # 最高优先级: 先排除, 绝不绕过
-        return False
-    if pk == "keep":
-        return True
-    if pk == "pending":                    # 仅限代表照用途(不进公开照片)
-        return True
-    if pk == "":
-        # 未标记: 0/3/4/5★ 过 SITE_OK_SQL 星级门; 1-2★ 按 D5 低星例外
-        # 仅限代表照用途放行
-        if r in (1, 2):
-            return True
-        return r not in (1, 2)
-    return False                           # 未知 pick 状态不擅自放行
+    return site_representative_eligible(pick, rating, is_video)
 
 
 def review_pending_sql(v: str = "v") -> str:
@@ -260,6 +387,34 @@ def review_pending_sql(v: str = "v") -> str:
     NULL 时仅当 source='whole' 才命中; source 为 NULL 不命中。"""
     return (f"{v}.reviewed=0 AND {v}.confirmed_code IS NULL "
             f"AND ({v}.confidence < 0.5 OR {v}.source='whole')")
+
+
+def review_pending_counts(conn, batch_id: int | None = None) -> dict[str, int]:
+    """基于 review_pending_sql() 的待复核计数(唯一口径, 全 rank)。
+
+    返回 {"records": 待复核鸟种记录数, "photos": 待复核照片数};
+    photos 用 COUNT(DISTINCT photo_id), 多鸟照片不重复计数。
+    batch_id 非 None 时只统计该批次照片。"""
+    where = review_pending_sql("v")
+    args: list = []
+    if batch_id is not None:
+        where += " AND p.batch_id=?"
+        args.append(int(batch_id))
+    row = conn.execute(
+        "SELECT COUNT(*) AS records, COUNT(DISTINCT v.photo_id) AS photos "
+        "FROM v_records v JOIN photos p ON p.id=v.photo_id "
+        f"WHERE {where}", args).fetchone()
+    return {"records": int(row["records"] or 0),
+            "photos": int(row["photos"] or 0)}
+
+
+def review_pending_photo_ids(conn) -> set[int]:
+    """待复核照片 id 集合(全 rank): 任意一条记录命中 review_pending_sql()
+    即纳入, 与 review_queue()/review_pending_counts() 同口径。"""
+    rows = conn.execute(
+        "SELECT DISTINCT v.photo_id FROM v_records v "
+        f"WHERE {review_pending_sql('v')}").fetchall()
+    return {int(r[0]) for r in rows}
 
 
 def species_displayable_sql(v: str = "v") -> str:
@@ -291,6 +446,9 @@ class Library:
     def __init__(self, root: Path | None = None):
         import threading
         self._local = threading.local()
+        # 查重结果内存缓存(同库同数据/范围/阈值复用; 不落库、不改 schema)
+        self._dup_cache_lock = threading.Lock()
+        self._dup_cache = {}
         self._closed = False
         # DB-008: 结构异常需人工处理的登记（_migrate_assoc_tables 填充）
         self.schema_attention = []
@@ -3101,6 +3259,14 @@ class Library:
                 best, best_d = dict(r), d
         return best, (best_d if best else None)
 
+    def review_pending_counts(self, batch_id: int | None = None) -> dict[str, int]:
+        """待复核计数(全 rank): records=记录数, photos=照片数(按张去重)。"""
+        return review_pending_counts(self.conn, batch_id=batch_id)
+
+    def review_pending_photo_ids(self) -> set[int]:
+        """待复核照片 id 集合(全 rank, 与 review_queue 同谓词)。"""
+        return review_pending_photo_ids(self.conn)
+
     def review_queue(self) -> list[dict]:
         """待复核: 低置信或整图兜底的未确认记录(全部rank, 2026-11-04用户:
         多鸟照片的第二只低置信鸟此前直接进鸟种库绕过待复核)。"""
@@ -4312,12 +4478,209 @@ class Library:
              auto_rating, auto_reason, int(photo_id)))
         self.conn.commit()
 
+    # ---------- 建议星/选择集重评(模块二) ----------
+    def _rank1_species_map(self, photo_ids) -> dict[int, dict]:
+        """photo_id → {group_id, species_code}(rank=1 生效鸟种取 record_id 最小
+        的一条, 与 pending_auto_rating 口径一致)。分批 500 避免 SQLite 变量上限。"""
+        out: dict[int, dict] = {}
+        ids = [int(x) for x in photo_ids]
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                "SELECT p.id, p.group_id, v.eff_code AS species_code "
+                "FROM photos p "
+                "LEFT JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
+                "                   WHERE v2.photo_id=p.id AND v2.rank=1) "
+                f"WHERE p.id IN ({q})", chunk).fetchall()
+            for r in rows:
+                out[int(r["id"])] = {
+                    "group_id": r["group_id"],
+                    "species_code": r["species_code"]}
+        return out
+
+    def auto_rating_closure(self, photo_ids) -> dict:
+        """选择集重评的完整关联闭包(以物种池 + 连拍组为关系边, BFS 到收敛)。
+
+        - 物种池: rank=1 生效鸟种(eff_code)相同的全部照片;
+        - 连拍组: photos.group_id 相同(非空)的全部照片;
+        - 从选择集出发持续扩展直到没有新的照片/池/组, 不只停在第一层。
+        返回 {"photo_ids": [...], "species": [...], "groups": [...]}(均排序)。
+        """
+        starts: list[int] = []
+        seen_in: set[int] = set()
+        for raw in photo_ids or []:
+            try:
+                pid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if pid not in seen_in:
+                seen_in.add(pid)
+                starts.append(pid)
+        if not starts:
+            return {"photo_ids": [], "species": [], "groups": []}
+        info = self._rank1_species_map(starts)
+        visited = set(info)
+        frontier = set(info)
+        species_seen: set[str] = set()
+        groups_seen: set = set()
+        while frontier:
+            finfo = self._rank1_species_map(frontier)
+            new_species = {
+                d["species_code"] for d in finfo.values()
+                if d.get("species_code")} - species_seen
+            new_groups = {
+                d["group_id"] for d in finfo.values()
+                if d.get("group_id") not in (None, "")} - groups_seen
+            species_seen |= new_species
+            groups_seen |= new_groups
+            candidates: set[int] = set()
+            if new_species:
+                codes = list(new_species)
+                for i in range(0, len(codes), 500):
+                    ch = codes[i:i + 500]
+                    q = ",".join("?" * len(ch))
+                    rows = self.conn.execute(
+                        "SELECT DISTINCT v.photo_id FROM v_records v "
+                        "WHERE v.rank=1 AND v.eff_code IN (" + q + ") "
+                        "  AND v.record_id=(SELECT MIN(v2.record_id) "
+                        "      FROM v_records v2 WHERE v2.photo_id=v.photo_id "
+                        "      AND v2.rank=1)", ch).fetchall()
+                    candidates |= {int(r["photo_id"]) for r in rows}
+            if new_groups:
+                gids = list(new_groups)
+                for i in range(0, len(gids), 500):
+                    ch = gids[i:i + 500]
+                    q = ",".join("?" * len(ch))
+                    rows = self.conn.execute(
+                        f"SELECT id FROM photos WHERE group_id IN ({q})",
+                        ch).fetchall()
+                    candidates |= {int(r["id"]) for r in rows}
+            nxt = candidates - visited
+            visited |= nxt
+            frontier = nxt
+        return {"photo_ids": sorted(visited),
+                "species": sorted(species_seen),
+                "groups": sorted(groups_seen, key=lambda g: str(g))}
+
+    def rerate_auto_rating(self, photo_ids) -> dict:
+        """选择集重评: 对完整关联闭包内全部照片按已存指标重算建议星。
+
+        只用 photos 已存的 head_sharpness/crop_aesthetic/eye_vis/beak_vis/
+        group_id 与 rank=1 生效鸟种/置信度调用 assign_ratings 全池重算,
+        只写 auto_rating/auto_reason(绝不写 rating/pick, 也不改指标列)。
+        · 无可靠物种(无 rank=1 eff_code): 不参与配额星级分配, 保持原状/NULL;
+        · 缺指标(上述任一指标为空): 保持原状/NULL, 不硬造;
+        · 视频不参与(与导入自动评星口径一致)。
+        返回 closure 三键 + processed(参加重算张数)/updated(实际改写张数)/
+        skipped(未参与重算张数)。
+        """
+        import math
+        from .core.auto_rating import (PhotoMetricsV2, STATE_VISIBLE,
+                                       assign_ratings)
+        closure = self.auto_rating_closure(photo_ids)
+        cids = closure["photo_ids"]
+        out = {"photo_ids": cids, "species": closure["species"],
+               "groups": closure["groups"], "processed": 0,
+               "updated": 0, "skipped": 0}
+        if not cids:
+            return out
+        rows: list[dict] = []
+        for i in range(0, len(cids), 500):
+            chunk = cids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            got = self.conn.execute(
+                "SELECT p.id, p.path, p.group_id, p.is_video, "
+                "  p.eye_vis, p.beak_vis, p.head_sharpness, p.crop_aesthetic, "
+                "  p.auto_rating, p.auto_reason, "
+                "  v.eff_code AS species_code, v.confidence AS confidence "
+                "FROM photos p "
+                "LEFT JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
+                "                   WHERE v2.photo_id=p.id AND v2.rank=1) "
+                f"WHERE p.id IN ({q}) ORDER BY p.id", chunk).fetchall()
+            rows.extend(dict(r) for r in got)
+        metrics_list = []
+        row_map: dict[int, dict] = {}
+        for r in rows:
+            pid = int(r["id"])
+            if int(r.get("is_video") or 0):
+                out["skipped"] += 1
+                continue
+            sp = r.get("species_code")
+            if not sp:
+                # 未确认物种(无 rank=1 生效鸟种): 不参与配额分配, 保持 NULL
+                out["skipped"] += 1
+                continue
+            vals = (r.get("head_sharpness"), r.get("crop_aesthetic"),
+                    r.get("eye_vis"), r.get("beak_vis"))
+            if any(v is None for v in vals):
+                # 缺指标: 保持原状/NULL, 不硬造
+                out["skipped"] += 1
+                continue
+            conf = r.get("confidence")
+            try:
+                conf_f = float(conf) if conf is not None else 0.0
+                hs = float(r["head_sharpness"])
+                ca = float(r["crop_aesthetic"])
+                ev = float(r["eye_vis"])
+                bv = float(r["beak_vis"])
+            except (TypeError, ValueError):
+                out["skipped"] += 1
+                continue
+            if not all(math.isfinite(x) for x in (conf_f, hs, ca, ev, bv)):
+                out["skipped"] += 1
+                continue
+            path = str(r.get("path") or "").replace("\\", "/")
+            metrics_list.append(PhotoMetricsV2(
+                key=pid, filename=path.rsplit("/", 1)[-1] if path else "",
+                detected=True, confidence=conf_f,
+                norm_sharpness=hs, topiq=ca, best_eye=ev, beak_vis=bv,
+                burst_id=(r.get("group_id") or None), species=sp,
+                detection_ok=True, keypoint_state=STATE_VISIBLE))
+            row_map[pid] = r
+        assignment = assign_ratings(metrics_list) if metrics_list else {}
+        out["processed"] = len(assignment)
+        changed = 0
+        for pid, res in assignment.items():
+            r = row_map.get(pid)
+            if r is None:
+                continue
+            new_ar = int(res.rating) if res.rating is not None else None
+            new_reason = res.reason_key or None
+            if (r.get("auto_rating") == new_ar
+                    and r.get("auto_reason") == new_reason):
+                continue
+            self.conn.execute(
+                "UPDATE photos SET auto_rating=?, auto_reason=? WHERE id=?",
+                (new_ar, new_reason, int(pid)))
+            changed += 1
+        if changed:
+            self.conn.commit()
+        out["updated"] = changed
+        return out
+
+    def auto_rating_state(self, photo_id: int) -> dict | None:
+        """读单张当前建议星/人工星状态(采纳时再校验用, 以库内当前值为准)。"""
+        r = self.conn.execute(
+            "SELECT id, auto_rating, auto_reason, rating FROM photos "
+            "WHERE id=?", (int(photo_id),)).fetchone()
+        return dict(r) if r else None
+
+    def adoptable_auto_rating_count(self) -> int:
+        """全局可采纳建议星的照片数(按 photo 去重; 与筛选/采纳同一权威谓词)。"""
+        r = self.conn.execute(
+            "SELECT COUNT(DISTINCT id) FROM photos WHERE "
+            + ADOPTABLE_AUTO_RATING_SQL).fetchone()
+        return int(r[0] or 0) if r else 0
+
     def adoptable_auto_rating_ids(self, photo_ids=None, batch_id=None) -> list[int]:
         """可一键采纳建议星的照片 id: auto_rating 1–3 且尚无人工星(rating 0/NULL)。
 
         -1(无鸟)/0(淘汰)/NULL(未评分) 不在内; 已有人工星的不覆盖。
         """
-        conds = ["auto_rating IN (1,2,3)", "IFNULL(rating,0)=0"]
+        conds = [ADOPTABLE_AUTO_RATING_SQL]
         args: list = []
         if photo_ids is not None:
             if isinstance(photo_ids, (int, str)):
@@ -4346,8 +4709,11 @@ class Library:
         if not ids:
             return 0
         q = ",".join("?" * len(ids))
+        # 更新语句内再校验一次采纳条件(操作时再校验: 不依赖列表加载时快照,
+        # 防其它窗口/实例在选中与写入之间改了 rating 后被覆盖)
         cur = self.conn.execute(
-            f"UPDATE photos SET rating=auto_rating WHERE id IN ({q})", ids)
+            f"UPDATE photos SET rating=auto_rating WHERE id IN ({q}) "
+            f"AND {ADOPTABLE_AUTO_RATING_SQL}", ids)
         self._mark_dirty_tx(photo_ids=ids)
         if not getattr(self, "_hold_commit", False):
             self.conn.commit()
@@ -4367,6 +4733,7 @@ class Library:
                 "       p.missing, p.rec_fail, p.aesthetic, p.sharpness, "
                 "       p.phash, "
                 "       COALESCE(e.dt_original, p.added_at) AS taken_at, "
+                "       e.dt_original AS dt_original, "
                 "       e.iso AS iso, "
                 "       v.eff_code AS species_code, "
                 "       v.confidence AS confidence, "
@@ -4383,83 +4750,391 @@ class Library:
             out.extend(dict(r) for r in rows)
         return out
 
-    def find_duplicates(self, similar_threshold: int = 8) -> dict:
-        """视觉查重(1.0冲刺③, 六专题专题4结论=两层+人工确认, 不做第三层):
-        · exact = 同 file_hash 组(全库跨月, 完全相同文件, 含重复导入);
-        · similar = 同月内 dHash 汉距≤threshold 且 hash 不同的照片对
-          (不同裁切/重新导出的同画面)。只做候选, 移除必须人工确认。
-        月内两两比对 O(月内²): 个人库月内几百张可接受; 跨月相似属
-        第三层语义, 1.0 不做。返回 {"exact": [[ids]..], "similar":
-        [[ids]..], "scanned": 总张数}。"""
-        exact = []
-        for r in self.conn.execute(
-                "SELECT file_hash FROM photos GROUP BY file_hash "
-                "HAVING COUNT(*)>1"):
-            ids = [x["id"] for x in self.conn.execute(
-                "SELECT id FROM photos WHERE file_hash=? ORDER BY id",
-                (r["file_hash"],))]
-            exact.append(ids)
-        n = self.conn.execute("SELECT COUNT(*) c FROM photos").fetchone()["c"]
-        similar: list[list[int]] = []
-        if n > 1:
-            rows = self.conn.execute(
-                "SELECT p.id, p.phash, COALESCE(e.dt_original, p.added_at) "
-                "AS ts, p.file_hash FROM photos p "
-                "LEFT JOIN exif e ON e.photo_id=p.id ORDER BY ts").fetchall()
-            # 懒算缺失phash(有缩略图才可得; 拿不到的跳过不计)
-            items = []
-            for r in rows:
-                ph = r["phash"] or self.phash_of(r["id"])
-                if ph:
-                    items.append((r["id"], ph, r["file_hash"],
-                                  (r["ts"] or "")[:7]))
-            from .core.phash import hamming
-            exact_hashes = {r["file_hash"] for r in self.conn.execute(
-                "SELECT file_hash FROM photos GROUP BY file_hash "
-                "HAVING COUNT(*)>1")}
-            parent = {}
+    @staticmethod
+    def _clone_dup_result(result: dict) -> dict:
+        """查重结果深复制(缓存返回给调用方后不被外部修改影响)。"""
+        out = {
+            "exact": [list(g) for g in (result.get("exact") or [])],
+            "similar": [list(g) for g in (result.get("similar") or [])],
+            "scanned": int(result.get("scanned") or 0),
+        }
+        sc = result.get("scope")
+        if isinstance(sc, dict):
+            sc2 = dict(sc)
+            if "op_ids" in sc2:
+                sc2["op_ids"] = list(sc2.get("op_ids") or [])
+            if "missing_ids" in sc2:
+                sc2["missing_ids"] = list(sc2.get("missing_ids") or [])
+            out["scope"] = sc2
+        return out
 
-            def find(x):
-                while parent[x] != x:
-                    parent[x] = parent[parent[x]]
-                    x = parent[x]
-                return x
+    @staticmethod
+    def _dup_similar_groups(buckets: dict, exact_hashes: set,
+                            threshold: int, op_set: set | None,
+                            report=None, check_cancel=None) -> list[list[int]]:
+        """similar 层: 仅在 ts[:7] 同月桶内两两比较(兑现 O(Σ月内²));
+        同月比较规则与旧全量双循环完全一致(同 file_hash 族已进 exact
+        层的对跳过 / phash 相同跳过 / 汉距≤阈值合并 / 并查集取最小 id)。
+        op_set 非 None 时只返回至少含一张操作范围照片的组(判断上下文
+        仍用整桶, 组保留全部成员)。返回组按首 id 排序(与旧实现一致)。"""
+        total_pairs = sum(len(v) * (len(v) - 1) // 2
+                          for v in buckets.values())
+        if report is not None:
+            try:
+                report(0, max(total_pairs, 1), "similar")
+            except Exception:
+                pass
+        parent: dict[int, int] = {}
 
-            def union(a, b):
-                ra, rb = find(a), find(b)
-                if ra != rb:
-                    parent[max(ra, rb)] = min(ra, rb)
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
 
-            for i, (id1, ph1, h1, m1) in enumerate(items):
+        def union(a, b):
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+
+        done = 0
+        last_report = 0
+        for bucket_items in buckets.values():
+            nb = len(bucket_items)
+            if nb < 2:
+                continue
+            parsed = []
+            for pid, ph, fh in bucket_items:
+                try:
+                    hv = int(ph, 16)
+                except (TypeError, ValueError):
+                    hv = None
+                parsed.append((pid, hv, fh))
+            for i in range(nb - 1):
+                if check_cancel is not None and (i & 7) == 0:
+                    check_cancel()
+                id1, hv1, h1 = parsed[i]
                 parent.setdefault(id1, id1)
-                for id2, ph2, h2, m2 in items[i + 1:]:
-                    if m1 != m2 or h1 == h2:
+                for j in range(i + 1, nb):
+                    done += 1
+                    if check_cancel is not None and (done & 0x3FFF) == 0:
+                        check_cancel()
+                    id2, hv2, h2 = parsed[j]
+                    if h1 == h2:
                         continue
                     if h1 in exact_hashes and h2 in exact_hashes:
                         continue   # 同hash族已进exact层
                     parent.setdefault(id2, id2)
-                    d = hamming(ph1, ph2)
-                    if d is not None and d <= similar_threshold:
+                    if hv1 is None or hv2 is None:
+                        continue
+                    if (hv1 ^ hv2).bit_count() <= threshold:
                         union(id1, id2)
-            groups: dict[int, list[int]] = {}
-            for pid in parent:
-                groups.setdefault(find(pid), []).append(pid)
-            similar = sorted(
-                (sorted(g) for g in groups.values() if len(g) >= 2),
-                key=lambda g: g[0])
-        return {"exact": exact, "similar": similar, "scanned": n}
+                    if report is not None and done - last_report >= 4096:
+                        last_report = done
+                        try:
+                            report(done, max(total_pairs, 1), "similar")
+                        except Exception:
+                            pass
+        if report is not None and total_pairs:
+            try:
+                report(max(done, total_pairs), max(total_pairs, 1), "similar")
+            except Exception:
+                pass
+        groups: dict[int, list[int]] = {}
+        for pid in parent:
+            groups.setdefault(find(pid), []).append(pid)
+        out = []
+        for g in groups.values():
+            if len(g) < 2:
+                continue
+            if op_set is not None and not any(p in op_set for p in g):
+                continue
+            out.append(sorted(g))
+        out.sort(key=lambda g: g[0])
+        return out
+
+    def find_duplicates(self, similar_threshold: int = 8,
+                        date_from: str | None = None,
+                        date_to: str | None = None,
+                        progress=None, cancel=None) -> dict:
+        """视觉查重(1.0冲刺③, 六专题专题4结论=两层+人工确认, 不做第三层):
+        · exact = 同 file_hash 组(全库跨月, 完全相同文件, 含重复导入);
+        · similar = 同月内 dHash 汉距≤threshold 且 hash 不同的照片对
+          (不同裁切/重新导出的同画面)。只做候选, 移除必须人工确认。
+        月内按 ts[:7] 分桶两两比对 O(Σ月内²), 跨月不比较。
+
+        可选日期范围(YYYY-MM-DD, 两端均包含; 依据现有拍摄时间字段
+        COALESCE(e.dt_original, p.added_at), 不新增/不改用导入时间,
+        不擅自做时区转换):
+        · 操作范围 op_ids = 拍摄日期落在范围内的照片; 无拍摄时间(EXIF
+          dt_original 空, 不用导入时间 added_at 顶替)的照片不纳入操作范围,
+          数量/ID 放 scope.missing_time/missing_ids;
+        · 判断上下文 = exact 保持全局跨月; similar 仍只同月, 但用操作范围
+          所在月份的完整上下文(含日期范围外同月照片);
+        · 返回组包含上下文成员(供比较/推荐), 但只有 op_ids 可被修改;
+          只返回与操作范围有交集的组(范围外组不出现);
+        · 返回额外含 "scope": {enabled, date_from, date_to, op_ids,
+          op_count, missing_time, missing_ids, context_count}。
+
+        progress(done, total, stage) 可选进度回调; cancel 可为返回 bool 的
+        callable 或带 is_set() 的对象, 置位后抛 DuplicateScanCancelled。
+        同库同数据/范围/阈值命中 Library 内存缓存; 缺失 phash 的懒计算在
+        调用线程内完成并批量落库(界面调用方须放到后台线程)。"""
+        date_from = (date_from or "").strip() or None
+        date_to = (date_to or "").strip() or None
+        range_on = bool(date_from or date_to)
+        th = int(similar_threshold)
+        cancel_event = cancel
+
+        def _is_cancelled() -> bool:
+            if cancel_event is None:
+                return False
+            try:
+                fn = getattr(cancel_event, "is_set", None)
+                if callable(fn):
+                    return bool(fn())
+                return bool(cancel_event())
+            except Exception:
+                return False
+
+        def _check_cancel():
+            if _is_cancelled():
+                raise DuplicateScanCancelled()
+
+        def _report(done, total, stage=""):
+            if progress is None:
+                return
+            try:
+                progress(int(done), int(total), stage)
+            except TypeError:
+                try:
+                    progress(int(done), int(total))
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        _check_cancel()
+        rows = self.conn.execute(
+            "SELECT p.id, p.path, p.phash, "
+            "COALESCE(e.dt_original, p.added_at) AS ts, p.file_hash, "
+            "e.dt_original AS dt_orig "
+            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+            "ORDER BY ts").fetchall()
+        n = len(rows)
+        sig = tuple((int(r["id"]), r["file_hash"] or "",
+                     r["phash"] or "", r["ts"] or "",
+                     r["dt_orig"] or "") for r in rows)
+        rkey = (date_from or "", date_to or "")
+        lock = getattr(self, "_dup_cache_lock", None)
+        cache = getattr(self, "_dup_cache", None)
+        if lock is None or cache is None:
+            import threading
+            lock = self._dup_cache_lock = threading.Lock()
+            cache = self._dup_cache = {}
+        with lock:
+            entry = cache.get(rkey)
+            if entry is not None and entry.get("sig") == sig:
+                cached = (entry.get("results") or {}).get(th)
+                if cached is not None:
+                    _report(1, 1, "cached")
+                    _check_cancel()
+                    return self._clone_dup_result(cached)
+            else:
+                entry = None
+
+        if entry is not None:
+            # 同数据同日期范围、换阈值: 复用已算好的 phash/分桶/精确组
+            base = entry["base"]
+        else:
+            _report(0, max(n, 1), "load")
+            meta = []      # [id, path, file_hash, ts, phash(回填), dt_orig]
+            op_ids: list[int] = []
+            missing_ids: list[int] = []
+            for r in rows:
+                pid = int(r["id"])
+                ts = r["ts"] or ""
+                fh = r["file_hash"] or ""
+                dt_orig = r["dt_orig"] or ""
+                meta.append([pid, r["path"] or "", fh, ts, r["phash"] or "",
+                             dt_orig])
+                if range_on:
+                    # 无拍摄时间(EXIF dt_original 空)不拿导入时间 added_at
+                    # 顶替: 不入日期范围操作集, 单独计数提示。
+                    if not dt_orig.strip() or not ts.strip():
+                        missing_ids.append(pid)
+                        continue
+                    d = ts[:10]
+                    if date_from and d < date_from:
+                        continue
+                    if date_to and d > date_to:
+                        continue
+                    op_ids.append(pid)
+                else:
+                    op_ids.append(pid)
+            op_set = set(op_ids)
+            _check_cancel()
+            # 完全相同组: 保持旧查询顺序(GROUP BY file_hash + ids ORDER BY id)
+            ex_rows = self.conn.execute(
+                "SELECT file_hash FROM photos GROUP BY file_hash "
+                "HAVING COUNT(*)>1").fetchall()
+            exact_hashes = {r["file_hash"] for r in ex_rows}
+            exact = []
+            for r in ex_rows:
+                ids = [int(x["id"]) for x in self.conn.execute(
+                    "SELECT id FROM photos WHERE file_hash=? ORDER BY id",
+                    (r["file_hash"],))]
+                if range_on and not any(i in op_set for i in ids):
+                    continue
+                exact.append(ids)
+            # 判断上下文: similar 只算操作范围所在月份(含范围外同月照片);
+            # 未指定日期范围时就是全库所有月份(含 "" 桶, 与旧行为一致)。
+            if range_on:
+                months = {m[3][:7] for m in meta if m[0] in op_set}
+                # 上下文只取有拍摄时间且同月的照片(无拍摄时间照片不用
+                # 导入时间 added_at 顶替 month 归属)
+                rel_idx = [i for i, m in enumerate(meta)
+                           if m[5].strip() and m[3][:7] in months]
+            else:
+                rel_idx = list(range(len(meta)))
+            # 懒算缺失 phash(有缩略图才可得; 拿不到的跳过不计), 批量提交
+            pending_commit = 0
+            for k, idx in enumerate(rel_idx):
+                _check_cancel()
+                m = meta[idx]
+                if not m[4]:
+                    val = self._phash_for_photo_row(
+                        m[0], m[1], m[2], commit=False)
+                    if val:
+                        m[4] = val
+                        pending_commit += 1
+                        if pending_commit >= 50:
+                            self.conn.commit()
+                            pending_commit = 0
+                if k and (k % 200) == 0:
+                    _report(k, max(len(rel_idx), 1), "phash")
+            if pending_commit:
+                self.conn.commit()
+            # phash 算完后更新签名(与下次查询读到的库内容一致 → 可命中缓存)
+            sig = tuple((m[0], m[2], m[4], m[3], m[5]) for m in meta)
+            buckets: dict[str, list] = {}
+            for idx in rel_idx:
+                m = meta[idx]
+                if m[4]:
+                    buckets.setdefault(m[3][:7], []).append(
+                        (m[0], m[4], m[2]))
+            scope = {
+                "enabled": range_on,
+                "date_from": date_from or "",
+                "date_to": date_to or "",
+                "op_ids": sorted(op_ids),
+                "op_count": len(op_ids),
+                "missing_time": len(missing_ids),
+                "missing_ids": sorted(missing_ids),
+                "context_count": n - len(op_ids),
+            }
+            base = {
+                "sig": sig,
+                "scanned": n,
+                "exact": exact,
+                "exact_hashes": exact_hashes,
+                "buckets": buckets,
+                "scope": scope,
+                "op_set": op_set,
+            }
+        similar = self._dup_similar_groups(
+            base["buckets"], base["exact_hashes"], th,
+            base["op_set"] if range_on else None,
+            report=_report, check_cancel=_check_cancel)
+        sc = dict(base["scope"])
+        sc["op_ids"] = list(sc.get("op_ids") or [])
+        sc["missing_ids"] = list(sc.get("missing_ids") or [])
+        result = {"exact": [list(g) for g in base["exact"]],
+                  "similar": similar, "scanned": base["scanned"],
+                  "scope": sc}
+        with lock:
+            if entry is not None and entry.get("sig") == sig:
+                entry.setdefault("results", {})[th] = result
+                cache[rkey] = entry
+            else:
+                cache[rkey] = {"sig": sig, "base": base,
+                               "results": {th: result}}
+            while len(cache) > 8:
+                old_key = next(iter(cache))
+                if old_key == rkey:
+                    break
+                cache.pop(old_key, None)
+        return self._clone_dup_result(result)
+
+    def site_rep_fallback_candidates(self, codes) -> dict[str, list[dict]]:
+        """离线代表照回退候选(仅当前公开资格范围, 不含 pending/低星/reject).
+
+        在当前展示鸟种的 records 关系上评估 site_public_eligible(照片 ×
+        该鸟种自己的记录): 多鸟照片只看当前鸟种记录, 不被其它鸟种记录
+        污染; 也不把候选扩展到其它鸟种. 返回 {code: [候选行...]} 按标记
+        档位/质量序降序去重, 每行带谓词所需字段供静态站复核. 供静态站
+        构建时代表照离线回退使用.
+        """
+        codes = sorted({str(c) for c in (codes or []) if c})
+        out: dict[str, list[dict]] = {c: [] for c in codes}
+        if not codes:
+            return out
+        seen: dict[str, dict[str, dict]] = {c: {} for c in codes}
+        for i in range(0, len(codes), 500):
+            chunk = codes[i:i + 500]
+            qm = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                "SELECT v.eff_code code, p.file_hash h, p.rating r, "
+                "  p.pick pk, p.aesthetic ae, v.confidence cf, "
+                "  v.confirmed_code, v.reviewed, v.source, "
+                "  IFNULL(p.is_video,0) is_video "
+                "FROM photos p "
+                "JOIN v_records v ON v.photo_id=p.id "
+                f"WHERE v.eff_code IN ({qm}) AND p.file_hash IS NOT NULL "
+                f"  AND {site_public_eligible_sql('p', 'v')} "
+                "ORDER BY p.id", chunk).fetchall()
+            for r in rows:
+                code, h = r["code"], r["h"]
+                if not site_public_eligible(
+                        r["pk"], r["r"], r["is_video"],
+                        confidence=r["cf"],
+                        confirmed_code=r["confirmed_code"],
+                        reviewed=r["reviewed"], source=r["source"],
+                        species_code=code, current_code=code):
+                    continue
+                key = (mark_tier(r["r"], r["pk"]),
+                       (r["ae"] if r["ae"] is not None else -1.0)
+                       * (r["cf"] if r["cf"] is not None else 1.0))
+                prev = seen[code].get(h)
+                if prev is None or key > prev["_sort"]:
+                    seen[code][h] = {
+                        "_sort": key, "h": h, "pick": r["pk"],
+                        "rating": r["r"] or 0, "is_video": r["is_video"],
+                        "confidence": r["cf"],
+                        "confirmed_code": r["confirmed_code"],
+                        "reviewed": r["reviewed"], "source": r["source"],
+                        "species_code": code}
+        for c in codes:
+            out[c] = [
+                {k: v for k, v in row.items() if k != "_sort"}
+                for _h, row in sorted(
+                    seen[c].items(),
+                    key=lambda kv: (-kv[1]["_sort"][0],
+                                    -kv[1]["_sort"][1], kv[0]))]
+        return out
 
     def site_data(self, max_species_per_page: int = 100000, *,
                   featured_limit: int = SITE_FEATURED_LIMIT,
                   featured_per_species: int = SITE_FEATURED_PER_SPECIES) -> dict:
         """静态图库站数据(静态站v2):
         按鸟种聚合+时间轴(年月日)+地区+标签/作品集+年度+关于+灯箱索引。
-        口径: 公开照片=SITE_OK(非视频非拒绝/待定/低星)+CONF_OK(已确认或
-        置信>=0.5); 只有低置信记录/无公开照片的鸟种也进图鉴(species),
-        公开照片字段 count=0, 代表照按 D5 准入规则另选(best, 仅用于图鉴
-        卡片与生涯清单缩略图; 不进 featured/首页精华墙), 无合格照则 best=""
-        用占位图。低置信独占种仍计 meta.excluded_species = 只有低置信记录
-        的鸟种数。
+        口径: 公开照片=site_public_eligible(照片×对应鸟种记录: 非视频、
+        pick 空/keep、非1-2★低星; 记录保留原置信门并排除待复核); 只有
+        低置信记录/无公开照片的鸟种也进图鉴(species), 公开照片字段 count=0,
+        代表照按 site_representative_eligible / D5 准入规则另选(best, 仅用于
+        图鉴卡片与生涯清单缩略图; 不进 featured/首页精华墙), 无合格照则
+        best="" 用占位图。低置信独占种仍计 meta.excluded_species = 只有
+        低置信/待复核记录而不上站的鸟种数。
         收口与长远 WP-M M4: 站点只同步精华——待定(pick='pending')与
         低星(rating 1★/2★)照片不进公开照片, 没评星没标记的照常上站; 上站
         照片每张都出1920大图。
@@ -4485,11 +5160,10 @@ class Library:
                 "  e.exposure tv, e.iso iso, e.focal_len fl "
                 "FROM photos p "
                 "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
-                "  AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
                 "LEFT JOIN species s ON s.code=v.eff_code "
                 "LEFT JOIN batches b ON b.id=p.batch_id "
                 "LEFT JOIN exif e ON e.photo_id=p.id "
-                f"WHERE {SITE_OK_SQL} "
+                f"WHERE {site_public_eligible_sql('p', 'v')} "
                 "AND p.file_hash IS NOT NULL "
                 "ORDER BY p.id").fetchall():
             h = r["h"]
@@ -4631,9 +5305,10 @@ class Library:
             species.append(sp)
         # ---- 图鉴补全(2026-12-19 第5项 D2③+D5): 有记录但无公开照片的
         # 鸟种也进 species(与 lifers() 同口径: v_records 有记录 distinct
-        # 鸟种)。代表照准入走 site_rep_admissible(D5: reject 最高优先级;
-        # keep/pending/1-2★ 仅限代表照用途; 未标记按 SITE_OK); 代表照
-        # 只用于图鉴卡片缩略图+生涯清单缩略图, 不进首页精选/精华墙。
+        # 鸟种)。代表照准入走 site_representative_eligible(D5: reject 最高
+        # 优先级; keep/pending/1-2★ 仅限代表照用途; 未标记 1-2★ 允许仅
+        # 代表照; 未标记按公开资格); 代表照只用于图鉴卡片缩略图+生涯清单
+        # 缩略图, 不进首页精选/精华墙。
         # 整种无符合准入的照片 → best=""(前端/构建期渲染占位图)。 ----
         rec_rows = self.conn.execute(
             "SELECT v.eff_code code, MIN(v.taken_at) first_at, "
@@ -4653,6 +5328,7 @@ class Library:
                         "SELECT p.id pid, p.file_hash h, p.width w, "
                         "  p.height ht, p.rating r, p.pick pk, "
                         "  p.aesthetic ae, v.confidence cf, "
+                        "  v.confirmed_code, v.reviewed, v.source, "
                         "  v.eff_code code, "
                         "  COALESCE(s.cn, s.en, v.eff_code) cn, s.en en, "
                         "  b.region_id rid, "
@@ -4660,22 +5336,28 @@ class Library:
                         "  e.make mk, e.model md, e.lens ln, e.fnum f, "
                         "  e.exposure tv, e.iso iso, e.focal_len fl "
                         "FROM photos p "
-                        "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
-                        "  AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
+                        # 多鸟照片: 代表照按「当前展示鸟种自己的记录」判断,
+                        # 不限定 rank=1, 也不让同名照片的其它鸟种记录参与
+                        "JOIN v_records v ON v.photo_id=p.id "
                         "JOIN species s ON s.code=v.eff_code "
                         "LEFT JOIN batches b ON b.id=p.batch_id "
                         "LEFT JOIN exif e ON e.photo_id=p.id "
                         f"WHERE v.eff_code IN ({qm}) "
                         "  AND p.file_hash IS NOT NULL "
-                        "  AND IFNULL(p.is_video,0)=0 "
-                        "  AND (p.pick IS NULL OR p.pick <> 'reject') "
+                        f"  AND {site_representative_eligible_sql('p', 'v')} "
                         "ORDER BY p.id", chunk).fetchall():
-                    # D5 逐张判断(reject 已在 SQL 兜底排除, Python 侧按
-                    # 同一顺序再判一次, 防 SQL 与 Python 口径漂移)
-                    if not site_rep_admissible(r["pk"], r["r"], 0):
+                    # D5 逐张判断(与 SQL 同谓词, Python 侧再判一次防漂移)
+                    if not site_representative_eligible(
+                            r["pk"], r["r"], 0,
+                            confidence=r["cf"],
+                            confirmed_code=r["confirmed_code"],
+                            reviewed=r["reviewed"], source=r["source"],
+                            species_code=r["code"],
+                            current_code=r["code"]):
                         continue
                     h = r["h"]
-                    if h in rep_meta:
+                    key = (r["code"], h)
+                    if key in rep_meta:
                         continue
                     body = _site_body_name(r["mk"], r["md"])
                     lens = (alias_of(r["ln"]) or None) \
@@ -4694,8 +5376,9 @@ class Library:
                          "_ae": r["ae"], "_rid": r["rid"],
                          "_code": r["code"], "_cn": r["cn"] or "",
                          "_en": r["en"] or ""}
-                    rep_meta[h] = m
-                    cur = rep_meta.get(best_rep.get(r["code"], ""))
+                    rep_meta[key] = m
+                    cur = rep_meta.get(
+                        (r["code"], best_rep.get(r["code"], "")))
                     if cur is None or (m["_tier"], m["_score"]) > (
                             cur["_tier"], cur["_score"]):
                         best_rep[r["code"]] = h
@@ -4739,7 +5422,7 @@ class Library:
 
         def _species_rank(s: dict):
             h = s.get("best") or ""
-            m = pm.get(h) or rep_meta.get(h)
+            m = pm.get(h) or rep_meta.get((s.get("code") or "", h))
             if m:
                 return (-m["_tier"], -m["_score"])
             return (1, 0)
@@ -4838,8 +5521,10 @@ class Library:
         # ---- 年度(yearly_report口径=全部记录, 页面文案用「记录」) ----
         years_site = [r["y"] for r in self.conn.execute(
             "SELECT DISTINCT substr(COALESCE(e.dt_original, p.added_at),1,4) y "
-            "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
-            f"WHERE {SITE_OK_SQL} "
+            "FROM photos p "
+            "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+            "LEFT JOIN exif e ON e.photo_id=p.id "
+            f"WHERE {site_public_eligible_sql('p', 'v')} "
             "AND y IS NOT NULL AND y<>'' ORDER BY y DESC").fetchall()]
         # available_years 空库 fallback 会返回"今年"——过滤掉无记录的
         # 年份, 保证空库 years==[](规格§十.1[8])
@@ -4855,8 +5540,10 @@ class Library:
             best18 = []
             for b in (rep.get("best18") or []):
                 h = b.get("hash") or ""
+                # pm 是 site_public_eligible_sql 筛出的公开候选闭集:
+                # 拒绝/待定/低星/视频/待复核/低置信/离线均不在其中
                 if h not in pm:
-                    continue     # 拒绝片/离线/低置信不上站(与全站口径一致)
+                    continue
                 best18.append({"h": h,
                                "cn": b.get("name") or "",
                                "en": (sp_info.get(b.get("eff_code")
@@ -4879,11 +5566,12 @@ class Library:
                 "monthly_species": rep.get("monthly_species") or [0] * 12,
                 "best18": best18, "lifers": lifers, "provinces": provs})
 
-        # ---- 地区(照片级SITE_OK口径; ns=鸟种数; 前8鸟种代表照墙) ----
+        # ---- 地区(site_public_eligible 公开口径; ns=鸟种数; 前8鸟种代表照墙) ----
         region_rows = self.conn.execute(
             "SELECT b.region_id AS region, COUNT(*) AS n FROM photos p "
+            "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
             "JOIN batches b ON b.id=p.batch_id "
-            f"WHERE {SITE_OK_SQL} "
+            f"WHERE {site_public_eligible_sql('p', 'v')} "
             "GROUP BY b.region_id ORDER BY n DESC").fetchall()
         rid_sp: dict[str, dict[str, int]] = {}
         for m in pm.values():
@@ -4911,8 +5599,10 @@ class Library:
             out, seen = [], set()
             for pid in member_pids:
                 r = self.conn.execute(
-                    f"SELECT file_hash h FROM photos p WHERE id=? AND "
-                    f"{SITE_OK_SQL}", (pid,)).fetchone()
+                    "SELECT p.file_hash h FROM photos p "
+                    "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                    f"WHERE p.id=? AND {site_public_eligible_sql('p', 'v')}",
+                    (pid,)).fetchone()
                 if r and r["h"] in h2cn and r["h"] not in seen:
                     seen.add(r["h"])
                     out.append({"h": r["h"], "cn": h2cn[r["h"]],
@@ -4924,8 +5614,10 @@ class Library:
                 "SELECT t.id, t.name FROM tags t ORDER BY t.name"):
             rows = self.conn.execute(
                 "SELECT p.id FROM photo_tags pt JOIN photos p "
-                f"ON p.id=pt.photo_id WHERE pt.tag_id=? AND "
-                f"{SITE_OK_SQL} ORDER BY p.id",
+                "ON p.id=pt.photo_id "
+                "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                f"WHERE pt.tag_id=? AND {site_public_eligible_sql('p', 'v')} "
+                "ORDER BY p.id",
                 (r["id"],)).fetchall()
             photos = _grp_photos([x["id"] for x in rows])
             photos.sort(key=lambda x: (-pm[x["h"]]["_tier"],
@@ -4948,7 +5640,9 @@ class Library:
             cov_pid = self.collection_cover(r["id"])
             if cov_pid:
                 cr = self.conn.execute(
-                    "SELECT file_hash h FROM photos WHERE id=?",
+                    "SELECT p.file_hash h FROM photos p "
+                    "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+                    f"WHERE p.id=? AND {site_public_eligible_sql('p', 'v')}",
                     (cov_pid,)).fetchone()
                 if cr and cr["h"] in pm:
                     cover = cr["h"]
@@ -4968,8 +5662,7 @@ class Library:
                 "LEFT JOIN species s ON s.code=v.eff_code "
                 "LEFT JOIN exif e ON e.photo_id=p.id "
                 "WHERE v.rank=1 "
-                "AND (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-                f"AND {SITE_OK_SQL} "
+                f"AND {site_public_eligible_sql('p', 'v')} "
                 "AND (p.aesthetic IS NOT NULL OR IFNULL(p.rating,0)>0 "
                 "     OR IFNULL(p.pick,'')='keep') "
                 "AND p.width IS NOT NULL "
@@ -5002,8 +5695,10 @@ class Library:
 
         n_site = len(pm)
         n_spots = self.conn.execute(
-            "SELECT COUNT(DISTINCT spot_id) FROM photos p "
-            f"WHERE spot_id IS NOT NULL AND {SITE_OK_SQL}"
+            "SELECT COUNT(DISTINCT p.spot_id) FROM photos p "
+            "JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+            f"WHERE p.spot_id IS NOT NULL AND "
+            f"{site_public_eligible_sql('p', 'v')}"
         ).fetchone()[0]
         # 低置信鸟种数(全部记录都不过置信门的鸟种, 整种不上站)
         site_codes = set(code_photos)
@@ -5012,8 +5707,8 @@ class Library:
             "SELECT COUNT(DISTINCT v.eff_code) FROM v_records v "
             "JOIN photos p ON p.id=v.photo_id "
             "WHERE v.rank=1 "
-            "AND NOT (v.confirmed_code IS NOT NULL OR v.confidence>=0.5) "
-            f"AND {SITE_OK_SQL} "
+            f"AND NOT ({site_record_public_sql('v')}) "
+            f"AND {site_photo_public_sql('p')} "
             f"AND v.eff_code NOT IN ({q_marks})",
             tuple(site_codes) or ("",)).fetchone()[0]
 
@@ -5218,6 +5913,24 @@ class Library:
                 "ORDER BY date DESC, cn")
         return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
 
+    def _phash_for_photo_row(self, photo_id: int, path: str, file_hash: str,
+                             *, commit: bool = True) -> str | None:
+        """已取到 path/file_hash 的行做 phash 懒计算(缩略图→dHash→落库);
+        语义同 phash_of, 供查重后台线程批量计算(commit=False 时由调用方
+        批量提交, 避免每张一次 commit)。"""
+        from .media import ensure_thumbnail
+        from .core.phash import dhash_file
+        tp = ensure_thumbnail(self.root, path, file_hash, 96)
+        if tp is None:
+            return None
+        val = dhash_file(tp)
+        if val:
+            self.conn.execute("UPDATE photos SET phash=? WHERE id=?",
+                              (val, int(photo_id)))
+            if commit:
+                self.conn.commit()
+        return val
+
     def phash_of(self, photo_id: int) -> str | None:
         """照片感知哈希(dHash 64bit, 16位hex); 缩略图计算+落库缓存。
 
@@ -5231,17 +5944,8 @@ class Library:
             return None
         if row["phash"]:
             return row["phash"]
-        from .media import ensure_thumbnail
-        from .core.phash import dhash_file
-        tp = ensure_thumbnail(self.root, row["path"], row["fh"], 96)
-        if tp is None:
-            return None
-        val = dhash_file(tp)
-        if val:
-            self.conn.execute("UPDATE photos SET phash=? WHERE id=?",
-                              (val, photo_id))
-            self.conn.commit()
-        return val
+        return self._phash_for_photo_row(
+            photo_id, row["path"], row["fh"], commit=True)
 
     def pick_diverse(self, rows: list, per_species: int = 1, *,
                      dedup: bool = True, fallback: bool = True) -> list:
@@ -5650,6 +6354,11 @@ class Library:
           species_displayable: bool  该照片是否可展示鸟种——有 rank=1 主鸟
             记录且该记录不在 review_queue 中(严格复用 review_pending_sql,
             边界见 species_displayable_sql); 无主鸟记录=False。
+          box_json/eye_json: str  主鸟(rank=1, record_id 最小)记录已有的主体
+            检测框/眼点缓存原文(只读透传, 不推理/不写库); 无记录或为空="".
+            box_json=原图像素坐标[x1,y1,x2,y2](EXIF转正后);
+            eye_json=整图归一化[x,y]。仅供视频排版/预览"尽量"避让主体,
+            识别框不是眼睛定位，不能据此宣称已保护眼睛。
         """
         ids = list(dict.fromkeys(photo_ids or []))
         if not ids:
@@ -5662,6 +6371,7 @@ class Library:
             "  COALESCE(e.dt_original, p.added_at) AS taken_at, "
             "  IFNULL(p.is_video,0) AS is_video, "
             "  v.record_id, v.eff_code, "
+            "  v.box_json AS box_json, v.eye_json AS eye_json, "
             "  COALESCE(s.cn, s.en, v.eff_code) AS cn, "
             "  s.en AS en, s.sci AS sci, "
             "  (CASE WHEN v.record_id IS NULL THEN 0 ELSE "
@@ -5690,6 +6400,8 @@ class Library:
                 "en": r["en"] or "",
                 "sci": r["sci"] or "",
                 "species_displayable": bool(r["species_displayable"]),
+                "box_json": r["box_json"] or "",
+                "eye_json": r["eye_json"] or "",
             })
         return out
 

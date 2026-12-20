@@ -574,10 +574,8 @@ class MainWindow(QMainWindow):
                 continue
             if hasattr(page, "refresh"):
                 page.refresh()
-        n = self.lib.conn.execute(
-            "SELECT COUNT(*) FROM records WHERE rank=1 AND reviewed=0 "
-            "AND confirmed_code IS NULL AND (confidence<0.5 OR source='whole')"
-        ).fetchone()[0]
+        # 待复核角标: 统一走 review_pending_sql 口径(全 rank), 按照片数计
+        n = self.lib.review_pending_counts()["photos"]
         self.review_badge_btn.setText(t("待复核", "Pending review") + (f"  ● {n}" if n else ""))
         # 待定角标(WP-Q2): 时间线导航项, 照「待复核 ● N」同款写法
         n_pend = self.lib.conn.execute(

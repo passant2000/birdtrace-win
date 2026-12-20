@@ -161,6 +161,18 @@ def main():
                     (pid, code, rank, conf, source, reviewed, confirmed))
                 if rank == 1:
                     rid_by_name[name] = cur.lastrowid
+        # 已有 box_json/eye_json 透传用例(只读): 主鸟记录带框/眼点;
+        # rank=2 记录也写框, 验证不会被误当主鸟素材字段返回。
+        box_val = "[10, 20, 300, 400]"
+        eye_val = "[0.25, 0.35]"
+        lib.conn.execute(
+            "UPDATE records SET box_json=?, eye_json=? WHERE id=?",
+            (box_val, eye_val, rid_by_name["confirmed.jpg"]))
+        lib.conn.execute(
+            "UPDATE records SET box_json=?, eye_json=? "
+            "WHERE photo_id=? AND rank=2",
+            ("[1, 2, 3, 4]", "[0.5, 0.5]",
+             pid_by_name["only_secondary.jpg"]))
         lib.conn.commit()
         check(lib.conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
               == len(PHOTOS), f"测试库建好: {len(PHOTOS)} 张照片")
@@ -331,17 +343,37 @@ def main():
             "SP2", "测试鸟乙", "Testus beta", "Testus betaensis"),
             "素材行带 eff_code/中文名/英文名/学名")
         req_keys = {"photo_id", "path", "taken_at", "eff_code",
-                    "cn", "en", "sci", "species_displayable"}
+                    "cn", "en", "sci", "species_displayable",
+                    "box_json", "eye_json"}
         check(all(req_keys <= set(m) for m in materials),
-              "素材行字段齐全")
+              "素材行字段齐全(含只读 box_json/eye_json)")
         check(all(isinstance(m["species_displayable"], bool)
                   for m in materials),
               "species_displayable 为 bool")
         check(all(isinstance(m["photo_id"], int)
                   and isinstance(m["path"], str)
                   and isinstance(m["taken_at"], str)
+                  and isinstance(m["box_json"], str)
+                  and isinstance(m["eye_json"], str)
                   for m in materials),
-              "photo_id=int, path/taken_at=str")
+              "photo_id=int, path/taken_at/box_json/eye_json=str")
+        check(m8["box_json"] == box_val and m8["eye_json"] == eye_val,
+              f"素材行只读透传主鸟 box_json/eye_json "
+              f"(got={m8['box_json']!r}, {m8['eye_json']!r})")
+        check(by_pid[p_no]["box_json"] == "" and by_pid[p_no]["eye_json"] == "",
+              "无记录照片 box_json/eye_json 为空串")
+        check(by_pid[p_sec]["box_json"] == ""
+              and by_pid[p_sec]["eye_json"] == "",
+              "只有 rank=2 记录时不用次鸟框/眼点填充主鸟字段")
+        row_ro = lib.conn.execute(
+            "SELECT box_json, eye_json FROM records WHERE id=?",
+            (rid_by_name["confirmed.jpg"],)).fetchone()
+        check(row_ro["box_json"] == box_val
+              and row_ro["eye_json"] == eye_val
+              and lib.conn.execute(
+                  "SELECT eye_json FROM records WHERE id=?",
+                  (rid_by_name["high.jpg"],)).fetchone()["eye_json"] is None,
+              "素材查询只读: box/eye 原文不变且未触发眼点推理写库")
 
         # ---------- [5] 主要鸟种统计 ----------
         print("\n[5] 主要鸟种统计")

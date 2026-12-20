@@ -399,16 +399,19 @@ def run(app, win, emitted):
     print("[2] 相似度三档")
     dlg._thr.buttons[0].click()
     app.processEvents()
+    wait_scan(app, dlg)
     gs6 = [set(g["ids"]) for g in dlg._groups if g["kind"] == "similar"]
     check(len(gs6) == 2 and {S1, S2} in gs6 and set(MS) in gs6,
           "精确(6): similar 2 组(s 族只剩 s1+s2)")
     dlg._thr.buttons[2].click()
     app.processEvents()
+    wait_scan(app, dlg)
     gs12 = [set(g["ids"]) for g in dlg._groups if g["kind"] == "similar"]
     check(len(gs12) == 3 and set(MS) | {M48} in gs12 and {LA, LB} in gs12,
           "宽松(12): m48 并入, L 对成组, similar 3 组")
     dlg._thr.buttons[1].click()
     app.processEvents()
+    wait_scan(app, dlg)
     check(len([g for g in dlg._groups if g["kind"] == "similar"]) == 2,
           "回到标准(8): similar 2 组")
     check(dlg.adopt_btn.isVisibleTo(dlg) and dlg.adopt_all_btn.isVisibleTo(dlg),
@@ -527,6 +530,7 @@ def run(app, win, emitted):
           "PgDn 只切组(m 族), 不写任何标记")
     dlg._scan()
     app.processEvents()
+    wait_scan(app, dlg)
     vis6 = [set(g["ids"]) for g in dlg._visible]
     check(vis6 == [S_SET, set(MS)],
           "重扫后未取舍视图=2 组(s/m), 已取舍的 exact 组不出现")
@@ -991,6 +995,7 @@ def run(app, win, emitted):
     app.processEvents()
     dlg2._scan()
     app.processEvents()
+    wait_scan(app, dlg2)
     vis4 = [set(g["ids"]) for g in dlg2._visible]
     check(S_SET in vis4 and set(MS) not in vis4,
           "全部清空后 s 族回到未取舍(全无标记), m 族仍是已处理")
@@ -1017,6 +1022,7 @@ def run(app, win, emitted):
     lib.conn.commit()
     dlg2._scan()
     app.processEvents()
+    wait_scan(app, dlg2)
     g_new = group_with(dlg2, an1)
     check(g_new is not None and {S1, S2, S3, S4} <= set(g_new["ids"]),
           "新照片并入同一相似组")

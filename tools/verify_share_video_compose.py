@@ -1018,6 +1018,164 @@ def run(app, tmp: Path) -> None:
     comp.close()
 
     # ======================================================================
+    print("\n[6b] 平台安全区配置 + 主体保护 + 导出前发布预览")
+    # ======================================================================
+    import json as _json
+
+    # ---- 安全区配置机制: 内置初始参考模板(未验证) + 可自定义/JSON 载入 ----
+    tpl = sv.get_safe_zone_template()
+    check(tpl.key == sv.DEFAULT_SAFE_ZONE_KEY and tpl.verified is False
+          and tpl.note == sv.SAFE_ZONE_NOTE
+          and "初始参考" in tpl.note and "未经平台验证" in tpl.note,
+          f"内置安全区模板=初始参考且未声称已验证 "
+          f"(key={tpl.key}, verified={tpl.verified}, note={tpl.note})")
+    region_keys = [r.key for r in tpl.regions]
+    check(region_keys == ["top", "bottom", "bottom_left", "right"]
+          and all(0.0 <= r.x1 < r.x2 <= 1.0
+                  and 0.0 <= r.y1 < r.y2 <= 1.0 for r in tpl.regions),
+          f"安全区四区域(顶部/底部/左下/右侧)坐标合法: {region_keys}")
+    custom = sv.make_safe_zone_template(
+        "custom_test",
+        {"top": [0.0, 0.0, 1.0, 0.1], "right": [0.8, 0.4, 1.0, 0.8]},
+        name="自定义", verified=False)
+    check(custom.region("top").rect(1080, 1920) == (0.0, 0.0, 1080.0, 192.0)
+          and custom.region("bottom") is None
+          and custom.verified is False,
+          "安全区配置机制: 可自定义顶部/右侧区域并换算为像素矩形")
+    bad_rejected = True
+    for bad_regions in ({"middle": [0, 0, 1, 1]},
+                        {"top": [0.5, 0, 0.4, 1]}, {}):
+        try:
+            sv.make_safe_zone_template("bad", bad_regions)
+            bad_rejected = False
+        except ValueError:
+            pass
+    check(bad_rejected, "非法安全区配置被拒绝(未知区域/倒置坐标/空配置)")
+    cfg = tmp / "safe_zones_test.json"
+    cfg.write_text(_json.dumps({"templates": [{
+        "key": "cfg_test", "name": "cfg", "verified": False,
+        "regions": {"top": [0, 0, 1, 0.08], "bottom": [0, 0.92, 1, 1]}}]}),
+        encoding="utf-8")
+    loaded = sv.load_safe_zone_templates_file(cfg)
+    check("cfg_test" in loaded
+          and sv.get_safe_zone_template("cfg_test").region("bottom").rect(
+              1080, 1920) == (0.0, 1766.4, 1080.0, 1920.0)
+          and sv.get_safe_zone_template("cfg_test").verified is False,
+          "安全区 JSON 配置文件可载入/注册(仍标未验证)")
+
+    # ---- 主体保护: 只读复用已有 box_json/eye_json, 无数据保持现有布局 ----
+    portrait_rect = sv._contain_geometry(800, 1200)
+    base_mat = mk_material(imgs["portrait"], "2026-05-10 08:30:00", "白鹭",
+                           True, "SP1", 20)
+    check(sv.subject_protected_rects(base_mat, portrait_rect, 800, 1200) == [],
+          "无 box_json/eye_json → 无主体保护数据(走现有保守布局)")
+    lower_box = dict(base_mat, box_json=_json.dumps([120, 936, 680, 1176]))
+    prot = sv.subject_protected_rects(lower_box, portrait_rect, 800, 1200)
+    check(len(prot) == 1 and prot[0][0] < 900.0
+          and prot[0][3] > 1700.0 and prot[0][1] > 1300.0,
+          f"box_json 像素框映射到画布主体保护矩形: {prot}")
+    giant_box = dict(base_mat, box_json=_json.dumps([0, 0, 800, 1200]))
+    check(sv.subject_protected_rects(giant_box, portrait_rect, 800, 1200)
+          == [], "近似整图检测框不当作可靠主体定位")
+    top_box = dict(base_mat, box_json=_json.dumps([120, 60, 680, 420]))
+    c_nohint = sv.FrameComposer([base_mat], top_species=[])
+    c_topbox = sv.FrameComposer([top_box], top_species=[])
+    pil_nohint = qimage_to_pil(c_nohint.render_photo(0, 0.0))
+    pil_topbox = qimage_to_pil(c_topbox.render_photo(0, 0.0))
+    c_nohint.close()
+    c_topbox.close()
+    ch_top, _m = pil_diff(pil_nohint, pil_topbox)
+    check(ch_top == 0,
+          f"主体框远离字幕/渐变区域时成片保持原布局(差异像素 {ch_top})")
+
+    c_no = sv.FrameComposer([base_mat], top_species=[])
+    c_box = sv.FrameComposer([lower_box], top_species=[])
+    no_cap_mat = dict(lower_box, cn="", species_displayable=False,
+                      taken_at="")
+    c_nocap = sv.FrameComposer([no_cap_mat], top_species=[])
+    pil_no2 = qimage_to_pil(c_no.render_photo(0, 0.0))
+    pil_box = qimage_to_pil(c_box.render_photo(0, 0.0))
+    pil_nocap = qimage_to_pil(c_nocap.render_photo(0, 0.0))
+    for c in (c_no, c_box, c_nocap):
+        c.close()
+    no_bands = text_bands_multi(
+        pil_no2, (0, 1600, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
+    box_bands = text_bands_multi(
+        pil_box, (0, 900, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
+    prot_top, prot_bottom = prot[0][1], prot[0][3]
+    check(len(no_bands) == 2 and len(box_bands) == 2
+          and no_bands[0][0] >= 1600
+          and box_bands[-1][1] < prot_top,
+          f"主体保护: 默认字幕落在保护框内, 有主体框时字幕上移到框上方 "
+          f"(默认 bands={no_bands[:1]}, 保护框 top={prot_top:.0f}, "
+          f"避让后 bands={box_bands[:1]})")
+    diff_subj = ImageChops.difference(
+        pil_box.crop((0, int(prot_top) + 2, 1080, 1920)),
+        pil_nocap.crop((0, int(prot_top) + 2, 1080, 1920))).convert("L")
+    changed_subj = sum(diff_subj.histogram()[1:])
+    check(changed_subj == 0,
+          f"主体保护: 渐变/文字不覆盖主体保护区域 "
+          f"(框下区域差异像素 {changed_subj})")
+
+    eye_mat = dict(base_mat, eye_json=_json.dumps([0.5, 0.85]))
+    eye_prot = sv.subject_protected_rects(eye_mat, portrait_rect, 800, 1200)
+    eye_nocap = dict(eye_mat, cn="", species_displayable=False, taken_at="")
+    c_eye = sv.FrameComposer([eye_mat], top_species=[])
+    c_eye_nocap = sv.FrameComposer([eye_nocap], top_species=[])
+    pil_eye = qimage_to_pil(c_eye.render_photo(0, 0.0))
+    pil_eye_nocap = qimage_to_pil(c_eye_nocap.render_photo(0, 0.0))
+    c_eye.close()
+    c_eye_nocap.close()
+    check(len(eye_prot) == 1 and eye_prot[0][1] < 1527.0 < eye_prot[0][3],
+          f"eye_json 归一化眼点映射为保护区域: {eye_prot}")
+    eye_box = (0, int(eye_prot[0][1]) + 2, 1080, int(eye_prot[0][3]) - 1)
+    diff_eye = ImageChops.difference(
+        pil_eye.crop(eye_box), pil_eye_nocap.crop(eye_box)).convert("L")
+    changed_eye = sum(diff_eye.histogram()[1:])
+    check(changed_eye == 0,
+          f"眼点数据存在时渐变不覆盖眼点保护区域(差异像素 {changed_eye}); "
+          f"box_json 本身只按主体框避让, 不冒充眼睛定位")
+
+    # ---- 导出前预览: 同合成器关键帧 + 平台叠加层/安全区提示 ----
+    c_ref = sv.FrameComposer([base_mat], top_species=[])
+    ref_img = c_ref.render_photo(0, 0.0)
+    c_ref.close()
+    pub_plain_q = sv.build_publish_preview(
+        [base_mat], overlay=False, show_safe_zone=False)
+    pub_plain = qimage_to_pil(pub_plain_q)
+    pil_ref = qimage_to_pil(ref_img)
+    ch_ref, _m = pil_diff(pub_plain, pil_ref)
+    check(pub_plain_q.width() == 1080 and pub_plain_q.height() == 1920
+          and ch_ref == 0,
+          f"导出前预览与成片同一合成器(无叠加层时逐像素一致, 差异 {ch_ref})")
+    pub_overlay = qimage_to_pil(sv.build_publish_preview(
+        [base_mat], overlay=True, show_safe_zone=False))
+    pub_zone = qimage_to_pil(sv.build_publish_preview(
+        [base_mat], overlay=True, show_safe_zone=True))
+    ch_ov, _m = pil_diff(pub_plain, pub_overlay)
+    ch_zn, _m = pil_diff(pub_overlay, pub_zone)
+    check(ch_ov > 20000 and ch_zn > 5000,
+          f"平台叠加层/安全区提示改变预览像素(叠加层差异 {ch_ov}, "
+          f"安全区提示差异 {ch_zn})")
+    region_check = []
+    for key in ("top", "right", "bottom_left", "bottom"):
+        x1, y1, x2, y2 = tpl.region(key).rect(1080, 1920)
+        box = (int(x1), int(y1), int(x2), int(y2))
+        n = pil_diff(pub_plain.crop(box), pub_overlay.crop(box))[0]
+        region_check.append((key, n > 0))
+    check(all(ok for _k, ok in region_check),
+          f"叠加层覆盖顶/底/左下/右侧四区域: {region_check}")
+    custom_tpl = sv.make_safe_zone_template(
+        "preview_top_only", {"top": [0.0, 0.0, 1.0, 0.1]})
+    pub_custom = qimage_to_pil(sv.build_publish_preview(
+        [base_mat], template=custom_tpl, overlay=True))
+    rx1, ry1, rx2, ry2 = tpl.region("right").rect(1080, 1920)
+    rbox = (int(rx1), int(ry1), int(rx2), int(ry2))
+    ch_right = pil_diff(pub_plain.crop(rbox), pub_custom.crop(rbox))[0]
+    check(ch_right == 0,
+          "自定义安全区模板驱动叠加层位置(无右侧区域→不画右侧控件)")
+
+    # ======================================================================
     print("\n[7] 真实 Qt 媒体对象正常完成编码 H.264 MP4(StoppedState / "
           "销毁线程 / 临时文件清理 / 回读时长 / 可删除 / 无音轨)")
     # ======================================================================

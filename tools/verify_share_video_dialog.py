@@ -368,6 +368,108 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
         dlg_none.deleteLater()
 
         # ==================================================================
+        print("\n[2a] 导出前预览: 关键帧 + 平台叠加层/安全区提示(初始参考)")
+        # ==================================================================
+        msg.clear()
+        dlg_pub = ShareVideoDialog(lib, None, [ids["good"]])
+        dlg_pub.show()
+        app.processEvents()
+        check(dlg_pub._checking is True
+              and not dlg_pub.publish_card.isVisibleTo(dlg_pub),
+              "导出前预览: 素材检查期间不显示预览卡片")
+        check(wait_check(app, dlg_pub), "导出前预览: 后台解码检查完成")
+        check(dlg_pub.publish_card.isVisibleTo(dlg_pub)
+              and dlg_pub.overlay_cb.isChecked()
+              and not dlg_pub.safe_zone_cb.isChecked(),
+              "导出前预览卡片显示, 默认开平台叠加层/关安全区边界")
+        note_text = dlg_pub.publish_note_label.text()
+        check("初始参考" in dlg_pub.overlay_cb.text()
+              and "初始参考" in note_text
+              and "未经平台验证" in note_text
+              and "非官方规范" in note_text,
+              f"UI 明确标注初始参考/未经平台验证/非官方规范 "
+              f"(«{dlg_pub.overlay_cb.text()}» / «{note_text[:40]}…»)")
+        got_pix = pump_until(
+            app,
+            lambda: (dlg_pub._publish_preview_thread is None
+                     and dlg_pub.publish_image_label.pixmap() is not None
+                     and not dlg_pub.publish_image_label.pixmap().isNull()),
+            12.0)
+        pm = dlg_pub.publish_image_label.pixmap()
+        check(got_pix and not dlg_pub._publish_preview_error
+              and pm is not None and pm.width() == 270
+              and pm.height() == 480,
+              f"导出前预览异步渲染关键帧缩略图 "
+              f"({pm.width() if pm else 0}x{pm.height() if pm else 0})")
+        check(dlg_pub.generate_btn.isEnabled()
+              and not dlg_pub.error_label.isVisibleTo(dlg_pub),
+              "导出前预览成功不改变生成按钮/主错误提示")
+        req_before = dlg_pub._publish_preview_req
+        dlg_pub.safe_zone_cb.setChecked(True)
+        app.processEvents()
+        check(dlg_pub._publish_preview_req > req_before,
+              "切换安全区边界触发预览重渲染")
+        re_ok = pump_until(
+            app,
+            lambda: (dlg_pub._publish_preview_thread is None
+                     and dlg_pub.publish_image_label.pixmap() is not None
+                     and not dlg_pub.publish_image_label.pixmap().isNull()
+                     and not dlg_pub._publish_preview_error),
+            12.0)
+        check(re_ok, "切换安全区边界后预览重新渲染完成且无错误")
+        dlg_pub.overlay_cb.setChecked(False)
+        app.processEvents()
+        re_ok2 = pump_until(
+            app,
+            lambda: (dlg_pub._publish_preview_thread is None
+                     and not dlg_pub._publish_preview_error),
+            12.0)
+        check(re_ok2 and dlg_pub.generate_btn.isEnabled(),
+              "关闭平台叠加层后预览仍可渲染, 生成按钮不受影响")
+        dlg_pub.close()
+        dlg_pub.deleteLater()
+        pump(app, 100)
+
+        # 预览渲染异常: 只做局部提示, 不得阻塞生成/保存或弹模态框
+        orig_renderer = svd.publish_preview_render
+        try:
+            def _boom_preview(*_a, **_kw):
+                raise RuntimeError("preview boom")
+
+            svd.publish_preview_render = _boom_preview
+            msg.clear()
+            dlg_pf = ShareVideoDialog(lib, None, [ids["good"]])
+            dlg_pf.show()
+            app.processEvents()
+            check(wait_check(app, dlg_pf), "预览失败用例: 后台解码检查完成")
+            failed_seen = pump_until(
+                app,
+                lambda: (dlg_pf.publish_error_label.isVisibleTo(dlg_pf)
+                         and "预览生成失败"
+                         in dlg_pf.publish_error_label.text()
+                         and dlg_pf._publish_preview_thread is None),
+                12.0)
+            check(failed_seen
+                  and "不影响生成/保存"
+                  in dlg_pf.publish_error_label.text()
+                  and "RuntimeError"
+                  in dlg_pf.publish_error_label.text(),
+                  f"预览渲染异常→局部错误提示 («"
+                  f"{dlg_pf.publish_error_label.text()}»)")
+            check(dlg_pf.generate_btn.isEnabled()
+                  and not dlg_pf._encoding and not dlg_pf._terminal
+                  and not dlg_pf.error_label.isVisibleTo(dlg_pf)
+                  and not msg.warnings
+                  and dlg_pf._video_path is None,
+                  "预览失败不阻塞生成/保存: 生成按钮可用, 无模态框, "
+                  "主错误标签未占用")
+            dlg_pf.close()
+            dlg_pf.deleteLater()
+            pump(app, 100)
+        finally:
+            svd.publish_preview_render = orig_renderer
+
+        # ==================================================================
         print("\n[2b] 实际 Pillow 解码验证: 不存在/损坏/混合/全损坏/GUI 响应")
         # ==================================================================
         skip_text_1 = ("已跳过 1 张素材（视频 / RAW / 无法读取），"
@@ -1047,6 +1149,11 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
             bad = zh_residue(texts)
             check(not bad,
                   f"ShareVideoDialog 英文文案无中文残留 (残留={bad[:4]})")
+            check("initial reference" in dlg_en.overlay_cb.text().lower()
+                  and "not platform-verified"
+                  in dlg_en.publish_note_label.text().lower(),
+                  f"导出前预览英文文案(叠加层/未验证说明) («"
+                  f"{dlg_en.overlay_cb.text()}»)")
             check("Skipped 2 items" in dlg_en.material_label.text()
                   and "Checking materials" == dlg_en.stage_label.text(),
                   f"英文素材/阶段文案 («{dlg_en.material_label.text()}» / "
