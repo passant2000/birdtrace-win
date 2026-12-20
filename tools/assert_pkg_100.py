@@ -161,7 +161,7 @@ def symbols(code):
 # 版本
 v = code_of("app.version")
 syms = symbols(v) if v else set()
-check("版本=1.0.0-rc.2", "1.0.0-rc.2" in syms)
+check("版本=1.0.0-rc.3", "1.0.0-rc.3" in syms)
 
 # SP引擎
 e = code_of("app.ai.sp_engine")
