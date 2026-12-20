@@ -37,7 +37,7 @@
 """
 from __future__ import annotations
 
-from .dup_rules import resolve_keep
+from .dup_rules import group_scope_ids, resolve_keep, suggest_key
 
 # keep 写入原因: 完全相同组=最早导入 / 画面相似组=星级>美学>拍摄时间
 REASON_EXACT_KEEP = "exact_earliest"
@@ -146,6 +146,19 @@ def plan_auto_cull(cands: dict, groups: list) -> dict:
         # (keep_out_of_scope, 范围外照片只作比较上下文, 不可修改/不自动处置)。
         kp_raw, kst = resolve_keep(
             g, pick_of=lambda p, _r=rows, _c=cands: _pick_of(p, _r, _c))
+        if kst == "keep_out_of_scope":
+            # 2026-12-20: 建议保留那张在**本次操作范围**(过片/日期范围)之外时,
+            # 仍在范围内候选里按同一建议排序键改选「范围内最佳」作建议保留
+            # (范围外照片只作比较上下文、绝不被修改); 范围内没有可保留候选
+            # 才转人工(WHY_KEEP_OUT_OF_SCOPE)。
+            scope = group_scope_ids(g)
+            in_scope = [p for p in ids
+                        if p in scope and p in rows
+                        and _pick_of(p, rows, cands) != "reject"]
+            if in_scope:
+                kp_raw = min(in_scope,
+                             key=lambda p: suggest_key(rows, kind, p))
+                kst = "ok"
         if kst == "keep_out_of_scope":
             manual.append({"ids": list(ids),
                            "why": WHY_KEEP_OUT_OF_SCOPE})

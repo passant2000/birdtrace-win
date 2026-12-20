@@ -13,8 +13,9 @@
   · 中心锚点约 2% 缓慢缩放，缓入缓出（smoothstep ease-in-out）；
   · 相邻照片交叉淡化 0.35s（前淡出后淡入 alpha 混合），无黑帧；
   · 照片 1-5 张单张 2.8s、6-12 张 2.2s、13+ 张 1.8s；片头 1.5s（标题 +
-    最多 3 个主要鸟种 + 有有效 taken_at 时显示日期范围）；片尾 1.8s
-    （assets/brand/logo.png，缺失用 sharecard._draw_bird_logo 矢量鸟兜底）；
+    最多 3 个主要鸟种 + 有有效 taken_at 时显示日期范围）；片尾 3.0s
+    （摄影作品署名卡：标题/创作者/版权 + 右下官方 logo 品牌区，
+    assets/brand/logo.png，缺失用 sharecard._draw_bird_logo 矢量鸟兜底）；
   · 照片字幕（V3 三行左下版式）：有可靠鸟种(species_displayable=True)时
     显示 cn，有有效 taken_at 拍摄日期(YYYY-MM-DD)时显示日期，两者都有时
     以「 · 」连接(如「普通翠鸟 · 2026-05-01」)；第三行鸟点来自
@@ -77,7 +78,7 @@ HEIGHT = 1920
 FPS = 30
 
 INTRO_SECONDS = 1.5
-OUTRO_SECONDS = 1.8
+OUTRO_SECONDS = 3.0
 TRANSITION_SECONDS = 0.35
 ZOOM_FACTOR = 0.02             # 约 2% 缓慢缩放
 BG_BLUR_RADIUS = 60.0          # 照片页背景高斯模糊半径(1080x1920 物理 px)
@@ -111,9 +112,10 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 #     遮挡区域，或用 load_safe_zone_templates_file(...) 从 JSON 载入模板。
 #   · 安全区坐标是 0..1 归一化比例，换算像素矩形时必须按实际导出画布宽高
 #     计算（见 SafeZoneTemplate.forbidden_rects），不能写死 1080x1920。
-#   · 成片字幕布局只避让下方两块(bottom_left/bottom)与鸟体/眼点保护区
-#     （见 caption_forbidden_rects；只移动字幕，绝不移动/裁切鸟的原始画面）；
-#     top/right 仍参与预览叠加层/安全区参考线，不写入成片。
+#   · 成片字幕固定显示在左下：底边 = 下方遮挡区(bottom_left/bottom)最小
+#     上沿 - 12px 留白（见 caption_forbidden_rects），不再自动上移避让主体，
+#     绝不移动/裁切鸟的原始画面；top/right 仍参与预览叠加层/安全区参考线，
+#     不写入成片。
 SAFE_ZONE_STATUS_INITIAL = "initial_reference"
 SAFE_ZONE_NOTE = t(
     "初始参考、未经平台验证（非官方规范）",
@@ -476,7 +478,7 @@ class FramePlan:
 def build_timeline(n_photos: int) -> Timeline:
     """按冻结规格计算时间轴(秒 + 总帧数四舍五入)。
 
-    总时长 = 片头 1.5 + 照片总时长 - 转场重叠 (n-1)*0.35 + 片尾 1.8。
+    总时长 = 片头 1.5 + 照片总时长 - 转场重叠 (n-1)*0.35 + 片尾 3.0。
     单张照片无照片间转场(不扣重叠)。
     """
     n = int(n_photos)
@@ -639,6 +641,38 @@ def intro_content(materials: list[dict], top_species: list[dict] | None = None,
         "title": str(title or DEFAULT_TITLE),
         "species": top_species_names(top_species, 3),
         "date_range": date_range_text(materials),
+    }
+
+
+OUTRO_BRAND = "BirdTrace"
+
+
+def outro_credit_from_cp(cp: dict | None) -> dict:
+    """版权单源(settings.copyright_defaults) → 片尾署名/版权说明 (纯函数)。
+
+    creator = cp["creator"]；
+    copyright_text = 依次第一个非空: copyright_notice → copyright_owner →
+    credit_line；没有就空。不硬编码任何创作者信息。
+    """
+    data = cp if isinstance(cp, dict) else {}
+    creator = str(data.get("creator") or "").strip()
+    copyright_text = ""
+    for key in ("copyright_notice", "copyright_owner", "credit_line"):
+        v = str(data.get(key) or "").strip()
+        if v:
+            copyright_text = v
+            break
+    return {"creator": creator, "copyright_text": copyright_text}
+
+
+def outro_content(title: str | None = None, creator: str = "",
+                  copyright_text: str = "") -> dict:
+    """片尾署名卡展示内容(纯数据, 仅四字段, 不含宣传文案/二维码/元数据)。"""
+    return {
+        "title": str(title or DEFAULT_TITLE),
+        "creator": str(creator or "").strip(),
+        "copyright_text": str(copyright_text or "").strip(),
+        "brand": OUTRO_BRAND,
     }
 
 
@@ -808,8 +842,7 @@ CAPTION_SPECIES_H = 66.0
 CAPTION_DATE_H = 44.0
 CAPTION_SPOT_H = 44.0
 CAPTION_LINE_GAP = 4.0
-CAPTION_SAFE_GAP_PX = 16.0       # 字幕块与禁止区之间的候选留白
-CAPTION_PREFER_GAP_PX = 12.0     # 候选优选时额外偏好留白(非硬约束)
+CAPTION_BOTTOM_GAP_PX = 12.0     # 字幕块底边与下方遮挡区上沿的固定留白
 
 
 def _caption_metrics(text: str, spot: str = "") -> tuple[str, str, str, float]:
@@ -843,126 +876,22 @@ def _caption_block_rect(top: float, block_h: float,
     return (x1, float(top), x2, float(top) + float(block_h))
 
 
-def _default_caption_top(block_h: float,
-                         photo_rect: tuple[int, int, int, int] | None,
-                         height: int = HEIGHT
-                         ) -> tuple[float, float, float]:
-    """默认字幕 top(照片下留白带居中 / 满幅回落底部) + 前景底/留白带高。"""
-    fg_bottom = float(height)
-    if photo_rect is not None:
-        fg_bottom = float(photo_rect[1] + photo_rect[3])
-    band_h = float(height) - fg_bottom
-    if band_h >= block_h + 48.0:
-        top = fg_bottom + (band_h - block_h) / 2.0
-    else:
-        top = float(height) - 86.0 - block_h
-    return max(0.0, top), fg_bottom, band_h
+def _fixed_caption_top(block_h: float,
+                       forbidden_rects: list[tuple[float, float, float, float]]
+                       | None = None,
+                       height: int = HEIGHT) -> float:
+    """固定左下字幕 top: 下方遮挡区最小上沿 - 留白 - 块高。
 
-
-def _expand_forbidden(rects: list[tuple[float, float, float, float]],
-                      gap: float, width: int, height: int
-                      ) -> list[tuple[float, float, float, float]]:
-    out = []
-    for (x1, y1, x2, y2) in rects:
-        out.append((max(0.0, x1 - gap), max(0.0, y1 - gap),
-                    min(float(width), x2 + gap),
-                    min(float(height), y2 + gap)))
-    return out
-
-
-def _caption_candidates(default_top: float, block_h: float,
-                        fg_bottom: float, band_h: float,
-                        forbidden: list[tuple[float, float, float, float]],
-                        subject: list[tuple[float, float, float, float]],
-                        *, width: int = WIDTH, height: int = HEIGHT
-                        ) -> list[float]:
-    """字幕块候选 top 位置（同时考虑安全区与主体保护边界 + 网格兜底）。"""
-    cands: list[float] = []
-    max_top = max(0.0, float(height) - block_h)
-
-    def add(top: float) -> None:
-        top_v = float(top)
-        if top_v < -1e-6 or top_v > max_top + 1e-6:
-            return
-        top_v = max(0.0, min(max_top, top_v))
-        if any(abs(top_v - c) < 1e-6 for c in cands):
-            return
-        cands.append(top_v)
-
-    add(default_top)
-    add(float(height) - 36.0 - block_h)
-    if band_h >= block_h + 48.0:
-        add(max(fg_bottom + 24.0, 24.0))
-    for (_x1, y1, _x2, y2) in subject:
-        add(y1 - 20.0 - block_h)       # 主体上方
-        add(y2 + 16.0)                 # 主体下方
-    add(84.0)
-    add(140.0)
-    for (_x1, y1, _x2, y2) in list(forbidden) + list(subject):
-        add(y1 - CAPTION_SAFE_GAP_PX - block_h)   # 禁止区上方(留白)
-        add(y2 + CAPTION_SAFE_GAP_PX)             # 禁止区下方(留白)
-        add(y1 - block_h)                         # 禁止区上方(贴边)
-        add(y2)                                   # 禁止区下方(贴边)
-    # 网格兜底: 覆盖由多个禁止区组合产生的任意剩余空隙
-    steps = int(max_top // 8.0)
-    for i in range(steps + 1):
-        add(i * 8.0)
-    add(max_top)
-    if not cands:
-        cands.append(max(0.0, min(max_top, float(default_top))))
-    return cands
-
-
-def _choose_caption_top(default_top: float, block_h: float, fg_bottom: float,
-                        band_h: float,
-                        forbidden: list[tuple[float, float, float, float]],
-                        subject: list[tuple[float, float, float, float]],
-                        *, width: int = WIDTH, height: int = HEIGHT
-                        ) -> tuple[float, bool, float, float]:
-    """选择字幕 top：同时避开安全区禁止矩形与主体保护区。
-
-    返回 (chosen_top, manual_adjust, safe_zone_overlap_area,
-    subject_overlap_area)。优先选与默认位置最接近、且与禁止区无交集的
-    候选；都无合法位置时取重叠面积最小者并标记 manual_adjust=True
-    （由上层提示用户人工调整；绝不移动/裁切鸟的原始画面）。
+    不做候选搜索/自动上移；极端情况(块高过大或遮挡区上沿过低) clamp
+    到 [0, height - block_h]。下方遮挡区为空时以画面底为遮挡上沿。
     """
-    all_rects = list(forbidden or []) + list(subject or [])
-    if not all_rects:
-        return float(default_top), False, 0.0, 0.0
-    cands = _caption_candidates(default_top, block_h, fg_bottom, band_h,
-                                list(forbidden or []), list(subject or []),
-                                width=width, height=height)
-
-    def block_rect(top: float) -> tuple[float, float, float, float]:
-        return _caption_block_rect(top, block_h, width)
-
-    def hit_any(top: float, rects: list[tuple[float, float, float, float]]) -> bool:
-        b = block_rect(top)
-        return any(_rect_intersects(b, r) for r in rects)
-
-    def overlap_areas(top: float) -> tuple[float, float]:
-        b = block_rect(top)
-        safe = sum(_rect_intersection_area(b, r) for r in (forbidden or []))
-        subj = sum(_rect_intersection_area(b, r) for r in (subject or []))
-        return safe, subj
-
-    clean = [top for top in cands if not hit_any(top, all_rects)]
-    if clean:
-        expanded = _expand_forbidden(all_rects, CAPTION_PREFER_GAP_PX,
-                                     width, height)
-        preferred = [top for top in clean if not hit_any(top, expanded)]
-        pool = preferred or clean
-        best = min(pool, key=lambda top: (abs(top - float(default_top)), top))
-        return float(best), False, 0.0, 0.0
-
-    def fallback_score(top: float) -> tuple:
-        safe, subj = overlap_areas(top)
-        return (safe + subj, safe, subj,
-                abs(top - float(default_top)), top)
-
-    best = min(cands, key=fallback_score)
-    safe_area, subj_area = overlap_areas(best)
-    return float(best), True, float(safe_area), float(subj_area)
+    occ_top = float(height)
+    for r in (forbidden_rects or []):
+        if r is not None:
+            occ_top = min(occ_top, float(r[1]))
+    max_top = max(0.0, float(height) - float(block_h))
+    top = occ_top - CAPTION_BOTTOM_GAP_PX - float(block_h)
+    return max(0.0, min(max_top, top))
 
 
 @dataclass(frozen=True)
@@ -1030,7 +959,10 @@ def compute_caption_layout(
         width: int = WIDTH,
         height: int = HEIGHT,
         spot: str = "") -> CaptionLayout:
-    """单张照片字幕布局: 候选同时避开下方遮挡区与鸟框/眼点保护区。"""
+    """单张照片字幕布局: 固定左下(下方遮挡区上沿 - 12 - 块高)。
+
+    不再做候选搜索/自动上移；鸟框/眼点数据(subject_rects)仅记录不强制定位。
+    """
     forbidden = [tuple(float(k) for k in r)  # type: ignore[misc]
                  for r in (forbidden_rects or []) if r is not None]
     species, day, spot_txt, block_h = _caption_metrics(
@@ -1041,23 +973,21 @@ def compute_caption_layout(
             block_h=0.0, block_top=0.0, block_rect=None, default_top=0.0,
             moved=False, moved_up=False, manual_adjust=False,
             forbidden_rects=tuple(forbidden), subject_rects=(), spot="")
-    default_top, fg_bottom, band_h = _default_caption_top(
-        block_h, photo_rect, height)
+    chosen = _fixed_caption_top(block_h, forbidden, height=height)
     subject = [tuple(float(k) for k in r)  # type: ignore[misc]
                for r in subject_protected_rects(material, photo_rect,
                                                 img_w, img_h)]
-    chosen, manual, safe_ov, subj_ov = _choose_caption_top(
-        default_top, block_h, fg_bottom, band_h, forbidden, subject,
-        width=width, height=height)
     block_rect = _caption_block_rect(chosen, block_h, width)
+    safe_ov = sum(_rect_intersection_area(block_rect, r) for r in forbidden)
+    subj_ov = sum(_rect_intersection_area(block_rect, r) for r in subject)
     return CaptionLayout(
         photo_index=int(photo_index), text=str(text or ""),
         species=species, day=day, block_h=float(block_h),
         block_top=float(chosen), block_rect=block_rect,
-        default_top=float(default_top),
-        moved=abs(float(chosen) - float(default_top)) > 1e-6,
-        moved_up=float(chosen) < float(default_top) - 1e-6,
-        manual_adjust=bool(manual),
+        default_top=float(chosen),
+        moved=False,
+        moved_up=False,
+        manual_adjust=False,
         forbidden_rects=tuple(forbidden),
         subject_rects=tuple(subject),
         safe_zone_overlap_area=float(safe_ov),
@@ -1408,42 +1338,13 @@ def _draw_text_shadowed(p: QPainter, rect: QRectF, flags, text: str,
     p.drawText(rect, flags, text)
 
 
-def _paint_localized_caption_gradient(
-        p: QPainter, block_top: float, block_h: float,
-        protected: list[tuple[float, float, float, float]]) -> None:
-    """字幕上移时的局部深色渐变: 围绕文字块起雾/收暗, 不压暗整段底图。"""
-    g_top = max(0.0, block_top - 200.0)
-    g_bot = min(float(HEIGHT), block_top + block_h + 160.0)
-    for (_px1, py1, _px2, py2) in protected:
-        if py1 >= block_top + block_h - 1.0:
-            g_bot = min(g_bot, py1 - 8.0)
-        if py2 <= block_top + 1.0:
-            g_top = max(g_top, py2 + 8.0)
-    if g_bot <= g_top + 1.0:
-        return
-    span = g_bot - g_top
-    t0 = _clamp01((block_top - g_top) / span)
-    t1 = _clamp01((block_top + block_h - g_top) / span)
-    if t1 < t0:
-        t0, t1 = t1, t0
-    grad = QLinearGradient(0.0, g_top, 0.0, g_bot)
-    if t0 <= 1e-4:
-        grad.setColorAt(0.0, QColor(14, 14, 11, 120))
-    else:
-        grad.setColorAt(0.0, QColor(14, 14, 11, 0))
-        grad.setColorAt(t0, QColor(14, 14, 11, 120))
-    grad.setColorAt(min(0.999, max(t1, t0 + 1e-4)),
-                    QColor(14, 14, 11, 150))
-    grad.setColorAt(1.0, QColor(14, 14, 11, 0))
-    p.fillRect(QRectF(0.0, g_top, float(WIDTH), g_bot - g_top), QBrush(grad))
-
-
 class FrameComposer:
     """按帧合成分享视频画面(纯合成, 不涉及编码/线程)。
 
     · materials: lib.share_video_materials 的行(dict)列表;
     · top_species: lib.share_video_top_species 的行(dict)列表(可为 None/[]);
     · theme: "light"(默认, 米白底) / "dark"(深底), 品牌色沿用 sharecard.THEMES;
+    · creator/copyright_text: 片尾署名卡内容(来自版权单源, 可为空);
     · logo_path: 仅测试/覆盖用; None 时用 assets/brand/logo.png, 缺失走矢量鸟;
     · safe_zone_template: 平台安全区模板(默认内置初始参考模板, 未经平台验证);
       模板下方两块(bottom_left+bottom)转成实际画布像素 forbidden_rects
@@ -1458,13 +1359,17 @@ class FrameComposer:
                  theme: str = "light",
                  logo_path: str | Path | None = None,
                  safe_zone_template: SafeZoneTemplate | str | None = None,
-                 layout_plan: CaptionLayoutPlan | None = None):
+                 layout_plan: CaptionLayoutPlan | None = None,
+                 creator: str = "",
+                 copyright_text: str = ""):
         mats = [dict(m or {}) for m in (materials or [])]
         if not mats:
             raise ValueError("分享视频至少需要 1 张照片素材")  # i18n:ok
         self.materials: list[dict] = mats
         self.top_species: list[dict] = [dict(s or {}) for s in (top_species or [])]
         self.title = str(title or DEFAULT_TITLE)
+        self.creator = str(creator or "").strip()
+        self.copyright_text = str(copyright_text or "").strip()
         self.theme_name = theme if theme in THEMES else "light"
         self.theme = THEMES[self.theme_name]
         self.logo_path = logo_path
@@ -1565,14 +1470,14 @@ class FrameComposer:
         return entry
 
     def _draw_caption(self, p: QPainter, layout: CaptionLayout) -> None:
-        """照片页轻量信息排版: 构图感知的软渐变 + 左下三行轻文字。
+        """照片页轻量信息排版: 底部柔和渐变 + 左下固定三行轻文字。
 
         · 鸟种 48px(600)、日期 30px(400)、鸟点 30px(400) 低对比次级色,
           行间 gap 4, 橄榄细竖条呼应品牌(底端随最后一行);
-        · 字幕位置来自 CaptionLayout: 避开下方平台遮挡区(bottom_left/bottom)
-          与鸟体/眼点保护区; 无合法位置时已标记 manual_adjust 由上层提示
-          人工调整; 任何情况下都不移动/裁切鸟的原始画面;
-        · 深色渐变锚定在信息块周围并平滑收边, 保留原色;
+        · 字幕位置来自 CaptionLayout: 永远固定左下(下方遮挡区上沿 -
+          12 - 块高), 不因鸟体/眼点移动; 任何情况下都不移动/裁切鸟的原始画面;
+        · 一律从 block_top-280 起到底部的柔和深色渐变(demo 同款),
+          不做局部底纹带;
         · 数据: species/date 来自 caption_text(), spot 来自
           caption_spot_text(); 三行都为空时不画。
         """
@@ -1594,36 +1499,21 @@ class FrameComposer:
         block_h = layout.block_h
         block_top = layout.block_top
 
-        if layout.moved:
-            # 字幕离开默认位置时改用局部渐变(围绕字幕块), 避免压暗整段底图;
-            # 同时避开安全区/主体保护区, 防止渐变覆盖受保护画面。
-            _paint_localized_caption_gradient(
-                p, block_top, block_h, list(layout.all_forbidden_rects))
-        else:
-            # 深色渐变锚定在信息块附近: 0 → 文字顶部柔和起雾 → 底部收暗;
-            # 不再用整条固定高度的字幕条遮罩。
-            grad_top = max(0.0, block_top - 280.0)
-            prot = list(layout.subject_rects)
-            if prot:
-                # 主体位于字幕上方时, 尽量让渐变从主体下缘之后才开始
-                subj_bottom = 0.0
-                for (_px1, py1, _px2, py2) in prot:
-                    if py2 <= block_top + 1.0:
-                        subj_bottom = max(subj_bottom, py2)
-                if subj_bottom > grad_top:
-                    grad_top = min(block_top, subj_bottom + 8.0)
-            grad_span = max(1.0, float(HEIGHT) - grad_top)
-            t_top = _clamp01((block_top - grad_top) / grad_span)
-            t_bot = min(0.999, max(t_top + 0.01,
-                                   (block_top + block_h - grad_top) / grad_span))
-            grad = QLinearGradient(0.0, grad_top, 0.0, float(HEIGHT))
-            grad.setColorAt(0.0, QColor(14, 14, 11, 0))
-            grad.setColorAt(t_top, QColor(14, 14, 11, 94))
-            grad.setColorAt(t_bot, QColor(14, 14, 11, 150))
-            grad.setColorAt(1.0, QColor(14, 14, 11, 176))
-            p.fillRect(QRectF(0.0, grad_top, float(WIDTH),
-                              float(HEIGHT) - grad_top),
-                       QBrush(grad))
+        # 底部柔和渐变(与 demo 同款): 0 → 文字顶部柔和起雾 → 底部收暗;
+        # 一律使用此渐变, 不再做只在文字块周围的局部底纹带。
+        grad_top = max(0.0, block_top - 280.0)
+        grad_span = max(1.0, float(HEIGHT) - grad_top)
+        t_top = _clamp01((block_top - grad_top) / grad_span)
+        t_bot = min(0.999, max(t_top + 0.01,
+                               (block_top + block_h - grad_top) / grad_span))
+        grad = QLinearGradient(0.0, grad_top, 0.0, float(HEIGHT))
+        grad.setColorAt(0.0, QColor(14, 14, 11, 0))
+        grad.setColorAt(t_top, QColor(14, 14, 11, 94))
+        grad.setColorAt(t_bot, QColor(14, 14, 11, 150))
+        grad.setColorAt(1.0, QColor(14, 14, 11, 176))
+        p.fillRect(QRectF(0.0, grad_top, float(WIDTH),
+                          float(HEIGHT) - grad_top),
+                   QBrush(grad))
 
         y_cursor = block_top
         species_rect: QRectF | None = None
@@ -1835,13 +1725,17 @@ class FrameComposer:
         return self._logo if self._logo is not None else QImage()
 
     def _render_outro_new(self) -> QImage:
-        """片尾: 最后一张照片的柔焦暗化背景 + 整体上移的品牌组合。
+        """片尾摄影作品署名卡: 柔焦暗化照片背景 + 左侧署名区 + 右下品牌区。
 
-        · 背景用 soft=True 的整幅强化模糊 + 更深暗化, 消除清晰矩形与
-          鸟类主体细节干扰;
-        · logo(原尺寸 260px, 不放大) + BirdTrace + 收尾线作为一组垂直
-          排布, 整体放在上三分之一(组内间距收紧, 平面无阴影), 避开
-          背景照片中央鸟类主体。
+        · 背景: 最后一张照片 _prepare_base_image(soft=True) + 柔和深色
+          透明层(保证文字可读, 不使用大色块);
+        · 左侧信息区(1080x1920 基准, 边距约 80, 按实际分辨率等比缩放):
+          视频标题(self.title, ~86px 浅色平面字) → 橄榄短装饰线 →
+          创作者(52px/600) → 版权说明(28px 次级色); 空字段不显示、
+          不留空标签, 布局自动收紧(都无则仅标题);
+        · 右下品牌区: 官方 logo(_load_logo_image, 高约 48px) + BirdTrace
+          (~32px/600 浅色) 横向排列, 右/下边距约 80/96, 克制不抢主体;
+        · 禁止宣传文案/二维码/无关装饰/重复元数据。
         """
         tc = self.theme
         last_path = str(self.materials[-1].get("path") or "")
@@ -1857,7 +1751,7 @@ class FrameComposer:
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         p.drawImage(0, 0, base)
 
-        # 暗化遮罩: 比 V2 更沉静, 压低背景细节; 保留照片色调/层次
+        # 柔和深色透明层: 压低背景细节保证文字可读, 保留照片色调/层次
         p.fillRect(QRectF(0, 0, WIDTH, HEIGHT), QColor(18, 18, 14, 160))
         grad = QLinearGradient(0.0, 0.0, 0.0, float(HEIGHT))
         grad.setColorAt(0.0, QColor(18, 18, 14, 28))
@@ -1865,46 +1759,114 @@ class FrameComposer:
         grad.setColorAt(1.0, QColor(18, 18, 14, 70))
         p.fillRect(QRectF(0, 0, WIDTH, HEIGHT), QBrush(grad))
 
-        cx = WIDTH / 2.0
+        content = outro_content(self.title, self.creator,
+                                self.copyright_text)
+        title = content["title"]
+        creator = content["creator"]
+        copyright_txt = content["copyright_text"]
+        brand = content["brand"]
+
+        scale = min(float(WIDTH) / 1080.0, float(HEIGHT) / 1920.0)
         cream = _on_photo_text_color(self.theme_name, tc)
+        secondary = _tone_color(cream, 0.26)
         accent = QColor(tc["pinyin"])
+        margin_x = 80.0 * scale
+        max_w = float(WIDTH) - margin_x * 2.0
 
-        # 品牌整体组合: logo(原尺寸) → 品牌名 → 收尾线, 位于上三分之一
-        lockup_top = 410.0
-        logo_h = 260.0
-        gap_logo_name = 28.0
-        brand_h = 142.0
-        brand_top = lockup_top + logo_h + gap_logo_name
-        line_y = brand_top + brand_h + 26.0
+        # ---- 左侧信息区: 标题 → 短装饰线 → 创作者 → 版权说明 ----
+        y = 1120.0 * scale
+        title_rect_h = 116.0 * scale
+        title_size = _fit_font_size(
+            title, max(1, int(round(86.0 * scale))),
+            max(1, int(round(56.0 * scale))), 700, max_w)
+        p.setFont(_font(title_size, 700))
+        fm = p.fontMetrics()
+        title_disp = title
+        if fm.horizontalAdvance(title_disp) > max_w:
+            title_disp = fm.elidedText(
+                title_disp, Qt.TextElideMode.ElideRight, int(max_w))
+        _draw_text_flat(
+            p, QRectF(margin_x, y, max_w, title_rect_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            title_disp, cream)
+        y += title_rect_h + 10.0 * scale
 
+        # 橄榄短装饰线(参考片头短横线)
+        line_w = 84.0 * scale
+        line_h = 6.0 * scale
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(accent)
+        p.drawRoundedRect(
+            QRectF(margin_x, y, line_w, line_h), line_h / 2.0, line_h / 2.0)
+        y += line_h + 34.0 * scale
+
+        if creator:
+            creator_size = max(1, int(round(52.0 * scale)))
+            creator_h = 70.0 * scale
+            p.setFont(_font(creator_size, 600))
+            fm = p.fontMetrics()
+            creator_disp = creator
+            if fm.horizontalAdvance(creator_disp) > max_w:
+                creator_disp = fm.elidedText(
+                    creator_disp, Qt.TextElideMode.ElideRight, int(max_w))
+            _draw_text_flat(
+                p, QRectF(margin_x, y, max_w, creator_h),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                creator_disp, cream)
+            y += creator_h + 8.0 * scale
+
+        if copyright_txt:
+            cp_size = max(1, int(round(28.0 * scale)))
+            cp_h = 40.0 * scale
+            p.setFont(_font(cp_size, 400))
+            fm = p.fontMetrics()
+            cp_disp = copyright_txt
+            if fm.horizontalAdvance(cp_disp) > max_w:
+                cp_disp = fm.elidedText(
+                    cp_disp, Qt.TextElideMode.ElideRight, int(max_w))
+            _draw_text_flat(
+                p, QRectF(margin_x, y, max_w, cp_h),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                cp_disp, secondary)
+
+        # ---- 右下品牌区: 官方 logo + BirdTrace 横向排列, 贴近右下 ----
+        logo_h = max(1, int(round(48.0 * scale)))
         logo = self._load_logo_image()
         if not logo.isNull():
-            target_h = int(logo_h)
-            target_w = max(1, int(round(
-                logo.width() * target_h / max(1, logo.height()))))
-            scaled = logo.scaled(target_w, target_h,
+            logo_w = max(1, int(round(
+                logo.width() * logo_h / max(1, logo.height()))))
+        else:
+            logo_w = logo_h
+
+        brand_size = max(1, int(round(32.0 * scale)))
+        p.setFont(_font(brand_size, 600))
+        fm = p.fontMetrics()
+        brand_tw = float(fm.horizontalAdvance(brand))
+        brand_text_h = float(fm.height())
+        brand_gap = 16.0 * scale
+        block_h = max(float(logo_h), brand_text_h)
+        brand_right = float(WIDTH) - 80.0 * scale
+        brand_bottom = float(HEIGHT) - 96.0 * scale
+        block_top = brand_bottom - block_h
+        text_rect = QRectF(brand_right - brand_tw - 1.0, block_top,
+                           brand_tw + 2.0, block_h)
+        logo_x = int(round(brand_right - brand_tw - brand_gap - logo_w))
+        logo_y = int(round(block_top + (block_h - logo_h) / 2.0))
+
+        if not logo.isNull():
+            scaled = logo.scaled(logo_w, logo_h,
                                  Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation)
-            lx = int((WIDTH - scaled.width()) / 2)
-            p.drawImage(lx, int(lockup_top), scaled)
+            p.drawImage(logo_x, logo_y, scaled)
         else:
-            # 复用 sharecard 矢量鸟兜底(蓝背橙腹/橄榄枝), 与 PNG 同槽位
-            s = logo_h
-            bottom_y = lockup_top + 0.92 * s
-            right_x = cx + 0.53 * s
-            _draw_bird_logo(p, right_x, bottom_y, s)
+            # 官方 logo 缺失时兜底: sharecard 矢量鸟(同槽位)
+            s_fb = float(logo_h) * 0.96
+            _draw_bird_logo(p, logo_x + logo_w, block_top + block_h, s_fb)
 
-        # BirdTrace 品牌名: 平面字, 与 logo 视觉成组(不放大/不加口号)
-        p.setFont(_font(108, 700))
         _draw_text_flat(
-            p, QRectF(0, brand_top, WIDTH, brand_h),
-            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
-            "BirdTrace", cream)
-
-        # 橄榄短横线(品牌色收尾, 与组合整体对齐)
-        p.setPen(QPen(accent, 6,
-                      Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(int(cx - 66), int(line_y), int(cx + 66), int(line_y))
+            p, text_rect,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            brand, cream)
         p.end()
         return img
 
@@ -2190,7 +2152,8 @@ def build_publish_preview(
         photo_index: int = 0, progress: float = 0.0,
         title: str | None = DEFAULT_TITLE, theme: str = "light",
         logo_path: str | Path | None = None,
-        layout_plan: CaptionLayoutPlan | None = None) -> QImage:
+        layout_plan: CaptionLayoutPlan | None = None,
+        creator: str = "", copyright_text: str = "") -> QImage:
     """生成导出前关键帧预览（成片同一合成器 + 可选平台叠加层/安全区提示）。
 
     · 与成片共用同一合成器与安全区避让规则；传入 layout_plan 时直接消费
@@ -2204,7 +2167,8 @@ def build_publish_preview(
     tpl = _resolve_safe_zone_template(template)
     with FrameComposer(mats, top_species=[], title=title, theme=theme,
                        logo_path=logo_path, safe_zone_template=tpl,
-                       layout_plan=layout_plan) as comp:
+                       layout_plan=layout_plan, creator=creator,
+                       copyright_text=copyright_text) as comp:
         img = comp.render_photo(idx, float(progress))
     if overlay:
         img = draw_platform_overlay(img, tpl)
@@ -2224,7 +2188,8 @@ class _EncodeWorker(QObject):
                  output_path: str, title: str, theme: str,
                  cancel_event: threading.Event,
                  layout_plan: CaptionLayoutPlan | None = None,
-                 safe_zone_template: SafeZoneTemplate | str | None = None):
+                 safe_zone_template: SafeZoneTemplate | str | None = None,
+                 creator: str = "", copyright_text: str = ""):
         super().__init__()
         self._materials = materials
         self._top_species = top_species
@@ -2233,6 +2198,8 @@ class _EncodeWorker(QObject):
             self._output_path.name + PART_SUFFIX)
         self._title = title
         self._theme = theme
+        self._creator = str(creator or "").strip()
+        self._copyright_text = str(copyright_text or "").strip()
         self._cancel_event = cancel_event
         self._layout_plan = layout_plan
         self._safe_zone_template = safe_zone_template
@@ -2359,7 +2326,9 @@ class _EncodeWorker(QObject):
                 self._materials, self._top_species,
                 title=self._title, theme=self._theme,
                 safe_zone_template=self._safe_zone_template,
-                layout_plan=self._layout_plan)
+                layout_plan=self._layout_plan,
+                creator=self._creator,
+                copyright_text=self._copyright_text)
             self.lifecycle["layout_plan_shared"] = bool(
                 self._layout_plan is not None)
             if self._layout_plan is not None:
@@ -3030,7 +2999,7 @@ class ShareVideoEncoder(QObject):
 
     方法:
       start(materials, output_path, top_species=None, title="鸟影集",
-            theme="light", lib=None) -> bool
+            theme="light", lib=None, creator="", copyright_text="") -> bool
       start_from_library(lib, photo_ids, output_path, ...) -> bool
       cancel() -> None
       wait(timeout_ms=10000) -> bool
@@ -3064,11 +3033,14 @@ class ShareVideoEncoder(QObject):
               theme: str = "light",
               lib=None,
               layout_plan: CaptionLayoutPlan | None = None,
-              safe_zone_template: SafeZoneTemplate | str | None = None) -> bool:
+              safe_zone_template: SafeZoneTemplate | str | None = None,
+              creator: str = "",
+              copyright_text: str = "") -> bool:
         """启动后台编码(非阻塞)。主线程只发启动, 不触碰任何媒体对象。
 
         layout_plan: 对话框预先算好的共享字幕布局计划(与预览共用同一
         实例); 不传时由 FrameComposer 按素材+安全区模板自行计算同样规则。
+        creator/copyright_text: 片尾署名卡内容(来自版权单源, 可为空)。
         """
         if self.is_running or self._thread is not None:
             self.error.emit("已有编码任务在运行")  # i18n:ok
@@ -3098,7 +3070,8 @@ class ShareVideoEncoder(QObject):
         worker = _EncodeWorker(
             mats, tops, str(output_path), title_s, theme_s,
             self._cancel_event, layout_plan=layout_plan,
-            safe_zone_template=safe_zone_template)
+            safe_zone_template=safe_zone_template,
+            creator=creator, copyright_text=copyright_text)
         worker.thread_ref = thread
         worker.main_ident = threading.get_ident()
         self.lifecycle = worker.lifecycle
@@ -3129,7 +3102,10 @@ class ShareVideoEncoder(QObject):
                            layout_plan: CaptionLayoutPlan | None = None,
                            safe_zone_template: SafeZoneTemplate | str | None = None
                            ) -> bool:
-        """直接消费阶段1数据层接口: 查素材 + 统计主要鸟种 + 启动编码。"""
+        """直接消费阶段1数据层接口: 查素材 + 统计主要鸟种 + 启动编码。
+
+        署名/版权自动复用库级版权单源 lib.copyright_defaults_get()。
+        """
         try:
             materials = lib.share_video_materials(list(photo_ids or []))
         except Exception as e:
@@ -3143,9 +3119,19 @@ class ShareVideoEncoder(QObject):
         except Exception as e:
             self.error.emit(f"主要鸟种统计失败: {e}")  # i18n:ok
             return False
+        cp = {}
+        get_cp = getattr(lib, "copyright_defaults_get", None)
+        if callable(get_cp):
+            try:
+                cp = get_cp() or {}
+            except Exception:
+                cp = {}
+        credit = outro_credit_from_cp(cp)
         return self.start(materials, output_path, top_species=top,
                           title=title, theme=theme, layout_plan=layout_plan,
-                          safe_zone_template=safe_zone_template)
+                          safe_zone_template=safe_zone_template,
+                          creator=credit["creator"],
+                          copyright_text=credit["copyright_text"])
 
     def cancel(self) -> None:
         """请求取消(线程安全): 设置事件 + 队列唤醒 worker。"""

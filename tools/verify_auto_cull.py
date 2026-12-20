@@ -368,6 +368,45 @@ def test_plan_keep_not_candidate():
           "keep 已被标保留 → 照常处理(无需写保留), similar 其余不动")
 
 
+def test_plan_keep_out_of_scope_fallback():
+    """建议保留在操作范围外(过片/日期范围之外) → 在范围内按同一排序键
+    改选「范围内最佳」作建议保留(范围外只作上下文、不被修改)。"""
+    from app.core.auto_cull import (REASON_EXACT_KEEP,
+                                     REASON_SIMILAR_KEEP, plan_auto_cull)
+
+    print("[B2b] 建议保留在操作范围外: 范围内改选最佳(不转人工)")
+    rows = {1: row(1, rating=5, aes=9.0, taken_at="2026-12-01 08:00:00"),
+            2: row(2, rating=0, aes=9.0, taken_at="2026-12-01 08:01:00"),
+            3: row(3, rating=0, aes=8.0, taken_at="2026-12-01 08:02:00"),
+            4: row(4, rating=0, aes=6.0, taken_at="2026-12-01 08:03:00")}
+    g = sim_group([1, 2, 3, 4], rows)
+    check(g["keep"] == 1, "全局建议保留=1(5星, 范围外)")
+    g["scope_ids"] = [3, 4]
+    cands = {3: cand(3, aes=8.0), 4: cand(4, aes=6.0)}
+    p = plan_auto_cull(cands, [g])
+    check(p["keep"] == {3: REASON_SIMILAR_KEEP},
+          f"范围内改选最佳作建议保留 (got {p['keep']})")
+    check(p["manual"] == [], f"范围内有候选→不转人工 (manual={p['manual']})")
+    check(written_ids(p) == {3},
+          "范围外照片不在任何写入集合(只作比较上下文)")
+
+    # exact 组: 全局 keep(最早导入)在范围外 → 范围内最早导入那张保留,
+    # 其余范围内可写候选标不要(完全相同组语义不变)
+    rows2 = {1: row(1, added_at="2026-12-01 08:00:00"),
+             2: row(2, added_at="2026-12-01 09:00:00"),
+             3: row(3, added_at="2026-12-01 10:00:00")}
+    g2 = exact_group([1, 2, 3], rows2)
+    check(g2["keep"] == 1, "exact 全局建议保留=最早导入(范围外)")
+    g2["scope_ids"] = [2, 3]
+    cands2 = {2: cand(2), 3: cand(3)}
+    p2 = plan_auto_cull(cands2, [g2])
+    check(p2["keep"] == {2: REASON_EXACT_KEEP},
+          f"exact 范围内改选最早导入保留 (got {p2['keep']})")
+    check(p2["reject"] == {3: "exact_dup"},
+          f"exact 其余范围内候选标不要 (got {p2['reject']})")
+    check(p2["manual"] == [], "exact 范围内有候选→不转人工")
+
+
 def test_plan_manual_no_scores():
     from app.core.auto_cull import WHY_NO_SCORES, plan_auto_cull
 
@@ -792,6 +831,7 @@ def main():
     test_candidate_filter()
     test_plan_exact()
     test_plan_similar()
+    test_plan_keep_out_of_scope_fallback()
     test_plan_keep_not_candidate()
     test_plan_manual_no_scores()
     test_plan_unrecognized_and_singles()

@@ -80,11 +80,20 @@ def _load_publish_preview():
         return None, None, None, str(exc)
 
 
+def _load_outro_credit():
+    try:
+        from ..core.share_video import outro_credit_from_cp
+        return outro_credit_from_cp, ""
+    except Exception as exc:        # 署名不可用不应阻塞生成/保存
+        return None, str(exc)
+
+
 QMediaPlayer, QVideoWidget, _MEDIA_IMPORT_ERROR = _load_media_classes()
 ShareVideoEncoder, _ENCODER_IMPORT_ERROR = _load_encoder_class()
 load_photo_rgb, _DECODER_IMPORT_ERROR = _load_decoder()
 (publish_preview_render, get_safe_zone_template, build_caption_layout_plan,
  _PUBLISH_PREVIEW_IMPORT_ERROR) = _load_publish_preview()
+outro_credit_from_cp, _OUTRO_CREDIT_IMPORT_ERROR = _load_outro_credit()
 
 
 class _AspectFitBox(QWidget):
@@ -516,14 +525,12 @@ class ShareVideoDialog(QDialog):
         pub.addLayout(pub_opts)
         self.publish_note_label = QLabel(t(
             "叠加层与安全区为初始参考、未经平台验证（非官方规范）；"
-            "字幕优先避开平台安全区与已有鸟框/眼点数据，绝不移动或裁切"
-            "鸟的原始画面；无安全合法位置时会提示人工调整。",
+            "照片字幕固定显示在左下角平台遮挡区上方，不因鸟类主体移动，"
+            "绝不移动或裁切鸟的原始画面。",
             "Overlay and safe zones are an initial reference, "
-            "not platform-verified (not an official spec); captions avoid "
-            "platform safe zones and existing detection boxes/eye points "
-            "where available, and never move or crop the bird itself; "
-            "when no valid position exists you are prompted to adjust "
-            "manually."))
+            "not platform-verified (not an official spec); photo captions "
+            "stay fixed at the bottom left above the platform overlay, "
+            "never moving or cropping the bird itself."))
         self.publish_note_label.setObjectName("Hint")
         self.publish_note_label.setWordWrap(True)
         pub.addWidget(self.publish_note_label)
@@ -800,23 +807,9 @@ class ShareVideoDialog(QDialog):
         return True
 
     def _update_layout_warning(self):
-        plan = self._caption_layout_plan
-        indices = plan.manual_adjust_indices if plan is not None else []
-        if not indices:
-            self.layout_warning_label.setText("")
-            self.layout_warning_label.setVisible(False)
-            return
-        n = len(indices)
-        self.layout_warning_label.setText(tn(
-            f"有 {n} 张照片的字幕无法同时避开安全区与鸟类主体，"
-            "已按最小重叠位置渲染，请人工调整或更换照片。",
-            f"Caption for {n} photo could not avoid both the safe zones and "
-            "the bird subject; placed with minimal overlap — please adjust "
-            "manually or change the photo.",
-            f"Captions for {n} photos could not avoid both the safe zones and "
-            "the bird subject; placed with minimal overlap — please adjust "
-            "manually or change the photos.", n))
-        self.layout_warning_label.setVisible(True)
+        """字幕固定左下角(无主体避让/人工调整), 该提示始终不显示。"""
+        self.layout_warning_label.setText("")
+        self.layout_warning_label.setVisible(False)
 
     # ---------- 素材检查 ----------
     def _check_materials(self):
@@ -1307,12 +1300,22 @@ class ShareVideoDialog(QDialog):
 
         if self._caption_layout_plan is None:
             self._rebuild_caption_layout_plan()
+        creator, copyright_text = "", ""
+        if outro_credit_from_cp is not None and self.lib is not None:
+            try:
+                cp = self.lib.copyright_defaults_get() or {}
+                credit = outro_credit_from_cp(cp)
+                creator = str(credit.get("creator") or "")
+                copyright_text = str(credit.get("copyright_text") or "")
+            except Exception:
+                creator, copyright_text = "", ""
         try:
             started = bool(enc.start(
                 [dict(m) for m in self._materials],
                 str(self._temp_out), lib=self.lib,
                 layout_plan=self._caption_layout_plan,
-                safe_zone_template=self._safe_zone_template))
+                safe_zone_template=self._safe_zone_template,
+                creator=creator, copyright_text=copyright_text))
         except Exception as e:
             self._on_error(str(e))
             started = False

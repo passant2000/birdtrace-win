@@ -446,9 +446,13 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
         check(_plan_e0.spot == "中国·上海·南汇魔术林"
               and abs(_plan_e0.block_h - 162.0) < 1e-6
               and _plan_e0.block_rect is not None
-              and _plan_e0.block_rect[3] <= 1600.0,
-              f"导出前预览字幕三行版式(鸟点行): spot={_plan_e0.spot!r}, "
-              f"block_h={_plan_e0.block_h}, block={_plan_e0.block_rect}")
+              and abs(_plan_e0.block_top - 1425.36) < 1e-4
+              and abs(_plan_e0.block_rect[3] - 1587.36) < 1e-4
+              and _plan_e0.block_rect[3] <= 1600.0
+              and not _plan_e0.manual_adjust and not _plan_e0.moved,
+              f"导出前预览字幕三行版式(鸟点行)固定左下: "
+              f"spot={_plan_e0.spot!r}, block_h={_plan_e0.block_h}, "
+              f"top={_plan_e0.block_top:.2f}, block={_plan_e0.block_rect}")
         check(dlg_pub.publish_card.isVisibleTo(dlg_pub)
               and dlg_pub.overlay_cb.isChecked()
               and not dlg_pub.safe_zone_cb.isChecked(),
@@ -590,7 +594,8 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
         finally:
             svd.publish_preview_render = orig_renderer
 
-        # 无合法字幕位置→对话框提示人工调整(不阻塞生成/保存)
+        # 字幕固定左下, 不再有主体避让/人工调整提示: 即使计划带
+        # manual_adjust=True 也不显示人工调整警告
         orig_builder = svd.build_caption_layout_plan
         try:
             import dataclasses as _dc
@@ -609,16 +614,13 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
             dlg_m.show()
             app.processEvents()
             check(wait_check(app, dlg_m), "人工调整提示用例: 素材检查完成")
-            pump_until(
-                app,
-                lambda: dlg_m.layout_warning_label.isVisibleTo(dlg_m),
-                3.0)
-            check(dlg_m.layout_warning_label.isVisibleTo(dlg_m)
-                  and "人工调整" in dlg_m.layout_warning_label.text()
+            pump(app, 150)
+            check(not dlg_m.layout_warning_label.isVisibleTo(dlg_m)
+                  and "人工调整" not in dlg_m.publish_note_label.text()
                   and dlg_m.generate_btn.isEnabled()
                   and dlg_m._previewing is False,
-                  f"无合法字幕位置→对话框提示人工调整 («"
-                  f"{dlg_m.layout_warning_label.text()}»)")
+                  f"字幕固定左下→即使计划带 manual_adjust 也不提示人工调整 "
+                  f"(«{dlg_m.publish_note_label.text()}»)")
             dlg_m.close()
             dlg_m.deleteLater()
             pump(app, 100)
@@ -721,9 +723,9 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               and b"ftyp" in raw_mix[:64] and b"avc1" in raw_mix,
               f"混合用例: 成片为有效 H.264 MP4 ({vp_mix}, "
               f"{len(raw_mix)} bytes)")
-        check(dlg_mix.progress.maximum() == 183
-              and dlg_mix.progress.value() == 183,
-              f"混合用例: 仅 1 张有效照片 → 183 帧 (实际 "
+        check(dlg_mix.progress.maximum() == 219
+              and dlg_mix.progress.value() == 219,
+              f"混合用例: 仅 1 张有效照片 → 219 帧 (实际 "
               f"{dlg_mix.progress.value()}/{dlg_mix.progress.maximum()})")
         dlg_mix._shutdown_playback()
         pump(app, 250)
@@ -961,7 +963,7 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               f"编码完成无错误 (finished={got['finished'][:1]}, "
               f"error={got['error'][:1]})")
         prog = got["progress"]
-        check(len(prog) >= 2 and prog[-1] == (183, 183),
+        check(len(prog) >= 2 and prog[-1] == (219, 219),
               f"progress 信号 sent/total 流转, 末次={prog[-1] if prog else None}")
         check(all(prog[i][0] <= prog[i + 1][0]
                   for i in range(len(prog) - 1)),
@@ -970,9 +972,9 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               "finished 信号携带最终输出路径")
         check(dlg.stage_label.text() == "完成",
               f"完成后阶段文字=完成 («{dlg.stage_label.text()}»)")
-        check(dlg.progress.value() == dlg.progress.maximum() == 183
+        check(dlg.progress.value() == dlg.progress.maximum() == 219
               and dlg.progress.isVisibleTo(dlg),
-              f"进度条满格 183/183 (实际 {dlg.progress.value()}/"
+              f"进度条满格 219/219 (实际 {dlg.progress.value()}/"
               f"{dlg.progress.maximum()})")
         check(not dlg.cancel_btn.isVisibleTo(dlg)
               and not dlg.generate_btn.isVisibleTo(dlg),
@@ -1028,8 +1030,8 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               f"QMediaPlayer 加载实际生成文件 ({dlg.player.source().toLocalFile() if dlg.player else None})")
 
         dur_ok = pump_until(app, lambda: dlg.player.duration() > 0, 8.0)
-        check(dur_ok and abs(dlg.player.duration() - 6100) <= 250,
-              f"预览回读时长≈6.1s (实际 {dlg.player.duration() if dlg.player else 0}ms)")
+        check(dur_ok and abs(dlg.player.duration() - 7300) <= 250,
+              f"预览回读时长≈7.3s (实际 {dlg.player.duration() if dlg.player else 0}ms)")
         if not dur_ok:
             dlg.play_btn.click()
             dur_ok = pump_until(app, lambda: dlg.player.duration() > 0, 8.0)
@@ -1283,6 +1285,8 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
         dlg_u.deleteLater()
         svd.ShareVideoEncoder = orig_enc_cls
 
+        fake_enc_holder = {}
+
         class _FakeEncoder(QObject):
             progress = Signal(int, int)
             finished = Signal(str)
@@ -1296,6 +1300,7 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
                 self.cancel_called = False
 
             def start(self, materials, output_path, **kw):
+                fake_enc_holder["start_kwargs"] = dict(kw)
                 self.error.emit("编码器错误: FormatError H.264 encoder failed")
                 self.is_running = False
                 return False
@@ -1304,27 +1309,41 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
                 self.cancel_called = True
 
         svd.ShareVideoEncoder = _FakeEncoder
-        msg.clear()
-        dlg_e = ShareVideoDialog(lib, None, [ids["good"]])
-        dlg_e.show()
-        app.processEvents()
-        check(wait_check(app, dlg_e), "error 信号用例: 后台解码检查完成")
-        dlg_e.generate_btn.click()
-        app.processEvents()
-        check(dlg_e.error_label.isVisibleTo(dlg_e)
-              and "视频编码失败" in dlg_e.error_label.text()
-              and "H.264" in dlg_e.error_label.text(),
-              f"编码器 error 信号→编码失败提示 («{dlg_e.error_label.text()}»)")
-        check(len(msg.warnings) == 1
-              and "视频编码失败" in msg.warnings[0][1],
-              f"error 信号只弹一次警告 (count={len(msg.warnings)})")
-        check(dlg_e._temp_dir is None
-              and not dlg_e._encoding
-              and dlg_e.generate_btn.isEnabled(),
-              "error 后清理临时目录/恢复生成按钮")
-        dlg_e.close()
-        dlg_e.deleteLater()
-        svd.ShareVideoEncoder = orig_enc_cls
+        cp_before = dict(lib.copyright_defaults_get() or {})
+        lib.copyright_defaults_set(
+            creator="对话框作者", copyright_notice="© 2026 对话框作者",
+            copyright_owner="对话框工作室", credit_line="摄影：对话框作者")
+        try:
+            msg.clear()
+            dlg_e = ShareVideoDialog(lib, None, [ids["good"]])
+            dlg_e.show()
+            app.processEvents()
+            check(wait_check(app, dlg_e), "error 信号用例: 后台解码检查完成")
+            dlg_e.generate_btn.click()
+            app.processEvents()
+            check(dlg_e.error_label.isVisibleTo(dlg_e)
+                  and "视频编码失败" in dlg_e.error_label.text()
+                  and "H.264" in dlg_e.error_label.text(),
+                  f"编码器 error 信号→编码失败提示 («{dlg_e.error_label.text()}»)")
+            check(len(msg.warnings) == 1
+                  and "视频编码失败" in msg.warnings[0][1],
+                  f"error 信号只弹一次警告 (count={len(msg.warnings)})")
+            _kw = fake_enc_holder.get("start_kwargs") or {}
+            check(_kw.get("creator") == "对话框作者"
+                  and _kw.get("copyright_text") == "© 2026 对话框作者",
+                  f"对话框从版权单源取 creator/copyright_text 传给 enc.start "
+                  f"(creator={_kw.get('creator')!r}, "
+                  f"copyright_text={_kw.get('copyright_text')!r})")
+            check(dlg_e._temp_dir is None
+                  and not dlg_e._encoding
+                  and dlg_e.generate_btn.isEnabled(),
+                  "error 后清理临时目录/恢复生成按钮")
+            dlg_e.close()
+            dlg_e.deleteLater()
+        finally:
+            svd.ShareVideoEncoder = orig_enc_cls
+            lib.copyright_defaults_set(**{
+                k: cp_before.get(k, "") for k in lib.CP_FIELDS})
 
         # ==================================================================
         print("\n[9] i18n: 英文模式无中文残留")

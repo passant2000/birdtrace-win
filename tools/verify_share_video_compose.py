@@ -10,11 +10,13 @@
        接缝图 contain 上下边界无水平硬分界);
     ④ 缩放随时间变化(中心锚点、约2%、缓入缓出);
     ⑤ 转场 alpha 混合(0.35s、单调淡入淡出、无黑帧、与 blend 一致);
-    ⑥ 视觉层(V3): 片头=第一张照片封面+柔和遮罩+无阴影平面标题(138px)/
-       鸟种(44px)/日期(30px)三级降调; 片尾=最后一张照片柔焦暗化背景+
-       上移的 logo/品牌名/收尾线整体组合; 照片页=轻量左下文字(鸟种48px/
-       日期30px)+构图感知软渐变(横图留白带居中/竖图回落安全区), 非大字条;
-       与照片字幕规则(可靠鸟种名 + 有效拍摄日期, 如「白鹭 · 2026-05-10」);
+    ⑥ 视觉层(V3.2): 片头=第一张照片封面+柔和遮罩+无阴影平面标题(138px)/
+       鸟种(44px)/日期(30px)三级降调; 片尾=摄影作品署名卡(最后一张照片
+       柔焦暗化背景+左侧标题/创作者/版权+右下官方 logo 品牌区, 3.0s);
+       照片页=轻量左下文字(鸟种48px/日期30px/鸟点30px)+固定左下(下方
+       遮挡区上沿-12-块高, 不因主体移动)+底部柔和渐变(block_top-280
+       到画面底), 非局部底纹带; 与照片字幕规则(可靠鸟种名 + 有效拍摄日期,
+       如「白鹭 · 2026-05-10」);
     ⑦ 编码出 H.264 MP4(独立 QThread、worker 内创建/销毁媒体对象、
        回读时长≈期望、可删除、无音轨);
     ⑧ 取消后临时文件清理(无最终文件/无 .part.mp4、线程退出);
@@ -429,43 +431,43 @@ def run(app, tmp: Path) -> None:
           and sv.photo_duration_for_count(20) == 1.8,
           "照片数 13+ → 单张 1.8s")
     check(abs(sv.INTRO_SECONDS - 1.5) < 1e-12
-          and abs(sv.OUTRO_SECONDS - 1.8) < 1e-12
+          and abs(sv.OUTRO_SECONDS - 3.0) < 1e-12
           and abs(sv.TRANSITION_SECONDS - 0.35) < 1e-12,
-          "片头 1.5s / 片尾 1.8s / 转场 0.35s 常量")
+          "片头 1.5s / 片尾 3.0s / 转场 0.35s 常量")
 
     for n, dur, expected_frames in [
-            (1, 2.8, 183), (5, 2.8, 477), (6, 2.2, 443),
-            (12, 2.2, 776), (13, 1.8, 675), (20, 1.8, 980)]:
+            (1, 2.8, 219), (5, 2.8, 513), (6, 2.2, 479),
+            (12, 2.2, 812), (13, 1.8, 711), (20, 1.8, 1016)]:
         tl = sv.build_timeline(n)
         check(tl.photo_duration == dur and tl.total_frames == expected_frames
-              and tl.intro_frames == 45 and tl.outro_frames == 54,
+              and tl.intro_frames == 45 and tl.outro_frames == 90,
               f"{n} 张: 单张 {dur}s, 总帧数 {tl.total_frames}="
               f"{expected_frames} (总时长 {tl.total_seconds:.2f}s), "
               f"片头 {tl.intro_frames} 帧 / 片尾 {tl.outro_frames} 帧")
 
     tl1 = sv.build_timeline(1)
-    check(abs(tl1.total_seconds - 6.1) < 1e-9 and tl1.total_frames == 183,
-          "1 张总时长 6.1s → 183 帧(无转场重叠)")
+    check(abs(tl1.total_seconds - 7.3) < 1e-9 and tl1.total_frames == 219,
+          "1 张总时长 7.3s → 219 帧(无转场重叠)")
     kinds1 = [sv.plan_frame(tl1, f).kind for f in range(tl1.total_frames)]
     check(kinds1.count("intro") == 45 and kinds1.count("photo") == 84
-          and kinds1.count("outro") == 54
+          and kinds1.count("outro") == 90
           and kinds1.count("transition") == 0,
-          "1 张: 片头45 + 照片84 + 片尾54, 无照片间转场")
+          "1 张: 片头45 + 照片84 + 片尾90, 无照片间转场")
     check(sv.plan_frame(tl1, 0).kind == "intro"
           and sv.plan_frame(tl1, 44).kind == "intro"
           and sv.plan_frame(tl1, 45).kind == "photo"
           and sv.plan_frame(tl1, 128).kind == "photo"
           and sv.plan_frame(tl1, 129).kind == "outro"
-          and sv.plan_frame(tl1, 182).kind == "outro",
-          "1 张帧边界: 片头 0-44 / 照片 45-128 / 片尾 129-182")
+          and sv.plan_frame(tl1, 218).kind == "outro",
+          "1 张帧边界: 片头 0-44 / 照片 45-128 / 片尾 129-218")
     check(abs(sv.plan_frame(tl1, 45).progress - 0.0) < 1e-9
           and abs(sv.plan_frame(tl1, 87).progress - 0.5) < 1e-6
           and sv.plan_frame(tl1, 128).progress > 0.98,
           "照片进度从 0 推进到 ~1")
 
     tl2 = sv.build_timeline(2)
-    check(abs(tl2.total_seconds - 8.55) < 1e-9 and tl2.total_frames == 257,
-          "2 张: 1.5+2*2.8-0.35+1.8=8.55s, 8.55*30=256.5 → 四舍五入 257 帧")
+    check(abs(tl2.total_seconds - 9.75) < 1e-9 and tl2.total_frames == 293,
+          "2 张: 1.5+2*2.8-0.35+3.0=9.75s, 9.75*30=292.5 → 四舍五入 293 帧")
     sp = tl2.photo_spans
     check(abs((sp[0].end - sp[1].start) - 0.35) < 1e-9
           and abs(sp[1].start - 3.95) < 1e-9,
@@ -484,9 +486,9 @@ def run(app, tmp: Path) -> None:
           and plans2[trans2[-1][0] + 1].photo_index == 1,
           "转场前后均为照片帧, 转场后进入照片2")
     check(sum(1 for p in plans2 if p.kind == "intro") == 45
-          and sum(1 for p in plans2 if p.kind == "outro") == 54
+          and sum(1 for p in plans2 if p.kind == "outro") == 90
           and sum(1 for p in plans2 if p.kind == "photo")
-          + len(trans2) == 257 - 45 - 54,
+          + len(trans2) == 293 - 45 - 90,
           "2 张帧分类计数自洽")
 
     # ======================================================================
@@ -511,7 +513,7 @@ def run(app, tmp: Path) -> None:
     check(frame.width() == 1080 and frame.height() == 1920,
           f"合成照片帧尺寸 {frame.width()}x{frame.height()} == 1080x1920")
     pil = qimage_to_pil(frame)
-    # 采样行避开 V3 字幕块/局部渐变影响区(其顶部约在 block_top-200)
+    # 采样行避开 V3.2 底部渐变影响区(渐变从 block_top-280 开始)
     for y, tag in ((900, "中上"), (1100, "中下")):
         left = pil.getpixel((200, y))
         right = pil.getpixel((880, y))
@@ -847,7 +849,7 @@ def run(app, tmp: Path) -> None:
           f"浅/深主题片头配色不同(差异像素 {ch}, mean {mean:.3f})")
     comp_dark.close()
 
-    # ---- 片尾 = 最后一张照片柔焦暗化背景 + 上移的整体品牌组合 ----
+    # ---- 片尾 = 摄影作品署名卡: 柔焦暗化背景 + 左侧署名 + 右下品牌区 ----
     outro_calls = []
     outro_soft = []
 
@@ -902,34 +904,152 @@ def run(app, tmp: Path) -> None:
           f"片尾最后一张照片经柔焦+暗化压暗但仍可见 "
           f"(mean {sum(stat_o.mean) / 3:.1f} vs 底图 "
           f"{sum(stat_b.mean) / 3:.1f})")
-    blue_n = count_near(pil_o, (74, 144, 217), 6)
-    orange_n = count_near(pil_o, (245, 166, 35), 6)
-    branch_n = count_near(pil_o, olive_light, 6)
-    check(blue_n > 500 and orange_n > 200 and branch_n > 100,
-          f"片尾 logo 缺失用矢量鸟兜底: 蓝背 {blue_n} / 橙腹 {orange_n} / "
-          f"橄榄枝 {branch_n} 像素")
-    brand_box = (0, 680, 1080, 880)
-    brand_cream = count_near(pil_o.crop(brand_box), cream, 6)
-    brand_bands = text_bands(pil_o, brand_box, cream, 6, 6)
-    check(brand_cream > 3000 and len(brand_bands) == 1
-          and brand_bands[0][2] >= 60,
-          f"片尾绘制浅色 BirdTrace 品牌名(像素 {brand_cream}, "
-          f"bands={brand_bands})")
-    check(len(brand_bands) == 1 and brand_bands[0][1] < 960,
-          f"片尾 logo+品牌名整体上移到上三分之一, 避开中央鸟类主体 "
-          f"(品牌带 {brand_bands})")
-    check(count_near(pil_o, olive_light, 4) > 1000,
-          "片尾橄榄收尾线/矢量枝使用品牌色")
-    comp_fb.close()
 
-    # 片尾: logo 存在分支(用临时假 logo)
-    comp_logo = sv.FrameComposer(mats[:1], top, logo_path=imgs["logo"])
-    pil_l = qimage_to_pil(comp_logo.render_outro())
-    check(near(pil_l.getpixel((540, 520)), olive_light, 4),
-          f"片尾 logo.png 存在时绘制品牌标识 {pil_l.getpixel((540, 520))}")
-    check(not near(pil_l.getpixel((5, 5)), (240, 239, 228), 20),
-          "片尾 logo 分支背景同为照片暗化(非纯色)")
-    comp_logo.close()
+    # ---- 片尾内容纯函数: 仅 title/creator/copyright_text/brand; 版权单源取名 ----
+    oc = sv.outro_content("晨光观鸟记", "张三", "© 2026 张三")
+    check(set(oc) == {"title", "creator", "copyright_text", "brand"}
+          and oc["title"] == "晨光观鸟记" and oc["creator"] == "张三"
+          and oc["copyright_text"] == "© 2026 张三"
+          and oc["brand"] == "BirdTrace",
+          f"outro_content 仅四字段(无宣传文案/二维码/元数据): {oc}")
+    oc_empty = sv.outro_content(None, "", "")
+    check(oc_empty == {"title": sv.DEFAULT_TITLE, "creator": "",
+                       "copyright_text": "", "brand": "BirdTrace"},
+          f"outro_content 空字段不硬编码创作者信息: {oc_empty}")
+    check(sv.outro_credit_from_cp({
+              "creator": " 张三 ", "copyright_notice": "© 2026 张三",
+              "copyright_owner": "张三工作室", "credit_line": "摄影：张三",
+              "rights_usage_terms": "仅个人观鸟记录"})
+          == {"creator": "张三", "copyright_text": "© 2026 张三"}
+          and sv.outro_credit_from_cp({
+              "creator": "李四", "copyright_owner": "李四工作室",
+              "credit_line": "摄影：李四"})
+          == {"creator": "李四", "copyright_text": "李四工作室"}
+          and sv.outro_credit_from_cp({
+              "creator": "王五", "credit_line": "摄影：王五"})
+          == {"creator": "王五", "copyright_text": "摄影：王五"}
+          and sv.outro_credit_from_cp({})
+          == {"creator": "", "copyright_text": ""},
+          "版权说明优先级 copyright_notice→copyright_owner→credit_line; "
+          "无字段返回空(不硬编码)")
+
+    # ---- 片尾署名卡渲染: 标题随 title 变化; 创作者/版权显示与空字段收紧 ----
+    outro_title_a = "晨光观鸟记"
+    outro_title_b = "暮色观鸟记"
+    outro_creator = "张三"
+    outro_cp = "© 2026 张三"
+    outro_mat = [mk_material(imgs["blue"], "", "", False, "", 41)]
+    comp_oa = sv.FrameComposer(
+        outro_mat, top, title=outro_title_a, creator=outro_creator,
+        copyright_text=outro_cp, logo_path=imgs["logo"])
+    comp_ob = sv.FrameComposer(
+        outro_mat, top, title=outro_title_b, creator=outro_creator,
+        copyright_text=outro_cp, logo_path=imgs["logo"])
+    comp_o_creator_only = sv.FrameComposer(
+        outro_mat, top, title=outro_title_a, creator=outro_creator,
+        copyright_text="", logo_path=imgs["logo"])
+    comp_o_cp_only = sv.FrameComposer(
+        outro_mat, top, title=outro_title_a, creator="",
+        copyright_text=outro_cp, logo_path=imgs["logo"])
+    comp_o_title_only = sv.FrameComposer(
+        outro_mat, top, title=outro_title_a, creator="",
+        copyright_text="", logo_path=imgs["logo"])
+    pil_oa = qimage_to_pil(comp_oa.render_outro())
+    pil_ob = qimage_to_pil(comp_ob.render_outro())
+    pil_oc = qimage_to_pil(comp_o_creator_only.render_outro())
+    pil_op = qimage_to_pil(comp_o_cp_only.render_outro())
+    pil_ot = qimage_to_pil(comp_o_title_only.render_outro())
+
+    outro_info_box = (0, 1080, 1080, 1450)
+    outro_secondary = tone_rgb(cream, 0.26)
+    bands_full = text_bands_multi(
+        pil_oa, outro_info_box, [cream, outro_secondary], 6, 4)
+    bands_creator_only = text_bands_multi(
+        pil_oc, outro_info_box, [cream, outro_secondary], 6, 4)
+    bands_cp_only = text_bands_multi(
+        pil_op, outro_info_box, [cream, outro_secondary], 6, 4)
+    bands_title_only = text_bands_multi(
+        pil_ot, outro_info_box, [cream, outro_secondary], 6, 4)
+    check(len(bands_full) == 3
+          and bands_full[0][2] > bands_full[1][2] > bands_full[2][2]
+          and bands_full[0][0] < bands_full[1][0] < bands_full[2][0],
+          f"片尾署名卡三层文字: 标题({bands_full[0][2] if bands_full else 0}px)"
+          f" > 创作者({bands_full[1][2] if len(bands_full) > 1 else 0}px)"
+          f" > 版权({bands_full[2][2] if len(bands_full) > 2 else 0}px) "
+          f"(bands={bands_full})")
+    check(len(bands_creator_only) == 2 and len(bands_cp_only) == 2
+          and len(bands_title_only) == 1,
+          f"片尾空字段不显示且布局收紧: 仅创作者/仅版权/都空 行数="
+          f"{len(bands_creator_only)}/{len(bands_cp_only)}/"
+          f"{len(bands_title_only)}")
+    ch_ab, _m = pil_diff(pil_oa.crop(outro_info_box),
+                         pil_ob.crop(outro_info_box))
+    ch_creator, _m = pil_diff(pil_oa.crop(outro_info_box),
+                              pil_oc.crop(outro_info_box))
+    ch_cp, _m = pil_diff(pil_oa.crop(outro_info_box),
+                         pil_op.crop(outro_info_box))
+    check(ch_ab > 1000 and ch_creator > 500 and ch_cp > 300,
+          f"片尾标题随 title 变化、创作者/版权来自字段(信息区差异像素 "
+          f"标题={ch_ab}/创作者={ch_creator}/版权={ch_cp})")
+    if len(bands_cp_only) == 2 and len(bands_full) == 3:
+        check(bands_cp_only[1][0] < bands_full[2][0] - 40,
+              f"无 creator 时版权说明紧跟标题下方(仅版权 y={bands_cp_only[1][0]}"
+              f" < 完整版权 y={bands_full[2][0]})")
+
+    # ---- 右下品牌区: 官方 logo(主路径) + BirdTrace, 贴近右下 ----
+    comp_official = sv.FrameComposer(
+        outro_mat, top, title=outro_title_a, creator=outro_creator,
+        copyright_text=outro_cp)
+    comp_explicit = sv.FrameComposer(
+        outro_mat, top, title=outro_title_a, creator=outro_creator,
+        copyright_text=outro_cp,
+        logo_path=sv.assets_dir() / "brand" / "logo.png")
+    comp_fallback = sv.FrameComposer(
+        outro_mat, top, title=outro_title_a, creator=outro_creator,
+        copyright_text=outro_cp, logo_path="")
+    pil_off = qimage_to_pil(comp_official.render_outro())
+    pil_expl = qimage_to_pil(comp_explicit.render_outro())
+    pil_fb = qimage_to_pil(comp_fallback.render_outro())
+    ch_same, _m = pil_diff(pil_off, pil_expl)
+    diff_off = ImageChops.difference(pil_off, pil_fb).convert("L")
+    bbox_off = diff_off.point(lambda v: 255 if v > 8 else 0).getbbox()
+    check(not comp_official._load_logo_image().isNull() and ch_same == 0,
+          "片尾品牌区主路径使用官方 logo 资产 assets/brand/logo.png")
+    check(bbox_off is not None and bbox_off[0] >= 600
+          and bbox_off[1] >= 1650 and bbox_off[2] <= 1080
+          and bbox_off[3] <= 1920,
+          f"官方 logo 位于右下区域(与矢量兜底差异仅限右下 bbox={bbox_off})")
+
+    # 假 logo(纯橄榄 360x120) 像素/位置断言: 高≈48, 右下角(右边距≈80/下≈96)
+    brand_region = (600, 1600, 1080, 1920)
+    logo_mask = color_mask(pil_oa.crop(brand_region), olive_light, 4)
+    lb = logo_mask.getbbox()
+    brand_mask = color_mask(pil_oa.crop(brand_region), cream, 6)
+    bb = brand_mask.getbbox()
+    logo_box = (600 + lb[0], 1600 + lb[1], 600 + lb[2],
+                1600 + lb[3]) if lb else None
+    brand_box = (600 + bb[0], 1600 + bb[1], 600 + bb[2],
+                 1600 + bb[3]) if bb else None
+    check(logo_box is not None
+          and 40 <= logo_box[3] - logo_box[1] <= 56
+          and 130 <= logo_box[2] - logo_box[0] <= 158
+          and logo_box[0] >= 600 and logo_box[2] < 900
+          and abs(logo_box[3] - 1824) <= 6,
+          f"片尾 logo 高约 48px 且位于右下(bbox={logo_box})")
+    check(brand_box is not None
+          and brand_box[3] - brand_box[1] <= 40
+          and 950 <= brand_box[2] <= 1010
+          and 1770 <= brand_box[3] <= 1840
+          and (brand_box[2] - brand_box[0]) >= 100,
+          f"片尾 BirdTrace 品牌字(~32px)横向排列贴近右下(bbox={brand_box})")
+    check(brand_box is not None and bands_full
+          and (brand_box[3] - brand_box[1]) < bands_full[0][2],
+          "片尾品牌区尺寸克制, 小于标题字号")
+    for c in (comp_oa, comp_ob, comp_o_creator_only, comp_o_cp_only,
+              comp_o_title_only, comp_official, comp_explicit,
+              comp_fallback):
+        c.close()
+    comp_fb.close()
 
     # ---- 照片页轻量信息: 构图感知 + 安全区/主体避让 + 两级文字 ----
     import json as _json
@@ -1026,47 +1146,59 @@ def run(app, tmp: Path) -> None:
     caption_zones_v3 = sv.caption_forbidden_rects(tpl, 1080, 1920)
     check(lay_spot.block_rect is not None
           and lay_spot.block_rect[3] <= 1600.0
+          and abs(lay_spot.block_top - 1425.36) < 1e-4
           and all(not sv._rect_intersects(lay_spot.block_rect, z)
                   for z in caption_zones_v3),
-          f"三行字幕块底 {lay_spot.block_rect[3]:.2f} <= 1600 "
+          f"三行字幕块固定左下: top={lay_spot.block_top:.2f}≈1425.36, "
+          f"底 {lay_spot.block_rect[3]:.2f}<=1600 "
           f"(下方遮挡区上沿 1599.36 上方, block={lay_spot.block_rect})")
-    # 字幕避开安全区后改用局部渐变: 远离字幕块的区域必须与原图逐像素一致
-    top_cut = max(0, int(lay_yes.block_top) - 220)
-    bot_cut = min(1920, int(lay_yes.block_rect[3]) + 180)
+    check(abs(lay_bd.block_top - 1473.36) < 1e-4
+          and abs(lay_yes.block_top - 1521.36) < 1e-4
+          and abs(lay_dt.block_top - 1543.36) < 1e-4
+          and all(abs(e.block_rect[3] - 1587.36) < 1e-4
+                  for e in (lay_yes, lay_bd, lay_dt, lay_spot))
+          and not any(e.manual_adjust or e.moved or e.moved_up
+                      for e in (lay_yes, lay_bd, lay_dt, lay_spot)),
+          f"字幕固定左下(遮挡上沿1599.36-12-块高): 两行top="
+          f"{lay_bd.block_top:.2f}≈1473.36 / 仅鸟种top="
+          f"{lay_yes.block_top:.2f}≈1521.36 / 仅日期top="
+          f"{lay_dt.block_top:.2f}≈1543.36 / 全部底≈1587.36; "
+          f"无自动上移/manual_adjust")
+    # 一律使用底部柔和渐变(与 demo 同款): 从 block_top-280 到画面底,
+    # 其上方必须与无字幕帧逐像素一致(不再有围绕文字块的局部底纹带)
+    grad_top_yes = max(0.0, lay_yes.block_top - 280.0)
+    top_cut = max(0, int(math.floor(grad_top_yes)) - 1)
     far_ok = True
     if top_cut > 0:
         d_top = ImageChops.difference(
             pil_yes.crop((0, 0, 1080, top_cut)),
             pil_no.crop((0, 0, 1080, top_cut))).convert("L")
         far_ok = far_ok and sum(d_top.histogram()[1:]) == 0
-    if bot_cut < 1920:
-        d_bot = ImageChops.difference(
-            pil_yes.crop((0, bot_cut, 1080, 1920)),
-            pil_no.crop((0, bot_cut, 1080, 1920))).convert("L")
-        far_ok = far_ok and sum(d_bot.histogram()[1:]) == 0
     check(far_ok,
-          f"局部渐变仅作用于字幕块附近(上方<{top_cut} / 下方>{bot_cut} 像素不变)")
+          f"底部柔和渐变从 block_top-280={grad_top_yes:.2f} 起: 其上方"
+          f"<{top_cut} 像素逐像素不变(无局部底纹带)")
+    py_bot = pil_yes.getpixel((900, 1900))
+    pn_bot = pil_no.getpixel((900, 1900))
+    check(sum(py_bot) < sum(pn_bot) * 0.8,
+          f"底部柔和渐变延伸到画面底(底部 {py_bot} 暗于无字幕 {pn_bot})")
     py = pil_yes.getpixel((900, int(lay_yes.block_top
                                     + lay_yes.block_h / 2.0)))
     pn = pil_no.getpixel((900, int(lay_yes.block_top
                                    + lay_yes.block_h / 2.0)))
     check(sum(py) < sum(pn) * 0.92,
-          f"局部软渐变保证字幕块可读(有字幕 {py} 暗于无字幕 {pn})")
+          f"底部柔和渐变保证字幕块可读(有字幕 {py} 暗于无字幕 {pn})")
     d_cap = ImageChops.difference(pil_yes.crop(box_yes),
                                   pil_no.crop(box_yes)).convert("L")
     changed_cap = sum(d_cap.histogram()[1:])
     check(changed_cap > 3000,
-          f"字幕块区域产生文字+局部渐变差异(差异像素 {changed_cap})")
+          f"字幕块区域产生文字+底部渐变差异(差异像素 {changed_cap})")
     d_date = ImageChops.difference(pil_bd.crop(box_bd),
                                    pil_yes.crop(box_bd)).convert("L")
     changed_date = sum(d_date.histogram()[1:])
     check(changed_date > 3000,
           f"照片加入日期后字幕区域产生差异(差异像素 {changed_date})")
 
-    # 默认安全区模板下字幕只避让下方两块(bottom_left/bottom);
-    # top/right 仅用于预览叠加层, 不参与字幕避让(避免被推到中上部)
-    rect_lp = sv._contain_geometry(1200, 800)
-    rect_pt = sv._contain_geometry(800, 1200)
+    # 默认安全区模板下横/竖图字幕都固定左下同一位置(不再构图感知/避让主体)
     comp_lp = sv.FrameComposer(
         [mk_material(imgs["landscape"], "2026-05-10 08:30:00", "白鹭",
                      True)], top_species=[])
@@ -1085,10 +1217,14 @@ def run(app, tmp: Path) -> None:
     check(len(lp_bands) == 2 and len(pt_bands) == 2
           and all(not sv._rect_intersects(lay_lp.block_rect, z) for z in zones)
           and all(not sv._rect_intersects(lay_pt.block_rect, z) for z in zones)
-          and lay_lp.block_rect[3] <= 1600.0
-          and lay_pt.block_rect[3] <= 1600.0,
-          f"默认模板字幕块避开下方两块遮挡区且底≤1600 "
-          f"(横 {lay_lp.block_rect}, 竖 {lay_pt.block_rect})")
+          and abs(lay_lp.block_top - 1473.36) < 1e-4
+          and abs(lay_pt.block_top - 1473.36) < 1e-4
+          and abs(lay_lp.block_rect[3] - 1587.36) < 1e-4
+          and abs(lay_pt.block_rect[3] - 1587.36) < 1e-4
+          and not lay_lp.moved and not lay_pt.moved
+          and not lay_lp.manual_adjust and not lay_pt.manual_adjust,
+          f"默认模板下横/竖图字幕都固定左下同一位置(不因构图移动): "
+          f"横 {lay_lp.block_rect}, 竖 {lay_pt.block_rect}")
     tb_tpl = sv.make_safe_zone_template(
         "layout_probe_tb",
         {"top": [0.0, 0.0, 1.0, 0.085], "bottom": [0.0, 0.93, 1.0, 1.0]})
@@ -1102,17 +1238,17 @@ def run(app, tmp: Path) -> None:
     comp_pt2.render_photo(0, 0.0)
     lay_lp2 = comp_lp2.caption_layout(0)
     lay_pt2 = comp_pt2.caption_layout(0)
-    lp_fg_bottom = rect_lp[1] + rect_lp[3]
-    pt_fg_bottom = rect_pt[1] + rect_pt[3]
-    check((not lay_lp2.moved)
-          and lay_lp2.block_top > lp_fg_bottom
-          and lay_pt2.moved
-          and lay_pt2.block_rect[3] <= 1920.0 * 0.93 + 1e-6
-          and lay_lp2.block_top < lay_pt2.block_top,
-          f"构图感知+安全区避让: 横图留白带居中(top={lay_lp2.block_top} > "
-          f"前景底 {lp_fg_bottom}), 竖图近满幅上移到安全区上方 "
-          f"(bottom={lay_pt2.block_rect[3]} <= {1920.0 * 0.93:.0f}, "
-          f"前景底 {pt_fg_bottom})")
+    exp_tb_top = 1920.0 * 0.93 - 12.0 - 114.0
+    check((not lay_lp2.moved) and (not lay_pt2.moved)
+          and (not lay_lp2.manual_adjust) and (not lay_pt2.manual_adjust)
+          and abs(lay_lp2.block_top - exp_tb_top) < 1e-4
+          and abs(lay_pt2.block_top - exp_tb_top) < 1e-4
+          and abs(lay_lp2.block_rect[3] - (exp_tb_top + 114.0)) < 1e-4
+          and abs(lay_pt2.block_top - lay_lp2.block_top) < 1e-6,
+          f"安全区模板决定固定左下位置(横/竖一致, 不因构图变化): "
+          f"top={lay_lp2.block_top:.2f}≈{exp_tb_top:.2f}, "
+          f"bottom={lay_lp2.block_rect[3]:.2f} "
+          f"<= {1920.0 * 0.93:.2f}")
     comp_lp2.close()
     comp_pt2.close()
     comp_lp.close()
@@ -1212,7 +1348,7 @@ def run(app, tmp: Path) -> None:
     check(sv.subject_protected_rects(giant_box, portrait_rect, 800, 1200)
           == [], "近似整图检测框不当作可靠主体定位")
 
-    # 无主体数据: 默认模板下字幕块必须与下方两块遮挡区无交集且底≤1600
+    # 无主体数据: 默认模板下字幕固定左下, 底边=遮挡上沿-12, 不避让主体
     c_base = sv.FrameComposer([base_mat], top_species=[])
     pil_base = qimage_to_pil(c_base.render_photo(0, 0.0))
     lay_base = c_base.caption_layout(0)
@@ -1220,18 +1356,19 @@ def run(app, tmp: Path) -> None:
     zones = sv.caption_forbidden_rects(tpl, 1080, 1920)
     base_bands = text_bands_multi(
         pil_base, _cap_box(lay_base), [cream, caption_dt_rgb], 6, 4)
-    check((not lay_base.manual_adjust)
+    check((not lay_base.manual_adjust) and (not lay_base.moved)
           and lay_base.block_rect is not None
-          and lay_base.block_rect[3] <= 1600.0
+          and abs(lay_base.block_top - 1473.36) < 1e-4
+          and abs(lay_base.block_rect[3] - 1587.36) < 1e-4
           and lay_base.forbidden_rects == tuple(zones)
           and all(not sv._rect_intersects(lay_base.block_rect, z)
                   for z in zones)
           and len(base_bands) == 2,
-          f"字幕块避开下方两块遮挡区且底≤1600(block="
-          f"{lay_base.block_rect}, moved={lay_base.moved}, "
-          f"manual={lay_base.manual_adjust})")
+          f"字幕固定左下(遮挡上沿-12-块高)且底≤1600(block="
+          f"{lay_base.block_rect}, top={lay_base.block_top:.2f}, "
+          f"moved={lay_base.moved}, manual={lay_base.manual_adjust})")
 
-    # 主体框远离字幕/渐变区域(仅顶/底模板隔离安全区影响) → 保持原布局
+    # 主体框仅记录、不参与字幕定位/不改变画面(顶部主体框)
     top_box = dict(base_mat, box_json=_json.dumps([120, 60, 680, 420]))
     c_nohint = sv.FrameComposer([base_mat], top_species=[],
                                 safe_zone_template=tb_tpl)
@@ -1239,13 +1376,18 @@ def run(app, tmp: Path) -> None:
                                 safe_zone_template=tb_tpl)
     pil_nohint = qimage_to_pil(c_nohint.render_photo(0, 0.0))
     pil_topbox = qimage_to_pil(c_topbox.render_photo(0, 0.0))
+    lay_nohint = c_nohint.caption_layout(0)
+    lay_topbox = c_topbox.caption_layout(0)
     c_nohint.close()
     c_topbox.close()
     ch_top, _m = pil_diff(pil_nohint, pil_topbox)
-    check(ch_top == 0,
-          f"主体框远离字幕/渐变区域时成片保持原布局(差异像素 {ch_top})")
+    check(ch_top == 0
+          and abs(lay_topbox.block_top - lay_nohint.block_top) < 1e-6
+          and len(lay_topbox.subject_rects) == 1,
+          f"顶部主体框仅记录不参与定位: 布局/画面与原布局一致"
+          f"(差异像素 {ch_top}, top={lay_topbox.block_top:.2f})")
 
-    # 安全区+主体联合: 下方主体框场景, 字幕不压安全区也不压鸟框
+    # 下方主体框: 字幕仍固定左下(可压鸟框, 由用户决定构图), 鸟画面不被移动/裁切
     c_no = sv.FrameComposer([base_mat], top_species=[])
     c_box = sv.FrameComposer([lower_box], top_species=[])
     no_cap_mat = dict(lower_box, cn="", species_displayable=False,
@@ -1258,98 +1400,85 @@ def run(app, tmp: Path) -> None:
     for c in (c_no, c_box, c_nocap):
         c.close()
     prot_rect = prot[0]
-    prot_top = prot_rect[1]
-    check((not lay_box.manual_adjust)
+    check((not lay_box.manual_adjust) and (not lay_box.moved)
           and len(lay_box.subject_rects) == 1
           and all(abs(a - b) < 1e-6
                   for a, b in zip(lay_box.subject_rects[0], prot_rect))
-          and all(not sv._rect_intersects(lay_box.block_rect, z)
-                  for z in zones)
-          and not sv._rect_intersects(lay_box.block_rect, prot_rect),
-          f"字幕同时避开安全区与鸟框(block={lay_box.block_rect}, 主体框="
-          f"{prot_rect}, 重叠面积={lay_box.subject_overlap_area})")
-    subj_box = (0, int(prot_top) + 2, 1080, int(prot_rect[3]) - 1)
-    diff_subj = ImageChops.difference(
-        pil_box.crop(subj_box), pil_nocap.crop(subj_box)).convert("L")
-    changed_subj = sum(diff_subj.histogram()[1:])
-    check(changed_subj == 0,
-          f"字幕/渐变不压鸟框区域(区域差异像素 {changed_subj})")
-    # 鸟主体画面未被移动/裁切: 字幕影响范围之外的整幅照片逐像素一致
-    top_cut2 = max(0, int(lay_box.block_top) - 220)
-    bot_cut2 = min(1920, int(lay_box.block_rect[3]) + 180)
+          and abs(lay_box.block_top - 1473.36) < 1e-4
+          and abs(lay_box.block_top - lay_base.block_top) < 1e-6
+          and abs(lay_box.block_rect[3] - 1587.36) < 1e-4
+          and lay_box.subject_overlap_area > 0,
+          f"下方鸟框仅记录不参与定位: 字幕仍固定左下(block="
+          f"{lay_box.block_rect}, 主体框={prot_rect}, 重叠面积="
+          f"{lay_box.subject_overlap_area:.0f})")
+    ch_box_effect, _m = pil_diff(pil_box, pil_no2)
+    check(ch_box_effect == 0,
+          f"主体框不改变成片画面(无框/有框同素材逐像素一致, 差异像素 "
+          f"{ch_box_effect})")
+    # 鸟主体画面未被移动/裁切: 渐变起点上方整幅照片与无字幕帧逐像素一致
+    grad_top_box = max(0.0, lay_box.block_top - 280.0)
+    top_cut2 = max(0, int(math.floor(grad_top_box)) - 1)
     photo_unchanged = True
     if top_cut2 > 0:
         dd = ImageChops.difference(
             pil_box.crop((0, 0, 1080, top_cut2)),
             pil_nocap.crop((0, 0, 1080, top_cut2))).convert("L")
         photo_unchanged = photo_unchanged and sum(dd.histogram()[1:]) == 0
-    if bot_cut2 < 1920:
-        dd = ImageChops.difference(
-            pil_box.crop((0, bot_cut2, 1080, 1920)),
-            pil_nocap.crop((0, bot_cut2, 1080, 1920))).convert("L")
-        photo_unchanged = photo_unchanged and sum(dd.histogram()[1:]) == 0
     check(photo_unchanged,
-          f"鸟主体画面未被移动/裁切(字幕影响区外整幅照片差异 0; "
-          f"含主体框区域差异 {changed_subj})")
+          f"鸟主体画面未被移动/裁切(底部渐变起点 {grad_top_box:.2f} 上方"
+          f"<{top_cut2} 整幅照片与无字幕帧差异 0)")
 
-    # 隔离安全区验证主体避让: 仅顶/底模板 + 默认字幕上方/下方有主体框
+    # 隔离安全区验证主体不再影响字幕位置: 仅顶/底模板 + 下方主体框
+    exp_tb_top = 1920.0 * 0.93 - 12.0 - 114.0
     c_box_tb = sv.FrameComposer([lower_box], top_species=[],
                                 safe_zone_template=tb_tpl)
     c_box_tb.render_photo(0, 0.0)
     lay_box_tb = c_box_tb.caption_layout(0)
     c_box_tb.close()
-    # 对比无主体框的仅顶/底模板布局, 确认主体框确实改变了字幕位置
     c_nohint_tb = sv.FrameComposer([base_mat], top_species=[],
                                    safe_zone_template=tb_tpl)
     c_nohint_tb.render_photo(0, 0.0)
     lay_nohint_tb = c_nohint_tb.caption_layout(0)
     c_nohint_tb.close()
-    check((not lay_box_tb.manual_adjust)
-          and all(not sv._rect_intersects(lay_box_tb.block_rect, r)
-                  for r in lay_box_tb.all_forbidden_rects)
-          and lay_box_tb.block_rect[3] <= prot_top + 1e-6
-          and lay_box_tb.block_top < lay_nohint_tb.block_top - 1.0,
-          f"主体避让(隔离安全区): 无主体 top={lay_nohint_tb.block_top}, "
-          f"有主体上移到框上方 top={lay_box_tb.block_top} "
+    check((not lay_box_tb.manual_adjust) and (not lay_box_tb.moved)
+          and abs(lay_box_tb.block_top - exp_tb_top) < 1e-4
+          and abs(lay_box_tb.block_top - lay_nohint_tb.block_top) < 1e-6
+          and abs(lay_box_tb.block_rect[3] - (exp_tb_top + 114.0)) < 1e-4,
+          f"主体框不再改变字幕位置(隔离安全区): 无主体/有主体 top 均="
+          f"{lay_box_tb.block_top:.2f}≈{exp_tb_top:.2f} "
           f"(block={lay_box_tb.block_rect})")
 
+    # 眼点数据仅记录不参与定位: 字幕坐标与无眼点一致
     eye_mat = dict(base_mat, eye_json=_json.dumps([0.5, 0.85]))
     eye_prot = sv.subject_protected_rects(eye_mat, portrait_rect, 800, 1200)
-    eye_nocap = dict(eye_mat, cn="", species_displayable=False, taken_at="")
     c_eye = sv.FrameComposer([eye_mat], top_species=[])
-    c_eye_nocap = sv.FrameComposer([eye_nocap], top_species=[])
-    pil_eye = qimage_to_pil(c_eye.render_photo(0, 0.0))
-    pil_eye_nocap = qimage_to_pil(c_eye_nocap.render_photo(0, 0.0))
+    c_eye.render_photo(0, 0.0)
     lay_eye = c_eye.caption_layout(0)
     c_eye.close()
-    c_eye_nocap.close()
-    check(len(eye_prot) == 1 and eye_prot[0][1] < 1527.0 < eye_prot[0][3],
-          f"eye_json 归一化眼点映射为保护区域: {eye_prot}")
-    eye_box = (0, int(eye_prot[0][1]) + 2, 1080, int(eye_prot[0][3]) - 1)
-    diff_eye = ImageChops.difference(
-        pil_eye.crop(eye_box), pil_eye_nocap.crop(eye_box)).convert("L")
-    changed_eye = sum(diff_eye.histogram()[1:])
-    check((not lay_eye.manual_adjust)
-          and all(not sv._rect_intersects(lay_eye.block_rect, r)
-                  for r in lay_eye.all_forbidden_rects)
-          and changed_eye == 0,
-          f"眼点保护: 字幕避开眼点保护区域且渐变不覆盖(眼点框差异像素 "
-          f"{changed_eye}, block={lay_eye.block_rect})")
+    check(len(eye_prot) == 1 and eye_prot[0][1] < 1527.0 < eye_prot[0][3]
+          and (not lay_eye.manual_adjust) and (not lay_eye.moved)
+          and abs(lay_eye.block_top - lay_base.block_top) < 1e-6
+          and abs(lay_eye.block_rect[3] - 1587.36) < 1e-4
+          and len(lay_eye.subject_rects) == 1
+          and all(abs(a - b) < 1e-6
+                  for a, b in zip(lay_eye.subject_rects[0], eye_prot[0])),
+          f"眼点保护数据仅记录不参与定位: 字幕固定左下不变(block="
+          f"{lay_eye.block_rect}, 眼点框={eye_prot[0]})")
 
-    # 无合法位置: 默认模板 + 主体框占满中上可用带(下沿 1486,
-    # 距下方遮挡上沿 1599.36 仅 113.36 < 块高 114) → 标记人工调整
+    # 主体框覆盖中上部也不触发人工调整: 字幕恒固定左下
     cover_box = dict(base_mat, box_json=_json.dumps([0, 0, 800, 960]))
-    plan_manual = sv.build_caption_layout_plan([cover_box])
-    lay_manual = plan_manual.entry(0)
-    check(plan_manual.needs_manual_adjust
-          and plan_manual.manual_adjust_indices == [0]
-          and lay_manual is not None and lay_manual.manual_adjust
-          and (lay_manual.safe_zone_overlap_area > 0
-               or lay_manual.subject_overlap_area > 0),
-          f"无合法字幕位置→标记人工调整(安全区重叠="
-          f"{lay_manual.safe_zone_overlap_area:.0f}, 主体重叠="
-          f"{lay_manual.subject_overlap_area:.0f}, "
-          f"block={lay_manual.block_rect})")
+    plan_fixed = sv.build_caption_layout_plan([cover_box])
+    lay_fixed = plan_fixed.entry(0)
+    check(not plan_fixed.needs_manual_adjust
+          and plan_fixed.manual_adjust_indices == []
+          and lay_fixed is not None and not lay_fixed.manual_adjust
+          and not lay_fixed.moved
+          and abs(lay_fixed.block_top - 1473.36) < 1e-4
+          and abs(lay_fixed.block_rect[3] - 1587.36) < 1e-4
+          and lay_fixed.subject_overlap_area > 0,
+          f"主体框覆盖中上部也不触发人工调整: 字幕恒固定左下(top="
+          f"{lay_fixed.block_top:.2f}, bottom={lay_fixed.block_rect[3]:.2f}, "
+          f"manual={lay_fixed.manual_adjust})")
 
     # ---- 导出前预览: 同合成器 + 共享布局计划 + 平台叠加层/安全区参考 ----
     c_ref = sv.FrameComposer([base_mat], top_species=[])
@@ -1485,10 +1614,10 @@ def run(app, tmp: Path) -> None:
           and res.get("destroyed_in_worker") is True,
           f"独立 QThread: worker_ident={res.get('worker_ident')} != "
           f"main_ident={main_ident}; 媒体对象创建/使用/销毁均在 worker 线程")
-    check(res.get("sent") == res.get("total") == 183,
-          f"送帧数 {res.get('sent')}/{res.get('total')} == 183")
+    check(res.get("sent") == res.get("total") == 219,
+          f"送帧数 {res.get('sent')}/{res.get('total')} == 219")
     prog = ev["progress"]
-    check(len(prog) >= 150 and prog[-1] == (183, 183),
+    check(len(prog) >= 150 and prog[-1] == (219, 219),
           f"进度回调 {len(prog)} 次, 末次 {prog[-1] if prog else None}")
     check(all(prog[i][0] < prog[i + 1][0] for i in range(len(prog) - 1)),
           "进度单调递增")
@@ -1523,13 +1652,13 @@ def run(app, tmp: Path) -> None:
         print("  删除原文件失败:", e)
     check(del_original, "编码输出 MP4 可立即删除")
     rb = readback_duration(app, copy_path)
-    expected_ms = 183 / sv.FPS * 1000.0
+    expected_ms = 219 / sv.FPS * 1000.0
     check(rb["error"] is None,
           f"QMediaPlayer 回读无错误: {rb['error']}")
     check(rb["duration_ms"] > 0
           and abs(rb["duration_ms"] - expected_ms) <= 150,
           f"回读时长 {rb['duration_ms']}ms ≈ 期望 {expected_ms:.0f}ms "
-          f"(183 帧/30fps, 容差 ±150ms)")
+          f"(219 帧/30fps, 容差 ±150ms)")
     check(rb["audio_tracks"] in (0, None),
           f"QMediaPlayer 音轨数={rb['audio_tracks']} (0/不可用)")
     check(rb["video_tracks"] is None or rb["video_tracks"] >= 1,
@@ -1557,11 +1686,14 @@ def run(app, tmp: Path) -> None:
     ]
 
     class _FakeLib:
-        """最小假库: 验证 start_from_library 直接消费阶段1两个接口。"""
+        """最小假库: 验证 start_from_library 直接消费阶段1接口 + 版权单源。"""
 
         def __init__(self, mats):
             self.mats = mats
             self.calls = []
+            self.cp = {"creator": " 测试作者 ",
+                       "copyright_notice": "© 2026 测试作者",
+                       "copyright_owner": "测试工作室"}
 
         def share_video_materials(self, photo_ids):
             self.calls.append(("materials", list(photo_ids)))
@@ -1572,7 +1704,34 @@ def run(app, tmp: Path) -> None:
             self.calls.append(("top", int(limit), len(materials)))
             return []
 
+        def copyright_defaults_get(self):
+            self.calls.append(("copyright",))
+            return dict(self.cp)
+
     fake_lib = _FakeLib(canc_mats)
+    # start_from_library 内部从版权单源取名并透传给 start(...)
+    start_probe = {}
+    orig_start_method = sv.ShareVideoEncoder.start
+
+    def _spy_start(self, materials, output_path, **kw):
+        start_probe.update(kw)
+        return False
+
+    sv.ShareVideoEncoder.start = _spy_start
+    try:
+        enc_probe = sv.ShareVideoEncoder()
+        probe_started = enc_probe.start_from_library(fake_lib, [1, 2], canc_out)
+    finally:
+        sv.ShareVideoEncoder.start = orig_start_method
+    check(probe_started is False
+          and ("copyright",) in fake_lib.calls
+          and start_probe.get("creator") == "测试作者"
+          and start_probe.get("copyright_text") == "© 2026 测试作者",
+          f"start_from_library 从版权单源取 creator/copyright_text 并透传 "
+          f"(creator={start_probe.get('creator')!r}, "
+          f"copyright_text={start_probe.get('copyright_text')!r})")
+    fake_lib.calls.clear()
+
     enc2 = sv.ShareVideoEncoder()
     ev2 = {"progress": [], "finished": [], "error": [], "cancelled": [],
            "cancel_called": False, "cancel_at": None, "cancel_t": None}
@@ -1582,11 +1741,13 @@ def run(app, tmp: Path) -> None:
     enc2.error.connect(lambda m: ev2["error"].append(m))
     enc2.cancelled.connect(lambda: ev2["cancelled"].append(True))
     started2 = enc2.start_from_library(fake_lib, [1, 2], canc_out)
-    check(started2, "取消用例 start_from_library 返回 True (2 张照片, 期望 257 帧)")
+    check(started2, "取消用例 start_from_library 返回 True (2 张照片, 期望 293 帧)")
     check(("materials", [1, 2]) in fake_lib.calls
-          and ("top", 3, 2) in fake_lib.calls,
-          f"start_from_library 消费阶段1接口: materials + "
-          f"share_video_top_species(limit=3), calls={fake_lib.calls}")
+          and ("top", 3, 2) in fake_lib.calls
+          and ("copyright",) in fake_lib.calls,
+          f"start_from_library 消费阶段1接口+版权单源: materials + "
+          f"share_video_top_species(limit=3) + copyright_defaults_get, "
+          f"calls={fake_lib.calls}")
     got2 = pump_until(
         app, lambda: ev2["cancelled"] or ev2["error"] or ev2["finished"],
         12.0)
@@ -1599,8 +1760,8 @@ def run(app, tmp: Path) -> None:
           f"收到 cancelled 信号(非 error/finished), cancel 后 "
           f"{stop_after if stop_after is None else round(stop_after, 2)}s 收尾")
     last_sent = ev2["progress"][-1][0] if ev2["progress"] else 0
-    check(0 < last_sent < 257,
-          f"取消时已送 {last_sent} 帧 < 总帧数 257")
+    check(0 < last_sent < 293,
+          f"取消时已送 {last_sent} 帧 < 总帧数 293")
     check(stop_after is not None and stop_after < 3.0,
           f"取消停止耗时 {stop_after:.2f}s < 3s(未触发 7s 超时兜底)")
     res2 = dict(enc2.last_result or {})
