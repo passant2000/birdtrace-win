@@ -43,9 +43,9 @@ SPECIES_H = 66.0
 SMALL_H = 44.0
 GAP = 4.0
 BLOCK_H = SPECIES_H + GAP + SMALL_H + GAP + SMALL_H   # 162 (鸟种/日期/鸟点 三行)
-OCC_TOP = 1488.0      # 初始参考模板 bottom_left 遮挡区上沿(1080x1920 画布)
-LIFT_GAP = 24.0       # 文字块底距遮挡区上沿的留白
-BLOCK_TOP = OCC_TOP - LIFT_GAP - BLOCK_H              # 1302
+OCC_TOP = 1600.0      # 实际截图测得: 平台左下遮挡区上沿 ≈1600(1080x1920 画布)
+LIFT_GAP = 12.0       # 文字块底距遮挡区上沿的留白
+BLOCK_TOP = OCC_TOP - LIFT_GAP - BLOCK_H              # 1426
 
 
 def _compose_base(path):
