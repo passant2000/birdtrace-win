@@ -4438,6 +4438,50 @@ class Library:
         return out
 
     # ---------- 自动评星(D8 新增字段: auto_rating/eye_vis/beak_vis/head_sharpness/crop_aesthetic/auto_reason) ----------
+    def _pending_auto_rating_rows(self, batch_id: int | None = None,
+                                  with_batch_exists: bool = False
+                                  ) -> list[dict]:
+        """待自动评星候选照片(内部共用): auto_rating IS NULL 且非视频。
+
+        带 rank=1 主鸟记录(record_id 最小)的生效鸟种/置信度/框、ISO、连拍组,
+        以及四项指标与人工评分/标记列(补算统计只读不写)。
+        with_batch_exists=True 时附带 batch_exists(1=batches 表存在该批,
+        0=batch_id 为空或批次记录已缺失), 供补算分片时识别无法恢复的批次。
+        """
+        where = ["p.auto_rating IS NULL", "IFNULL(p.is_video,0)=0"]
+        args: list = []
+        if batch_id is not None:
+            where.insert(0, "p.batch_id=?")
+            args.append(int(batch_id))
+        extra_join = ""
+        extra_col = ""
+        if with_batch_exists:
+            extra_join = "LEFT JOIN batches b ON b.id=p.batch_id "
+            extra_col = ("       CASE WHEN b.id IS NULL THEN 0 ELSE 1 END "
+                         "AS batch_exists, ")
+        rows = self.conn.execute(
+            "SELECT p.id, p.path, p.batch_id, p.rating, p.pick, "
+            "       p.group_id, p.auto_rating, p.auto_reason, p.missing, "
+            "       p.is_video, p.aesthetic, p.sharpness, p.rec_fail, "
+            "       p.eye_vis, p.beak_vis, p.head_sharpness, "
+            "       p.crop_aesthetic, "
+            "       (SELECT COUNT(*) FROM records rr "
+            "        WHERE rr.photo_id=p.id) AS n_records, "
+            "       e.iso AS iso, "
+            "       COALESCE(e.dt_original, p.added_at) AS taken_at, "
+            + extra_col +
+            "       v.eff_code AS species_code, v.confidence AS confidence, "
+            "       v.box_json AS box_json "
+            "FROM photos p "
+            "LEFT JOIN exif e ON e.photo_id=p.id "
+            + extra_join +
+            "LEFT JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+            "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
+            "                   WHERE v2.photo_id=p.id AND v2.rank=1) "
+            "WHERE " + " AND ".join(where) + " "
+            "ORDER BY p.id", args).fetchall()
+        return [dict(r) for r in rows]
+
     def pending_auto_rating(self, batch_id: int) -> list[dict]:
         """导入批内待自动评星的照片(worker 用): auto_rating IS NULL 的行。
 
@@ -4446,37 +4490,120 @@ class Library:
         带 rank=1 主鸟记录(record_id 最小)的生效鸟种/置信度/框、ISO、连拍组。
         视频不参与自动评星(与识别/评星口径一致)。
         """
+        return self._pending_auto_rating_rows(batch_id=int(batch_id))
+
+    def pending_auto_rating_all(self) -> list[dict]:
+        """全库历史照片待自动评星候选: auto_rating IS NULL 且非视频。
+
+        补算按原有导入批次分片: 每行带 batch_id 与 batch_exists(0=原批次
+        缺失/无法恢复, 由调用方单独统计、不擅自归批)。只读查询。
+        """
+        return self._pending_auto_rating_rows(batch_id=None,
+                                              with_batch_exists=True)
+
+    def auto_rating_backfill_summary(self) -> dict:
+        """历史建议星补算规模摘要(只读, 入口确认/待办计数共用)。
+
+        返回:
+          total          全部待补算候选(auto_rating IS NULL 且非视频)
+          restorable     有有效导入批次、可按原批分片补算的数量
+          batch_missing  原批次缺失/为空/批次记录不存在, 无法归批补算的数量
+          batches        可补算批次个数(distinct batch_id)
+          metrics_ready  四项指标齐全有效、可直接复用不重跑模型的数量
+          needs_metrics  其余需补算指标/重试的数量
+          manual_rated   候选中有现存人工评分的数量(补算绝不覆盖)
+        """
+        from .core.auto_rating import metrics_complete
         rows = self.conn.execute(
-            "SELECT p.id, p.path, p.batch_id, p.rating, p.group_id, "
-            "       p.auto_reason, p.missing, p.is_video, p.aesthetic, "
-            "       p.sharpness, p.rec_fail, "
-            "       (SELECT COUNT(*) FROM records rr "
-            "        WHERE rr.photo_id=p.id) AS n_records, "
-            "       e.iso AS iso, "
-            "       COALESCE(e.dt_original, p.added_at) AS taken_at, "
-            "       v.eff_code AS species_code, v.confidence AS confidence, "
-            "       v.box_json AS box_json "
-            "FROM photos p "
-            "LEFT JOIN exif e ON e.photo_id=p.id "
-            "LEFT JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
-            "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
-            "                   WHERE v2.photo_id=p.id AND v2.rank=1) "
-            "WHERE p.batch_id=? AND p.auto_rating IS NULL "
-            "  AND IFNULL(p.is_video,0)=0 "
-            "ORDER BY p.id", (int(batch_id),)).fetchall()
-        return [dict(r) for r in rows]
+            "SELECT p.id, p.batch_id, p.rating, p.eye_vis, p.beak_vis, "
+            "       p.head_sharpness, p.crop_aesthetic, "
+            "       CASE WHEN b.id IS NULL THEN 0 ELSE 1 END AS batch_exists "
+            "FROM photos p LEFT JOIN batches b ON b.id=p.batch_id "
+            "WHERE p.auto_rating IS NULL AND IFNULL(p.is_video,0)=0"
+        ).fetchall()
+        total = len(rows)
+        batch_missing = 0
+        batches: set[int] = set()
+        ready = 0
+        manual = 0
+        for r in rows:
+            if not r["batch_exists"] or r["batch_id"] is None:
+                batch_missing += 1
+                continue
+            batches.add(int(r["batch_id"]))
+            if metrics_complete(r["eye_vis"], r["beak_vis"],
+                                r["head_sharpness"], r["crop_aesthetic"]):
+                ready += 1
+            if int(r["rating"] or 0) != 0:
+                manual += 1
+        restorable = total - batch_missing
+        return {
+            "total": total,
+            "restorable": restorable,
+            "batch_missing": batch_missing,
+            "batches": len(batches),
+            "metrics_ready": ready,
+            "needs_metrics": restorable - ready,
+            "manual_rated": manual,
+        }
+
+    def auto_rating_backfill_pending_count(self) -> int:
+        """首页待办用: 可补算(有有效原导入批次)的历史照片数。"""
+        r = self.conn.execute(
+            "SELECT COUNT(*) AS c FROM photos p "
+            "WHERE p.auto_rating IS NULL AND IFNULL(p.is_video,0)=0 "
+            "  AND p.batch_id IS NOT NULL "
+            "  AND EXISTS (SELECT 1 FROM batches b WHERE b.id=p.batch_id)"
+        ).fetchone()
+        return int(r["c"] or 0) if r else 0
+
+    # 补算进度/断点(仅 settings 键值, 不新增表/字段)。记录仅辅助恢复与展示;
+    # 是否已处理/指标是否有效始终以 photos 表 DB 状态为准。
+    AUTO_RATING_BACKFILL_STATE_KEY = "auto_rating_backfill_state"
+
+    def get_auto_rating_backfill_state(self) -> dict:
+        raw = self.get_setting(self.AUTO_RATING_BACKFILL_STATE_KEY, "")
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        return obj if isinstance(obj, dict) else {}
+
+    def set_auto_rating_backfill_state(self, state: dict):
+        self.set_setting(
+            self.AUTO_RATING_BACKFILL_STATE_KEY,
+            json.dumps(state or {}, ensure_ascii=False, sort_keys=True))
 
     def set_auto_rating_result(self, photo_id: int, *, eye_vis=None,
                                beak_vis=None, head_sharpness=None,
                                crop_aesthetic=None, auto_rating=None,
-                               auto_reason=None):
-        """写单张自动评星结果(只写 D8 新增列, 绝不碰 rating/aesthetic/sharpness)。"""
+                               auto_reason=None, commit: bool = True):
+        """写单张自动评星结果(只写 D8 新增列, 绝不碰 rating/aesthetic/sharpness)。
+
+        commit=False 供批内原子收尾: 多条结果同一事务提交, 避免半批落盘。
+        """
         self.conn.execute(
             "UPDATE photos SET eye_vis=?, beak_vis=?, head_sharpness=?, "
             "crop_aesthetic=?, auto_rating=?, auto_reason=? WHERE id=?",
             (eye_vis, beak_vis, head_sharpness, crop_aesthetic,
              auto_rating, auto_reason, int(photo_id)))
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
+
+    def set_auto_rating_metrics(self, photo_id: int, *, eye_vis=None,
+                                beak_vis=None, head_sharpness=None,
+                                crop_aesthetic=None, commit: bool = True):
+        """只写四项指标列(照片级断点: 已算指标先落库, 不写 auto_rating/
+        auto_reason, 绝不碰 rating/pick/aesthetic/sharpness)。"""
+        self.conn.execute(
+            "UPDATE photos SET eye_vis=?, beak_vis=?, head_sharpness=?, "
+            "crop_aesthetic=? WHERE id=?",
+            (eye_vis, beak_vis, head_sharpness, crop_aesthetic,
+             int(photo_id)))
+        if commit:
+            self.conn.commit()
 
     # ---------- 建议星/选择集重评(模块二) ----------
     def _rank1_species_map(self, photo_ids) -> dict[int, dict]:
@@ -4564,26 +4691,35 @@ class Library:
                 "species": sorted(species_seen),
                 "groups": sorted(groups_seen, key=lambda g: str(g))}
 
-    def rerate_auto_rating(self, photo_ids) -> dict:
+    def rerate_auto_rating(self, photo_ids, *, dry_run: bool = False) -> dict:
         """选择集重评: 对完整关联闭包内全部照片按已存指标重算建议星。
 
         只用 photos 已存的 head_sharpness/crop_aesthetic/eye_vis/beak_vis/
         group_id 与 rank=1 生效鸟种/置信度调用 assign_ratings 全池重算,
         只写 auto_rating/auto_reason(绝不写 rating/pick, 也不改指标列)。
         · 无可靠物种(无 rank=1 eff_code): 不参与配额星级分配, 保持原状/NULL;
-        · 缺指标(上述任一指标为空): 保持原状/NULL, 不硬造;
+        · 缺指标(上述任一指标为空/非法): 保持原状/NULL, 不硬造;
         · 视频不参与(与导入自动评星口径一致)。
-        返回 closure 三键 + processed(参加重算张数)/updated(实际改写张数)/
-        skipped(未参与重算张数)。
+        返回 closure 三键 + closure_total(闭包总数)/processed(参与重算张数)/
+        updated(改写张数; dry_run 时为预计改写数)/skipped(未参与重算张数)/
+        skipped_reasons(按原因细分: video/no_species/missing_metrics)。
+        dry_run=True 只计算不写库(确认框展示参与/跳过/预计改写数用)。
         """
         import math
         from .core.auto_rating import (PhotoMetricsV2, STATE_VISIBLE,
                                        assign_ratings)
         closure = self.auto_rating_closure(photo_ids)
         cids = closure["photo_ids"]
+        skipped_reasons = {"video": 0, "no_species": 0, "missing_metrics": 0}
+
+        def _skip(reason: str):
+            out["skipped"] += 1
+            skipped_reasons[reason] += 1
+
         out = {"photo_ids": cids, "species": closure["species"],
-               "groups": closure["groups"], "processed": 0,
-               "updated": 0, "skipped": 0}
+               "groups": closure["groups"], "closure_total": len(cids),
+               "processed": 0, "updated": 0, "skipped": 0,
+               "skipped_reasons": skipped_reasons, "dry_run": bool(dry_run)}
         if not cids:
             return out
         rows: list[dict] = []
@@ -4606,18 +4742,18 @@ class Library:
         for r in rows:
             pid = int(r["id"])
             if int(r.get("is_video") or 0):
-                out["skipped"] += 1
+                _skip("video")
                 continue
             sp = r.get("species_code")
             if not sp:
                 # 未确认物种(无 rank=1 生效鸟种): 不参与配额分配, 保持 NULL
-                out["skipped"] += 1
+                _skip("no_species")
                 continue
             vals = (r.get("head_sharpness"), r.get("crop_aesthetic"),
                     r.get("eye_vis"), r.get("beak_vis"))
             if any(v is None for v in vals):
                 # 缺指标: 保持原状/NULL, 不硬造
-                out["skipped"] += 1
+                _skip("missing_metrics")
                 continue
             conf = r.get("confidence")
             try:
@@ -4627,10 +4763,10 @@ class Library:
                 ev = float(r["eye_vis"])
                 bv = float(r["beak_vis"])
             except (TypeError, ValueError):
-                out["skipped"] += 1
+                _skip("missing_metrics")
                 continue
             if not all(math.isfinite(x) for x in (conf_f, hs, ca, ev, bv)):
-                out["skipped"] += 1
+                _skip("missing_metrics")
                 continue
             path = str(r.get("path") or "").replace("\\", "/")
             metrics_list.append(PhotoMetricsV2(
@@ -4652,11 +4788,12 @@ class Library:
             if (r.get("auto_rating") == new_ar
                     and r.get("auto_reason") == new_reason):
                 continue
-            self.conn.execute(
-                "UPDATE photos SET auto_rating=?, auto_reason=? WHERE id=?",
-                (new_ar, new_reason, int(pid)))
             changed += 1
-        if changed:
+            if not dry_run:
+                self.conn.execute(
+                    "UPDATE photos SET auto_rating=?, auto_reason=? WHERE id=?",
+                    (new_ar, new_reason, int(pid)))
+        if changed and not dry_run:
             self.conn.commit()
         out["updated"] = changed
         return out

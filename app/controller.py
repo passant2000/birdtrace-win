@@ -137,6 +137,9 @@ class AppController(QObject):
     # 自动评星收尾(batch_id, 批次完整结果): 导入小结据此区分完整成功/
     # 部分成功/未完成/模型不可用/失败, 并在写回后再弹
     auto_rating_finished = Signal(int, object)
+    # 历史建议星补算进度/收尾(模块一): 设置页进度条/取消/结果展示用
+    auto_rating_backfill_progress = Signal(int, int)   # done, total
+    auto_rating_backfill_finished = Signal(object)     # 补算结果 dict
     # V12 §3.9 统一退出流程
     shutdown_progress = Signal(str, list, float)  # 状态文案, 剩余项名称, 已等待秒
     shutdown_timeout = Signal(list, float)        # 超时: 剩余项名称, 已等待秒
@@ -152,6 +155,9 @@ class AppController(QObject):
         self._auto_rating_batch = None
         self._auto_rating_queue = []
         self._auto_rating_results = {}
+        self.auto_rating_backfill_worker = None
+        self._auto_rating_backfill_prog = (0, 0)
+        self._auto_rating_backfill_last = None
         self._regroup_pending = False   # 识别刚完成: 新照片待分组
         self._regroup_unify = False     # 该次分组是否附带鸟种统一
         # V12 §3.9 退出统一停止状态机（可配置超时；默认单线程 5s / 总 15s）
@@ -683,6 +689,120 @@ class AppController(QObject):
             # 并发多批: 本批完成后再启动队列中的下一批
             self._start_next_auto_rating()
 
+    # ---------- 历史建议星补算(模块一: 按原导入批次分片, 照片级断点续跑) ----------
+    def start_auto_rating_backfill(self):
+        """后台补算历史照片建议星(auto_rating IS NULL 且非视频).
+
+        按原有导入批次逐批调 run_auto_rating_batch; 断点在照片级(DB 状态+
+        指标有效), 取消/重启后再次调用从未完成处继续. 返回 worker 或 None
+        (任务被阻止/无候选/已有补算或导入批自动评星在跑)."""
+        if self._tasks_blocked():
+            return None
+        w = self.auto_rating_backfill_worker
+        if w is not None:
+            try:
+                if w.isRunning():
+                    return w
+            except Exception:
+                pass
+        # 与导入批自动评星互斥(避免同批并发写/模型争用); 补算走自己的队列
+        if self.auto_rating_worker is not None:
+            try:
+                if self.auto_rating_worker.isRunning():
+                    return None
+            except Exception:
+                pass
+        if getattr(self, "_auto_rating_queue", None):
+            return None
+        summary = {}
+        try:
+            summary = self.win.lib.auto_rating_backfill_summary()
+        except Exception:
+            summary = {}
+        total = int(summary.get("restorable") or 0)
+        if total <= 0:
+            return None
+        assets = getattr(self.win, "assets", None)
+        if assets is None:
+            from .paths import assets_dir
+            assets = assets_dir()
+        from .core.auto_rating_worker import AutoRatingBackfillWorker
+        w = AutoRatingBackfillWorker(self.win.lib, assets, parent=self)
+        self.auto_rating_backfill_worker = w
+        self._auto_rating_backfill_prog = (0, total)
+        w.progress.connect(self._on_auto_rating_backfill_progress)
+        w.finished_all.connect(self._on_auto_rating_backfill_finished)
+        w.start()
+        self._update_status()
+        try:
+            self.auto_rating_backfill_progress.emit(0, total)
+        except Exception:
+            pass
+        return w
+
+    def cancel_auto_rating_backfill(self) -> bool:
+        """请求取消历史建议星补算(已处理的照片结果保留, 下次续跑)."""
+        w = self.auto_rating_backfill_worker
+        if w is None:
+            return False
+        try:
+            if not w.isRunning():
+                return False
+        except Exception:
+            return False
+        try:
+            w.stop()
+            return True
+        except Exception:
+            return False
+
+    def is_auto_rating_backfill_running(self) -> bool:
+        w = self.auto_rating_backfill_worker
+        if w is None:
+            return False
+        try:
+            return bool(w.isRunning())
+        except Exception:
+            return False
+
+    def _on_auto_rating_backfill_progress(self, done: int, total: int):
+        self._auto_rating_backfill_prog = (int(done), int(total))
+        if self._tasks_blocked():
+            return
+        try:
+            self.auto_rating_backfill_progress.emit(int(done), int(total))
+        except Exception:
+            pass
+        self._update_status()
+
+    def _on_auto_rating_backfill_finished(self, res: dict):
+        self.auto_rating_backfill_worker = None
+        if isinstance(res, dict):
+            self._auto_rating_backfill_last = res
+        else:
+            res = {}
+        if self._tasks_blocked():
+            return
+        try:
+            self.win.library_changed.emit()
+        except Exception:
+            pass
+        try:
+            self.auto_rating_backfill_finished.emit(res)
+        except Exception:
+            pass
+        self._refresh_skipped()
+        self._auto_rating_backfill_prog = (0, 0)
+        self._update_status()
+        try:
+            from .ui.notify_popup import NotifyPopup
+            from .ui.settings_page import format_auto_rating_backfill_result
+            NotifyPopup.show(self.win,
+                             format_auto_rating_backfill_result(res),
+                             ms=8000)
+        except Exception:
+            pass
+
     # ---------- 美学评分回填(自 main_window 纯搬家) ----------
     def start_aesthetic_backfill(self):
         """给未评分照片补美学分(单线程后台; 导入/识别进行中自动让路)。"""
@@ -916,6 +1036,10 @@ class AppController(QObject):
             lambda: self.aes_worker, lambda th: th.stop())
         add("auto_rating", t("自动评星线程", "Auto-rating worker"), 3,
             lambda: self.auto_rating_worker, lambda th: th.stop())
+        add("auto_rating_backfill",
+            t("建议星补算线程", "Suggested-star backfill"), 3,
+            lambda: self.auto_rating_backfill_worker,
+            lambda th: th.stop())
 
         def _stop_burst(th):
             fn = getattr(th, "stop", None)
@@ -1474,6 +1598,21 @@ class AppController(QObject):
                  else "") +
                 "\n" + t("可正常使用其他功能", "Other features remain usable"))
             return
+        # 历史建议星补算中(用户显式启动的后台任务, 可随时取消)
+        if self.auto_rating_backfill_worker is not None:
+            try:
+                _bf_running = self.auto_rating_backfill_worker.isRunning()
+            except Exception:
+                _bf_running = False
+            if _bf_running:
+                bdone, btotal = getattr(self, "_auto_rating_backfill_prog",
+                                        (0, 0))
+                self.win.status_chip.setText(
+                    t(f"补算建议星中 {bdone}/{btotal}（可随时取消，"
+                      "已算结果会保留）",
+                      f"Backfilling suggested stars {bdone}/{btotal} "
+                      "(you can cancel anytime; finished photos are kept)"))
+                return
         # 美学评分回填中(识别/导入之后台任务, 优先级最低)
         if self.aes_worker and self.aes_worker.isRunning():
             adone, atotal = getattr(self, "_aes_prog", (0, 0))

@@ -756,6 +756,12 @@ class PhotoViewer(QDialog):
         self.photo["pick"] = pick
         self.photo["pick_note"] = note
         self._sync_pick_ui()
+        # RC4 模块二 #1: 查看器修改人工决定后发变更通知(查重窗口重读 DB)
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            try:
+                self.win.library_changed.emit()
+            except Exception:
+                pass
 
     def _note_started(self):
         # 用户真正敲字才记录目标照片; 程序化setText(textChanged)不触发,
@@ -782,6 +788,11 @@ class PhotoViewer(QDialog):
         else:
             self.lib.set_pick([pid], pick, note)
         self.photo["pick_note"] = note
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            try:
+                self.win.library_changed.emit()
+            except Exception:
+                pass
 
     def _refresh_writeback_status(self):
         """C6: 显示当前照片的文件星级写回失败状态（不撤销库内星级）。"""

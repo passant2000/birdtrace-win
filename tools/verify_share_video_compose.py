@@ -509,7 +509,7 @@ def run(app, tmp: Path) -> None:
     check(frame.width() == 1080 and frame.height() == 1920,
           f"合成照片帧尺寸 {frame.width()}x{frame.height()} == 1080x1920")
     pil = qimage_to_pil(frame)
-    for y, tag in ((750, "上"), (1170, "下")):
+    for y, tag in ((900, "中上"), (1500, "中下")):
         left = pil.getpixel((200, y))
         right = pil.getpixel((880, y))
         check(near(left, (30, 60, 220), 12) and near(right, (220, 40, 40), 12),
@@ -911,7 +911,15 @@ def run(app, tmp: Path) -> None:
           "片尾 logo 分支背景同为照片暗化(非纯色)")
     comp_logo.close()
 
-    # ---- 照片页轻量信息: 构图感知软渐变 + 左下鸟种(48px)/日期(30px) ----
+    # ---- 照片页轻量信息: 构图感知 + 安全区/主体避让 + 两级文字 ----
+    import json as _json
+    tpl = sv.get_safe_zone_template()
+
+    def _cap_box(layout, pad_x=30, pad_y=16):
+        x1, y1, x2, y2 = layout.block_rect
+        return (max(0, int(x1) - pad_x), max(0, int(y1) - pad_y),
+                min(1080, int(x2) + 4), min(1920, int(y2) + pad_y))
+
     comp_yes = sv.FrameComposer(
         [mk_material(imgs["square"], cn="白鹭", displayable=True)],
         top_species=[])
@@ -928,33 +936,36 @@ def run(app, tmp: Path) -> None:
     pil_no = qimage_to_pil(comp_no.render_photo(0, 0.0))
     pil_bd = qimage_to_pil(comp_bd.render_photo(0, 0.0))
     pil_dt = qimage_to_pil(comp_dt.render_photo(0, 0.0))
+    lay_yes = comp_yes.caption_layout(0)
+    lay_no = comp_no.caption_layout(0)
+    lay_bd = comp_bd.caption_layout(0)
+    lay_dt = comp_dt.caption_layout(0)
     olive_yes = count_near(pil_yes, olive_light, 3)
     olive_no = count_near(pil_no, olive_light, 3)
     olive_bd = count_near(pil_bd, olive_light, 3)
     olive_dt = count_near(pil_dt, olive_light, 3)
     check(150 < olive_yes < 2000,
-          f"仅鸟种: 轻量左下橄榄细饰条(像素 {olive_yes}, 非 104px 大胶囊)")
-    check(olive_no == 0,
+          f"仅鸟种: 轻量橄榄细饰条(像素 {olive_yes}, 非 104px 大胶囊)")
+    check(olive_no == 0 and not lay_no.has_caption,
           f"无可靠鸟种且无日期不显示任何字幕/渐变(橄榄像素 {olive_no})")
     check(350 < olive_bd < 4000 and 100 < olive_dt < 2000,
           f"鸟种+日期 / 仅日期均绘制轻量信息, 无大圆角胶囊 "
           f"(橄榄像素 {olive_bd}/{olive_dt})")
-    left_box = (60, 1600, 760, 1870)
-    right_box = (800, 1600, 1080, 1870)
-    cream_yes = count_near(pil_yes.crop(left_box), cream, 6)
-    cream_bd = count_near(pil_bd.crop(left_box), cream, 6)
-    date_dt = count_near(pil_dt.crop(left_box), caption_dt_rgb, 6)
+    box_yes, box_bd, box_dt = (_cap_box(lay_yes), _cap_box(lay_bd),
+                               _cap_box(lay_dt))
+    cream_yes = count_near(pil_yes.crop(box_yes), cream, 6)
+    cream_bd = count_near(pil_bd.crop(box_bd), cream, 6)
+    date_dt = count_near(pil_dt.crop(box_dt), caption_dt_rgb, 6)
     check(cream_yes > 1000 and cream_bd > 1800 and date_dt > 400,
-          f"底部左下角文字可读(主文字米白像素 仅鸟种={cream_yes}/"
+          f"字幕块内文字可读(主文字米白像素 仅鸟种={cream_yes}/"
           f"两者={cream_bd}; 次级日期色像素={date_dt})")
-    check(count_near(pil_yes.crop(right_box), cream, 6) == 0
-          and count_near(pil_no.crop(left_box), cream, 6) == 0,
-          "照片信息仅左下角排版, 无字幕时无文字")
-    bands_yes = text_bands_multi(pil_yes, left_box, [cream], 6, 4)
+    check(count_near(pil_no.crop(box_bd), cream, 6) == 0,
+          "无字幕时字幕区域无文字")
+    bands_yes = text_bands_multi(pil_yes, box_yes, [cream], 6, 4)
     bands_bd = text_bands_multi(
-        pil_bd, left_box, [cream, caption_dt_rgb], 6, 4)
+        pil_bd, box_bd, [cream, caption_dt_rgb], 6, 4)
     bands_dt = text_bands_multi(
-        pil_dt, left_box, [caption_dt_rgb], 6, 4)
+        pil_dt, box_dt, [caption_dt_rgb], 6, 4)
     check(len(bands_yes) == 1 and len(bands_bd) == 2
           and len(bands_dt) == 1,
           f"轻量两级排版: 仅鸟种/两者/仅日期 行数 "
@@ -966,27 +977,42 @@ def run(app, tmp: Path) -> None:
               f"日期({bands_bd[1][2]}px高)")
         check(bands_bd[0][0] < bands_bd[1][0],
               "鸟种名在日期上方(主次有序)")
-    d_top = ImageChops.difference(pil_yes.crop((0, 0, 1080, 1340)),
-                                  pil_no.crop((0, 0, 1080, 1340))).convert("L")
-    check(sum(d_top.histogram()[1:]) == 0,
-          "字幕/渐变仅作用于底部, 照片上部保持原色")
-    py = pil_yes.getpixel((540, 1880))
-    pn = pil_no.getpixel((540, 1880))
-    check(sum(py) < sum(pn) * 0.75,
-          f"底部软渐变保证可读(有字幕底部 {py} 暗于无字幕 {pn})")
-    box = (60, 1600, 900, 1870)
-    d_cap = ImageChops.difference(pil_yes.crop(box),
-                                  pil_no.crop(box)).convert("L")
+    # 字幕避开安全区后改用局部渐变: 远离字幕块的区域必须与原图逐像素一致
+    top_cut = max(0, int(lay_yes.block_top) - 220)
+    bot_cut = min(1920, int(lay_yes.block_rect[3]) + 180)
+    far_ok = True
+    if top_cut > 0:
+        d_top = ImageChops.difference(
+            pil_yes.crop((0, 0, 1080, top_cut)),
+            pil_no.crop((0, 0, 1080, top_cut))).convert("L")
+        far_ok = far_ok and sum(d_top.histogram()[1:]) == 0
+    if bot_cut < 1920:
+        d_bot = ImageChops.difference(
+            pil_yes.crop((0, bot_cut, 1080, 1920)),
+            pil_no.crop((0, bot_cut, 1080, 1920))).convert("L")
+        far_ok = far_ok and sum(d_bot.histogram()[1:]) == 0
+    check(far_ok,
+          f"局部渐变仅作用于字幕块附近(上方<{top_cut} / 下方>{bot_cut} 像素不变)")
+    py = pil_yes.getpixel((900, int(lay_yes.block_top
+                                    + lay_yes.block_h / 2.0)))
+    pn = pil_no.getpixel((900, int(lay_yes.block_top
+                                   + lay_yes.block_h / 2.0)))
+    check(sum(py) < sum(pn) * 0.92,
+          f"局部软渐变保证字幕块可读(有字幕 {py} 暗于无字幕 {pn})")
+    d_cap = ImageChops.difference(pil_yes.crop(box_yes),
+                                  pil_no.crop(box_yes)).convert("L")
     changed_cap = sum(d_cap.histogram()[1:])
     check(changed_cap > 3000,
-          f"照片底部渐变+文字差异集中在底部区域(差异像素 {changed_cap})")
-    d_date = ImageChops.difference(pil_bd.crop(box),
-                                   pil_yes.crop(box)).convert("L")
+          f"字幕块区域产生文字+局部渐变差异(差异像素 {changed_cap})")
+    d_date = ImageChops.difference(pil_bd.crop(box_bd),
+                                   pil_yes.crop(box_bd)).convert("L")
     changed_date = sum(d_date.histogram()[1:])
     check(changed_date > 3000,
-          f"照片加入日期后在底部文字区产生差异(差异像素 {changed_date})")
+          f"照片加入日期后字幕区域产生差异(差异像素 {changed_date})")
 
-    # V3: 字幕位置随构图统一微调(横图留白带内居中, 竖图回落底部安全区)
+    # 默认安全区模板下字幕避开四区域; 用仅顶/底模板隔离验证构图感知逻辑
+    rect_lp = sv._contain_geometry(1200, 800)
+    rect_pt = sv._contain_geometry(800, 1200)
     comp_lp = sv.FrameComposer(
         [mk_material(imgs["landscape"], "2026-05-10 08:30:00", "白鹭",
                      True)], top_species=[])
@@ -995,22 +1021,44 @@ def run(app, tmp: Path) -> None:
                      True)], top_species=[])
     pil_lp = qimage_to_pil(comp_lp.render_photo(0, 0.0))
     pil_pt = qimage_to_pil(comp_pt.render_photo(0, 0.0))
-    rect_lp = sv._contain_geometry(1200, 800)
-    rect_pt = sv._contain_geometry(800, 1200)
+    lay_lp = comp_lp.caption_layout(0)
+    lay_pt = comp_pt.caption_layout(0)
+    zones = tpl.forbidden_rects(1080, 1920)
     lp_bands = text_bands_multi(
-        pil_lp, (0, 1300, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
+        pil_lp, _cap_box(lay_lp), [cream, caption_dt_rgb], 6, 4)
     pt_bands = text_bands_multi(
-        pil_pt, (0, 1600, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
+        pil_pt, _cap_box(lay_pt), [cream, caption_dt_rgb], 6, 4)
+    check(len(lp_bands) == 2 and len(pt_bands) == 2
+          and all(not sv._rect_intersects(lay_lp.block_rect, z) for z in zones)
+          and all(not sv._rect_intersects(lay_pt.block_rect, z) for z in zones),
+          f"默认模板字幕块避开四安全区(横 {lay_lp.block_rect}, "
+          f"竖 {lay_pt.block_rect})")
+    tb_tpl = sv.make_safe_zone_template(
+        "layout_probe_tb",
+        {"top": [0.0, 0.0, 1.0, 0.085], "bottom": [0.0, 0.93, 1.0, 1.0]})
+    comp_lp2 = sv.FrameComposer(
+        [mk_material(imgs["landscape"], "2026-05-10 08:30:00", "白鹭",
+                     True)], top_species=[], safe_zone_template=tb_tpl)
+    comp_pt2 = sv.FrameComposer(
+        [mk_material(imgs["portrait"], "2026-05-10 08:30:00", "白鹭",
+                     True)], top_species=[], safe_zone_template=tb_tpl)
+    comp_lp2.render_photo(0, 0.0)
+    comp_pt2.render_photo(0, 0.0)
+    lay_lp2 = comp_lp2.caption_layout(0)
+    lay_pt2 = comp_pt2.caption_layout(0)
     lp_fg_bottom = rect_lp[1] + rect_lp[3]
     pt_fg_bottom = rect_pt[1] + rect_pt[3]
-    check(len(lp_bands) == 2 and len(pt_bands) == 2
-          and lp_bands[0][0] > lp_fg_bottom
-          and pt_bands[-1][1] < 1920 - 80
-          and lp_bands[0][0] < pt_bands[0][0],
-          f"字幕位置随构图微调: 横图在照片下留白带(top={lp_bands[:1]} > "
-          f"前景底 {lp_fg_bottom}), 竖图近满幅回落底部安全区 "
-          f"(bottom={pt_bands[-1:]} < 1840, 近前景底 {pt_fg_bottom}), "
-          f"统一规则非固定字幕条")
+    check((not lay_lp2.moved)
+          and lay_lp2.block_top > lp_fg_bottom
+          and lay_pt2.moved
+          and lay_pt2.block_rect[3] <= 1920.0 * 0.93 + 1e-6
+          and lay_lp2.block_top < lay_pt2.block_top,
+          f"构图感知+安全区避让: 横图留白带居中(top={lay_lp2.block_top} > "
+          f"前景底 {lp_fg_bottom}), 竖图近满幅上移到安全区上方 "
+          f"(bottom={lay_pt2.block_rect[3]} <= {1920.0 * 0.93:.0f}, "
+          f"前景底 {pt_fg_bottom})")
+    comp_lp2.close()
+    comp_pt2.close()
     comp_lp.close()
     comp_pt.close()
     for c in (comp_yes, comp_no, comp_bd, comp_dt):
@@ -1063,12 +1111,27 @@ def run(app, tmp: Path) -> None:
           and sv.get_safe_zone_template("cfg_test").verified is False,
           "安全区 JSON 配置文件可载入/注册(仍标未验证)")
 
-    # ---- 主体保护: 只读复用已有 box_json/eye_json, 无数据保持现有布局 ----
+    # ---- 安全区坐标换算: 归一化比例按实际画布宽高换算(不写死 1080x1920) ----
+    forb_1080 = tpl.forbidden_rects(1080, 1920)
+    forb_720 = sv.safe_zone_forbidden_rects(tpl, 720, 1280)
+    forb_1920 = tpl.forbidden_rects(1920, 1080)
+    exp_720 = [r.rect(720, 1280) for r in tpl.regions]
+    exp_1920 = [r.rect(1920, 1080) for r in tpl.regions]
+    check(len(forb_1080) == 4
+          and forb_1080 == [r.rect(1080, 1920) for r in tpl.regions]
+          and forb_720 == exp_720 and forb_1920 == exp_1920
+          and forb_720[0][3] != forb_1080[0][3]
+          and forb_1920[0][2] == 1920.0
+          and forb_1920[2][0] != forb_1080[2][0],
+          f"安全区坐标按实际画布换算: 720x1280 顶部={forb_720[0]}, "
+          f"1920x1080 左下={forb_1920[2]}")
+
+    # ---- 主体保护: 只读复用已有 box_json/eye_json + 与安全区联合避让 ----
     portrait_rect = sv._contain_geometry(800, 1200)
     base_mat = mk_material(imgs["portrait"], "2026-05-10 08:30:00", "白鹭",
                            True, "SP1", 20)
     check(sv.subject_protected_rects(base_mat, portrait_rect, 800, 1200) == [],
-          "无 box_json/eye_json → 无主体保护数据(走现有保守布局)")
+          "无 box_json/eye_json → 无主体保护数据")
     lower_box = dict(base_mat, box_json=_json.dumps([120, 936, 680, 1176]))
     prot = sv.subject_protected_rects(lower_box, portrait_rect, 800, 1200)
     check(len(prot) == 1 and prot[0][0] < 900.0
@@ -1077,9 +1140,30 @@ def run(app, tmp: Path) -> None:
     giant_box = dict(base_mat, box_json=_json.dumps([0, 0, 800, 1200]))
     check(sv.subject_protected_rects(giant_box, portrait_rect, 800, 1200)
           == [], "近似整图检测框不当作可靠主体定位")
+
+    # 无主体数据: 默认模板下字幕块必须与四安全区全部无交集
+    c_base = sv.FrameComposer([base_mat], top_species=[])
+    pil_base = qimage_to_pil(c_base.render_photo(0, 0.0))
+    lay_base = c_base.caption_layout(0)
+    c_base.close()
+    zones = tpl.forbidden_rects(1080, 1920)
+    base_bands = text_bands_multi(
+        pil_base, _cap_box(lay_base), [cream, caption_dt_rgb], 6, 4)
+    check((not lay_base.manual_adjust)
+          and lay_base.block_rect is not None
+          and lay_base.forbidden_rects == tuple(zones)
+          and all(not sv._rect_intersects(lay_base.block_rect, z)
+                  for z in zones)
+          and len(base_bands) == 2,
+          f"字幕块与安全区四区域无交集(block={lay_base.block_rect}, "
+          f"moved={lay_base.moved}, manual={lay_base.manual_adjust})")
+
+    # 主体框远离字幕/渐变区域(仅顶/底模板隔离安全区影响) → 保持原布局
     top_box = dict(base_mat, box_json=_json.dumps([120, 60, 680, 420]))
-    c_nohint = sv.FrameComposer([base_mat], top_species=[])
-    c_topbox = sv.FrameComposer([top_box], top_species=[])
+    c_nohint = sv.FrameComposer([base_mat], top_species=[],
+                                safe_zone_template=tb_tpl)
+    c_topbox = sv.FrameComposer([top_box], top_species=[],
+                                safe_zone_template=tb_tpl)
     pil_nohint = qimage_to_pil(c_nohint.render_photo(0, 0.0))
     pil_topbox = qimage_to_pil(c_topbox.render_photo(0, 0.0))
     c_nohint.close()
@@ -1088,6 +1172,7 @@ def run(app, tmp: Path) -> None:
     check(ch_top == 0,
           f"主体框远离字幕/渐变区域时成片保持原布局(差异像素 {ch_top})")
 
+    # 安全区+主体联合: 下方主体框场景, 字幕不压安全区也不压鸟框
     c_no = sv.FrameComposer([base_mat], top_species=[])
     c_box = sv.FrameComposer([lower_box], top_species=[])
     no_cap_mat = dict(lower_box, cn="", species_displayable=False,
@@ -1096,26 +1181,64 @@ def run(app, tmp: Path) -> None:
     pil_no2 = qimage_to_pil(c_no.render_photo(0, 0.0))
     pil_box = qimage_to_pil(c_box.render_photo(0, 0.0))
     pil_nocap = qimage_to_pil(c_nocap.render_photo(0, 0.0))
+    lay_box = c_box.caption_layout(0)
     for c in (c_no, c_box, c_nocap):
         c.close()
-    no_bands = text_bands_multi(
-        pil_no2, (0, 1600, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
-    box_bands = text_bands_multi(
-        pil_box, (0, 900, 1080, 1900), [cream, caption_dt_rgb], 6, 4)
-    prot_top, prot_bottom = prot[0][1], prot[0][3]
-    check(len(no_bands) == 2 and len(box_bands) == 2
-          and no_bands[0][0] >= 1600
-          and box_bands[-1][1] < prot_top,
-          f"主体保护: 默认字幕落在保护框内, 有主体框时字幕上移到框上方 "
-          f"(默认 bands={no_bands[:1]}, 保护框 top={prot_top:.0f}, "
-          f"避让后 bands={box_bands[:1]})")
+    prot_rect = prot[0]
+    prot_top = prot_rect[1]
+    check((not lay_box.manual_adjust)
+          and len(lay_box.subject_rects) == 1
+          and all(abs(a - b) < 1e-6
+                  for a, b in zip(lay_box.subject_rects[0], prot_rect))
+          and all(not sv._rect_intersects(lay_box.block_rect, z)
+                  for z in zones)
+          and not sv._rect_intersects(lay_box.block_rect, prot_rect),
+          f"字幕同时避开安全区与鸟框(block={lay_box.block_rect}, 主体框="
+          f"{prot_rect}, 重叠面积={lay_box.subject_overlap_area})")
+    subj_box = (0, int(prot_top) + 2, 1080, int(prot_rect[3]) - 1)
     diff_subj = ImageChops.difference(
-        pil_box.crop((0, int(prot_top) + 2, 1080, 1920)),
-        pil_nocap.crop((0, int(prot_top) + 2, 1080, 1920))).convert("L")
+        pil_box.crop(subj_box), pil_nocap.crop(subj_box)).convert("L")
     changed_subj = sum(diff_subj.histogram()[1:])
     check(changed_subj == 0,
-          f"主体保护: 渐变/文字不覆盖主体保护区域 "
-          f"(框下区域差异像素 {changed_subj})")
+          f"字幕/渐变不压鸟框区域(区域差异像素 {changed_subj})")
+    # 鸟主体画面未被移动/裁切: 字幕影响范围之外的整幅照片逐像素一致
+    top_cut2 = max(0, int(lay_box.block_top) - 220)
+    bot_cut2 = min(1920, int(lay_box.block_rect[3]) + 180)
+    photo_unchanged = True
+    if top_cut2 > 0:
+        dd = ImageChops.difference(
+            pil_box.crop((0, 0, 1080, top_cut2)),
+            pil_nocap.crop((0, 0, 1080, top_cut2))).convert("L")
+        photo_unchanged = photo_unchanged and sum(dd.histogram()[1:]) == 0
+    if bot_cut2 < 1920:
+        dd = ImageChops.difference(
+            pil_box.crop((0, bot_cut2, 1080, 1920)),
+            pil_nocap.crop((0, bot_cut2, 1080, 1920))).convert("L")
+        photo_unchanged = photo_unchanged and sum(dd.histogram()[1:]) == 0
+    check(photo_unchanged,
+          f"鸟主体画面未被移动/裁切(字幕影响区外整幅照片差异 0; "
+          f"含主体框区域差异 {changed_subj})")
+
+    # 隔离安全区验证主体避让: 仅顶/底模板 + 默认字幕上方/下方有主体框
+    c_box_tb = sv.FrameComposer([lower_box], top_species=[],
+                                safe_zone_template=tb_tpl)
+    c_box_tb.render_photo(0, 0.0)
+    lay_box_tb = c_box_tb.caption_layout(0)
+    c_box_tb.close()
+    # 对比无主体框的仅顶/底模板布局, 确认主体框确实改变了字幕位置
+    c_nohint_tb = sv.FrameComposer([base_mat], top_species=[],
+                                   safe_zone_template=tb_tpl)
+    c_nohint_tb.render_photo(0, 0.0)
+    lay_nohint_tb = c_nohint_tb.caption_layout(0)
+    c_nohint_tb.close()
+    check((not lay_box_tb.manual_adjust)
+          and all(not sv._rect_intersects(lay_box_tb.block_rect, r)
+                  for r in lay_box_tb.all_forbidden_rects)
+          and lay_box_tb.block_rect[3] <= prot_top + 1e-6
+          and lay_box_tb.block_top < lay_nohint_tb.block_top - 1.0,
+          f"主体避让(隔离安全区): 无主体 top={lay_nohint_tb.block_top}, "
+          f"有主体上移到框上方 top={lay_box_tb.block_top} "
+          f"(block={lay_box_tb.block_rect})")
 
     eye_mat = dict(base_mat, eye_json=_json.dumps([0.5, 0.85]))
     eye_prot = sv.subject_protected_rects(eye_mat, portrait_rect, 800, 1200)
@@ -1124,6 +1247,7 @@ def run(app, tmp: Path) -> None:
     c_eye_nocap = sv.FrameComposer([eye_nocap], top_species=[])
     pil_eye = qimage_to_pil(c_eye.render_photo(0, 0.0))
     pil_eye_nocap = qimage_to_pil(c_eye_nocap.render_photo(0, 0.0))
+    lay_eye = c_eye.caption_layout(0)
     c_eye.close()
     c_eye_nocap.close()
     check(len(eye_prot) == 1 and eye_prot[0][1] < 1527.0 < eye_prot[0][3],
@@ -1132,13 +1256,29 @@ def run(app, tmp: Path) -> None:
     diff_eye = ImageChops.difference(
         pil_eye.crop(eye_box), pil_eye_nocap.crop(eye_box)).convert("L")
     changed_eye = sum(diff_eye.histogram()[1:])
-    check(changed_eye == 0,
-          f"眼点数据存在时渐变不覆盖眼点保护区域(差异像素 {changed_eye}); "
-          f"box_json 本身只按主体框避让, 不冒充眼睛定位")
+    check((not lay_eye.manual_adjust)
+          and all(not sv._rect_intersects(lay_eye.block_rect, r)
+                  for r in lay_eye.all_forbidden_rects)
+          and changed_eye == 0,
+          f"眼点保护: 字幕避开眼点保护区域且渐变不覆盖(眼点框差异像素 "
+          f"{changed_eye}, block={lay_eye.block_rect})")
 
-    # ---- 导出前预览: 同合成器关键帧 + 平台叠加层/安全区提示 ----
+    # 无合法位置: 默认模板 + 上方大主体框占满可用带 → 标记人工调整
+    plan_manual = sv.build_caption_layout_plan([top_box])
+    lay_manual = plan_manual.entry(0)
+    check(plan_manual.needs_manual_adjust
+          and plan_manual.manual_adjust_indices == [0]
+          and lay_manual is not None and lay_manual.manual_adjust
+          and (lay_manual.safe_zone_overlap_area > 0
+               or lay_manual.subject_overlap_area > 0),
+          f"无合法字幕位置→标记人工调整(安全区重叠="
+          f"{lay_manual.safe_zone_overlap_area:.0f}, 主体重叠="
+          f"{lay_manual.subject_overlap_area:.0f})")
+
+    # ---- 导出前预览: 同合成器 + 共享布局计划 + 平台叠加层/安全区参考 ----
     c_ref = sv.FrameComposer([base_mat], top_species=[])
     ref_img = c_ref.render_photo(0, 0.0)
+    ref_layout = c_ref.caption_layout(0)
     c_ref.close()
     pub_plain_q = sv.build_publish_preview(
         [base_mat], overlay=False, show_safe_zone=False)
@@ -1148,6 +1288,33 @@ def run(app, tmp: Path) -> None:
     check(pub_plain_q.width() == 1080 and pub_plain_q.height() == 1920
           and ch_ref == 0,
           f"导出前预览与成片同一合成器(无叠加层时逐像素一致, 差异 {ch_ref})")
+
+    # 共享布局计划: 预览与成片消费同一 CaptionLayoutPlan, 帧逐像素一致
+    plan_shared = sv.build_caption_layout_plan([base_mat])
+    c_shared = sv.FrameComposer([base_mat], top_species=[],
+                                layout_plan=plan_shared)
+    shared_frame = qimage_to_pil(c_shared.render_photo(0, 0.0))
+    c_shared.close()
+    pub_shared = qimage_to_pil(sv.build_publish_preview(
+        [base_mat], overlay=False, layout_plan=plan_shared))
+    ch_shared, _m = pil_diff(shared_frame, pub_shared)
+    check(plan_shared.template_verified is False
+          and plan_shared.entries[0].block_rect == ref_layout.block_rect
+          and ch_shared == 0,
+          f"预览与成片共用同一份字幕布局结果(计划块="
+          f"{plan_shared.entries[0].block_rect}, 帧差异 {ch_shared}, "
+          f"模板 verified={plan_shared.template_verified} 仍标未验证)")
+    # EXIF Orientation=6 照片: 计划读取头尺寸口径须与解码转正后一致
+    plan_exif = sv.build_caption_layout_plan([mat_exif[0]])
+    c_exif = sv.FrameComposer([mat_exif[0]], top_species=[])
+    c_exif.render_photo(0, 0.0)
+    lay_exif = c_exif.caption_layout(0)
+    c_exif.close()
+    check(plan_exif.entries[0].block_rect == lay_exif.block_rect
+          and plan_exif.entries[0].subject_rects == lay_exif.subject_rects,
+          f"布局计划与解码几何一致(含 EXIF 转正): 计划块="
+          f"{plan_exif.entries[0].block_rect}, 解码块={lay_exif.block_rect}")
+
     pub_overlay = qimage_to_pil(sv.build_publish_preview(
         [base_mat], overlay=True, show_safe_zone=False))
     pub_zone = qimage_to_pil(sv.build_publish_preview(
@@ -1165,13 +1332,29 @@ def run(app, tmp: Path) -> None:
         region_check.append((key, n > 0))
     check(all(ok for _k, ok in region_check),
           f"叠加层覆盖顶/底/左下/右侧四区域: {region_check}")
+    # 安全区参考层只画轮廓+小角标, 不填充遮挡预览内容: 区域内部逐像素不变
+    inner_boxes = {
+        "top": (120, 40, 1040, 157),
+        "bottom": (120, 1825, 1040, 1914),
+        "bottom_left": (237, 1538, 779, 1756),
+        "right": (1035, 894, 1070, 1573),
+    }
+    inner_changed = []
+    for key, ibox in inner_boxes.items():
+        n = pil_diff(pub_overlay.crop(ibox), pub_zone.crop(ibox))[0]
+        inner_changed.append((key, n))
+    check(all(n == 0 for _k, n in inner_changed),
+          f"安全区参考层不填充/不遮挡预览内容(区域内部差异 {inner_changed})")
     custom_tpl = sv.make_safe_zone_template(
         "preview_top_only", {"top": [0.0, 0.0, 1.0, 0.1]})
     pub_custom = qimage_to_pil(sv.build_publish_preview(
         [base_mat], template=custom_tpl, overlay=True))
+    pub_custom_plain = qimage_to_pil(sv.build_publish_preview(
+        [base_mat], template=custom_tpl, overlay=False))
     rx1, ry1, rx2, ry2 = tpl.region("right").rect(1080, 1920)
     rbox = (int(rx1), int(ry1), int(rx2), int(ry2))
-    ch_right = pil_diff(pub_plain.crop(rbox), pub_custom.crop(rbox))[0]
+    ch_right = pil_diff(pub_custom_plain.crop(rbox),
+                        pub_custom.crop(rbox))[0]
     check(ch_right == 0,
           "自定义安全区模板驱动叠加层位置(无右侧区域→不画右侧控件)")
 

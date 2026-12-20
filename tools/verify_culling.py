@@ -416,8 +416,12 @@ check([g["kind"] for g in dd._groups] == ["exact", "exact", "similar"],
       f"三组候选, exact 组在前 (got {[g['kind'] for g in dd._groups]})")
 g_ex = next(g for g in dd._groups
             if g["kind"] == "exact" and len(g["ids"]) == 3)
-check(dd._eff_keep(g_ex) == min(g_ex["ids"]),
-      "完全相同组(b2/dup_a/dup_c)建议保留=最早导入(其余带「建议不要」提示)")
+# RC4 #5b: 组内建议保留(最早导入 b2)此前已被标「不要」→ 排除后改选
+# 未标记候选里最早导入那张; 不把建议落回已标「不要」的照片上
+g_live = [p for p in g_ex["ids"] if dd._pick_now(p) != "reject"]
+check(any(dd._pick_now(p) == "reject" for p in g_ex["ids"])
+      and dd._eff_keep(g_ex) == min(g_live),
+      "完全相同组(b2/dup_a/dup_c)建议保留排除已标不要后=最早导入")
 dd.close()
 app.processEvents()
 picks_after = {r["id"]: (r["pick"] or "") for r in

@@ -67,7 +67,9 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel,
 
 from .. import theme
 from ..core import prefs
-from ..core.dup_rules import (group_scope_ids, load_duplicate_groups,
+from ..core.auto_cull import (WHY_KEEP_OUT_OF_SCOPE, WHY_KEEP_REJECTED,
+                              WHY_KEEP_UNRECOGNIZED, WHY_NO_SCORES)
+from ..core.dup_rules import (load_duplicate_groups, resolve_keep,
                               suggest_keep, suggest_key)
 from ..core.mark_undo import MarkUndo
 from ..db import DuplicateScanCancelled
@@ -139,6 +141,282 @@ def _dlg_scope_brief(dlg) -> str:
             return str(fn() or "")
         except Exception:
             return ""
+    return ""
+
+
+# ---------- SQLite 权威源 / 采用建议统一语义(RC4 模块二) ----------
+# 这些 helper 只依赖对话框公开的少量属性(_lib/_groups/_marks/_pick_now/
+# _group_scope_ids...), 兼容只带 _groups/_marks 的测试桩(verify_crosscheck_ui)。
+def _dlg_pick(dlg, pid) -> str:
+    """当前界面缓存的 pick(优先 _pick_now, 退 _marks)。"""
+    fn = getattr(dlg, "_pick_now", None)
+    if callable(fn):
+        try:
+            return (fn(pid) or "")
+        except Exception:
+            pass
+    return ((getattr(dlg, "_marks", {}) or {}).get(int(pid), "") or "")
+
+
+def _dlg_raw_keep(dlg, g, pick_of=None) -> int:
+    """忽略 reject 的原始建议保留(用于识别「建议保留被标不要」)。"""
+    if pick_of is None:
+        pick_of = lambda p: _dlg_pick(dlg, p)   # noqa: E731
+    ids = [int(p) for p in (g.get("ids") or [])]
+    if not ids:
+        return 0
+    rows = g.get("rows") or {}
+    if all(p not in rows for p in ids):
+        k = g.get("keep")
+        return int(k) if k is not None and int(k) in ids else ids[0]
+    return suggest_keep(g, pick_of, exclude_reject=False)
+
+
+def _dlg_resolve_keep(dlg, g, pick_of=None, scope=None):
+    """统一解析当前建议保留 → (pid, status), 语义见 dup_rules.resolve_keep。"""
+    if pick_of is None:
+        pick_of = lambda p: _dlg_pick(dlg, p)   # noqa: E731
+    if scope is None:
+        scope = _dlg_group_scope(dlg, g)
+    ids = [int(p) for p in (g.get("ids") or [])]
+    if not ids:
+        return None, "empty"
+    rows = g.get("rows") or {}
+    if all(p not in rows for p in ids):
+        live = [p for p in ids if (pick_of(p) or "") != "reject"]
+        if not live:
+            return None, "all_rejected"
+        k = g.get("keep")
+        k = int(k) if k is not None and int(k) in live else live[0]
+        if k not in scope:
+            return k, "keep_out_of_scope"
+        return k, "ok"
+    return resolve_keep(g, pick_of, scope)
+
+
+def _dlg_db_picks(dlg, ids) -> dict[int, str]:
+    """从 SQLite 读最新 pick(唯一权威源); 批量事务执行前复核用。"""
+    lib = getattr(dlg, "lib", None)
+    if lib is None:
+        return {}
+    uniq = []
+    for p in ids or []:
+        p = int(p)
+        if p not in uniq:
+            uniq.append(p)
+    out: dict[int, str] = {}
+    for i in range(0, len(uniq), 500):
+        chunk = uniq[i:i + 500]
+        q = ",".join("?" * len(chunk))
+        for r in lib.conn.execute(
+                f"SELECT id, pick FROM photos WHERE id IN ({q})", chunk):
+            out[int(r["id"])] = r["pick"] or ""
+    return out
+
+
+def _classify_exact_group(dlg, g, pick_of=None) -> dict:
+    """完全相同组的采用建议分类(_adopt_group/_adopt_all 共用):
+
+    category:
+    · 'decided' 已有明确人工决定 → 保留现有决定, 不重复处理;
+    · 'alt'     建议保留被标「不要」→ 排除后改选替代候选(仅未标记照片);
+    · 'auto'    可安全自动采用(建议保留在范围内, 只有未标记照片待标不要);
+    · 'manual'  需人工比较(建议保留在范围外 / 全部已标不要);
+    · 'empty'   空组/无成员。
+    返回 dict: category, ids(待标不要的未标记照片), group_ids, keep, why。"""
+    if pick_of is None:
+        pick_of = lambda p: _dlg_pick(dlg, p)   # noqa: E731
+    ids = [int(p) for p in (g.get("ids") or [])]
+    if not ids:
+        return {"category": "empty", "ids": [], "group_ids": [], "keep": None,
+                "why": ""}
+    scope = _dlg_group_scope(dlg, g)
+    picks = {p: (pick_of(p) or "") for p in ids}
+    raw = _dlg_raw_keep(dlg, g, pick_of=pick_of)
+    raw_pick = picks.get(raw, pick_of(raw) or "")
+    has_kp = any(v in ("keep", "pending") for v in picks.values())
+    has_rej = any(v == "reject" for v in picks.values())
+    if has_kp:
+        return {"category": "decided", "ids": ids, "group_ids": ids,
+                "keep": raw, "why": "manual_decision"}
+    if has_rej and raw_pick == "reject":
+        live, st = _dlg_resolve_keep(dlg, g, pick_of, scope)
+        if st == "ok":
+            todo = [p for p in ids
+                    if p in scope and p != live and picks.get(p, "") == ""]
+            if not todo:
+                return {"category": "decided", "ids": ids, "group_ids": ids,
+                        "keep": live, "why": "already_done"}
+            return {"category": "alt", "ids": todo, "group_ids": ids,
+                    "keep": live, "why": "keep_rejected_replaced"}
+        if st == "keep_out_of_scope":
+            return {"category": "manual", "ids": ids, "group_ids": ids,
+                    "keep": live, "why": WHY_KEEP_OUT_OF_SCOPE}
+        return {"category": "manual", "ids": ids, "group_ids": ids,
+                "keep": live, "why": WHY_KEEP_REJECTED}
+    if has_rej:
+        # 已有明确人工决定(非建议保留被标不要) → 保留, 不重复处理
+        return {"category": "decided", "ids": ids, "group_ids": ids,
+                "keep": raw, "why": "manual_decision"}
+    live, st = _dlg_resolve_keep(dlg, g, pick_of, scope)
+    if st == "keep_out_of_scope":
+        return {"category": "manual", "ids": ids, "group_ids": ids,
+                "keep": live, "why": WHY_KEEP_OUT_OF_SCOPE}
+    if st == "all_rejected":
+        return {"category": "manual", "ids": ids, "group_ids": ids,
+                "keep": None, "why": WHY_KEEP_REJECTED}
+    if st == "empty" or live is None:
+        return {"category": "empty", "ids": [], "group_ids": [], "keep": None,
+                "why": ""}
+    todo = [p for p in ids
+            if p in scope and p != live and picks.get(p, "") == ""]
+    if not todo:
+        return {"category": "decided", "ids": ids, "group_ids": ids,
+                "keep": live, "why": "already_done"}
+    return {"category": "auto", "ids": todo, "group_ids": ids,
+            "keep": live, "why": "safe_auto"}
+
+
+def _adopt_plan(dlg, pick_of=None) -> dict:
+    """全部完全相同组四类分组(不静默跳过)。返回四类条目列表 dict。"""
+    out = {"auto": [], "alt": [], "decided": [], "manual": []}
+    for g in (getattr(dlg, "_groups", None) or []):
+        if g.get("kind") != "exact":
+            continue
+        info = _classify_exact_group(dlg, g, pick_of=pick_of)
+        info["g"] = g
+        out[info["category"]].append(info)
+    return out
+
+
+def _dlg_open_manual(dlg, g, why="", keep=None):
+    fn = getattr(dlg, "_open_manual_compare", None)
+    if callable(fn):
+        try:
+            return fn(g, why=why, keep=keep)
+        except Exception:
+            return None
+    return None
+
+
+def _dlg_manual_summary(dlg, plan) -> str:
+    parts = []
+    n_dec = len(plan.get("decided") or [])
+    n_auto = len(plan.get("auto") or [])
+    n_alt = len(plan.get("alt") or [])
+    n_man = len(plan.get("manual") or [])
+    if n_auto or n_alt:
+        parts.append(t(
+            f"可自动采用 {n_auto + n_alt} 组（其中替代候选 {n_alt} 组）",
+            f"{n_auto + n_alt} auto group(s) ({n_alt} via alternative keep)"))
+    if n_dec:
+        parts.append(t(f"保留已有决定 {n_dec} 组",
+                       f"{n_dec} already decided (kept)"))
+    if n_man:
+        whys = {}
+        for e in plan.get("manual") or []:
+            whys[e.get("why") or ""] = whys.get(e.get("why") or "", 0) + 1
+        sub = []
+        if whys.get(WHY_KEEP_OUT_OF_SCOPE):
+            sub.append(t(f"建议保留在范围外 {whys[WHY_KEEP_OUT_OF_SCOPE]} 组",
+                         f"{whys[WHY_KEEP_OUT_OF_SCOPE]} keep out of scope"))
+        if whys.get(WHY_KEEP_REJECTED):
+            sub.append(t(f"建议保留被标不要且无可替代 {whys[WHY_KEEP_REJECTED]} 组",
+                         f"{whys[WHY_KEEP_REJECTED]} keep rejected, no alternative"))
+        rest = sum(v for k, v in whys.items()
+                   if k not in (WHY_KEEP_OUT_OF_SCOPE, WHY_KEEP_REJECTED))
+        if rest:
+            sub.append(t(f"其他需人工 {rest} 组", f"{rest} other manual"))
+        parts.append(t(f"需人工比较 {n_man} 组",
+                       f"{n_man} need manual compare")
+                     + (t("（", " (") + t(" · ", " · ").join(sub) + "）"
+                        if sub else ""))
+    return "；".join(parts) if parts else t("没有完全相同组",
+                                             "No identical groups")
+
+
+def _manual_reason_text(why: str) -> str:
+    if why == WHY_KEEP_OUT_OF_SCOPE:
+        return t("建议保留在日期范围外（操作范围外），无法安全自动处置",
+                 "Suggested keep is outside the date range (operation "
+                 "range); cannot be handled automatically")
+    if why == WHY_KEEP_REJECTED:
+        return t("建议保留已被标「不要」且没有可替代候选",
+                 "Suggested keep is marked drop and no alternative remains")
+    if why == WHY_KEEP_UNRECOGNIZED:
+        return t("建议保留那张识别不到鸟", "Suggested keep is unrecognized")
+    if why == WHY_NO_SCORES:
+        return t("组内缺少评分依据", "No scores to base a suggestion on")
+    return t("需人工比较决定", "Needs manual comparison")
+
+
+def _adopt_all_scope_text(dlg) -> str:
+    base = t(
+        "作用域：当前查重结果中的全部完全相同组（不随左侧「全部/完全相同/"
+        "画面相似」「未取舍/已处理」筛选变化；受日期范围约束）",
+        "Scope: all identical groups in the current duplicate scan (not "
+        "affected by the left-side scope/stage filters; date range applies)")
+    sc = _dlg_scope_brief(dlg)
+    if sc:
+        base += "\n" + sc
+    return base
+
+
+def _adopt_reason_text(dlg, g) -> str:
+    if getattr(dlg, "_scanning", False):
+        return ""
+    groups = getattr(dlg, "_groups", None) or []
+    exacts = [x for x in groups if x.get("kind") == "exact"]
+    if not exacts:
+        return t(
+            "没有完全相同组：采用建议仅适用于完全相同组；画面相似组请逐张"
+            "取舍或按 C 择优对比。",
+            "No identical groups: apply-suggestion works on identical "
+            "groups only; cull similar groups one by one or press C to "
+            "compare.")
+    if g is None:
+        return t("选择一组后可用「采用建议(本组)」（仅完全相同组）。",
+                 "Select a group to use Apply (group) (identical groups "
+                 "only).")
+    if g.get("kind") != "exact":
+        return t(
+            "当前组是画面相似组：相似组不做自动采用，请逐张取舍或按 C "
+            "择优对比。",
+            "This is a similar group: suggestions are not auto-applied to "
+            "similar groups — cull one by one or press C to compare.")
+    info = _classify_exact_group(dlg, g)
+    cat = info.get("category")
+    why = info.get("why") or ""
+    if cat == "decided":
+        if why == "already_done":
+            return t("当前组没有需要标为「不要」的未标记照片。",
+                     "No unmarked photos are left to mark drop in this "
+                     "group.")
+        return t(
+            "当前组已有明确人工决定（保留/待定/不要）：采用建议会保留现有"
+            "决定，不重复处理。",
+            "This group already has explicit manual decisions (keep/pending/"
+            "drop): apply-suggestion keeps them and will not reprocess.")
+    if cat == "manual":
+        return t(
+            "当前组需人工比较：「" + _manual_reason_text(why) + "」——请点击"
+            "「采用建议(本组)」或按 D 进入比较界面决定。",
+            "This group needs a manual comparison: " + _manual_reason_text(why)
+            + " — click Apply (group) or press D to open the compare view.")
+    if cat == "alt":
+        return t(
+            "当前组建议保留已被标「不要」：采用建议将改选替代候选（按建议"
+            "排序次位），其余未标记照片标为「不要」。",
+            "The suggested keep here is marked drop: apply-suggestion will "
+            "switch to the next alternative candidate and mark the other "
+            "unmarked photos drop.")
+    if cat == "auto":
+        return t(
+            "采用建议：保留建议照片，其余未标记照片标为「不要」（仅当前"
+            "完全相同组；不覆盖任何人工决定）。",
+            "Apply suggestion: keep the suggested photo and mark other "
+            "unmarked photos drop (current identical group only; never "
+            "overwrites manual decisions).")
     return ""
 
 
@@ -304,6 +582,7 @@ class PhotoTile(QWidget):
         self.sugg_drop = False
         self.is_out_scope = False
         self._video = False
+        self._failed = False        # 缩略图最终加载失败: 占位并支持点击重试
         self._pm: QPixmap | None = None
         self._disp: QPixmap | None = None
         self.setCursor(Qt.PointingHandCursor)
@@ -313,7 +592,15 @@ class PhotoTile(QWidget):
 
     def set_pixmap(self, pm):
         self._pm = pm
+        if pm is not None and not pm.isNull():
+            self._failed = False
         self._rescale()
+
+    def set_failed(self, on: bool):
+        on = bool(on)
+        if on != self._failed:
+            self._failed = on
+            self.update()
 
     def _rescale(self):
         if self._pm is not None and not self._pm.isNull() \
@@ -331,6 +618,13 @@ class PhotoTile(QWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
+            if self._failed:
+                fn = getattr(self._dlg, "_retry_tile_thumb", None)
+                if callable(fn):
+                    try:
+                        fn(self)
+                    except Exception:
+                        pass
             self._dlg.tile_clicked(self)
 
     def mouseDoubleClickEvent(self, e):
@@ -353,7 +647,17 @@ class PhotoTile(QWidget):
         elif self._video:
             p.setPen(QColor(theme.LABEL_3))
             p.setFont(_font(self, 24))
-            p.drawText(rect, Qt.AlignCenter, "▶")
+            p.drawText(rect.adjusted(0, 0, 0, -24), Qt.AlignCenter, "▶")
+        if self._disp is None and self._failed:
+            # RC4 模块三: 最终失败给明确占位态(不永久空白), 点击重试
+            p.setPen(QColor(theme.LABEL_2))
+            p.setFont(_font(self, 12))
+            msg = t("缩略图不可用（点击重试）",
+                    "Thumbnail unavailable (click to retry)")
+            box = rect.adjusted(4, 0, -4, -4)
+            if self._video:
+                box = QRectF(0, h / 2 + 4, w, max(18, h / 2 - 8))
+            p.drawText(box, Qt.AlignCenter | Qt.TextWordWrap, msg)
         p.setClipping(False)
 
         m = self.meta or {}
@@ -512,9 +816,12 @@ class GroupRow(QWidget):
         self._count = info["count"]
         self._thumb_pids = list(info["thumb_pids"])
         self._thumbs_scaled = [None, None, None]
+        self._thumbs_failed = [False, False, False]
         self.setFixedHeight(self.H)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(info["tip"])
+        # RC4 模块三 #5a: 创建/重建行立即从行小图缓存回填(缓存命中不再空白)
+        self.refresh_thumbs()
 
     def set_active(self, on: bool):
         if on != self._active:
@@ -528,22 +835,34 @@ class GroupRow(QWidget):
 
     def refresh_thumbs(self):
         """行小图来自 96px 缓存, 在这里一次性预缩到 46px(R1a: paintEvent
-        不做 scaled)。"""
-        fh_map = self._dlg._fh_map
-        cache = self._dlg._row_thumbs
+        不做 scaled)。RC4: 记录失败占位态供 paintEvent 绘制。"""
+        fh_map = getattr(self._dlg, "_fh_map", {}) or {}
+        cache = getattr(self._dlg, "_row_thumbs", {}) or {}
+        failed = getattr(self._dlg, "_row_failed", set()) or set()
         self._thumbs_scaled = []
+        self._thumbs_failed = []
         for p in self._thumb_pids:
-            pm = cache.get(fh_map.get(p))
-            if pm is not None:
+            fh = fh_map.get(p)
+            pm = cache.get(fh)
+            if pm is not None and not pm.isNull():
                 self._thumbs_scaled.append(
                     pm.scaled(46, 46, Qt.KeepAspectRatio,
                               Qt.SmoothTransformation))
+                self._thumbs_failed.append(False)
             else:
                 self._thumbs_scaled.append(None)
+                self._thumbs_failed.append(bool(fh and fh in failed))
         self.update()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
+            if any(self._thumbs_failed):
+                fn = getattr(self._dlg, "_retry_row_thumbs", None)
+                if callable(fn):
+                    try:
+                        fn(self)
+                    except Exception:
+                        pass
             self._dlg.select_group(self)
 
     def paintEvent(self, e):
@@ -573,6 +892,11 @@ class GroupRow(QWidget):
                                      r.y() + (r.height() - scaled.height()) / 2),
                              scaled)
                 p.setClipping(False)
+            elif i < len(self._thumbs_failed) and self._thumbs_failed[i]:
+                # 缩略图加载失败占位(不永久空白)
+                p.setPen(QColor(theme.LABEL_3))
+                p.setFont(_font(self, 16, True))
+                p.drawText(r, Qt.AlignCenter, "!")
             p.setPen(QPen(QColor(theme.SEP), 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(r, 8, 8)
@@ -961,6 +1285,9 @@ class DupDialog(QDialog):
         # 列表行小图(96px, 大上限, 只为可视行请求)
         self._row_thumbs = {}      # file_hash → QPixmap
         self._req_row = set()      # 已发任务 file_hash
+        self._row_failed = set()   # 加载失败的 file_hash(占位, 清除在途可重试)
+        self._tile_failed = set()  # 加载失败的 (file_hash, size)
+        self._video_regen_req = set()   # 本代已请求补生成的视频 pid
         self._row_jobs = 0         # 行小图任务计数(规模验证用)
         self._tile_jobs = 0        # 块大图任务计数(规模验证用)
         self._tile_cache_peak = 0
@@ -968,6 +1295,8 @@ class DupDialog(QDialog):
         self._full_cache = {}      # pid → QImage(原图, 择优对比用)
         self._cmp_req = set()
         self._stop = {"stop": False}
+        self._self_emit = False    # 自己 emit library_changed 时不让重读槽重入
+        self._lib_changed_sig = None
         self._tile_sig = _PicSignals()
         self._tile_sig.ready.connect(self._tile_ready)
         self._row_sig = _PicSignals()
@@ -1007,6 +1336,15 @@ class DupDialog(QDialog):
         self._status_timer.timeout.connect(lambda: self.status_lab.setText(""))
         self._apply_left_state()
         self._apply_sync_ui()
+        # RC4 模块二 #1: 其他入口(查看器/对比/过片/时间线)修改人工决定后
+        # 通过 win.library_changed 通知; 本窗口收到后重读 DB(不依赖信号旧值)。
+        sig = getattr(win, "library_changed", None)
+        if sig is not None and hasattr(sig, "connect"):
+            try:
+                sig.connect(self._on_library_changed)
+                self._lib_changed_sig = sig
+            except Exception:
+                self._lib_changed_sig = None
         # 可选日期范围构造参数(默认全库; 供调用方/测试直接指定)
         if self._init_date_from or self._init_date_to:
             self._set_date_widgets(self._init_date_from, self._init_date_to)
@@ -1178,6 +1516,13 @@ class DupDialog(QDialog):
         self.undo_all_btn.setVisible(False)
         stat.addWidget(self.undo_all_btn)
         root.addLayout(stat)
+        # RC4 模块二 #2: 「采用建议」入口显式原因/作用域说明(不再只隐藏/置灰)
+        self.adopt_lab = QLabel("")
+        self.adopt_lab.setWordWrap(True)
+        self.adopt_lab.setObjectName("Hint")
+        self.adopt_lab.setStyleSheet(
+            f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
+        root.addWidget(self.adopt_lab)
         # 动作行(右)
         btns = QHBoxLayout()
         btns.setSpacing(8)
@@ -1190,6 +1535,11 @@ class DupDialog(QDialog):
         btns.addWidget(self.adopt_btn)
         self.adopt_all_btn = QPushButton(t("全部采用建议",
                                            "Apply all suggestions"))
+        self.adopt_all_btn.setToolTip(t(
+            "作用域：当前查重结果中的全部完全相同组（不随左侧筛选变化；"
+            "受日期范围约束）",
+            "Scope: all identical groups in the current duplicate scan "
+            "(independent of the left-side filters; date range applies)"))
         self.adopt_all_btn.clicked.connect(self._adopt_all)
         btns.addWidget(self.adopt_all_btn)
         # R5: 明确的鼠标淘汰入口——作用于焦点照片(与空格键同一 _toggle 语义)
@@ -1530,6 +1880,10 @@ class DupDialog(QDialog):
         # 旧代数的在途任务回来即被丢弃; 清掉占位让需要的新任务能发出
         self._req_tile.clear()
         self._req_row.clear()
+        # 新扫描代: 失败占位清零, 允许重新尝试(文件/缓存可能已变化)
+        self._row_failed.clear()
+        self._tile_failed.clear()
+        self._video_regen_req.clear()
         self._cmp_exit()
         old = set(self._cur_group()["ids"]) if self._cur_group() else set()
         self._build_groups(groups=groups)
@@ -1579,23 +1933,133 @@ class DupDialog(QDialog):
             for p in g["ids"]:
                 r = g["rows"][p]
                 self._fh_map[p] = r["file_hash"]
-                # 会话起点记忆(S5: 「恢复」回到这个值; setdefault 保证
-                # 重扫与二次打开不覆盖会话起点)
-                self._orig.setdefault(p, r["pick"] or "")
-                self._orig_note.setdefault(p, r["pick_note"] or "")
-                self._marks.setdefault(p, r["pick"] or "")
+                # RC4 模块二 #1: _marks 只是界面缓存 —— 每次重扫/重建组
+                # 以数据库最新 pick 覆盖(setdefault 改覆盖); 若与界面缓存
+                # 不同说明是外部入口改的人工决定, 同步更新会话起点 _orig,
+                # 避免把别处的人工决定误算成本窗口修改。
+                self._cache_pick_from_db(p, r["pick"] or "", r["pick_note"])
+
+    def _cache_pick_from_db(self, pid: int, pick: str, note=None):
+        """以 DB 最新 pick 更新界面缓存; 外部变更时同步会话起点。"""
+        pid = int(pid)
+        pick = pick or ""
+        old = self._marks.get(pid)
+        if old is None:
+            self._marks[pid] = pick
+            self._orig.setdefault(pid, pick)
+            self._orig_note.setdefault(pid, note or "")
+            return False
+        if old != pick:
+            self._marks[pid] = pick
+            self._orig[pid] = pick
+            if note is not None:
+                self._orig_note[pid] = note or ""
+            return True
+        self._marks[pid] = pick
+        self._orig.setdefault(pid, pick)
+        self._orig_note.setdefault(pid, note or "")
+        return False
+
+    def _reload_marks_from_db(self, *, refresh: bool = True) -> bool:
+        """从 SQLite 重读所有组内照片的 pick(唯一权威源)。
+
+        查看器/对比/过片等入口改过人工决定后, 窗口收到 library_changed
+        或比较窗口关闭回调时调用: 不依赖信号携带的旧值, 直接以库为准。
+        返回是否有变化。"""
+        if getattr(self, "_closing", False) or not self._groups:
+            return False
+        lib = getattr(self, "lib", None)
+        if lib is None:
+            return False
+        all_ids: list[int] = []
+        seen: set[int] = set()
+        for g in self._groups:
+            for p in g.get("ids") or []:
+                p = int(p)
+                if p not in seen:
+                    seen.add(p)
+                    all_ids.append(p)
+        if not all_ids:
+            return False
+        db_rows = {}
+        try:
+            for i in range(0, len(all_ids), 500):
+                chunk = all_ids[i:i + 500]
+                q = ",".join("?" * len(chunk))
+                for r in lib.conn.execute(
+                        f"SELECT id, pick, pick_note FROM photos "
+                        f"WHERE id IN ({q})", chunk):
+                    db_rows[int(r["id"])] = (r["pick"] or "",
+                                             r["pick_note"] or "")
+        except Exception:
+            return False
+        changed = False
+        for g in self._groups:
+            rows = g.get("rows") or {}
+            for p in g.get("ids") or []:
+                p = int(p)
+                if p not in db_rows:
+                    continue
+                pick, note = db_rows[p]
+                r = rows.get(p)
+                if r is not None and (r.get("pick") or "") != pick:
+                    r["pick"] = pick
+                if self._cache_pick_from_db(p, pick, note):
+                    changed = True
+        if changed and refresh:
+            # 外部把冠军标成 reject → 让位给当前有效建议
+            for k, p in list(self._user_keep.items()):
+                if self._pick_now(p) == "reject":
+                    self._user_keep.pop(k, None)
+            self._refilter()
+            self._refresh_all()
+        return changed
+
+    def _on_library_changed(self):
+        """其他入口修改人工决定后的变更通知: 重读 DB(不看信号旧值)。"""
+        if getattr(self, "_closing", False) \
+                or getattr(self, "_self_emit", False):
+            return
+        try:
+            self._reload_marks_from_db(refresh=True)
+        except RuntimeError:
+            pass
+
+    def _emit_library_changed(self):
+        """本窗口主动发通知前打标记, 避免自己的槽重入刷新。"""
+        if not hasattr(self.win, "library_changed"):
+            return
+        self._self_emit = True
+        try:
+            self.win.library_changed.emit()
+        except RuntimeError:
+            pass
+        except Exception:
+            pass
+        finally:
+            self._self_emit = False
 
     def _sugg_key(self, g, p):
         """规则在 core/dup_rules.py, 与过片自动预选共用。"""
         return suggest_key(g["rows"], g["kind"], p)
 
     def _suggest(self, g) -> int:
-        """规则在 core/dup_rules.py, 与过片自动预选共用。"""
-        return suggest_keep(g)
+        """规则在 core/dup_rules.py, 与过片自动预选共用; 排除 reject 重选。"""
+        return suggest_keep(g, self._pick_now)
 
     def _eff_keep(self, g) -> int:
-        """生效的建议保留: 择优对比的冠军(如有) > 自动建议。"""
-        return self._user_keep.get(g["key"]) or g["keep"]
+        """生效的建议保留: 择优对比冠军(未 reject) > 排除 reject 的建议。"""
+        uk = self._user_keep.get(g["key"])
+        if uk is not None and uk in g["ids"] and self._pick_now(uk) != "reject":
+            return uk
+        return self._suggest(g)
+
+    def _raw_keep(self, g) -> int:
+        return _dlg_raw_keep(self, g)
+
+    def _resolve_keep(self, g, pick_of=None):
+        return _dlg_resolve_keep(self, g, pick_of,
+                                 self._group_scope_ids(g))
 
     # ---------- 状态口径(S5: 一切以库里的 pick 为准) ----------
     def _pick_now(self, pid) -> str:
@@ -1834,10 +2298,13 @@ class DupDialog(QDialog):
             else 1024
         for i, pid in enumerate(page_ids):
             fh = self._fh_map.get(pid)
-            pm = self._tile_cache.get((fh, self._tile_size))
+            key = (fh, self._tile_size)
+            pm = self._tile_cache.get(key)
             if pm is not None:
                 self._tiles[i].set_pixmap(pm)
             else:
+                if key in self._tile_failed:
+                    self._tiles[i].set_failed(True)
                 self._request_tile_thumb(pid, self._tile_size)
         self._sync_tiles()
         self._refresh_pager()
@@ -2051,21 +2518,38 @@ class DupDialog(QDialog):
     def _request_tile_thumb(self, pid: int, size: int):
         fh = self._fh_map.get(pid)
         if not fh:
-            return
+            return False
         key = (fh, size)
         if key in self._tile_cache or key in self._req_tile:
-            return
+            return False
         if self._start_job(pid, size, self._tile_sig):
             self._req_tile.add(key)
             self._tile_jobs += 1
+            return True
+        self._tile_failed.add(key)
+        for tl in self._tiles:
+            if self._fh_map.get(tl.pid) == fh and size == self._tile_size:
+                tl.set_failed(True)
+        return False
 
     def _tile_ready(self, pid: int, gen: int, size: int, img):
-        if gen != self._gen or img is None or img.isNull():
+        if gen != self._gen:
             return
         fh = self._fh_map.get(pid)
         if not fh:
             return
         key = (fh, size)
+        # RC4 模块三: 成功/失败都清在途标记 → 失败后允许再次请求(重试)
+        self._req_tile.discard(key)
+        if img is None or img.isNull():
+            self._tile_failed.add(key)
+            for tl in self._tiles:
+                if self._fh_map.get(tl.pid) == fh \
+                        and size == self._tile_size:
+                    tl.set_failed(True)
+            self._maybe_queue_video_retry(pid)
+            return
+        self._tile_failed.discard(key)
         pm = QPixmap.fromImage(img)
         self._tile_cache[key] = pm
         while len(self._tile_cache) > TILE_CACHE_MAX:
@@ -2077,6 +2561,7 @@ class DupDialog(QDialog):
         # R8: 完全相同组的照片共用一个 file_hash → 同哈希的当前页块都要贴图
         for tl in self._tiles:
             if self._fh_map.get(tl.pid) == fh:
+                tl.set_failed(False)
                 tl.set_pixmap(pm)
 
     # ---- 列表行小图: 只为可视行(±2 行)请求, 滚动时补(R1a) ----
@@ -2097,25 +2582,43 @@ class DupDialog(QDialog):
             if not (0 <= i < len(self._rows)):
                 continue
             for pid in self._rows[i]._thumb_pids:
+                fh = self._fh_map.get(pid)
+                if fh and fh in self._row_failed:
+                    continue      # 失败行保留占位; 显式点击/重试/重扫时再请求
                 self._request_row_thumb(pid)
 
     def _request_row_thumb(self, pid: int):
         fh = self._fh_map.get(pid)
         if not fh:
-            return
+            return False
         if fh in self._row_thumbs or fh in self._req_row:
-            return
+            return False
         if self._start_job(pid, ROW_THUMB, self._row_sig):
             self._req_row.add(fh)
             self._row_jobs += 1
+            return True
+        self._row_failed.add(fh)
+        for row in self._rows:
+            if any(self._fh_map.get(p) == fh for p in row._thumb_pids):
+                row.refresh_thumbs()
+        return False
 
     def _row_ready(self, pid: int, gen: int, size: int, img):
-        if gen != self._gen or size != ROW_THUMB \
-                or img is None or img.isNull():
+        if gen != self._gen or size != ROW_THUMB:
             return
         fh = self._fh_map.get(pid)
         if not fh:
             return
+        # RC4 模块三: 成功/失败都清在途标记 → 失败后允许再次请求(重试)
+        self._req_row.discard(fh)
+        if img is None or img.isNull():
+            self._row_failed.add(fh)
+            self._maybe_queue_video_retry(pid)
+            for row in self._rows:
+                if any(self._fh_map.get(p) == fh for p in row._thumb_pids):
+                    row.refresh_thumbs()
+            return
+        self._row_failed.discard(fh)
         self._row_thumbs[fh] = QPixmap.fromImage(img)
         while len(self._row_thumbs) > ROW_CACHE_MAX:
             old = next(iter(self._row_thumbs))
@@ -2127,6 +2630,69 @@ class DupDialog(QDialog):
         for row in self._rows:
             if any(self._fh_map.get(p) == fh for p in row._thumb_pids):
                 row.refresh_thumbs()
+
+    def _maybe_queue_video_retry(self, pid: int) -> bool:
+        """视频缩略图缓存缺失/加载失败: 若有 controller 则请求补生成
+        (占位 + 手动点击/重扫可重试; 绝不在此解码视频文件)。"""
+        pid = int(pid)
+        if pid in self._video_regen_req:
+            return False
+        is_video = False
+        for g in self._groups:
+            r = (g.get("rows") or {}).get(pid)
+            if r is not None:
+                is_video = bool(int(r.get("is_video") or 0))
+                break
+        if not is_video:
+            return False
+        ctl = getattr(self.win, "_ctl", None)
+        fn = getattr(ctl, "queue_video_thumb_retry", None) if ctl else None
+        if not callable(fn):
+            return False
+        self._video_regen_req.add(pid)
+        try:
+            fn([pid])
+            return True
+        except Exception:
+            return False
+
+    def _retry_tile_thumb(self, tile: PhotoTile) -> bool:
+        """点击失败占位块: 清在途/失败标记后重试一次缩略图请求。"""
+        pid = int(tile.pid)
+        fh = self._fh_map.get(pid)
+        if not fh:
+            return False
+        key = (fh, self._tile_size)
+        self._tile_failed.discard(key)
+        tile.set_failed(False)
+        self._maybe_queue_video_retry(pid)
+        return self._request_tile_thumb(pid, self._tile_size)
+
+    def _retry_row_thumbs(self, row: GroupRow) -> int:
+        """点击失败占位行/显式刷新: 清失败标记后重试该行缩略图。"""
+        n = 0
+        for pid in row._thumb_pids:
+            fh = self._fh_map.get(pid)
+            if not fh or fh in self._row_thumbs:
+                continue
+            self._row_failed.discard(fh)
+            self._maybe_queue_video_retry(pid)
+            if self._request_row_thumb(pid):
+                n += 1
+        row.refresh_thumbs()
+        return n
+
+    def _retry_failed_thumbs(self) -> int:
+        """显式重试所有失败占位(当前可见行 + 当前页照片块)。"""
+        n = 0
+        for row in self._rows:
+            if any(getattr(row, "_thumbs_failed", []) or []):
+                n += self._retry_row_thumbs(row)
+        for tl in self._tiles:
+            if getattr(tl, "_failed", False):
+                if self._retry_tile_thumb(tl):
+                    n += 1
+        return n
 
     # ---------- 写库(一律先 MarkUndo 入栈; S5 语义) ----------
     def _block_out_of_scope(self, pid) -> bool:
@@ -2203,21 +2769,32 @@ class DupDialog(QDialog):
             return
         old_ids = set(g["ids"])
         old_pos = self._cur
-        todo = [pid for pid in g["ids"]
-                if self._can_modify(pid) and self._pick_now(pid) == ""]
-        if todo:
+        todo0 = [pid for pid in g["ids"]
+                 if self._can_modify(pid) and self._pick_now(pid) == ""]
+        if todo0:
             mu = MarkUndo.get(self.lib)
-            mu.push_pick(todo, "keep")
+            state = {"ids": list(todo0), "undo_ids": None}
             try:
-                self.lib.set_pick(todo, "keep")
+                # RC4 模块二 #1: 批量操作系统事务内复核 DB 最新人工决定
+                with self.lib.batch_transaction():
+                    db = _dlg_db_picks(self, g["ids"])
+                    todo = [pid for pid in todo0
+                            if db.get(int(pid), self._pick_now(pid)) == ""]
+                    state["ids"] = todo
+                    if todo:
+                        mu.push_pick(todo, "keep")
+                        state["undo_ids"] = list(todo)
+                        self.lib.set_pick(todo, "keep")
             except Exception as exc:
-                mu.discard_last(kind="pick", ids=todo)
+                if state.get("undo_ids"):
+                    mu.discard_last(kind="pick", ids=state["undo_ids"])
                 self.set_status(t(f"提交本组失败：{exc}（未修改任何记录）",
                                   f"Commit group failed: {exc} (nothing changed)"))
                 return
-            for pid in todo:
+            for pid in state["ids"]:
                 self._marks[pid] = "keep"
-            self._ever_dirty = True
+            if state["ids"]:
+                self._ever_dirty = True
         self._jump_next_undecided(after_ids=old_ids, after_pos=old_pos)
 
     def _jump_next_undecided(self, after_ids: set | None = None,
@@ -2333,149 +2910,334 @@ class DupDialog(QDialog):
         self.set_status(t("已撤销本次全部", "Undone all this session"))
 
     # ---------- 建议与批量动作 ----------
+    def _open_manual_compare(self, g, *, why="", keep=None):
+        """RC4 模块二 #5: 需人工处理的分支复用 CompareDialog(不新建页):
+        传入完整候选组 + 推荐理由 + 范围内外状态, 可执行保留/拒绝/暂不处理。"""
+        if g is None or not (g.get("ids") or []):
+            return None
+        ids = [int(p) for p in g["ids"]]
+        scope = {int(p) for p in self._group_scope_ids(g)}
+        if keep is None:
+            kp, st = self._resolve_keep(g)
+            keep = kp if st == "ok" else None
+        else:
+            keep = int(keep) if int(keep) in ids else None
+        pid0 = keep if keep in ids else next(
+            (p for p in ids if p in scope), ids[0])
+        kind = g.get("kind") or "similar"
+        if kind == "exact":
+            rule = t("完全相同组：建议保留=最早导入",
+                     "Identical group: suggested keep = earliest imported")
+        else:
+            rule = t("画面相似组：建议保留=星级最高→AI美学最高→拍摄最早",
+                     "Similar group: suggested keep = highest rating → "
+                     "highest AI aesthetic → earliest shot")
+        context = {
+            "source": "dup",
+            "kind": kind,
+            "scope_ids": sorted(scope),
+            "suggested_keep": keep,
+            "manual_why": why or "",
+            "manual_text": _manual_reason_text(why) if why else "",
+            "reason_rule": rule,
+        }
+        try:
+            from .compare_dialog import open_compare_dialog
+            return open_compare_dialog(
+                self.lib, self.win, pid0, owner=self.win, ids=ids,
+                context=context, on_closed=self._on_manual_compare_closed)
+        except Exception as exc:
+            self.set_status(t(f"打开比较窗口失败：{exc}",
+                              f"Failed to open compare dialog: {exc}"))
+            return None
+
+    def _on_manual_compare_closed(self, _r=0):
+        if getattr(self, "_closing", False):
+            return
+        self._reload_marks_from_db(refresh=True)
+
     def _adopt_group(self):
-        """R3: 只对完全相同组动作(按钮在相似组时不可点, 不再弹提示框)。"""
+        """RC4: 完全相同组按建议标记; 建议保留被 reject 时改选替代候选;
+        范围外/全部不要转人工比较; 已有明确人工决定保留不重复处理;
+        执行前事务内复核 DB 最新人工决定(不覆盖人工决定)。"""
         g = self._cur_group()
-        if g is None or g["kind"] != "exact":
+        if g is None:
             return
-        keep = self._eff_keep(g)
-        scope = _dlg_group_scope(self, g)
-        if keep not in scope:
-            # 跨日期组: 建议保留在操作范围外 → 范围内无法安全独立处置,
-            # 整组转人工、零写入(范围外照片不得被修改)。
-            self.set_status(t(
-                "建议保留的照片在日期范围外，无法自动处置，请手动决定",
-                "The suggested keep is outside the date range; decide "
-                "manually"))
+        if g.get("kind") != "exact":
+            self.set_status(_adopt_reason_text(self, g))
             return
-        if self._pick_now(keep) == "reject":
-            # 建议保留那张已被标「不要」: 与过片自动预选 keep_rejected 一致,
-            # 不把其余照片自动标 reject, 整组转人工、零写入。
-            self.set_status(t(
-                "建议保留的照片已被标「不要」，请手动选择要保留的照片",
-                "The suggested photo is already marked drop; choose "
-                "which one to keep manually"))
+        info = _classify_exact_group(self, g)
+        cat = info.get("category")
+        if cat == "decided":
+            self.set_status(_adopt_reason_text(self, g))
             return
-        ids = [pid for pid in g["ids"]
-               if pid in scope and pid != keep
-               and self._pick_now(pid) != "reject"]
+        if cat == "manual":
+            why = info.get("why") or ""
+            self.set_status(_manual_reason_text(why))
+            _dlg_open_manual(self, g, why=why, keep=info.get("keep"))
+            return
+        if cat == "empty":
+            return
+        keep = int(info["keep"])
+        ids = list(info["ids"] or [])
         if not ids:
+            self.set_status(_adopt_reason_text(self, g))
             return
         from .last_usable import confirm_last_usable, show_blocked
         ok, confirmed = confirm_last_usable(self, self.lib, ids)
         if not ok:
             return
         mu = MarkUndo.get(self.lib)
-        mu.push_pick(ids, "reject")
+        state = {"ids": list(ids), "undo_ids": None, "outcome": None,
+                 "fresh": None, "blocked": None, "user_keep": None}
         try:
-            res = self.lib.set_pick_checked(
-                ids, "reject", confirmed_risks=confirmed)
-            if not res.get("ok"):
-                mu.discard_last(kind="pick", ids=ids)
-                show_blocked(self, res.get("blocked") or [])
-                return
+            with self.lib.batch_transaction():
+                db = _dlg_db_picks(self, g["ids"])
+                pick_of = lambda p, _db=db: _db.get(
+                    int(p), self._pick_now(p))   # noqa: E731
+                fresh = _classify_exact_group(self, g, pick_of=pick_of)
+                state["fresh"] = fresh
+                if fresh.get("category") in ("decided", "manual", "empty"):
+                    state["outcome"] = "changed"
+                    return
+                fkeep = int(fresh.get("keep") or 0)
+                orig_ids = set(ids)
+                ids2 = [p for p in (fresh.get("ids") or [])
+                        if p in orig_ids and p != fkeep
+                        and pick_of(p) == ""]
+                state["ids"] = ids2
+                if not ids2:
+                    state["outcome"] = "empty"
+                    return
+                if fresh.get("why") == "keep_rejected_replaced":
+                    state["user_keep"] = fkeep
+                mu.push_pick(ids2, "reject")
+                state["undo_ids"] = list(ids2)
+                res = self.lib.set_pick_checked(
+                    ids2, "reject", confirmed_risks=confirmed)
+                if not res.get("ok"):
+                    state["outcome"] = "blocked"
+                    state["blocked"] = res.get("blocked") or []
+                    return
+                state["outcome"] = "ok"
         except Exception as exc:
-            mu.discard_last(kind="pick", ids=ids)
+            if state.get("undo_ids"):
+                mu.discard_last(kind="pick", ids=state["undo_ids"])
             self.set_status(t(f"采用建议失败：{exc}（未修改任何记录）",
                               f"Apply suggestion failed: {exc} "
                               "(nothing changed)"))
             return
-        for pid in ids:
-            self._marks[pid] = "reject"
-        self._ever_dirty = True
-        self._after_change(rebuild=True, prefer_undecided=True)
+        if state["outcome"] == "ok":
+            if state.get("user_keep") is not None:
+                self._user_keep[g["key"]] = int(state["user_keep"])
+            for pid in state["ids"]:
+                self._marks[pid] = "reject"
+                r = (g.get("rows") or {}).get(pid)
+                if r is not None:
+                    r["pick"] = "reject"
+            self._ever_dirty = True
+            self._after_change(rebuild=True, prefer_undecided=True)
+            return
+        if state.get("undo_ids"):
+            mu.discard_last(kind="pick", ids=state["undo_ids"])
+        if state["outcome"] == "blocked":
+            show_blocked(self, state.get("blocked") or [])
+            return
+        if state["outcome"] == "changed":
+            self._reload_marks_from_db(refresh=True)
+            fresh = state.get("fresh") or {}
+            if fresh.get("category") == "manual":
+                why = fresh.get("why") or ""
+                self.set_status(_manual_reason_text(why))
+                _dlg_open_manual(self, g, why=why, keep=fresh.get("keep"))
+            else:
+                self.set_status(_adopt_reason_text(self, self._cur_group() or g))
+            return
+        if state["outcome"] == "empty":
+            self._reload_marks_from_db(refresh=True)
+            self.set_status(_adopt_reason_text(self, self._cur_group() or g))
 
     def _adopt_all(self):
-        todo = []
-        manual_skipped = 0
-        for g in self._groups:
-            if g["kind"] != "exact" or self._is_decided(g):
-                continue
-            keep = self._eff_keep(g)
-            scope = _dlg_group_scope(self, g)
-            if keep not in scope:
-                # 建议保留在操作范围外(跨日期组) → 转人工, 不计入自动写入
-                manual_skipped += 1
-                continue
-            ids = [p for p in g["ids"]
-                   if p in scope and p != keep
-                   and self._pick_now(p) != "reject"]
-            if ids:
-                todo.append(ids)
-        n = sum(len(x) for x in todo)
+        """RC4 模块二 #4: 全部采用建议四类分组(不静默跳过):
+        已有明确人工决定→保留不重复处理; 建议保留被 reject→替代候选或人工;
+        建议保留在范围外→人工比较; 可安全自动→事务内复核 DB 后自动执行。
+        作用域=当前查重结果中的全部完全相同组(不随左侧筛选变化)。"""
+        plan0 = _adopt_plan(self)
+        decided = plan0.get("decided") or []
+        manual = plan0.get("manual") or []
+        auto_entries = list(plan0.get("auto") or []) + list(plan0.get("alt") or [])
+        n = sum(len(e.get("ids") or []) for e in auto_entries)
         if n == 0:
-            if manual_skipped:
+            if manual:
+                self.set_status(t(
+                    "没有可自动采用的照片；" + _dlg_manual_summary(self, plan0)
+                    + "。已打开人工比较界面。",
+                    "Nothing can be applied automatically; "
+                    + _dlg_manual_summary(self, plan0)
+                    + ". Manual compare opened."))
+                _dlg_open_manual(self, manual[0]["g"],
+                                 why=manual[0].get("why") or "",
+                                 keep=manual[0].get("keep"))
+                return
+            if decided:
                 QMessageBox.information(
                     self, t("全部采用建议", "Apply all suggestions"),
-                    t(f"没有可自动处理的完全相同组（另有 {manual_skipped} 组"
-                      "建议保留在日期范围外，需手动决定）。",
-                      f"No identical groups can be processed automatically "
-                      f"({manual_skipped} group(s) have their suggested keep "
-                      "outside the date range and need a manual decision)."))
+                    t("没有可处理的完全相同组：已有明确人工决定的组会保留"
+                      "现有决定，不重复处理。",
+                      "No identical groups to process: groups with explicit "
+                      "manual decisions keep them and are not reprocessed."))
             else:
                 QMessageBox.information(
                     self, t("全部采用建议", "Apply all suggestions"),
                     t("没有可处理的完全相同组。",
                       "No identical groups to process."))
             return
-        ids_all = [pid for ids in todo for pid in ids]
         from .last_usable import confirm_last_usable, show_blocked
-        ok, confirmed = confirm_last_usable(self, self.lib, ids_all)
+        ids_plan = [p for e in auto_entries for p in (e.get("ids") or [])]
+        ok, confirmed = confirm_last_usable(self, self.lib, ids_plan)
         if not ok:
             return
         body = t(
-            f"对所有未处理的完全相同组按建议标记？\n\n将把 {n} 张照片"
-            "标为「不要」（=拒绝，可撤销；原始文件绝不动）。",
-            f"Apply suggestions to all unprocessed identical groups?\n\n"
-            f"{n} photo(s) will be marked drop (= reject, undoable; "
-            "original files are never touched).")
-        scope_note = _dlg_scope_brief(self)
-        if scope_note:
-            body += "\n\n" + scope_note
-        if manual_skipped:
+            f"对当前查重结果中的全部完全相同组按建议标记？\n\n将把 {n} 张"
+            "照片标为「不要」（=拒绝，可撤销；原始文件绝不动）；只处理未"
+            "标记的照片，绝不覆盖人工决定。",
+            f"Apply suggestions to all identical groups in this duplicate "
+            f"scan?\n\n{n} photo(s) will be marked drop (= reject, undoable; "
+            "original files are never touched); only unmarked photos are "
+            "touched and manual decisions are never overwritten.")
+        body += "\n\n" + _adopt_all_scope_text(self)
+        summary = _dlg_manual_summary(self, plan0)
+        if summary:
+            body += "\n\n" + t("分组处置：" + summary, "Breakdown: " + summary)
+        if manual:
             body += "\n\n" + t(
-                f"另有 {manual_skipped} 组建议保留在日期范围外，已跳过并"
-                "转人工决定。",
-                f"{manual_skipped} group(s) with the suggested keep outside "
-                "the date range were skipped for manual review.")
+                f"其中 {len(manual)} 组需人工比较；确认后将自动打开比较界面"
+                "（可暂不处理）。",
+                f"{len(manual)} group(s) need a manual comparison; the "
+                "compare view will open after applying.")
         if QMessageBox.question(
                 self, t("全部采用建议", "Apply all suggestions"), body,
                 QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
         mu = MarkUndo.get(self.lib)
-        mu.push_pick(ids_all, "reject")
+        state = {"ids": None, "undo_ids": None, "outcome": None,
+                 "blocked": None, "fresh_plan": None, "entries": None}
         try:
-            res = self.lib.set_pick_checked(
-                ids_all, "reject", confirmed_risks=confirmed)
-            if not res.get("ok"):
-                mu.discard_last(kind="pick", ids=ids_all)
-                show_blocked(self, res.get("blocked") or [])
-                return
+            with self.lib.batch_transaction():
+                all_ids = [p for g in self._groups
+                           if g.get("kind") == "exact"
+                           for p in (g.get("ids") or [])]
+                db = _dlg_db_picks(self, all_ids)
+                pick_of = lambda p, _db=db: _db.get(
+                    int(p), self._pick_now(p))   # noqa: E731
+                fresh = _adopt_plan(self, pick_of=pick_of)
+                state["fresh_plan"] = fresh
+                orig_groups = {id(e["g"]) for e in auto_entries}
+                orig_ids = set(ids_plan)
+                entries = []
+                for e in (fresh.get("auto") or []) + (fresh.get("alt") or []):
+                    if id(e["g"]) not in orig_groups:
+                        continue
+                    fkeep = int(e.get("keep") or 0)
+                    sel = [p for p in (e.get("ids") or [])
+                           if p in orig_ids and p != fkeep
+                           and pick_of(p) == ""]
+                    if sel:
+                        entries.append((e, sel))
+                ids_all = []
+                for _e, sel in entries:
+                    for p in sel:
+                        if p not in ids_all:
+                            ids_all.append(p)
+                state["ids"] = ids_all
+                state["entries"] = entries
+                if not ids_all:
+                    state["outcome"] = "empty"
+                    return
+                mu.push_pick(ids_all, "reject")
+                state["undo_ids"] = list(ids_all)
+                res = self.lib.set_pick_checked(
+                    ids_all, "reject", confirmed_risks=confirmed)
+                if not res.get("ok"):
+                    state["outcome"] = "blocked"
+                    state["blocked"] = res.get("blocked") or []
+                    return
+                state["outcome"] = "ok"
         except Exception as exc:
-            mu.discard_last(kind="pick", ids=ids_all)
+            if state.get("undo_ids"):
+                mu.discard_last(kind="pick", ids=state["undo_ids"])
             self.set_status(t(f"全部采用建议失败：{exc}（未修改任何记录）",
                               f"Apply all suggestions failed: {exc} "
                               "(nothing changed)"))
             return
-        for pid in ids_all:
-            self._marks[pid] = "reject"
-        self._ever_dirty = True
-        self._after_change(rebuild=True, prefer_undecided=True)
-        self.set_status(t(f"已应用建议：标记 {len(ids_all)} 张为不要",
-                          f"Applied suggestions: {len(ids_all)} marked drop"))
+        if state["outcome"] == "ok":
+            for e, _sel in state.get("entries") or []:
+                if e.get("why") == "keep_rejected_replaced":
+                    self._user_keep[e["g"]["key"]] = int(e["keep"])
+            applied_ids = set(state.get("ids") or [])
+            for pid in applied_ids:
+                self._marks[pid] = "reject"
+                for g in self._groups:
+                    if pid in (g.get("ids") or []) \
+                            and pid in (g.get("rows") or {}):
+                        g["rows"][pid]["pick"] = "reject"
+            self._ever_dirty = True
+            self._after_change(rebuild=True, prefer_undecided=True)
+            msg = t(f"已应用建议：标记 {len(applied_ids)} 张为不要",
+                    f"Applied suggestions: {len(applied_ids)} marked drop")
+            if decided:
+                msg += " · " + t(f"保留已有决定 {len(decided)} 组",
+                                 f"{len(decided)} decided group(s) kept")
+            if manual:
+                msg += " · " + t(f"{len(manual)} 组需人工比较",
+                                 f"{len(manual)} group(s) need manual compare")
+            self.set_status(msg)
+            if manual:
+                _dlg_open_manual(self, manual[0]["g"],
+                                 why=manual[0].get("why") or "",
+                                 keep=manual[0].get("keep"))
+            return
+        if state.get("undo_ids"):
+            mu.discard_last(kind="pick", ids=state["undo_ids"])
+        if state["outcome"] == "blocked":
+            show_blocked(self, state.get("blocked") or [])
+            return
+        if state["outcome"] == "empty":
+            self._reload_marks_from_db(refresh=True)
+            self.set_status(t(
+                "没有可应用的建议（人工决定已更新，未修改任何照片）。",
+                "No suggestions to apply (manual decisions changed; "
+                "nothing was modified)."))
+            fresh = state.get("fresh_plan") or {}
+            fman = fresh.get("manual") or []
+            if fman:
+                _dlg_open_manual(self, fman[0]["g"],
+                                 why=fman[0].get("why") or "",
+                                 keep=fman[0].get("keep"))
 
     # ---------- 次要动作(R2: 范围只限本次会话标的) ----------
-    def _quarantine(self):
-        ids = self._session_drop_ids()
+    def _db_recheck_session_drops(self, ids):
+        """RC4 模块二 #1: 批量动作执行前以 DB 最新人工决定复核;
+        只保留库里仍为 reject 的照片(别处已改回则不再处理)。"""
         if not ids:
-            return                    # 本次没标 → 按钮不可点, 防御一下
+            return []
+        db = _dlg_db_picks(self, ids)
+        still = [p for p in ids if db.get(int(p)) == "reject"]
+        if len(still) != len(ids):
+            self._reload_marks_from_db(refresh=False)
+        return still
+
+    def _quarantine(self):
+        ids = self._db_recheck_session_drops(self._session_drop_ids())
+        if not ids:
+            return                    # 本次没标/已被别处改回 → 不再处理
         from .quarantine_dialog import QuarantineDialog
         QuarantineDialog(self.lib, self.win, selected=ids).exec()
         self._scan()      # 文件位置变了: 重扫刷新路径与缩略图
         self._prune_orphans()   # 被隔离的 pid 已不在任何组, 清出会话记录
 
     def _remove_dropped(self):
-        ids = self._session_drop_ids()
+        ids = self._db_recheck_session_drops(self._session_drop_ids())
         if not ids:
             return
         from .last_usable import confirm_last_usable, show_blocked
@@ -2527,11 +3289,7 @@ class DupDialog(QDialog):
             self._marks.pop(pid, None)
             self._orig.pop(pid, None)
             self._orig_note.pop(pid, None)
-        if hasattr(self.win, "library_changed"):
-            try:
-                self.win.library_changed.emit()
-            except RuntimeError:
-                pass
+        self._emit_library_changed()
         self._scan()
         self._prune_orphans()
 
@@ -2600,17 +3358,25 @@ class DupDialog(QDialog):
         has_session_drop = bool(self._session_drop_ids())
         self.quar_btn.setEnabled(has_session_drop)
         self.rm_btn.setEnabled(has_session_drop)
-        # R3: 没有完全相同组时两个「采用建议」按钮整个不出现
+        # RC4 模块二 #2: 采用建议入口显性化 —— 无 exact/相似组/已处理/
+        # 建议保留被拒/范围外都给明确原因文案(adopt_lab + tooltip), 不再
+        # 只隐藏/置灰; 「全部采用建议」作用域在 tooltip/确认框标明。
         has_exact = any(g["kind"] == "exact" for g in self._groups)
         self.adopt_btn.setVisible(has_exact)
         self.adopt_all_btn.setVisible(has_exact)
         self.adopt_btn.setEnabled(has_exact and g is not None
                                   and g["kind"] == "exact")
+        reason_txt = _adopt_reason_text(self, g)
+        self.adopt_lab.setText(reason_txt)
+        self.adopt_lab.setVisible(bool(reason_txt))
+        if has_exact:
+            scope_tip = _adopt_all_scope_text(self)
+            self.adopt_all_btn.setToolTip(scope_tip)
+            if reason_txt:
+                self.adopt_btn.setToolTip(reason_txt)
         self.cmp_btn.setEnabled(g is not None and len(g["ids"]) >= 2)
         self._sync_drop_btn()      # R5: 文字/可用性随状态行一起刷新
-        self.adopt_all_btn.setEnabled(has_exact and any(
-            g["kind"] == "exact" and not self._is_decided(g)
-            for g in self._groups))
+        self.adopt_all_btn.setEnabled(has_exact)
 
     def _refresh_all(self):
         self._refresh_summary()
@@ -2669,34 +3435,31 @@ class DupDialog(QDialog):
         self._sync_tiles()
 
     def _key_d(self):
+        """D 只留建议(与 _adopt_group/_adopt_all/plan_auto_cull 语义统一):
+        建议保留被 reject → 排除后改选替代候选或转人工; 范围外→人工比较;
+        只标未标记照片(pick==''), 绝不覆盖人工决定。"""
         if self._cmp_on:
             return
         g = self._cur_group()
         if g is None:
             return
         scope = self._group_scope_ids(g)
-        keep = self._eff_keep(g)
-        if keep not in scope:
-            # 跨日期组: 建议保留在范围外 → 不自动拒绝范围内其余照片
-            self.set_status(t(
-                "建议保留的照片在日期范围外，无法自动处置，请手动决定",
-                "The suggested keep is outside the date range; decide "
-                "manually"))
+        keep, st = self._resolve_keep(g)
+        if st == "keep_out_of_scope":
+            why = WHY_KEEP_OUT_OF_SCOPE
+            self.set_status(_manual_reason_text(why))
+            _dlg_open_manual(self, g, why=why, keep=keep)
             return
-        if self._pick_now(keep) == "reject":
-            # R5: 建议那张已被标「不要」→ 按同一排序规则改选下一张
-            # (候选只在操作范围内, 不把范围外照片推成新建议)
-            order = sorted((p for p in g["ids"] if p in scope),
-                           key=lambda p: self._sugg_key(g, p))
-            keep = next((p for p in order
-                         if self._pick_now(p) != "reject"), None)
-            if keep is None:
-                self.set_status(t("本组已全部标「不要」",
-                                  "Every photo here is already marked drop"))
-                return
-            self._user_keep[g["key"]] = keep   # 皇冠让位, 跟着新建议走
+        if st == "all_rejected" or st == "empty" or keep is None:
+            self.set_status(t("本组已全部标「不要」",
+                              "Every photo here is already marked drop"))
+            _dlg_open_manual(self, g, why=WHY_KEEP_REJECTED, keep=None)
+            return
+        raw = self._raw_keep(g)
+        if raw != keep and self._pick_now(raw) == "reject":
+            self._user_keep[g["key"]] = keep   # 皇冠让位, 跟着替代候选走
         for pid in g["ids"]:
-            if pid != keep and pid in scope:
+            if pid != keep and pid in scope and self._pick_now(pid) == "":
                 self._mark_drop(pid)
 
     def _key_x(self):
@@ -3057,6 +3820,13 @@ class DupDialog(QDialog):
             pass                # 设置表异常不拦关闭
         self._closing = True
         self._scan_seq += 1
+        sig = getattr(self, "_lib_changed_sig", None)
+        if sig is not None:
+            try:
+                sig.disconnect(self._on_library_changed)
+            except Exception:
+                pass
+            self._lib_changed_sig = None
         workers = list(getattr(self, "_workers", set()))
         for w in workers:
             try:
@@ -3075,11 +3845,8 @@ class DupDialog(QDialog):
             pass
         self._scan_worker = None
         self._stop["stop"] = True
-        if self._ever_dirty and hasattr(self.win, "library_changed"):
-            try:
-                self.win.library_changed.emit()
-            except RuntimeError:
-                pass
+        if self._ever_dirty:
+            self._emit_library_changed()
         super().done(r)
 
 def open_dup_dialog(lib, win, *, owner=None, on_closed=None):

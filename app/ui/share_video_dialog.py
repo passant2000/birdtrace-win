@@ -31,11 +31,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import (QObject, QPoint, QRect, QSize, Qt, QThread,
+                            QTimer, QUrl, Signal, Slot)
+from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout,
                                QLabel, QMessageBox, QProgressBar, QPushButton,
-                               QVBoxLayout)
+                               QSizePolicy, QStackedWidget, QVBoxLayout,
+                               QWidget)
 
 from .. import theme
 from ..core import prefs
@@ -69,18 +71,66 @@ def _load_decoder():
 
 def _load_publish_preview():
     try:
-        from ..core.share_video import (build_publish_preview,
+        from ..core.share_video import (build_caption_layout_plan,
+                                        build_publish_preview,
                                         get_safe_zone_template)
-        return build_publish_preview, get_safe_zone_template, ""
+        return (build_publish_preview, get_safe_zone_template,
+                build_caption_layout_plan, "")
     except Exception as exc:        # 预览不可用不应阻塞生成/保存
-        return None, None, str(exc)
+        return None, None, None, str(exc)
 
 
 QMediaPlayer, QVideoWidget, _MEDIA_IMPORT_ERROR = _load_media_classes()
 ShareVideoEncoder, _ENCODER_IMPORT_ERROR = _load_encoder_class()
 load_photo_rgb, _DECODER_IMPORT_ERROR = _load_decoder()
-publish_preview_render, get_safe_zone_template, _PUBLISH_PREVIEW_IMPORT_ERROR = \
-    _load_publish_preview()
+(publish_preview_render, get_safe_zone_template, build_caption_layout_plan,
+ _PUBLISH_PREVIEW_IMPORT_ERROR) = _load_publish_preview()
+
+
+class _AspectFitBox(QWidget):
+    """把 9:16 预览子控件等比缩放居中到可用区域（无固定 480 硬约束）。
+
+    只负责给子控件分配等比最大矩形并发出 resized 信号；高度由所在的
+    QStackedWidget 随屏幕可用高度自适应。
+    """
+
+    resized = Signal(int, int)
+
+    def __init__(self, child: QWidget, aspect_w: int = 9, aspect_h: int = 16,
+                 parent: QWidget | None = None):
+        super().__init__(parent)
+        self._child = child
+        self._aspect = float(aspect_w) / float(aspect_h) if aspect_h else 1.0
+        child.setParent(self)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Expanding)
+        self.setMinimumHeight(120)
+        self._last_size = (0, 0)
+
+    def sizeHint(self) -> QSize:
+        return self._child.sizeHint().expandedTo(QSize(180, 320))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_geometry()
+
+    def _apply_geometry(self):
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0:
+            return
+        cw = w
+        ch = int(round(cw / self._aspect))
+        if ch > h:
+            ch = h
+            cw = int(round(ch * self._aspect))
+        cw = max(1, min(w, cw))
+        ch = max(1, min(h, ch))
+        x = (w - cw) // 2
+        y = (h - ch) // 2
+        self._child.setGeometry(x, y, cw, ch)
+        if (cw, ch) != self._last_size:
+            self._last_size = (cw, ch)
+            self.resized.emit(cw, ch)
 
 # 阶段键(界面文字统一由 stage_text 走 t())
 STAGE_CHECK = "check"
@@ -315,7 +365,8 @@ class _PreviewRenderWorker(QObject):
 
     def __init__(self, material: dict, renderer, template,
                  overlay: bool, show_safe_zone: bool,
-                 cancel_event: threading.Event, request_id: int):
+                 cancel_event: threading.Event, request_id: int,
+                 layout_plan=None):
         super().__init__()
         self._material = dict(material or {})
         self._renderer = renderer
@@ -324,6 +375,7 @@ class _PreviewRenderWorker(QObject):
         self._show_safe_zone = bool(show_safe_zone)
         self._cancel_event = cancel_event
         self._request_id = int(request_id)
+        self._layout_plan = layout_plan
         self.thread_ref: QThread | None = None
         self.result: dict = {}
 
@@ -344,7 +396,8 @@ class _PreviewRenderWorker(QObject):
                 img = self._renderer(
                     [dict(self._material)], template=self._template,
                     overlay=self._overlay,
-                    show_safe_zone=self._show_safe_zone)
+                    show_safe_zone=self._show_safe_zone,
+                    layout_plan=self._layout_plan)
                 if self._cancel_event.is_set():
                     result["cancelled"] = True
                 elif img is None or img.isNull():
@@ -409,11 +462,18 @@ class ShareVideoDialog(QDialog):
         self._publish_preview_cancel: threading.Event | None = None
         self._publish_preview_req = 0
         self._publish_preview_error = ""
+        self._publish_preview_image = None
+
+        # 共享字幕布局计划(预览与成片消费同一实例) + 安全区模板
+        self._caption_layout_plan = None
+        self._safe_zone_template = None
+        self._layout_plan_error = ""
 
         self.setWindowTitle(t("生成分享视频", "Generate share video"))
         self.setModal(True)
         self.setMinimumWidth(560)
         self._build_ui()
+        self._fit_dialog_to_screen()
         self._check_materials()
 
     # ---------- UI ----------
@@ -435,12 +495,13 @@ class ShareVideoDialog(QDialog):
         self.publish_image_label = QLabel(t("正在生成预览…",
                                             "Generating preview…"))
         self.publish_image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.publish_image_label.setMinimumSize(270, 480)
-        self.publish_image_label.setMaximumSize(300, 480)
+        self.publish_image_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.publish_image_label.setStyleSheet(
             "background:#000;color:#bbb;border-radius:8px;")
-        pub.addWidget(self.publish_image_label, 1,
-                      Qt.AlignmentFlag.AlignHCenter)
+        self.publish_display = _AspectFitBox(self.publish_image_label)
+        self.publish_display.resized.connect(self._on_publish_display_resized)
+        pub.addWidget(self.publish_display, 1)
         pub_opts = QHBoxLayout()
         self.overlay_cb = QCheckBox(t(
             "平台叠加层（初始参考）", "Platform overlay (initial reference)"))
@@ -455,14 +516,14 @@ class ShareVideoDialog(QDialog):
         pub.addLayout(pub_opts)
         self.publish_note_label = QLabel(t(
             "叠加层与安全区为初始参考、未经平台验证（非官方规范）；"
-            "主体避让仅尽力利用已有识别框/眼点数据，不保证眼睛/鸟头始终可见；"
-            "无可靠主体定位时保持原布局，人工调整是正式退路。",
+            "字幕优先避开平台安全区与已有鸟框/眼点数据，绝不移动或裁切"
+            "鸟的原始画面；无安全合法位置时会提示人工调整。",
             "Overlay and safe zones are an initial reference, "
-            "not platform-verified (not an official spec); subject avoidance "
-            "only uses existing detection boxes/eye points where available "
-            "and does not guarantee the eyes/head stay visible; without a "
-            "reliable subject location the original layout is kept, and "
-            "manual adjustment remains the formal fallback."))
+            "not platform-verified (not an official spec); captions avoid "
+            "platform safe zones and existing detection boxes/eye points "
+            "where available, and never move or crop the bird itself; "
+            "when no valid position exists you are prompted to adjust "
+            "manually."))
         self.publish_note_label.setObjectName("Hint")
         self.publish_note_label.setWordWrap(True)
         pub.addWidget(self.publish_note_label)
@@ -473,15 +534,15 @@ class ShareVideoDialog(QDialog):
             f"color:{theme.RED};background:transparent;")
         self.publish_error_label.setVisible(False)
         pub.addWidget(self.publish_error_label)
-        self.publish_card.setVisible(False)
-        lay.addWidget(self.publish_card)
 
         # 成片预览(生成完成前隐藏)
         self.preview_card, pc = make_card(t("成片预览", "Preview"))
         if QVideoWidget is not None:
             self.video_widget = QVideoWidget(self)
-            self.video_widget.setMinimumSize(270, 480)
-            self.video_widget.setMaximumSize(300, 480)
+            self.video_widget.setMinimumSize(0, 0)
+            self.video_widget.setMaximumSize(QSize(16777215, 16777215))
+            self.video_widget.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
             self.video_widget.setAspectRatioMode(
                 Qt.AspectRatioMode.KeepAspectRatio)
             self.video_widget.setStyleSheet(
@@ -490,12 +551,14 @@ class ShareVideoDialog(QDialog):
             self.video_widget = QLabel(
                 t("预览组件不可用", "Preview component unavailable"))
             self.video_widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.video_widget.setMinimumSize(270, 480)
-            self.video_widget.setMaximumSize(300, 480)
+            self.video_widget.setMinimumSize(0, 0)
+            self.video_widget.setMaximumSize(QSize(16777215, 16777215))
+            self.video_widget.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
             self.video_widget.setStyleSheet(
                 "background:#000;color:#fff;border-radius:8px;")
-        pc.addWidget(self.video_widget, 1,
-                     Qt.AlignmentFlag.AlignHCenter)
+        self.preview_display = _AspectFitBox(self.video_widget)
+        pc.addWidget(self.preview_display, 1)
         ctrl = QHBoxLayout()
         self.play_btn = QPushButton(t("▶ 播放", "▶ Play"))
         self.play_btn.setCursor(Qt.PointingHandCursor)
@@ -512,8 +575,27 @@ class ShareVideoDialog(QDialog):
         self.save_btn.clicked.connect(self._save_video)
         ctrl.addWidget(self.save_btn)
         pc.addLayout(ctrl)
+
+        # 导出前预览 / 成片预览 二选一(QStackedWidget 切换, 不再上下堆叠)
+        self.preview_stack = QStackedWidget(self)
+        self.preview_stack.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.preview_stack.setMinimumHeight(120)
+        self.preview_stack.addWidget(self.publish_card)
+        self.preview_stack.addWidget(self.preview_card)
+        self.publish_card.setVisible(False)
         self.preview_card.setVisible(False)
-        lay.addWidget(self.preview_card)
+        self.preview_stack.setVisible(False)
+        lay.addWidget(self.preview_stack, 1)
+
+        # 无合法字幕位置时提示人工调整(不移动/裁切鸟画面)
+        self.layout_warning_label = QLabel()
+        self.layout_warning_label.setObjectName("Hint")
+        self.layout_warning_label.setWordWrap(True)
+        self.layout_warning_label.setStyleSheet(
+            f"color:{theme.RED};background:transparent;")
+        self.layout_warning_label.setVisible(False)
+        lay.addWidget(self.layout_warning_label)
 
         if QMediaPlayer is not None:
             self.player = QMediaPlayer(self)
@@ -567,6 +649,174 @@ class ShareVideoDialog(QDialog):
         self.generate_btn.clicked.connect(self._start_generation)
         row.addWidget(self.generate_btn)
         lay.addLayout(row)
+
+    # ---------- 布局自适应 / 预览页切换 ----------
+    def _available_screen_rect(self) -> QRect:
+        scr = None
+        try:
+            scr = self.screen()
+        except Exception:
+            scr = None
+        if scr is None:
+            try:
+                scr = QGuiApplication.primaryScreen()
+            except Exception:
+                scr = None
+        if scr is not None:
+            try:
+                return scr.availableGeometry()
+            except Exception:
+                pass
+        return QRect(0, 0, 1280, 800)
+
+    def _fit_dialog_to_screen(self):
+        """去掉固定 480 约束：预览区高度随屏幕可用高度自适应，底部操作行常驻。
+
+        对话框总高/总宽夹紧在屏幕可用区域内并居中；预览页(9:16)由
+        _AspectFitBox 在剩余空间内等比缩放，不滚出、不超屏。
+        """
+        avail = self._available_screen_rect()
+        margin = 20
+        frame_extra = 0
+        try:
+            if self.isVisible():
+                frame_extra = max(
+                    0, self.frameGeometry().height() - self.geometry().height())
+        except Exception:
+            frame_extra = 0
+        if frame_extra <= 0:
+            frame_extra = 38        # 桌面窗口标题栏/边框预留
+        max_w = max(320, avail.width() - 2 * margin)
+        max_h = max(320, avail.height() - 2 * margin - frame_extra)
+        self.setMaximumWidth(max_w)
+        self.setMaximumHeight(max_h)
+        min_w = min(560, max_w)
+        if self.minimumWidth() != min_w:
+            self.setMinimumWidth(min_w)
+        target_w = min(max(min_w, 560), max_w)
+        if self.preview_stack.isVisible():
+            # 先量出非预览区高度(标题/选项/说明/状态/底部操作行)，
+            # 剩余屏幕高度给预览区；上限 760 避免大屏上过度放大。
+            self.preview_stack.setMaximumHeight(16777215)
+            self.layout().activate()
+            stack_hint = max(0, self.preview_stack.sizeHint().height())
+            total_hint = max(0, self.layout().sizeHint().height())
+            chrome = max(0, total_hint - stack_hint)
+            stack_cap = max(120, min(760, max_h - chrome - 8))
+            self.preview_stack.setMaximumHeight(stack_cap)
+            target_h = min(max_h, max(360, chrome + stack_cap))
+        else:
+            self.preview_stack.setMaximumHeight(240)
+            target_h = min(max_h, max(360, self.sizeHint().height()))
+        self.resize(target_w, target_h)
+        self.layout().activate()
+        geo = self.geometry()
+        cx, cy = avail.center().x(), avail.center().y()
+        parent = self.parentWidget()
+        if parent is not None and parent.isWindow() and parent.isVisible():
+            try:
+                pc = parent.frameGeometry().center()
+                cx, cy = pc.x(), pc.y()
+            except Exception:
+                pass
+        geo.moveCenter(QPoint(int(cx), int(cy)))
+        if geo.left() < avail.left():
+            geo.moveLeft(avail.left())
+        if geo.top() < avail.top():
+            geo.moveTop(avail.top())
+        if geo.right() > avail.right():
+            geo.moveRight(avail.right())
+        if geo.bottom() > avail.bottom():
+            geo.moveBottom(avail.bottom())
+        self.move(geo.topLeft())
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_dialog_to_screen()
+        QTimer.singleShot(0, self._fit_dialog_to_screen)
+
+    def _show_publish_page(self):
+        self.preview_stack.setVisible(True)
+        self.preview_stack.setCurrentWidget(self.publish_card)
+        self.publish_card.setVisible(True)
+        self.preview_card.setVisible(False)
+
+    def _show_preview_page(self):
+        self.preview_stack.setVisible(True)
+        self.preview_stack.setCurrentWidget(self.preview_card)
+        self.preview_card.setVisible(True)
+        self.publish_card.setVisible(False)
+
+    def _on_publish_display_resized(self, width: int, height: int):
+        self._rescale_publish_preview(width, height)
+
+    def _rescale_publish_preview(self, width: int | None = None,
+                                 height: int | None = None):
+        img = self._publish_preview_image
+        if img is None:
+            return
+        try:
+            if img.isNull():
+                return
+            w = int(width if width is not None
+                    else self.publish_image_label.width())
+            h = int(height if height is not None
+                    else self.publish_image_label.height())
+            if w <= 0 or h <= 0:
+                return
+            scaled = img.scaled(
+                w, h, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            pix = QPixmap.fromImage(scaled)
+            if not pix.isNull():
+                self.publish_image_label.setPixmap(pix)
+        except Exception:
+            pass
+
+    def _rebuild_caption_layout_plan(self) -> bool:
+        """素材确定后一次性计算共享字幕布局计划(预览与成片共用同一实例)。"""
+        self._caption_layout_plan = None
+        self._safe_zone_template = None
+        self._layout_plan_error = ""
+        if not self._materials:
+            self._update_layout_warning()
+            return False
+        if build_caption_layout_plan is None or get_safe_zone_template is None:
+            self._layout_plan_error = (
+                _PUBLISH_PREVIEW_IMPORT_ERROR
+                or t("预览组件不可用", "Preview component unavailable"))
+            self._update_layout_warning()
+            return False
+        try:
+            tpl = get_safe_zone_template()
+            plan = build_caption_layout_plan(self._materials, template=tpl)
+        except Exception as e:
+            self._layout_plan_error = f"{type(e).__name__}: {e}"
+            self._update_layout_warning()
+            return False
+        self._safe_zone_template = tpl
+        self._caption_layout_plan = plan
+        self._update_layout_warning()
+        return True
+
+    def _update_layout_warning(self):
+        plan = self._caption_layout_plan
+        indices = plan.manual_adjust_indices if plan is not None else []
+        if not indices:
+            self.layout_warning_label.setText("")
+            self.layout_warning_label.setVisible(False)
+            return
+        n = len(indices)
+        self.layout_warning_label.setText(tn(
+            f"有 {n} 张照片的字幕无法同时避开安全区与鸟类主体，"
+            "已按最小重叠位置渲染，请人工调整或更换照片。",
+            f"Caption for {n} photo could not avoid both the safe zones and "
+            "the bird subject; placed with minimal overlap — please adjust "
+            "manually or change the photo.",
+            f"Captions for {n} photos could not avoid both the safe zones and "
+            "the bird subject; placed with minimal overlap — please adjust "
+            "manually or change the photos.", n))
+        self.layout_warning_label.setVisible(True)
 
     # ---------- 素材检查 ----------
     def _check_materials(self):
@@ -789,7 +1039,9 @@ class ShareVideoDialog(QDialog):
                 f"{n} photo selected for the share video.",
                 f"{n} photos selected for the share video.", n))
         self.generate_btn.setEnabled(True)
-        self.publish_card.setVisible(True)
+        self._show_publish_page()
+        self._rebuild_caption_layout_plan()
+        self._fit_dialog_to_screen()
         if not self._close_after:
             self._start_publish_preview()
 
@@ -805,10 +1057,16 @@ class ShareVideoDialog(QDialog):
     def _clear_publish_preview(self):
         self._stop_publish_preview()
         self.publish_card.setVisible(False)
+        self.preview_card.setVisible(False)
+        self.preview_stack.setVisible(False)
         self.publish_image_label.clear()
+        self._publish_preview_image = None
+        self._caption_layout_plan = None
+        self._layout_plan_error = ""
         self._publish_preview_error = ""
         self.publish_error_label.setText("")
         self.publish_error_label.setVisible(False)
+        self._update_layout_warning()
 
     def _show_publish_preview_error(self, message: str):
         """导出前预览失败: 只在本区域提示，不影响生成/保存按钮与流程。"""
@@ -882,15 +1140,18 @@ class ShareVideoDialog(QDialog):
                 f"Preview failed: {detail} "
                 "(generation/saving is not affected)"))
             return
-        try:
-            template = tpl_getter()
-        except Exception as e:
-            self._show_publish_preview_error(t(
-                f"预览生成失败：{e}（不影响生成/保存）",
-                f"Preview failed: {e} "
-                "(generation/saving is not affected)"))
-            return
+        if self._caption_layout_plan is None or \
+                self._safe_zone_template is None:
+            if not self._rebuild_caption_layout_plan():
+                detail = self._layout_plan_error or _PUBLISH_PREVIEW_IMPORT_ERROR
+                self._show_publish_preview_error(t(
+                    f"预览生成失败：{detail}（不影响生成/保存）",
+                    f"Preview failed: {detail} "
+                    "(generation/saving is not affected)"))
+                return
+        template = self._safe_zone_template
         material = dict(self._materials[0])
+        self._publish_preview_image = None
         self.publish_image_label.setText(t("正在生成预览…",
                                             "Generating preview…"))
         try:
@@ -901,7 +1162,8 @@ class ShareVideoDialog(QDialog):
                 material, renderer, template,
                 bool(self.overlay_cb.isChecked()),
                 bool(self.safe_zone_cb.isChecked()),
-                cancel_event, req_id)
+                cancel_event, req_id,
+                layout_plan=self._caption_layout_plan)
             worker.thread_ref = thread
             worker.moveToThread(thread)
             thread.started.connect(worker.run,
@@ -939,14 +1201,14 @@ class ShareVideoDialog(QDialog):
             return
         img = result.get("image")
         try:
-            pix = QPixmap.fromImage(img)
-            if pix.isNull():
+            if img is None or img.isNull():
                 raise RuntimeError(t("预览图像为空",
                                      "Preview image is empty"))
-            scaled = pix.scaled(
-                270, 480, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation)
-            self.publish_image_label.setPixmap(scaled)
+            self._publish_preview_image = img
+            # 等比缩放到当前预览显示区(由屏幕可用高度自适应决定), 不再写死 270x480
+            self.publish_display._apply_geometry()
+            self._rescale_publish_preview()
+            QTimer.singleShot(0, self._rescale_publish_preview)
             self._publish_preview_error = ""
             self.publish_error_label.setText("")
             self.publish_error_label.setVisible(False)
@@ -1043,10 +1305,14 @@ class ShareVideoDialog(QDialog):
                          f"Video encoder unavailable: {e}"))
             return
 
+        if self._caption_layout_plan is None:
+            self._rebuild_caption_layout_plan()
         try:
             started = bool(enc.start(
                 [dict(m) for m in self._materials],
-                str(self._temp_out), lib=self.lib))
+                str(self._temp_out), lib=self.lib,
+                layout_plan=self._caption_layout_plan,
+                safe_zone_template=self._safe_zone_template))
         except Exception as e:
             self._on_error(str(e))
             started = False
@@ -1063,7 +1329,12 @@ class ShareVideoDialog(QDialog):
         self._preview_error_text = ""
         self._cancelling = False
         self._close_after = False
-        self.preview_card.setVisible(False)
+        if self._materials:
+            self._show_publish_page()
+        else:
+            self.publish_card.setVisible(False)
+            self.preview_card.setVisible(False)
+            self.preview_stack.setVisible(False)
         self.error_label.setText("")
         self.error_label.setVisible(False)
         self.status_label.setText("")
@@ -1238,8 +1509,10 @@ class ShareVideoDialog(QDialog):
     # ---------- 预览播放 ----------
     def _enter_preview(self, path: Path):
         self._preview_error_text = ""
-        self.preview_card.setVisible(True)
-        self.adjustSize()
+        # 生成完成: 切换到成片预览页(替换而非追加导出前预览卡)
+        self._show_preview_page()
+        self._fit_dialog_to_screen()
+        QTimer.singleShot(0, self._fit_dialog_to_screen)
         if self.player is None:
             self._previewing = True
             self._show_preview_error(

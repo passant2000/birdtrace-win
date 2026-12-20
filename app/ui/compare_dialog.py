@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel,
 
 from .. import theme
 from ..core import rating_sync
+from ..core.dup_rules import suggest_key
 from ..db import mark_tier
 from ..i18n import t
 from .burst_actions import group_photo_ids
@@ -27,11 +28,14 @@ MODES = ("safe", "assist", "loose")
 
 
 class CompareDialog(QDialog):
-    def __init__(self, lib, win, photo_id: int):
+    def __init__(self, lib, win, photo_id: int, *, ids=None, context=None):
         super().__init__(win)
         self.lib = lib
         self.win = win
-        self.ids = group_photo_ids(lib, photo_id)
+        # RC4 模块二 #5: 复用本对话框做人工作业(查重人工比较)时, 调用方
+        # 可传完整候选组 ids + context(推荐理由/范围内外/人工原因), 不新建页。
+        self._ctx = dict(context or {})
+        self.ids = self._resolve_ids(photo_id, ids)
         self.frames = self._load_frames()
         # A格=组内序列游标; B格=推荐序列游标
         self.a_idx = max(0, self.ids.index(photo_id)) if photo_id in self.ids else 0
@@ -41,7 +45,9 @@ class CompareDialog(QDialog):
         self.b_idx = 1 if len(ranked) > 1 else 0
         self.mode = "safe"
         self._on_closed_cb = None
-        self.setWindowTitle(t("组内对比选片", "Compare & pick in burst"))
+        self.setWindowTitle(t("人工比较选择", "Compare & decide")
+                            if self._is_dup_context()
+                            else t("组内对比选片", "Compare & pick in burst"))
         self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
                             Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
         self.setModal(False)
@@ -54,7 +60,8 @@ class CompareDialog(QDialog):
         lay.setSpacing(8)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel(t("推荐模式", "Suggest mode")))
+        self.mode_lab = QLabel(t("推荐模式", "Suggest mode"))
+        top.addWidget(self.mode_lab)
         self.mode_combo = QComboBox()
         self.mode_combo.addItems([
             t("稳妥（差异大不推荐）", "Safe (no suggest on variance)"),
@@ -68,6 +75,13 @@ class CompareDialog(QDialog):
                                     "background:transparent;")
         top.addWidget(self.hint_lab, 1)
         lay.addLayout(top)
+        # 人工比较上下文: 完整候选组/推荐理由/范围内外/人工原因
+        self.ctx_lab = QLabel("")
+        self.ctx_lab.setWordWrap(True)
+        self.ctx_lab.setStyleSheet(
+            f"font-size:13px;color:{theme.LABEL};background:transparent;")
+        self.ctx_lab.setVisible(False)
+        lay.addWidget(self.ctx_lab)
 
         split = QSplitter(Qt.Horizontal)
         lay.addWidget(split, 1)
@@ -119,6 +133,13 @@ class CompareDialog(QDialog):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, _k=k: self._pick(_k))
             ops.addWidget(b)
+        self.defer_btn = QPushButton(t("暂不处理", "Decide later"))
+        self.defer_btn.setCursor(Qt.PointingHandCursor)
+        self.defer_btn.setToolTip(t(
+            "暂不处理：关闭比较窗口，保持现有标记不变（稍后可再回来）",
+            "Decide later: close the compare window without changing marks"))
+        self.defer_btn.clicked.connect(self._defer)
+        ops.addWidget(self.defer_btn)
         lay.addLayout(ops)
 
         for k, fn in [("left", lambda: self._move_a(-1)),
@@ -131,20 +152,55 @@ class CompareDialog(QDialog):
                       ("x", lambda: self._pick("reject")),
                       ("u", lambda: self._pick(""))]:
             QShortcut(QKeySequence(k), self, fn)
+        self._apply_context_ui()
         self._render()
 
-    # ---------- 数据 ----------
+    # ---------- 上下文 / 数据 ----------
+    def _resolve_ids(self, photo_id: int, ids=None) -> list[int]:
+        if ids:
+            out: list[int] = []
+            for p in ids:
+                p = int(p)
+                if p not in out:
+                    out.append(p)
+            if out:
+                return out
+        return group_photo_ids(self.lib, photo_id)
+
+    def _is_dup_context(self) -> bool:
+        return bool(self._ctx) and (
+            self._ctx.get("source") == "dup"
+            or self._ctx.get("kind") in ("exact", "similar"))
+
+    def _apply_context_ui(self):
+        dup = self._is_dup_context()
+        for w in (getattr(self, "mode_lab", None),
+                  getattr(self, "mode_combo", None)):
+            if w is not None:
+                w.setVisible(not dup)
+        try:
+            self.setWindowTitle(t("人工比较选择", "Compare & decide")
+                                if dup
+                                else t("组内对比选片",
+                                       "Compare & pick in burst"))
+        except RuntimeError:
+            pass
+
     def _load_frames(self) -> list[dict]:
         out = []
+        scope = self._ctx.get("scope_ids")
+        scope_set = ({int(x) for x in scope} if scope is not None else None)
         for pid in self.ids:
             r = self.lib.conn.execute(
-                "SELECT p.path, p.aesthetic, p.rating, p.pick, "
+                "SELECT p.path, p.aesthetic, p.rating, p.pick, p.added_at, "
+                "  COALESCE(e.dt_original, p.added_at) AS taken_at, "
                 "  (SELECT r.confidence FROM records r WHERE r.photo_id=p.id "
                 "   AND r.rank=1 LIMIT 1) AS conf, "
                 "  (SELECT r.box_json FROM records r WHERE r.photo_id=p.id "
                 "   AND r.rank=1 LIMIT 1) AS box_json, "
                 "  (SELECT COUNT(*) FROM records r WHERE r.photo_id=p.id) AS nrec "
-                "FROM photos p WHERE p.id=?", (pid,)).fetchone()
+                "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
+                "WHERE p.id=?", (pid,)).fetchone()
             if not r:
                 continue
             box_ratio = None
@@ -162,8 +218,39 @@ class CompareDialog(QDialog):
                         "aesthetic": r["aesthetic"], "rating": r["rating"] or 0,
                         "pick": r["pick"] or "", "conf": r["conf"],
                         "box_ratio": box_ratio, "nrec": r["nrec"],
-                        "score": score})
+                        "score": score,
+                        "added_at": r["added_at"] or "",
+                        "taken_at": r["taken_at"] or "",
+                        "out_of_scope": bool(
+                            scope_set is not None and int(pid) not in scope_set)})
         return out
+
+    def _dup_recommend(self) -> tuple[list[dict], str]:
+        """查重人工比较: 推荐顺序与查重窗口/自动预选共用 dup_rules.suggest_key
+        (exact=最早导入; similar=星级→美学→拍摄时间), 排除 reject; 调用的
+        建议保留(未 reject)优先排第一。"""
+        scored = [f for f in self.frames if (f.get("pick") or "") != "reject"]
+        kind = self._ctx.get("kind") or "similar"
+        rows = {}
+        for f in scored:
+            rows[f["id"]] = {
+                "added_at": f.get("added_at") or "",
+                "taken_at": f.get("taken_at") or "",
+                "rating": f.get("rating") or 0,
+                "aesthetic": f.get("aesthetic"),
+            }
+        pref = self._ctx.get("suggested_keep")
+        try:
+            pref = int(pref) if pref is not None else None
+        except (TypeError, ValueError):
+            pref = None
+
+        def _key(f):
+            base = suggest_key(rows, kind, f["id"])
+            return (0 if pref is not None and f["id"] == pref else 1, base)
+
+        scored.sort(key=_key)
+        return scored, "dup"
 
     def _recommend(self, mode: str):
         """返回(推荐序列, 状态)。推荐候选排除 pick='reject'(规格V1 §3
@@ -172,7 +259,9 @@ class CompareDialog(QDialog):
         稳妥: 主体尺度差(框高比极差)>0.5
         →不推荐(交人工); 宽松: 只标前3。推荐永不自动写标注。
         排序: 标记档位(mark_tier)在前, 同档 美学×把握(2026-12-14:
-        5★不再被无星高美学帧压过)。"""
+        5★不再被无星高美学帧压过)。查重人工比较上下文用 dup_rules 规则。"""
+        if self._is_dup_context():
+            return self._dup_recommend()
         scored = sorted(
             [f for f in self.frames if (f.get("pick") or "") != "reject"],
             key=lambda f: (-mark_tier(f.get("rating"), f.get("pick")),
@@ -221,21 +310,49 @@ class CompareDialog(QDialog):
                     return
         self.b_idx = min(self.b_idx, len(self.ranked) - 1)
 
+    def _notify_changed(self):
+        """人工决定修改后发 library_changed(查重窗口等收到后重读 DB)。"""
+        w = self.win
+        if w is None or not hasattr(w, "library_changed"):
+            return
+        try:
+            w.library_changed.emit()
+        except Exception:
+            pass
+
+    def _block_out_of_scope(self, f) -> bool:
+        if not f or not f.get("out_of_scope"):
+            return False
+        self.hint_lab.setText(t(
+            "范围外照片仅作比较参考，不会被修改",
+            "Out-of-scope photos are comparison context only and are not "
+            "modified"))
+        return True
+
+    def _defer(self):
+        """暂不处理: 关闭窗口, 不写任何标记。"""
+        self.reject()
+
     def _rate(self, n: int):
         f = self._cur()
         if not f:
+            return
+        if self._block_out_of_scope(f):
             return
         # WP-R: 经 rating_sync 统一入口——开关打开时顺带把星级写进
         # JPEG 的 XMP(rating_writeback, 默认关, 关闭时行为与从前一致)
         self._last_writeback_result = rating_sync.set_rating(
             self.lib, [f["id"]], n)
         f["rating"] = n
+        self._notify_changed()
         self._refresh_ranking()
         self._render()
 
     def _pick(self, pick: str):
         f = self._cur()
         if not f:
+            return
+        if self._block_out_of_scope(f):
             return
         confirmed = set()
         if pick == "reject":
@@ -258,6 +375,7 @@ class CompareDialog(QDialog):
                 f"Mark failed: {exc} (nothing changed)"))
             return
         f["pick"] = pick
+        self._notify_changed()
         self._refresh_ranking()
         self._render()
 
@@ -282,8 +400,18 @@ class CompareDialog(QDialog):
         recommend = ""
         if is_b and self.rec_state == "loose" and f in self.ranked:
             recommend = t(" · 荐（须复核）", " · suggested (review)")
+        scope_tag = ""
+        if f.get("out_of_scope"):
+            scope_tag = t(" · 范围外（仅参考）", " · out of range (context)")
+        elif self._is_dup_context():
+            scope_tag = t(" · 范围内", " · in range")
+        sugg_tag = ""
+        if self._is_dup_context() and self.ranked \
+                and f["id"] == self.ranked[0]["id"]:
+            sugg_tag = t(" · 建议保留", " · suggested keep")
         return (f"<b>{tag}</b> {Path(f['path']).name}"
                 f"{'  ' + stars if stars else ''}{'  ' + pick_html if pick_html else ''}"
+                f"{scope_tag}{sugg_tag}"
                 f"<br>{t('AI 美学', 'AI aesthetic')} "
                 f"{(f['aesthetic'] or 0):.1f} × "
                 f"{t('识别把握', 'confidence')} {(f['conf'] or 0):.0%}"
@@ -308,19 +436,74 @@ class CompareDialog(QDialog):
             view.set_image("")
             view.set_placeholder(unreadable_image_text(path))
 
+    def _dup_ctx_text(self) -> str:
+        if not self._is_dup_context():
+            return ""
+        kind = self._ctx.get("kind") or "similar"
+        kind_txt = (t("完全相同组", "Identical group")
+                    if kind == "exact" else t("画面相似组", "Similar group"))
+        n = len(self.frames)
+        n_out = sum(1 for f in self.frames if f.get("out_of_scope"))
+        n_in = n - n_out
+        lines = [t(
+            f"{kind_txt} · 候选 {n} 张（范围内 {n_in} 张可修改"
+            + (f"；范围外 {n_out} 张仅作参考" if n_out else "") + "）",
+            f"{kind_txt} · {n} candidate photo(s) ({n_in} in range"
+            + (f"; {n_out} out of range — context only" if n_out else "")
+            + ")")]
+        rule = self._ctx.get("reason_rule") or (
+            t("完全相同组：建议保留=最早导入",
+              "Identical: suggested keep = earliest imported")
+            if kind == "exact" else
+            t("画面相似组：建议保留=星级最高→AI美学最高→拍摄最早",
+              "Similar: highest rating → highest AI aesthetic → earliest shot"))
+        if self.ranked:
+            top = self.ranked[0]
+            name = Path(top.get("path") or "").name or str(top.get("id"))
+            if top.get("out_of_scope"):
+                lines.append(t(
+                    f"推荐保留（范围外·仅参考）：{name}（{rule}）",
+                    f"Suggested keep (out of range · context only): {name} "
+                    f"({rule})"))
+            else:
+                lines.append(t(f"推荐保留：{name}（{rule}）",
+                               f"Suggested keep: {name} ({rule})"))
+        else:
+            lines.append(t(
+                "没有可建议保留的照片（组内其余已标「不要」），请人工决定",
+                "No photo can be suggested as keep (others are marked drop) "
+                "— decide manually"))
+        man = str(self._ctx.get("manual_text") or "")
+        if man:
+            lines.append(t("需人工处理：" + man,
+                           "Needs manual decision: " + man))
+        return "\n".join(lines)
+
     def _render(self):
         af, bf = self._cur(), self._b_cur()
         self._show_side(0, af)
         self._show_side(1, bf)
         self.labs[0].setText(self._lab_text(af, "A", False))
         self.labs[1].setText(self._lab_text(bf, t("推荐", "Suggest"), True))
+        if self._is_dup_context():
+            self.ctx_lab.setText(self._dup_ctx_text())
+            self.ctx_lab.setVisible(True)
+        else:
+            self.ctx_lab.setText("")
+            self.ctx_lab.setVisible(False)
         hints = {"varied": t("组内主体尺度差异过大——不做自动推荐，请人工判断",
                              "Subject scale varies too much — no auto suggestion"),
                  "loose": t("宽松模式：最多荐 3 张，采纳前请逐张复核",
                             "Loose mode: top-3 suggestions, review before keeping"),
                  "ok": t("按 AI 美学×识别把握 排序；A格 ←→ 换帧，1~5 打星，K/P/X 标记",
                          "Sorted by aesthetic×confidence; ←→ to switch A, "
-                         "1-5 to rate, K/P/X to mark")}
+                         "1-5 to rate, K/P/X to mark"),
+                 "dup": t(
+                     "A格 ←→ 换帧；K 保留 / P 待定 / X 拒绝 / U 清除；"
+                     "Esc 或「暂不处理」关闭（范围外照片不会被修改）",
+                     "A: ←→ to switch; K keep / P pending / X reject / U "
+                     "clear; Esc or Decide later to close (out-of-range "
+                     "photos are never modified)")}
         fail_msgs = []
         seen_fail_pids = set()
         for f in (af, bf):
@@ -365,20 +548,23 @@ class CompareDialog(QDialog):
         if callable(cb):
             cb(result)
 
-    def reopen(self, photo_id: int, on_closed=None):
+    def reopen(self, photo_id: int, on_closed=None, *, ids=None, context=None):
         if on_closed is not None or hasattr(self, "_on_closed_cb"):
             self._on_closed_cb = on_closed if on_closed is not None else self._on_closed_cb
-        self.ids = group_photo_ids(self.lib, photo_id)
+        self._ctx = dict(context or {})
+        self.ids = self._resolve_ids(photo_id, ids)
         self.frames = self._load_frames()
         self.a_idx = max(0, self.ids.index(photo_id)) if photo_id in self.ids else 0
         self.ranked, self.rec_state = self._recommend(self.mode)
         self.b_idx = 1 if len(self.ranked) > 1 else 0
-        self.setWindowTitle(t("组内对比选片", "Compare & pick in burst"))
+        self._apply_context_ui()
         self._render()
 
 
-def open_compare_dialog(lib, win, photo_id: int, *, owner=None, on_closed=None):
-    """打开/复用非模态 CompareDialog（单实例；重复打开刷新完整上下文与回调）。"""
+def open_compare_dialog(lib, win, photo_id: int, *, owner=None, on_closed=None,
+                        ids=None, context=None):
+    """打开/复用非模态 CompareDialog（单实例；重复打开刷新完整上下文与回调）。
+    ids/context 供查重人工比较传入完整候选组与推荐/范围上下文(不新建页)。"""
     from .window_registry import get_window_registry
     from PySide6.QtWidgets import QWidget
     reg = get_window_registry()
@@ -393,10 +579,13 @@ def open_compare_dialog(lib, win, photo_id: int, *, owner=None, on_closed=None):
             except Exception:
                 pass
         if hasattr(ex, "reopen"):
-            ex.reopen(photo_id)
+            try:
+                ex.reopen(photo_id, ids=ids, context=context)
+            except TypeError:
+                ex.reopen(photo_id)
         reg.present(ex)
         return ex
-    dlg = cls(lib, win, photo_id)
+    dlg = cls(lib, win, photo_id, ids=ids, context=context)
     if not isinstance(dlg, QWidget):
         res = dlg.exec()
         if on_closed:

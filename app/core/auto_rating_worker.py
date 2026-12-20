@@ -38,7 +38,7 @@ from .auto_rating import (
     REASON_INCOMPLETE_METRICS, REASON_BATCH_INCOMPLETE,
     REASON_NOT_RECOGNIZED, REASON_RECOGNITION_FAILED,
     REASON_RESULT_INCOMPLETE, assign_ratings, classify_keypoint_state,
-    classify_recognition_state, gate_photo,
+    classify_recognition_state, gate_photo, metrics_complete,
 )
 from .sharpness import PAD_RATIO, head_sharpness_full, iso_sharpness_factor
 
@@ -338,6 +338,69 @@ def _row_needs_image(row: dict) -> bool:
     return conf >= MIN_CONFIDENCE
 
 
+def _reuse_row_metrics(row: dict):
+    """已有四项齐全有效指标时直接复用(不读图不跑模型), 返回与
+    compute_row_metrics 同结构的输出; 不满足复用条件返回 None(走正常推理)。
+
+    复用条件: 有 rank=1 生效鸟种、置信度有效且≥硬门槛、四项指标齐全有效。
+    复用与重算走同一套 gate_photo/assign_ratings 判定, 不加新评分逻辑。
+    """
+    species = row.get("species_code")
+    if not species:
+        return None
+    conf_raw = row.get("confidence")
+    try:
+        conf = float(conf_raw) if conf_raw is not None else 0.0
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(conf) or conf < MIN_CONFIDENCE:
+        return None
+    if not metrics_complete(row.get("eye_vis"), row.get("beak_vis"),
+                            row.get("head_sharpness"),
+                            row.get("crop_aesthetic")):
+        return None
+    ev = float(row["eye_vis"])
+    bv = float(row["beak_vis"])
+    hs = float(row["head_sharpness"])
+    ca = float(row["crop_aesthetic"])
+    pid = int(row["id"])
+    path = str(row.get("path") or "")
+    filename = Path(path.replace("\\", "/")).name if path else ""
+    state = classify_keypoint_state(ev, ev, bv)
+    metrics = PhotoMetricsV2(
+        key=pid, filename=filename, detected=True, confidence=conf,
+        norm_sharpness=hs, topiq=ca, best_eye=ev, beak_vis=bv,
+        burst_id=(row.get("group_id") or None), species=species,
+        detection_ok=True, keypoint_state=state)
+    return {
+        "photo_id": pid, "metrics": metrics,
+        "eye_vis": ev, "beak_vis": bv, "head_sharpness": hs,
+        "crop_aesthetic": ca, "state": state, "reason": "",
+        "needs_metrics": True, "incomplete": False, "cancelled": False,
+        "reused_metrics": True,
+    }
+
+
+def _persist_metrics_checkpoint(lib: Library, o: dict):
+    """照片级断点: 单张完成即落指标(不写 auto_rating/auto_reason)。
+
+    四项全空(未算出任何指标)时不写, 避免覆盖此前已有部分指标; 异常静默
+    (最终结果仍会在批收尾统一写)。绝不碰 rating/pick。
+    """
+    vals = (o.get("eye_vis"), o.get("beak_vis"), o.get("head_sharpness"),
+            o.get("crop_aesthetic"))
+    if all(v is None for v in vals):
+        return
+    try:
+        lib.set_auto_rating_metrics(
+            int(o["photo_id"]),
+            eye_vis=o.get("eye_vis"), beak_vis=o.get("beak_vis"),
+            head_sharpness=o.get("head_sharpness"),
+            crop_aesthetic=o.get("crop_aesthetic"))
+    except Exception:
+        pass
+
+
 def compute_row_metrics(row: dict, detector, scorer,
                         timeout_s: float = KEYPOINT_TIMEOUT_S,
                         stop_cb=None) -> dict:
@@ -592,25 +655,33 @@ def _error_batch_result(batch_id: int, exc) -> dict:
     return res
 
 
-def _write_result(lib: Library, o: dict, rating, reason: str):
+def _write_result(lib: Library, o: dict, rating, reason: str,
+                  commit: bool = True):
     lib.set_auto_rating_result(
         int(o["photo_id"]),
         eye_vis=o.get("eye_vis"), beak_vis=o.get("beak_vis"),
         head_sharpness=o.get("head_sharpness"),
         crop_aesthetic=o.get("crop_aesthetic"),
         auto_rating=(int(rating) if rating is not None else None),
-        auto_reason=reason)
+        auto_reason=reason, commit=commit)
 
 
 def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
                           *, detector=_UNSET, scorer=_UNSET,
                           timeout_s: float = KEYPOINT_TIMEOUT_S,
-                          progress_cb=None, stop_cb=None) -> dict:
+                          progress_cb=None, stop_cb=None,
+                          reuse_metrics: bool = False,
+                          checkpoint_metrics: bool = False) -> dict:
     """对导入批执行一次自动评星(同步, 供 worker/测试调用)。
 
     只处理批内 auto_rating IS NULL 的照片(新导入批, 或未评分/指标不完整
     照片重试); 指标不完整或批次未处理完时不冻结池内最终评分, 重试时按
     完整候选集合统一计算; 已有 auto_rating 的旧照片不动(快照不可变)。
+
+    reuse_metrics=True(历史补算用): 四项指标齐全有效的照片直接复用已存
+      指标、不读图不跑模型, 其余照常推理; 复用结果走同一套门槛/配额。
+    checkpoint_metrics=True(历史补算用): 每张算完即把指标落库(不写建议星),
+      批收尾的正式结果同一事务提交(失败整体回滚), 实现照片级断点续跑。
     """
     rows = lib.pending_auto_rating(int(batch_id))
     total = len(rows)
@@ -657,7 +728,18 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
     out["aesthetic_error"] = sc_info["error"]
     out["missing_aesthetic_files"] = list(sc_info.get("missing_files") or [])
 
-    out["image_required"] = sum(1 for r in rows if _row_needs_image(r))
+    def _needs_model(r):
+        if not _row_needs_image(r):
+            return False
+        if reuse_metrics and metrics_complete(
+                r.get("eye_vis"), r.get("beak_vis"),
+                r.get("head_sharpness"), r.get("crop_aesthetic")):
+            return False       # 已有有效指标复用: 不读图不依赖模型
+        return True
+
+    out["image_required"] = sum(1 for r in rows if _needs_model(r))
+    out["reused_metrics"] = 0
+    out["processed_ids"] = []
 
     # 连拍组: 本批新照片 group_id 可能尚未由 BurstWorker 写入, 在批内用
     # 现成 core.burst.group_bursts 算一份本地分组(只读时间/鸟种/dHash,
@@ -686,6 +768,13 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
             pass
 
     def one(row):
+        if reuse_metrics:
+            try:
+                reused = _reuse_row_metrics(row)
+            except Exception:
+                reused = None
+            if reused is not None:
+                return reused
         try:
             return compute_row_metrics(row, detector, scorer,
                                        timeout_s=timeout_s, stop_cb=stop_cb)
@@ -739,15 +828,18 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
                 if f.cancelled():
                     continue
                 try:
-                    outputs.append(f.result())
+                    o_new = f.result()
                 except Exception:
                     pid = int(row.get("id") or 0)
                     path = str(row.get("path") or "")
-                    outputs.append(_failed_row(
+                    o_new = _failed_row(
                         pid, Path(path.replace("\\", "/")).name if path else "",
                         row.get("species_code"),
                         float(row.get("confidence") or 0.0),
-                        needs_metrics=_row_needs_image(row)))
+                        needs_metrics=_row_needs_image(row))
+                outputs.append(o_new)
+                if checkpoint_metrics:
+                    _persist_metrics_checkpoint(lib, o_new)
                 if progress_cb is not None and \
                         len(outputs) % PROGRESS_EVERY == 0:
                     try:
@@ -766,6 +858,9 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
         else:
             executor.shutdown(wait=True)
     out["stopped"] = stopped
+    out["processed_ids"] = [int(o["photo_id"]) for o in outputs]
+    out["reused_metrics"] = sum(1 for o in outputs
+                                if o.get("reused_metrics"))
 
     # ---- 逐行分类: pending(未完成) / terminal(独立硬门槛终局) / pool(待定星) ----
     classified: list[tuple[dict, str, object]] = []
@@ -826,46 +921,64 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
             assignment = assign_ratings(pool_metrics)
 
     done = 0
-    for o, kind, payload in classified:
-        pid = int(o["photo_id"])
-        if kind == "pending":
-            _write_result(lib, o, None, str(payload))
-            out["failed"] += 1
-            if payload == REASON_DETECTION_FAILED:
-                out["detection_failed"] += 1
-            elif payload == REASON_INCOMPLETE_METRICS:
-                out["incomplete_metrics"] += 1
-            elif payload == REASON_NOT_RECOGNIZED:
-                out["not_recognized"] += 1
-            elif payload == REASON_RECOGNITION_FAILED:
-                out["recognition_failed"] += 1
-            elif payload == REASON_RESULT_INCOMPLETE:
-                out["result_incomplete"] += 1
-            # batch_incomplete 等其它 pending 计入 failed 不细分
-        elif kind == "terminal":
-            res = payload
-            _write_result(lib, o, int(res.rating), res.reason_key)
-            out["ok"] += 1
-        else:   # pool
-            if has_blocker:
-                _write_result(lib, o, None, REASON_BATCH_INCOMPLETE)
-                out["deferred"] += 1
-            else:
-                res = assignment.get(pid)
-                if res is not None and res.rating is not None:
-                    _write_result(lib, o, int(res.rating), res.reason_key)
-                    out["ok"] += 1
-                else:
-                    _write_result(lib, o, None, REASON_INCOMPLETE_METRICS)
-                    out["failed"] += 1
+    try:
+        for o, kind, payload in classified:
+            pid = int(o["photo_id"])
+            commit_now = not checkpoint_metrics
+            if kind == "pending":
+                _write_result(lib, o, None, str(payload), commit=commit_now)
+                out["failed"] += 1
+                if payload == REASON_DETECTION_FAILED:
+                    out["detection_failed"] += 1
+                elif payload == REASON_INCOMPLETE_METRICS:
                     out["incomplete_metrics"] += 1
-        done += 1
-        out["done"] = done
-        if progress_cb is not None:
+                elif payload == REASON_NOT_RECOGNIZED:
+                    out["not_recognized"] += 1
+                elif payload == REASON_RECOGNITION_FAILED:
+                    out["recognition_failed"] += 1
+                elif payload == REASON_RESULT_INCOMPLETE:
+                    out["result_incomplete"] += 1
+                # batch_incomplete 等其它 pending 计入 failed 不细分
+            elif kind == "terminal":
+                res = payload
+                _write_result(lib, o, int(res.rating), res.reason_key,
+                              commit=commit_now)
+                out["ok"] += 1
+            else:   # pool
+                if has_blocker:
+                    _write_result(lib, o, None, REASON_BATCH_INCOMPLETE,
+                                  commit=commit_now)
+                    out["deferred"] += 1
+                else:
+                    res = assignment.get(pid)
+                    if res is not None and res.rating is not None:
+                        _write_result(lib, o, int(res.rating),
+                                      res.reason_key, commit=commit_now)
+                        out["ok"] += 1
+                    else:
+                        _write_result(lib, o, None,
+                                      REASON_INCOMPLETE_METRICS,
+                                      commit=commit_now)
+                        out["failed"] += 1
+                        out["incomplete_metrics"] += 1
+            done += 1
+            out["done"] = done
+            if progress_cb is not None:
+                try:
+                    progress_cb(done, total)
+                except Exception:
+                    pass
+        if checkpoint_metrics and done:
+            # 批收尾结果同一事务落盘: 进程中途被杀/异常不留下半批最终评分,
+            # 下次重启凭已落库指标整体复用后重算完整候选集合(配额不漂移)。
+            lib.conn.commit()
+    except Exception:
+        if checkpoint_metrics:
             try:
-                progress_cb(done, total)
+                lib.conn.rollback()
             except Exception:
                 pass
+        raise
 
     # 停止时尚未处理的照片: 未写任何结果, 留在待评队列(可重试)
     ok = out["ok"]
@@ -926,5 +1039,350 @@ class AutoRatingWorker(QThread):
                 pass
         try:
             self.finished_all.emit(res or empty_batch_result(self.batch_id))
+        except RuntimeError:
+            pass
+
+
+# ---------------------------------------------------------------- 历史建议星补算
+def _empty_backfill_result() -> dict:
+    return {
+        "status": "empty", "stopped": False, "resumed": False,
+        "total": 0, "target_total": 0,
+        "batches_total": 0, "batches_done": 0,
+        "batch_missing": 0, "remaining": 0,
+        "stats": {
+            "processed": 0, "metrics_ok": 0, "metrics_missing": 0,
+            "rating_changed": 0, "manual_preserved": 0,
+        },
+        "extra": {
+            "metrics_computed": 0, "metrics_reused": 0,
+            "terminal_no_metrics": 0,
+        },
+        "missing_model": False, "missing_aesthetic": False,
+        "model_error": "", "aesthetic_error": "",
+        "missing_model_files": [], "missing_aesthetic_files": [],
+        "batch_errors": [], "batch_results": [], "error": "",
+    }
+
+
+def _post_auto_rating_states(lib: Library, photo_ids) -> dict[int, dict]:
+    """读回补算后照片状态(统计以 DB 可验证结果为准, 不依赖内存/进度记录)。"""
+    ids = sorted({int(x) for x in photo_ids})
+    out: dict[int, dict] = {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        q = ",".join("?" * len(chunk))
+        rows = lib.conn.execute(
+            "SELECT id, auto_rating, auto_reason, rating, pick, "
+            "       eye_vis, beak_vis, head_sharpness, crop_aesthetic "
+            f"FROM photos WHERE id IN ({q})", chunk).fetchall()
+        for r in rows:
+            out[int(r["id"])] = dict(r)
+    return out
+
+
+def run_auto_rating_backfill(lib: Library, assets_dir, *,
+                             detector=_UNSET, scorer=_UNSET,
+                             timeout_s: float = KEYPOINT_TIMEOUT_S,
+                             progress_cb=None, stop_cb=None,
+                             state_cb=None) -> dict:
+    """历史照片建议星补算(同步, 供 worker/测试调用; 复用 run_auto_rating_batch)。
+
+    口径:
+    · 枚举 auto_rating IS NULL 且非视频的照片, 按**原有导入批次**分片;
+      不跨批合并物种池、不创建新批次; batch_id 为空或 batches 表无记录
+      的照片单独计入 batch_missing, 不擅自归批;
+    · 每个原批调 run_auto_rating_batch(reuse_metrics=True,
+      checkpoint_metrics=True): 四项指标齐全者直接复用不重推理; 每张算完
+      即落指标, 批收尾结果原子提交 → 照片级断点续跑;
+    · 恢复依据=DB 中照片状态+指标有效(候选始终从 DB 重新枚举); settings
+      进度记录仅辅助展示/恢复, 不参与判定指标是否有效;
+    · 只写 auto_rating/auto_reason + 四项指标, 绝不写 rating/pick;
+    · 五类统计只统计本次调用实际处理的照片, 不混入历史累计:
+        processed       本次处理数(实际进入处理流程的照片数)
+        metrics_ok      指标补算成功数(处理后四项指标齐全有效; 明确无鸟/低置信
+                        等无需图像指标即完成终局的也计为完成)
+        metrics_missing 缺失/失效指标数(因缺图/模型失败/识别未完成等未完成)
+        rating_changed  自动星级变化数(最终建议星与原建议星不同)
+        manual_preserved 人工评分保留数(已有 rating 且未被覆盖)
+      processed = metrics_ok + metrics_missing(extra 中另列细分口径)。
+    """
+    def _stopped():
+        if stop_cb is None:
+            return False
+        try:
+            return bool(stop_cb())
+        except Exception:
+            return False
+
+    def _emit_progress(done: int, tot: int):
+        if progress_cb is None:
+            return
+        try:
+            progress_cb(max(0, min(int(done), int(tot))), int(tot))
+        except Exception:
+            pass
+
+    def _now() -> str:
+        return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+    # ---- 从 DB 重新枚举候选(断点恢复第一依据, 不信任旧进度记录) ----
+    try:
+        prev_state = lib.get_auto_rating_backfill_state() or {}
+    except Exception:
+        prev_state = {}
+    rows = lib.pending_auto_rating_all()
+    groups: dict[int, list[int]] = {}
+    batch_missing = 0
+    for r in rows:
+        bid = r.get("batch_id")
+        if bid is None or not r.get("batch_exists"):
+            batch_missing += 1
+            continue
+        groups.setdefault(int(bid), []).append(int(r["id"]))
+    batch_ids = sorted(groups)
+    total = sum(len(v) for v in groups.values())
+
+    result = _empty_backfill_result()
+    result["target_total"] = len(rows)
+    result["batch_missing"] = batch_missing
+    result["total"] = total
+    result["batches_total"] = len(batch_ids)
+    prev_status = str(prev_state.get("status") or "")
+    result["resumed"] = bool(
+        prev_status in ("running", "cancelled", "partial", "failed",
+                        "model_unavailable")
+        and int(prev_state.get("total") or 0) > 0)
+    stats = result["stats"]
+    extra = result["extra"]
+    started_at = _now()
+    last_state: dict = {}
+
+    def _save_state(status: str, done: int, batches_done: int,
+                    current_bid=None, error: str = ""):
+        nonlocal last_state
+        state = {
+            "status": status,
+            "started_at": started_at,
+            "updated_at": _now(),
+            "total": total,
+            "target_total": len(rows),
+            "done": int(done),
+            "batches_total": len(batch_ids),
+            "batches_done": int(batches_done),
+            "current_batch_id": current_bid,
+            "batch_missing": batch_missing,
+            "resumed": bool(result["resumed"]),
+            "stats": dict(stats),
+            "extra": dict(extra),
+            "error": error,
+        }
+        last_state = state
+        try:
+            lib.set_auto_rating_backfill_state(state)
+        except Exception:
+            pass
+        if state_cb is not None:
+            try:
+                state_cb(dict(state))
+            except Exception:
+                pass
+        return state
+
+    if total == 0:
+        result["status"] = "empty"
+        _save_state("empty", 0, 0)
+        result["remaining"] = (
+            lib.auto_rating_backfill_pending_count()
+            if hasattr(lib, "auto_rating_backfill_pending_count") else 0)
+        return result
+
+    # ---- 模型资产一次性准备(全部可复用指标时不加载模型) ----
+    need_model = False
+    for r in rows:
+        if not r.get("batch_exists") or r.get("batch_id") is None:
+            continue
+        if _row_needs_image(r) and not metrics_complete(
+                r.get("eye_vis"), r.get("beak_vis"),
+                r.get("head_sharpness"), r.get("crop_aesthetic")):
+            need_model = True
+            break
+    if detector is _UNSET:
+        if need_model:
+            detector, det_info = _make_detector(Path(assets_dir))
+        else:
+            detector = None
+            det_info = {"missing": False, "error": "", "missing_files": []}
+    elif detector is None:
+        det_info = {"missing": True, "error": "", "missing_files": []}
+    else:
+        det_info = {"missing": False, "error": "", "missing_files": []}
+    if scorer is _UNSET:
+        if need_model:
+            scorer, sc_info = _make_scorer(Path(assets_dir))
+        else:
+            scorer = None
+            sc_info = {"missing": False, "error": "", "missing_files": []}
+    elif scorer is None:
+        sc_info = {"missing": True, "error": "", "missing_files": []}
+    else:
+        sc_info = {"missing": False, "error": "", "missing_files": []}
+    result["missing_model"] = bool(need_model and det_info["missing"])
+    result["model_error"] = det_info["error"] if need_model else ""
+    result["missing_model_files"] = (list(det_info.get("missing_files") or [])
+                                     if need_model else [])
+    result["missing_aesthetic"] = bool(need_model and sc_info["missing"])
+    result["aesthetic_error"] = sc_info["error"] if need_model else ""
+    result["missing_aesthetic_files"] = (
+        list(sc_info.get("missing_files") or []) if need_model else [])
+
+    processed_done = 0
+    batches_done = 0
+    stopped = False
+    any_error = False
+    _emit_progress(0, total)
+    _save_state("running", 0, 0, current_bid=batch_ids[0])
+
+    for bid in batch_ids:
+        if _stopped():
+            stopped = True
+            break
+        try:
+            pre_rows = lib.pending_auto_rating(bid)
+        except Exception as exc:
+            any_error = True
+            result["error"] = str(exc)
+            result["batch_errors"].append({"batch_id": bid, "error": str(exc)})
+            break
+        if not pre_rows:
+            batches_done += 1
+            continue
+        pre_map = {int(r["id"]): dict(r) for r in pre_rows}
+        batch_total = len(pre_rows)
+        base_done = processed_done
+        _save_state("running", processed_done, batches_done,
+                    current_bid=bid)
+
+        def _batch_progress(d, t, _base=base_done, _bt=batch_total):
+            _emit_progress(_base + min(int(d), _bt), total)
+
+        try:
+            res = run_auto_rating_batch(
+                lib, bid, assets_dir,
+                detector=detector, scorer=scorer, timeout_s=timeout_s,
+                progress_cb=_batch_progress, stop_cb=stop_cb,
+                reuse_metrics=True, checkpoint_metrics=True)
+        except Exception as exc:
+            any_error = True
+            result["error"] = str(exc)
+            result["batch_errors"].append({"batch_id": bid, "error": str(exc)})
+            break
+        result["batch_results"].append(res)
+        processed_ids = [int(x) for x in (res.get("processed_ids") or [])]
+        post_map = _post_auto_rating_states(lib, processed_ids)
+        for pid in processed_ids:
+            pre = pre_map.get(pid) or {}
+            post = post_map.get(pid)
+            if post is None:
+                continue
+            stats["processed"] += 1
+            pre_ok = metrics_complete(
+                pre.get("eye_vis"), pre.get("beak_vis"),
+                pre.get("head_sharpness"), pre.get("crop_aesthetic"))
+            post_ok = metrics_complete(
+                post.get("eye_vis"), post.get("beak_vis"),
+                post.get("head_sharpness"), post.get("crop_aesthetic"))
+            if post_ok:
+                stats["metrics_ok"] += 1
+                if pre_ok:
+                    extra["metrics_reused"] += 1
+                else:
+                    extra["metrics_computed"] += 1
+            elif post.get("auto_rating") is not None:
+                # 明确无鸟/低置信等终局结果无需图像指标即完成 → 计为成功
+                stats["metrics_ok"] += 1
+                extra["terminal_no_metrics"] += 1
+            else:
+                stats["metrics_missing"] += 1
+            old_ar = pre.get("auto_rating")
+            new_ar = post.get("auto_rating")
+            if new_ar != old_ar:
+                stats["rating_changed"] += 1
+            old_rating = int(pre.get("rating") or 0)
+            new_rating = int(post.get("rating") or 0)
+            if old_rating != 0 and new_rating == old_rating:
+                stats["manual_preserved"] += 1
+        processed_done += len(processed_ids)
+        batches_done += 1
+        _emit_progress(processed_done, total)
+        _save_state("running", processed_done, batches_done)
+        if res.get("stopped") or _stopped():
+            stopped = True
+            break
+
+    model_issue = bool(need_model and (
+        result["missing_model"] or result["missing_aesthetic"]
+        or bool(result["model_error"]) or bool(result["aesthetic_error"])))
+    if stopped:
+        status = "cancelled"
+    elif any_error and stats["processed"] == 0:
+        status = "failed"
+    elif (model_issue and stats["metrics_ok"] == 0
+          and stats["processed"] > 0
+          and extra["terminal_no_metrics"] == 0):
+        status = "model_unavailable"
+    elif (stats["processed"] < total or stats["metrics_missing"] > 0
+          or any_error):
+        status = "partial"
+    else:
+        status = "complete"
+    result["status"] = status
+    result["stopped"] = bool(stopped)
+    result["processed"] = stats["processed"]
+    result["batches_done"] = batches_done
+    try:
+        result["remaining"] = lib.auto_rating_backfill_pending_count()
+    except Exception:
+        result["remaining"] = 0
+    _emit_progress(processed_done, total)
+    _save_state(status, processed_done, batches_done, error=result["error"])
+    return result
+
+
+class AutoRatingBackfillWorker(QThread):
+    """历史建议星补算后台线程(直接复用 run_auto_rating_backfill)。"""
+    progress = Signal(int, int)        # done, total
+    finished_all = Signal(dict)        # run_auto_rating_backfill 的汇总
+
+    def __init__(self, lib: Library, assets_dir,
+                 timeout_s: float = KEYPOINT_TIMEOUT_S, parent=None):
+        super().__init__(parent)
+        self.lib = lib
+        self.assets = Path(assets_dir)
+        self.timeout_s = float(timeout_s)
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
+
+    def run(self):
+        res = None
+        try:
+            res = run_auto_rating_backfill(
+                self.lib, self.assets,
+                timeout_s=self.timeout_s,
+                progress_cb=lambda d, t: self.progress.emit(d, t),
+                stop_cb=lambda: self._stop)
+        except Exception as exc:
+            res = _empty_backfill_result()
+            res["status"] = "failed"
+            res["error"] = str(exc)
+        finally:
+            try:
+                self.lib.close_thread_conn()
+            except Exception:
+                pass
+        try:
+            self.finished_all.emit(res or _empty_backfill_result())
         except RuntimeError:
             pass

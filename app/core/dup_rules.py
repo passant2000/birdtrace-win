@@ -62,11 +62,79 @@ def suggest_key(rows: dict, kind: str, pid: int) -> tuple:
             r["taken_at"] or "", pid)
 
 
-def suggest_keep(g: dict) -> int:
+def suggest_keep(g: dict, pick_of=None, *, exclude_reject: bool = True) -> int:
     """组内「建议保留」的照片 id = 按建议排序键取最小的那张: 完全相同
     组=最早导入; 画面相似组=星级最高 → AI美学最高 → 拍摄最早。
-    只是提示, 不写库。"""
-    return min(g["ids"], key=lambda p: suggest_key(g["rows"], g["kind"], p))
+    只是提示, 不写库。
+
+    2026-12-20 RC4 #5b: 默认排除已标「不要」(pick='reject') 的照片后重选
+    ——建议保留那张被人工标掉时自动改选替代候选, 不把其余照片误标成
+    「不要」。pick_of 可传当前 pick 读取函数(界面 _marks/事务内 DB 值);
+    不传时读组行 rows 里的 pick 快照。组内全部已标「不要」时退回原始
+    最小(调用方用 resolve_keep 识别 all_rejected 并转人工)。
+    兼容只带 ids/keep 的测试桩: 组行完全缺失时沿用 g['keep']。"""
+    ids = [int(p) for p in (g.get("ids") or [])]
+    if not ids:
+        raise ValueError("empty duplicate group")
+    rows = g.get("rows") or {}
+
+    def _pick(p):
+        if pick_of is not None:
+            try:
+                return (pick_of(p) or "")
+            except Exception:
+                return ""
+        return ((rows.get(p) or {}).get("pick") or "")
+
+    if all(p not in rows for p in ids):
+        k = g.get("keep")
+        k = int(k) if k is not None and int(k) in ids else ids[0]
+        if exclude_reject and _pick(k) == "reject":
+            live = [p for p in ids if _pick(p) != "reject"]
+            return live[0] if live else k
+        return k
+    pool = ids
+    if exclude_reject:
+        live = [p for p in ids if _pick(p) != "reject"]
+        if live:
+            pool = live
+    return min(pool, key=lambda p: suggest_key(rows, g["kind"], p))
+
+
+def resolve_keep(g: dict, pick_of=None, scope=None) -> tuple[int | None, str]:
+    """统一解析「当前有效建议保留」(查重窗口四个采用建议入口共用):
+
+    返回 (pid, status):
+    · status='ok'             pid 是排除 reject 后的建议保留, 且在操作范围内;
+    · status='keep_out_of_scope' pid 在操作范围(日期范围)外, 无法安全自动
+                              处置 → 转人工比较;
+    · status='all_rejected'   组内全部已标「不要」, 没有可保留候选 → 转人工;
+    · status='empty'          空组(防御)。
+
+    scope 不传时取组自带 scope_ids(没带=整组)。"""
+    ids = [int(p) for p in (g.get("ids") or [])]
+    if not ids:
+        return None, "empty"
+    if scope is None:
+        scope = group_scope_ids(g)
+    scope = {int(p) for p in scope}
+    rows = g.get("rows") or {}
+
+    def _pick(p):
+        if pick_of is not None:
+            try:
+                return (pick_of(p) or "")
+            except Exception:
+                return ""
+        return ((rows.get(p) or {}).get("pick") or "")
+
+    live = [p for p in ids if _pick(p) != "reject"]
+    if not live:
+        return None, "all_rejected"
+    kp = suggest_keep(g, pick_of, exclude_reject=True)
+    if kp not in scope:
+        return kp, "keep_out_of_scope"
+    return kp, "ok"
 
 
 def load_duplicate_groups(lib, res: dict) -> list[dict]:

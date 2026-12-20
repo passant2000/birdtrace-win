@@ -306,6 +306,185 @@ check(not boxes and lib.conn.execute(
 QFileDialog.getExistingDirectory = saved_fd
 QMessageBox.information = saved_mb
 
+# ---- 5d) 模块五: 选择工具四态状态机 ----
+# 四态: 普通浏览 / 正在选择 / 已完成选择(模式关+选区保留) /
+# 已取消选择(模式关+选区空)。选择模式与选区有效性独立管理。
+print("\n[5d] 选择状态机四态(模块五)")
+page._cancel_select()
+settle(250)
+check(page._sel_state() == "cancelled" and not page._selected
+      and not page._select_mode,
+      "取消选择: 清空选区/关闭模式/进入已取消态")
+check(not page.sel_bar.isVisible()
+      and not page.auto_rerate_btn.isEnabled()
+      and not page.rm_btn.isEnabled()
+      and page.sel_count.text() == "已选 0 张",
+      "已取消选择: 工具条隐藏/批量按钮禁用/计数为 0")
+
+# 空选点批量操作 → 轻提示, 不静默 return
+from app.ui.notify_popup import NotifyPopup
+_orig_np_show = NotifyPopup.show
+_hints = []
+NotifyPopup.show = staticmethod(lambda parent, text, **kw: _hints.append(text))
+try:
+    page._batch_rerate_auto_rating()
+finally:
+    NotifyPopup.show = staticmethod(_orig_np_show)
+check(len(_hints) == 1 and "请先选择照片" in _hints[0],
+      f"空选点「重新自动评星」给轻提示 (得{_hints})")
+check(not page._selected and page._sel_state() == "cancelled",
+      "空选提示不改变选区/状态")
+
+# 进入选择: 新空选区, 工具条可见, 选择控件可用
+page.select_btn.click()
+settle(300)
+check(page._select_mode and page._sel_state() == "selecting"
+      and not page._selected,
+      "进入选择: 模式开 + 开始新空选区")
+check(page.sel_bar.isVisible() and page.all_btn.isEnabled()
+      and page.date_btn.isEnabled() and not page.auto_rerate_btn.isEnabled(),
+      "选择中空选: 工具条可见/选择控件可用/批量按钮禁用")
+
+# 选 N 张(优先未入连拍组的已物化格子, 折叠后仍可见)
+page._update_visible_blocks()
+settle(200)
+_order = list(page._order_ids)
+_grouped = {r["id"] for r in lib.conn.execute(
+    "SELECT id FROM photos WHERE group_id IS NOT NULL")}
+_materialized = [pid for pid in _order if pid in page._grid_items]
+_pool = [pid for pid in _materialized if pid not in _grouped] or _materialized
+_pick = _pool[:3]
+if len(_pick) < 3:
+    _pick = list(_order[:3])
+for pid in _pick:
+    it = page._grid_items.get(pid)
+    if it is not None:
+        page._on_item_click(pid, it, None)
+    else:
+        page._selected.add(pid)
+page._sync_sel_ui()
+N = len(_pick)
+check(N == 3 and page._selected == set(_pick)
+      and page._sel_state() == "selecting",
+      f"选择中选中 N={N} 张")
+check(all(page._grid_items[p].selected for p in _pick
+          if p in page._grid_items),
+      "选择中网格高亮与选区一致")
+check(page.auto_rerate_btn.isEnabled() and page.all_btn.isEnabled(),
+      "选择中且有选区: 批量按钮/选择控件可用")
+
+# 完成选择: 模式关但选区保留, 高亮/计数/批量按钮仍准确
+page.done_btn.click()
+settle(350)
+check(page._sel_state() == "completed" and not page._select_mode
+      and page._selected == set(_pick),
+      f"完成选择: 模式关闭 + 选区保留 N={len(page._selected)}")
+check(page.sel_count.text() == f"已选 {N} 张",
+      f"完成后计数仍准确 ({page.sel_count.text()})")
+check(all((pid in page._selected) == it.selected
+          for pid, it in page._grid_items.items()),
+      "完成后已物化网格高亮与选区一致")
+check(page.sel_bar.isVisible() and page.auto_rerate_btn.isEnabled()
+      and page.rm_btn.isEnabled() and page.spot_btn.isEnabled()
+      and not page.all_btn.isEnabled() and not page.date_btn.isEnabled()
+      and not page.done_btn.isEnabled(),
+      "完成后: 批量按钮仍可用(不依赖_select_mode), 改选区控件禁用")
+
+# 用户取消批量操作 → 保留选区
+_orig_question = QMessageBox.question
+try:
+    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.No)
+    page._batch_rerate_auto_rating()
+finally:
+    QMessageBox.question = _orig_question
+settle(200)
+check(page._selected == set(_pick) and page._sel_state() == "completed"
+      and page.auto_rerate_btn.isEnabled(),
+      "取消批量操作: 保留选区/仍为已完成态/批量按钮仍可用")
+
+# 批量操作失败 → 保留选区允许重试
+_orig_rerate = lib.rerate_auto_rating
+lib.rerate_auto_rating = lambda ids: (_ for _ in ()).throw(
+    RuntimeError("synthetic failure"))
+_fail_hints = []
+NotifyPopup.show = staticmethod(
+    lambda parent, text, **kw: _fail_hints.append(text))
+try:
+    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+    page._batch_rerate_auto_rating()
+finally:
+    QMessageBox.question = _orig_question
+    lib.rerate_auto_rating = _orig_rerate
+    NotifyPopup.show = staticmethod(_orig_np_show)
+settle(200)
+check(page._selected == set(_pick) and page._sel_state() == "completed"
+      and any("失败" in h for h in _fail_hints),
+      f"批量操作失败: 保留选区可重试 ({_fail_hints[-1:]})")
+
+# 批量操作成功 → 清空选区 + 恢复普通浏览
+for pid in _pick:
+    lib.conn.execute(
+        "UPDATE photos SET head_sharpness=500, crop_aesthetic=6.0, "
+        "eye_vis=0.9, beak_vis=0.9 WHERE id=?", (pid,))
+lib.conn.commit()
+try:
+    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+    page._batch_rerate_auto_rating()
+finally:
+    QMessageBox.question = _orig_question
+settle(350)
+check(not page._selected and not page._select_mode
+      and page._sel_state() == "browse",
+      "批量操作成功: 选区清空 + 退出选择模式 → 普通浏览")
+check(page.sel_count.text() == "已选 0 张"
+      and not page.sel_bar.isVisible()
+      and not page.auto_rerate_btn.isEnabled()
+      and not page.rm_btn.isEnabled(),
+      "批量操作成功后: 计数归零/工具条隐藏/批量按钮禁用")
+check(all(not it.selected for it in page._grid_items.values()),
+      "批量操作成功后: 网格无残留高亮")
+
+# 再次进入: 新空选区; 完成后再次进入也清掉旧集合
+page.select_btn.click()
+settle(250)
+check(page._select_mode and not page._selected
+      and page._sel_state() == "selecting",
+      "再次进入选择: 新空选区")
+for pid in _pick[:2]:
+    it = page._grid_items.get(pid)
+    if it is not None:
+        page._on_item_click(pid, it, None)
+    else:
+        page._selected.add(pid)
+page._sync_sel_ui()
+page.done_btn.click()
+settle(300)
+check(page._sel_state() == "completed"
+      and page._selected == set(_pick[:2]),
+      "新选区完成后再次保留")
+page.select_btn.click()
+settle(250)
+check(page._select_mode and not page._selected
+      and page._sel_state() == "selecting",
+      "已完成选择后再次进入: 旧集合清空, 开始新空选区")
+for pid in _pick[:1]:
+    it = page._grid_items.get(pid)
+    if it is not None:
+        page._on_item_click(pid, it, None)
+    else:
+        page._selected.add(pid)
+page._sync_sel_ui()
+# 独立「取消选择」动作: 清空选区并回到普通浏览
+page.cancel_sel_btn.click()
+settle(300)
+check(page._sel_state() == "cancelled" and not page._select_mode
+      and not page._selected,
+      "取消选择(独立动作): 清空选区并退出选择")
+check(page.sel_count.text() == "已选 0 张"
+      and not page.sel_bar.isVisible()
+      and all(not it.selected for it in page._grid_items.values()),
+      "取消选择后: 计数/高亮/工具条立即清空")
+
 # ---- 6) 全选删除后树必须清空(原bug) ----
 for pid in [r["id"] for r in lib.conn.execute("SELECT id FROM photos")]:
     lib.remove_photo(pid)
@@ -317,7 +496,106 @@ print("全删后: 照片", len(page._order_ids), "树顶层", page.tree_nav.topL
       "标题", page.title.title_label.text())
 assert page.tree_nav.topLevelItemCount() == 0, "全删后树仍残留(原bug)"
 assert "0 张" in page.title.title_label.text()
-# 汇总: 1~3b/6 走 assert(到这里即已通过); 新增分区(4/5)看 CHECKS
+
+# ---- 7) 连拍折叠随选择状态展开/折叠(模块五) ----
+print("\n[7] 连拍折叠随选择状态展开/折叠(模块五)")
+from app.db import Library as _LibB
+import app.media as _media_b
+from app.theme.widgets import PhotoGridItem as _PGI
+_D_BURST = Path("data/_timeline_select_burst_check")
+if _D_BURST.exists():
+    shutil.rmtree(_D_BURST)
+_D_BURST.mkdir(parents=True)
+lib_b = _LibB(_D_BURST)
+lib_b.fill_species()
+_b_codes = [r["code"] for r in lib_b.conn.execute(
+    "SELECT code FROM species LIMIT 2").fetchall()]
+_A_B = _b_codes[0]
+
+
+def _mk_burst_img(path, shift):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (320, 240), (40, 60, 90))
+    dr = ImageDraw.Draw(im)
+    for x in range(0, 320, 40):
+        dr.rectangle([x, 0, x + 19, 239], fill=(200, 200, 200))
+    dr.ellipse([100 + shift, 80, 200 + shift, 160], fill=(240, 180, 60))
+    im.save(path, "JPEG")
+
+
+def _add_burst(name, shift, ts, aest):
+    p = _D_BURST / f"{name}.jpg"
+    _mk_burst_img(p, shift)
+    pid = lib_b.add_photo(str(p), _media_b.file_hash(p), p.stat().st_size,
+                          p.stat().st_mtime, 320, 240, 0)
+    lib_b.conn.execute("INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+                       (pid, ts))
+    lib_b.add_records(pid, [{"species_code": _A_B, "confidence": 0.9}])
+    lib_b.set_aesthetic(pid, aest)
+    lib_b.conn.commit()
+    return pid
+
+
+_bf1 = _add_burst("bf1", 0, "2026-05-01 08:00:00", 6.0)
+_bf2 = _add_burst("bf2", 3, "2026-05-01 08:00:00", 6.5)
+_bf3 = _add_burst("bf3", 6, "2026-05-01 08:00:01", 8.8)    # 封面
+_bs1 = _add_burst("bs1", 0, "2026-05-01 08:00:20", 7.7)    # 超时单张
+_res_b = lib_b.regroup_bursts()
+check(_res_b.get("groups") == 1 and _res_b.get("photos") == 3,
+      f"连拍夹具成组: 1组3张+1单张 ({_res_b})")
+page_b = TimelinePage(lib_b, None)
+page_b.resize(1300, 800)
+page_b.show()
+page_b.refresh(force=True)
+settle(500)
+
+
+def _n_burst_items():
+    return len(page_b.content.findChildren(_PGI))
+
+
+check(page_b.burst_btn.isChecked() and page_b._collapse_on()
+      and _n_burst_items() == 2 and len(page_b._order_ids) == 2,
+      f"默认折叠: 封面+超时单张=2项 (实际{_n_burst_items()}/"
+      f"{len(page_b._order_ids)})")
+_cover_pid = next((pid for pid, it in page_b._grid_items.items()
+                   if getattr(it, "stack", 0) == 3), None)
+check(_cover_pid == _bf3,
+      f"折叠封面=组内美学最高 bf3 (得{_cover_pid})")
+page_b.select_btn.click()
+settle(450)
+check(page_b._select_mode and not page_b._collapse_on()
+      and _n_burst_items() == 4 and len(page_b._order_ids) == 4,
+      f"进入选择: 连拍自动展开为4项 (实际{_n_burst_items()}/"
+      f"{len(page_b._order_ids)})")
+_cov = page_b._grid_items.get(_cover_pid)
+if _cov is not None:
+    page_b._on_item_click(_cover_pid, _cov, None)
+else:
+    page_b._selected.add(_cover_pid)
+page_b._sync_sel_ui()
+page_b.done_btn.click()
+settle(500)
+check(page_b._sel_state() == "completed"
+      and page_b._selected == {_cover_pid},
+      "完成后选区保留(封面照片)")
+check(page_b._collapse_on() and _n_burst_items() == 2
+      and len(page_b._order_ids) == 2,
+      f"完成后恢复连拍折叠=2项 (实际{_n_burst_items()}/"
+      f"{len(page_b._order_ids)})")
+_cov2 = page_b._grid_items.get(_cover_pid)
+check(_cov2 is not None and _cov2.selected
+      and page_b.sel_count.text() == "已选 1 张",
+      "折叠视图封面高亮+计数与保留选区一致")
+page_b.cancel_sel_btn.click()
+settle(450)
+check(page_b._sel_state() == "cancelled" and not page_b._selected
+      and page_b._collapse_on() and _n_burst_items() == 2,
+      "取消选择后: 选区清空且连拍保持折叠")
+page_b.close()
+lib_b.close()
+
+# 汇总: 1~3b/6 走 assert(到这里即已通过); 新增分区(4/5d/7)看 CHECKS
 fails = [m for m, ok in CHECKS if not ok]
 print("ALL PASS" if not fails else "FAILED: " + " | ".join(fails))
 sys.exit(1 if fails else 0)

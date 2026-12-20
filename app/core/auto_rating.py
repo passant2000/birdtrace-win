@@ -112,6 +112,24 @@ def _num(v) -> Optional[float]:
     return x if math.isfinite(x) else None
 
 
+def metrics_complete(eye_vis, beak_vis, head_sharpness, crop_aesthetic) -> bool:
+    """四项自动评星指标是否齐全且有效(补算复用判定与 rerate 口径一致):
+
+    · eye_vis/beak_vis 必须为 0–1 的有限数值;
+    · head_sharpness 必须为 ≥0 的有限数值(含 ISO 折扣的头部锐度);
+    · crop_aesthetic 必须为 1–10 的有限数值(TOPIQ 合法值域);
+    None/布尔/非数值/NaN/Inf/越界均视为缺失或失效。
+    """
+    ev = _num(eye_vis)
+    bv = _num(beak_vis)
+    hs = _num(head_sharpness)
+    ca = _num(crop_aesthetic)
+    if ev is None or bv is None or hs is None or ca is None:
+        return False
+    return (0.0 <= ev <= 1.0 and 0.0 <= bv <= 1.0 and hs >= 0.0
+            and 1.0 <= ca <= 10.0)
+
+
 def classify_recognition_state(species, rec_fail=0, n_records=None) -> str:
     """识别状态判定(自动评星前置, 不把“没 species_code”一律当无鸟)。
 

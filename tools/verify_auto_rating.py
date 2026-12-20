@@ -1571,6 +1571,223 @@ def test_import_lifecycle_and_summary():
     lib.close()
 
 
+# ---------- [4g] 历史建议星补算(模块一) ----------
+def test_backfill():
+    from app.core.auto_rating_worker import run_auto_rating_backfill
+    from app.core.auto_rating import metrics_complete
+    print("[4g] 历史建议星补算: 按原批分片/五类统计/指标复用/照片级断点续跑/人工保护")
+    root = LIB_DIR / "backfill_lib"
+    lib = new_lib(root)
+    img = root / "imgs"
+    img.mkdir(parents=True, exist_ok=True)
+
+    # ---- (1) 老库: auto_rating/四项指标全 NULL; 五类统计 + 人工保护 + 原批缺失 ----
+    b1 = new_batch(lib)
+    ok_ids = [add_photo_row(lib, b1, img, f"bf_ok{i}.png", 8 + i, "SPA",
+                            rating=(2 if i == 0 else 0),
+                            dt=f"2026-12-05 10:{i*10:02d}:00")
+              for i in range(4)]
+    lib.conn.execute("UPDATE photos SET pick='keep' WHERE id=?", (ok_ids[0],))
+    b2 = new_batch(lib)
+    fail_id = add_photo_row(lib, b2, img, "bf_fail.png", 5, "SPB", rating=3)
+    lib.conn.execute("UPDATE photos SET pick='reject' WHERE id=?", (fail_id,))
+    b3 = new_batch(lib)
+    nobird_id = add_photo_row(lib, b3, img, "bf_nobird.png", 1, None,
+                              no_bird=True)
+    b4 = new_batch(lib)
+    low_id = add_photo_row(lib, b4, img, "bf_low.png", 8, "SPC", conf=0.4)
+    orphan_id = add_photo_row(lib, 0, img, "bf_orphan.png", 9, "SPD")
+    lib.conn.commit()
+    summary = lib.auto_rating_backfill_summary()
+    check(summary["total"] == 8 and summary["restorable"] == 7
+          and summary["batch_missing"] == 1 and summary["batches"] == 4
+          and summary["manual_rated"] == 2,
+          f"补算摘要总/可补/原批缺失/批数/人工评分 (got {summary})")
+    res = run_auto_rating_backfill(
+        lib, root, detector=FakeDetector(fail={5}),
+        scorer=FakeScorer(values={5: 6.0}))
+    check(res["status"] == "partial" and res["total"] == 7
+          and res["batch_missing"] == 1,
+          f"补算按原批处理 7 张、孤立批单独统计 1 张 (got {res['status']}, "
+          f"{res['total']}/{res['batch_missing']})")
+    check(res["stats"] == {"processed": 7, "metrics_ok": 6,
+                           "metrics_missing": 1, "rating_changed": 6,
+                           "manual_preserved": 2},
+          f"五类统计精确 (got {res['stats']})")
+    check(res["extra"]["metrics_computed"] == 4
+          and res["extra"]["metrics_reused"] == 0
+          and res["extra"]["terminal_no_metrics"] == 2,
+          f"统计细分 computed/reused/terminal (got {res['extra']})")
+    check(all(photo_auto(lib, pid)["auto_rating"] in (1, 2, 3)
+              for pid in ok_ids),
+          "正常批 4 张均补出建议星 1–3★")
+    r_man = photo_auto(lib, ok_ids[0])
+    check(r_man["rating"] == 2
+          and lib.conn.execute("SELECT pick FROM photos WHERE id=?",
+                               (ok_ids[0],)).fetchone()[0] == "keep",
+          "人工评分 2★/keep 未被覆盖")
+    r_fail = photo_auto(lib, fail_id)
+    pick_fail = lib.conn.execute("SELECT pick FROM photos WHERE id=?",
+                                 (fail_id,)).fetchone()[0]
+    check(r_fail["auto_rating"] is None
+          and r_fail["auto_reason"] == "detection_failed"
+          and r_fail["rating"] == 3 and pick_fail == "reject",
+          "推理失败保持 NULL/detection_failed; 人工 3★/reject 保留")
+    check(photo_auto(lib, nobird_id)["auto_rating"] == -1,
+          "明确无鸟终局写 -1")
+    check(photo_auto(lib, low_id)["auto_rating"] == 0
+          and photo_auto(lib, low_id)["auto_reason"] == "low_confidence",
+          "低置信终局写 0/low_confidence")
+    r_orph = photo_auto(lib, orphan_id)
+    o_bid = lib.conn.execute("SELECT batch_id FROM photos WHERE id=?",
+                             (orphan_id,)).fetchone()[0]
+    check(r_orph["auto_rating"] is None and r_orph["eye_vis"] is None
+          and o_bid == 0,
+          "原批缺失照片不归批/不补算/不擅改 batch_id")
+
+    # 首页待办联动: 补算后出现「待采纳建议」
+    try:
+        from PySide6.QtWidgets import (QApplication, QLabel, QVBoxLayout,
+                                       QWidget)
+        app = QApplication.instance() or QApplication(sys.argv)
+        from app.ui.home_page import HomePage
+        holder = QWidget()
+        home = HomePage.__new__(HomePage)
+        home.lib = lib
+        home.win = type("W", (), {"switch_to": lambda self, k: None})()
+        home._new_in_roots = None
+        home.content_lay = QVBoxLayout(holder)
+        home._todo_card()
+        labels = " ".join(w.text() for w in holder.findChildren(QLabel))
+        check("待采纳建议" in labels
+              and lib.adoptable_auto_rating_count() >= 1
+              and "待补算建议星" in labels,   # 推理失败 1 张仍待补算
+              f"补算后首页待办出现待采纳建议/剩余待补算 (labels={labels[:120]})")
+        holder.deleteLater()
+    except Exception as exc:
+        check(False, f"首页待办联动验证异常: {exc}")
+
+    # ---- (2) 已有有效指标复用 + 已算指标未写建议星继续后半段 ----
+    root2 = LIB_DIR / "backfill_reuse_lib"
+    lib2 = new_lib(root2)
+    img2 = root2 / "imgs"
+    img2.mkdir(parents=True, exist_ok=True)
+    bid = new_batch(lib2)
+    ids = [add_photo_row(lib2, bid, img2, f"ru{i}.png", 8 + (i % 3), "SPA",
+                         dt=f"2026-12-06 10:{i*7:02d}:00")
+           for i in range(8)]
+    for i, pid in enumerate(ids[:4]):
+        lib2.conn.execute(
+            "UPDATE photos SET eye_vis=0.9, beak_vis=0.9, head_sharpness=?, "
+            "crop_aesthetic=?, auto_rating=NULL, "
+            "auto_reason='batch_incomplete' WHERE id=?",
+            (520.0 + i * 5, 7.0 + i * 0.1, pid))
+    # 部分指标(缺 crop_aesthetic)不算有效, 必须重新推理
+    lib2.conn.execute(
+        "UPDATE photos SET eye_vis=0.5, beak_vis=0.5, head_sharpness=300, "
+        "crop_aesthetic=NULL WHERE id=?", (ids[4],))
+    lib2.conn.execute("UPDATE photos SET rating=4, pick='keep' WHERE id=?",
+                      (ids[0],))
+    lib2.conn.commit()
+    check(metrics_complete(0.5, 0.5, 300.0, None) is False,
+          "部分指标(缺 crop_aesthetic)不算有效")
+
+    calls = {"n": 0}
+
+    class _CountDet(FakeDetector):
+        def detect_full(self, crop):
+            calls["n"] += 1
+            return super().detect_full(crop)
+
+    res2 = run_auto_rating_backfill(lib2, root2, detector=_CountDet(),
+                                    scorer=FakeScorer())
+    check(calls["n"] == 4,
+          f"4 张已有有效指标不重推理, 仅其余 4 张调模型 (calls={calls['n']})")
+    check(res2["status"] == "complete"
+          and res2["stats"] == {"processed": 8, "metrics_ok": 8,
+                                "metrics_missing": 0, "rating_changed": 8,
+                                "manual_preserved": 1}
+          and res2["extra"]["metrics_reused"] == 4
+          and res2["extra"]["metrics_computed"] == 4,
+          f"复用批五类统计 (got {res2['stats']}, {res2['extra']})")
+    check(photo_auto(lib2, ids[0])["rating"] == 4,
+          "复用补算后人工 4★ 未被覆盖")
+    lib2.close()
+
+    # ---- (3) 取消/中断 → 重启续跑: 照片级断点, 进度记录不是唯一依据 ----
+    root3 = LIB_DIR / "backfill_resume_lib"
+    lib3 = new_lib(root3)
+    img3 = root3 / "imgs"
+    img3.mkdir(parents=True, exist_ok=True)
+    bid3 = new_batch(lib3)
+    ids3 = [add_photo_row(lib3, bid3, img3, f"rs{i}.png", 8 + (i % 3), "SPA",
+                          dt=f"2026-12-07 10:{i*7:02d}:00")
+            for i in range(12)]
+    lib3.conn.execute("UPDATE photos SET rating=5, pick='keep' WHERE id=?",
+                      (ids3[0],))
+    lib3.conn.commit()
+    stop_evt = threading.Event()
+    calls2 = {"n": 0}
+
+    class _CountDet2(FakeDetector):
+        def detect_full(self, crop):
+            calls2["n"] += 1
+            return super().detect_full(crop)
+
+    def _prog(done, total):
+        if done >= 5:
+            stop_evt.set()
+
+    res3 = run_auto_rating_backfill(
+        lib3, root3, detector=_CountDet2(), scorer=FakeScorer(),
+        progress_cb=_prog, stop_cb=lambda: stop_evt.is_set())
+    pending1 = lib3.pending_auto_rating(bid3)
+    complete1 = [r for r in pending1
+                 if metrics_complete(r["eye_vis"], r["beak_vis"],
+                                     r["head_sharpness"],
+                                     r["crop_aesthetic"])]
+    check(res3["status"] == "cancelled" and res3["stopped"]
+          and 0 < res3["stats"]["processed"] < 12
+          and len(complete1) > 0,
+          f"取消: 未完成但已处理照片指标落库 (status={res3['status']}, "
+          f"processed={res3['stats']['processed']}, complete={len(complete1)})")
+    # 篡改进度记录: 恢复必须凭 DB 照片状态+指标有效, 不能信进度记录
+    lib3.set_auto_rating_backfill_state(
+        {"status": "running", "total": 999, "done": 999})
+    stop_evt.clear()
+    calls2["n"] = 0
+    need = [r for r in pending1
+            if not metrics_complete(r["eye_vis"], r["beak_vis"],
+                                    r["head_sharpness"],
+                                    r["crop_aesthetic"])]
+    res4 = run_auto_rating_backfill(lib3, root3, detector=_CountDet2(),
+                                    scorer=FakeScorer())
+    check(res4["resumed"] is True and res4["status"] == "complete",
+          f"重启续跑完成 (status={res4['status']}, resumed={res4['resumed']})")
+    check(calls2["n"] == len(need),
+          f"续跑仅对缺指标照片推理: {calls2['n']} == {len(need)}")
+    check(res4["stats"]["processed"] == len(pending1)
+          and res4["extra"]["metrics_reused"] == len(complete1)
+          and res4["extra"]["metrics_computed"] == len(need),
+          f"续跑复用已算指标且补完其余 (processed={res4['stats']['processed']}, "
+          f"reused={res4['extra']['metrics_reused']}, "
+          f"computed={res4['extra']['metrics_computed']})")
+    check(lib3.pending_auto_rating(bid3) == []
+          and lib3.adoptable_auto_rating_count() > 0,
+          "续跑后全部出星且可采纳数>0")
+    check(photo_auto(lib3, ids3[0])["rating"] == 5
+          and lib3.conn.execute("SELECT pick FROM photos WHERE id=?",
+                                (ids3[0],)).fetchone()[0] == "keep",
+          "续跑后人工 5★/keep 保留")
+    state = lib3.get_auto_rating_backfill_state()
+    check(state.get("status") == "complete"
+          and state.get("total") == len(pending1),
+          f"进度记录由本次 DB 状态更新 (got {state.get('status')}/"
+          f"{state.get('total')})")
+    lib3.close()
+    lib.close()
+
+
 # ---------- [6] 迁移 ----------
 def qc_ok(db: Path) -> bool:
     con = sqlite3.connect(str(db))
@@ -1683,6 +1900,7 @@ def main():
         test_real_models()
         test_e2e()
         test_import_lifecycle_and_summary()
+        test_backfill()
         test_migration()
     finally:
         shutil.rmtree(LIB_DIR, ignore_errors=True)

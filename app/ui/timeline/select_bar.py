@@ -71,7 +71,7 @@ class SelectBarMixin:
         return None
 
     def _add_to_collection(self):
-        self._add_to_collection_ids(self._valid_selected_ids(), self.col_btn)
+        self._add_to_collection_ids(self._require_selection_ids(), self.col_btn)
 
     def _add_to_collection_ids(self, ids, anchor):
         """按ids弹出「加入作品集」菜单(TL4拆出的内核; 原槽读选区后调它,
@@ -113,17 +113,101 @@ class SelectBarMixin:
             t(f"已把 {n_added} 张加入「{name}」。",
               f"Added {n_added} photo(s) to {name}."))
 
-    # ---------- 多选模式 ----------
+    # ---------- 多选模式(模块五: 四态状态机) ----------
+    # 四态: 普通浏览(browse) / 正在选择(selecting) / 已完成选择(completed) /
+    # 已取消选择(cancelled)。选择模式(_select_mode)与选区是否有效(_selected)
+    # 是两个独立状态: 完成后模式关闭但选区保留, 批量操作仍可用。
+
+    def _sel_state(self) -> str:
+        """当前选择状态(四态之一)。"""
+        if self._select_mode:
+            return "selecting"
+        if self._selected:
+            return "completed"
+        return "cancelled" if getattr(self, "_sel_cancelled", False) else "browse"
+
+    def _has_valid_selection(self) -> bool:
+        """有效选区 = 选区非空。明确不以 _select_mode 为条件: 完成选择后
+        _select_mode=False 但选区仍有效, 批量操作必须仍可用。"""
+        return len(self._selected) > 0
+
+    def _hint_need_selection(self):
+        """空选点击批量操作: 给轻提示, 不再静默 return。"""
+        try:
+            from ..notify_popup import NotifyPopup
+            NotifyPopup.show(self.win, t("请先选择照片", "Select photos first"),
+                             ms=2500)
+        except Exception:
+            try:
+                QApplication.beep()
+            except Exception:
+                pass
+
+    def _require_selection_ids(self) -> list[int]:
+        """批量操作入口取有效选区; 空选时给轻提示。"""
+        ids = self._valid_selected_ids()
+        if not ids:
+            self._hint_need_selection()
+        return ids
+
+    def _sync_selection_view(self, rebuild: bool = True):
+        """状态切换强制同步: 遍历已物化 _grid_items 更新高亮 + _sync_sel_ui()
+        + 强制重建(连拍折叠/筛选视图随模式切换变化, 不能靠数据签名门跳过)。"""
+        for pid, it in list(getattr(self, "_grid_items", {}).items()):
+            try:
+                it.set_selected(pid in self._selected)
+            except RuntimeError:
+                pass       # 僵尸控件(重建间隙)忽略
+        self._sync_sel_ui()
+        if rebuild:
+            self.refresh(force=True)
+
+    def _enter_select(self):
+        """进入选择模式: 开始一个全新的空选区(不继承上次完成/取消的集合)。"""
+        self._select_mode = True
+        self._selected.clear()
+        self._anchor_id = None
+        self._sel_cancelled = False
+        self.select_btn.setText(t("选择中…", "Selecting…"))
+        self._sync_selection_view(rebuild=True)
+
+    def _complete_select(self):
+        """完成选择: 结束选择操作, 但保留已选集合供批量操作消费。"""
+        self._select_mode = False
+        self._anchor_id = None
+        self._sel_cancelled = False
+        self.select_btn.setText(t("选择", "Select"))
+        self._sync_selection_view(rebuild=True)
+
+    def _cancel_select(self):
+        """取消选择: 清空选区, 回到普通浏览(已取消选择态)。"""
+        self._select_mode = False
+        self._selected.clear()
+        self._anchor_id = None
+        self._sel_cancelled = True
+        self.select_btn.setText(t("选择", "Select"))
+        self._sync_selection_view(rebuild=True)
 
     def _toggle_select(self):
-        self._select_mode = not self._select_mode
-        if not self._select_mode:
-            self._selected.clear()
-            self._anchor_id = None
-        self.sel_bar.setVisible(self._select_mode)
-        self.select_btn.setText(t("选择", "Select") if not self._select_mode
-                                else t("选择中…", "Selecting…"))
-        self.refresh()
+        """头部「选择」按钮: 未选择→进入(新空选区); 正在选择→完成(保留选区)。
+        取消选择是独立动作(_cancel_select), 不再与「完成」共用。"""
+        if self._select_mode:
+            self._complete_select()
+        else:
+            self._enter_select()
+
+    def _finish_batch_selection(self, success: bool):
+        """批量操作结束后的选区规则(模块五):
+        成功 → 清空选区、退出选择模式、恢复普通浏览;
+        取消/失败 → 由调用方直接 return, 保留选区允许检查/重试。"""
+        if not success:
+            return
+        self._select_mode = False
+        self._selected.clear()
+        self._anchor_id = None
+        self._sel_cancelled = False
+        self.select_btn.setText(t("选择", "Select"))
+        self._sync_selection_view(rebuild=True)
 
     def _all_selected(self) -> bool:
         """「全选/全不选」按钮的判定: 筛选生效=当前选中已覆盖全部可见
@@ -229,6 +313,9 @@ class SelectBarMixin:
     def _sync_sel_ui(self):
         n = len(self._selected)
         hidden = self._hidden_selected_count()
+        has_sel = self._has_valid_selection()
+        # 工具条: 选择中或已完成选择(选区保留)都可见; 取消/普通浏览隐藏
+        self.sel_bar.setVisible(bool(self._select_mode or has_sel))
         self.sel_count.setText(t(f"已选 {n} 张", f"{n} selected"))
         lbl = getattr(self, "sel_hidden_lbl", None)
         if lbl is not None:
@@ -238,15 +325,25 @@ class SelectBarMixin:
             else:
                 lbl.setText("")
                 lbl.setVisible(False)
-        self.spot_btn.setEnabled(n > 0)
-        self.selshare_btn.setEnabled(n > 0)
-        if hasattr(self, "auto_rerate_btn"):
-            self.auto_rerate_btn.setEnabled(n > 0)
-        self.rm_btn.setEnabled(n > 0)
-        self.species_btn.setEnabled(n > 0)
-        self.cull_sel_btn.setEnabled(n > 0)
-        self.all_btn.setText(t("全不选", "Deselect all") if self._all_selected()
-                             else t("全选", "Select all"))
+        # 批量操作按钮: 「有效选区 AND 选中数量 > 0」, 不依赖 _select_mode
+        for attr in ("spot_btn", "selshare_btn", "auto_rerate_btn", "rm_btn",
+                     "species_btn", "cull_sel_btn", "mark_btn", "col_btn",
+                     "quar_btn"):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setEnabled(has_sel)
+        # 会改变选区的控件只在「正在选择」态可用——已完成选择后不得误改集合
+        if hasattr(self, "all_btn"):
+            self.all_btn.setEnabled(bool(self._select_mode))
+            self.all_btn.setText(
+                t("全不选", "Deselect all") if self._all_selected()
+                else t("全选", "Select all"))
+        if hasattr(self, "date_btn"):
+            self.date_btn.setEnabled(bool(self._select_mode))
+        if hasattr(self, "done_btn"):
+            self.done_btn.setEnabled(bool(self._select_mode))
+        if hasattr(self, "cancel_sel_btn"):
+            self.cancel_sel_btn.setEnabled(bool(self._select_mode or has_sel))
 
     def _on_item_click(self, pid: int, item=None, group_ids=None, ev=None):
         # TL4(2026-12-13): 连拍封面右键=组级菜单在最前, 分隔线后追加同一套
@@ -357,7 +454,7 @@ class SelectBarMixin:
 
         闭包含义/计算在 lib.auto_rating_closure(物种池+连拍组传递闭包);
         重算只写 auto_rating/auto_reason, 人工 rating/pick 保持原值。"""
-        ids = self._valid_selected_ids()
+        ids = self._require_selection_ids()
         if not ids:
             return
         try:
@@ -372,17 +469,74 @@ class SelectBarMixin:
         n_groups = len(closure.get("groups") or [])
         if not n_photos:
             return
+
+        def _skip_reasons_text(sr) -> str:
+            sr = sr if isinstance(sr, dict) else {}
+            parts = []
+            if int(sr.get("video") or 0):
+                n = int(sr["video"])
+                parts.append(t(f"视频 {n} 张", f"{n} video(s)"))
+            if int(sr.get("no_species") or 0):
+                n = int(sr["no_species"])
+                parts.append(t(f"未确认物种 {n} 张",
+                               f"{n} unidentified species"))
+            if int(sr.get("missing_metrics") or 0):
+                n = int(sr["missing_metrics"])
+                parts.append(t(f"缺少自动评星指标 {n} 张",
+                               f"{n} missing auto-rating metrics"))
+            sep = t("、", ", ")
+            return sep.join(parts)
+
+        # 确认框先只读预演(不写库): 闭包总数/参与重算/预计改写/跳过(原因)
+        preview = None
+        try:
+            preview = self.lib.rerate_auto_rating(ids, dry_run=True)
+        except Exception:
+            preview = None
         msg = t(
             f"重新自动评星将影响 {n_photos} 张照片，"
-            f"涉及 {n_species} 个物种池、{n_groups} 个连拍组。\n\n"
+            f"涉及 {n_species} 个物种池、{n_groups} 个连拍组。\n\n",
+            f"Re-rating suggested stars will affect {n_photos} photo(s), "
+            f"covering {n_species} species pool(s) and {n_groups} burst "
+            "group(s).\n\n")
+        if isinstance(preview, dict):
+            p_total = int(preview.get("closure_total", n_photos) or 0)
+            p_done = int(preview.get("processed", 0) or 0)
+            p_upd = int(preview.get("updated", 0) or 0)
+            p_skip = int(preview.get("skipped", 0) or 0)
+            sr = preview.get("skipped_reasons") or {}
+            if p_skip:
+                reasons = _skip_reasons_text(sr)
+                skip_part = t(f"跳过 {p_skip} 张（{reasons}）",
+                              f"skip {p_skip} ({reasons})")
+            else:
+                skip_part = t("跳过 0 张（无）",
+                              "skip 0 (none)")
+            msg += t(
+                f"闭包总数 {p_total} 张：参与重算 {p_done} 张，"
+                f"预计改写 {p_upd} 张，{skip_part}。\n\n",
+                f"Closure total: {p_total}; to re-score: {p_done}; "
+                f"expected updates: {p_upd}; {skip_part}.\n\n")
+            n_miss = int(sr.get("missing_metrics") or 0)
+            if n_miss:
+                msg += t(
+                    f"其中 {n_miss} 张缺少自动评星指标，无法重算，需补算。\n\n",
+                    f"{n_miss} of them lack auto-rating metrics and cannot be "
+                    "re-scored; backfill is required.\n\n")
+        else:
+            msg += t(
+                "重算时会跳过视频、未确认物种和缺少自动评星指标的照片"
+                "（缺少指标的照片需补算）。\n\n",
+                "Video, unidentified-species and photos lacking auto-rating "
+                "metrics are skipped (those missing metrics need backfill)."
+                "\n\n")
+        msg += t(
             "将对上述物种池和连拍组内的全部照片，按已存储的指标统一重算"
             "建议星（auto_rating）；只更新建议星，不会改动人工星级和"
             "保留/拒绝标记。\n\n继续吗？",
-            f"Re-rating suggested stars will affect {n_photos} photo(s), "
-            f"covering {n_species} species pool(s) and {n_groups} burst "
-            "group(s).\n\nAll photos in those pools and groups are re-scored "
-            "from their stored metrics; only suggested stars (auto_rating) "
-            "change — manual ratings and keep/reject flags stay untouched."
+            "All photos in those pools and groups are re-scored from their "
+            "stored metrics; only suggested stars (auto_rating) change — "
+            "manual ratings and keep/reject flags stay untouched."
             "\n\nContinue?")
         if QMessageBox.question(
                 self, t("重新自动评星", "Re-rate suggested stars"), msg,
@@ -399,21 +553,48 @@ class SelectBarMixin:
             except Exception:
                 pass
             return
+        # 批量操作成功 → 清空选区、恢复普通浏览(不残留旧集合);
         # 建议星不在 _data_sig 签名里, 强制重建保证角标/筛选立刻更新
-        self.refresh(force=True)
+        self._finish_batch_selection(True)
         if self.win is not None and hasattr(self.win, "library_changed"):
             try:
                 self.win.library_changed.emit()
             except Exception:
                 pass
-        txt = t(
-            f"已重算 {res.get('processed', 0)} 张照片的建议星"
-            f"（改写 {res.get('updated', 0)} 张）",
-            f"Re-scored suggested stars for {res.get('processed', 0)} "
-            f"photo(s) ({res.get('updated', 0)} updated)")
+        total_c = int(res.get("closure_total", len(res.get("photo_ids") or []))
+                      or 0)
+        processed = int(res.get("processed", 0) or 0)
+        updated = int(res.get("updated", 0) or 0)
+        skipped = int(res.get("skipped", 0) or 0)
+        sr = res.get("skipped_reasons") or {}
+        if skipped:
+            reasons = _skip_reasons_text(sr)
+            skip_part = t(f"跳过 {skipped} 张（{reasons}）",
+                          f"skipped {skipped} ({reasons})")
+        else:
+            skip_part = t("跳过 0 张（无）", "skipped 0 (none)")
+        if updated == 0:
+            txt = t(
+                f"重新自动评星完成：闭包总数 {total_c} 张，"
+                f"重算 {processed} 张，建议星结果无变化；{skip_part}。",
+                f"Re-rating finished: closure total {total_c}; "
+                f"re-scored {processed} photo(s); suggested stars unchanged; "
+                f"{skip_part}.")
+        else:
+            txt = t(
+                f"重新自动评星完成：闭包总数 {total_c} 张，"
+                f"参与重算 {processed} 张，改写 {updated} 张；{skip_part}。",
+                f"Re-rating finished: closure total {total_c}; "
+                f"re-scored {processed}, updated {updated}; {skip_part}.")
+        n_miss = int(sr.get("missing_metrics") or 0)
+        if n_miss:
+            txt += "\n" + t(
+                f"{n_miss} 张缺少自动评星指标，无法重算，需补算。",
+                f"{n_miss} photo(s) lack auto-rating metrics and cannot be "
+                "re-scored; backfill is required.")
         try:
             from ..notify_popup import NotifyPopup
-            NotifyPopup.show(self.win, txt, ms=3500)
+            NotifyPopup.show(self.win, txt, ms=5500)
         except Exception:
             pass
 
@@ -442,7 +623,7 @@ class SelectBarMixin:
             QApplication.beep()
 
     def _batch_share_sel(self):
-        self._batch_share_ids(self._valid_selected_ids())
+        self._batch_share_ids(self._require_selection_ids())
 
     def _batch_share_ids(self, ids):
         """按ids逐张出分享卡(TL3/TL4拆出的内核; 原槽读选区后调它)。"""
@@ -469,7 +650,8 @@ class SelectBarMixin:
         return MarkUndo.get(self.lib)
 
     def _mark_apply(self, pick: str):
-        if not self._select_mode or not self._selected or not self.isVisible():
+        # 完成后 _select_mode=False 但选区仍有效: 批量菜单/快捷键照常可用
+        if not self._selected or not self.isVisible():
             return
         ids = self._valid_selected_ids()
         if not ids:
@@ -511,7 +693,8 @@ class SelectBarMixin:
             self._notify_marked(n=len(ids), pick=pick, mu=mu, hidden=hidden)
 
     def _rate_apply(self, n: int):
-        if not self._select_mode or not self._selected or not self.isVisible():
+        # 同 _mark_apply: 以有效选区为准, 不要求处于选择模式(完成后可用)
+        if not self._selected or not self.isVisible():
             return
         ids = self._valid_selected_ids()
         if not ids:
@@ -615,14 +798,14 @@ class SelectBarMixin:
                 pass
 
     def _open_quarantine(self):
-        ids = self._valid_selected_ids()
+        ids = self._require_selection_ids()
         if not ids:
             return
         from ..quarantine_dialog import QuarantineDialog
         dlg = QuarantineDialog(self.lib, self.win, selected=ids)
         dlg.exec()
         if dlg.moved:
-            self.refresh(force=True)
+            self._finish_batch_selection(True)
 
     def _batch_identify_videos(self):
         """⑬抽帧识别(独立入口): 首/中/尾帧喂现有管线, 最高置信入库;
@@ -636,7 +819,7 @@ class SelectBarMixin:
         from ..paths import assets_dir
 
         vids = []
-        for pid in self._valid_selected_ids():
+        for pid in self._require_selection_ids():
             r = self.lib.conn.execute(
                 "SELECT p.path, p.duration, p.rec_fail FROM photos p "
                 "WHERE p.id=? AND IFNULL(p.is_video,0)=1",
@@ -673,10 +856,12 @@ class SelectBarMixin:
                                t("取消", "Cancel"), 0, len(vids), self.win)
         prog.setWindowModality(Qt.WindowModal)
         ok = fail = 0
+        canceled = False
         region = self.lib.get_setting("default_region", "GLOBAL")
         month = datetime.date.today().month
         for i, (pid, vpath, dur) in enumerate(vids):
             if prog.wasCanceled():
+                canceled = True
                 break
             prog.setValue(i)
             if not _P(vpath).is_file():
@@ -704,6 +889,9 @@ class SelectBarMixin:
                 fail += 1
         prog.close()
         self.win.library_changed.emit()
+        # 批量操作成功(未被取消且无失败) → 清空选区恢复浏览; 取消/失败保留
+        if not canceled and ok > 0 and fail == 0:
+            self._finish_batch_selection(True)
         QMessageBox.information(
             self.win, t("视频识别完成", "Video identification done"),
             t(f"识别成功 {ok} · 未识别出鸟 {fail}",
@@ -720,16 +908,18 @@ class SelectBarMixin:
                   "Enable it first: Settings → Copyright → XMP species "
                   "write-back (off by default; verify on copies first)."))
             return
-        ids = self._valid_selected_ids()
+        ids = self._require_selection_ids()
         if not ids:
             return
         prog = QProgressDialog(t("正在写回 XMP…", "Writing XMP…"),
                                t("取消", "Cancel"), 0, len(ids), self.win)
         prog.setWindowModality(Qt.WindowModal)
         ok = skip = fail = 0
+        canceled = False
         reasons: dict[str, int] = {}
         for i, pid in enumerate(ids):
             if prog.wasCanceled():
+                canceled = True
                 break
             res = maybe_write_for_photo_detail(self.lib, pid)
             if res.get("ok"):
@@ -743,6 +933,9 @@ class SelectBarMixin:
                 reasons[rs] = reasons.get(rs, 0) + 1
             prog.setValue(i + 1)
         prog.close()
+        # 批量操作成功(未被取消且无失败) → 清空选区恢复浏览; 取消/失败保留
+        if not canceled and ok > 0 and fail == 0:
+            self._finish_batch_selection(True)
         reason_names = {
             "disabled": t("未开启", "disabled"),
             "not_jpeg": t("非JPEG", "non-JPEG"),
@@ -760,7 +953,7 @@ class SelectBarMixin:
             + detail)
 
     def _batch_set_spot(self):
-        self._batch_set_spot_ids(self._valid_selected_ids())
+        self._batch_set_spot_ids(self._require_selection_ids())
 
     def _batch_set_spot_ids(self, ids):
         """按ids批量挂鸟点(TL4拆出的内核; 原槽读选区后调它)。"""
@@ -790,7 +983,7 @@ class SelectBarMixin:
                 for p in v]
 
     def _batch_remove(self):
-        self._batch_remove_ids(self._valid_selected_ids())
+        self._batch_remove_ids(self._require_selection_ids())
 
     def _batch_remove_ids(self, ids):
         """按ids移出鸟迹(TL4拆出的内核; 带确认)。移除后清空选区——
@@ -833,13 +1026,11 @@ class SelectBarMixin:
                 except Exception:
                     pass
             return
-        self._selected.clear()
-        self._sync_sel_ui()
         self.win.library_changed.emit()
-        self.refresh()
+        self._finish_batch_selection(True)
 
     def _batch_rerecognize(self):
-        ids = self._valid_selected_ids()
+        ids = self._require_selection_ids()
         if not ids:
             return
         # 先检测原文件存在性: 全部丢失时不空跑, 直接给补救指引
@@ -990,9 +1181,8 @@ class SelectBarMixin:
                   "其余有人工确认痕迹，已跳过（识别永不覆盖人工结果）。",
                   f"{len(reset_ids)} of {len(ids)} queued — the rest have "
                   "manual confirmations and were skipped."))
-        self._selected.clear()
         self.win.library_changed.emit()
-        self.refresh()
+        self._finish_batch_selection(True)
         if reset_ids:
             self.win.start_recognition()
 
@@ -1208,10 +1398,23 @@ class SelectBarMixin:
         self.rm_btn.setCursor(Qt.PointingHandCursor)
         self.rm_btn.clicked.connect(self._batch_remove)
         acts.addWidget(self.rm_btn)
-        done_btn = QPushButton(t("完成", "Done"))
-        done_btn.setCursor(Qt.PointingHandCursor)
-        done_btn.clicked.connect(self._toggle_select)
-        sb.addWidget(done_btn)
+        # 模块五: 「完成」= 结束选择但保留选区(供批量操作消费);
+        # 「取消选择」= 清空选区, 恢复普通浏览。二者是独立动作。
+        self.cancel_sel_btn = QPushButton(t("取消选择", "Cancel selection"))
+        self.cancel_sel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_sel_btn.setToolTip(t(
+            "清空已选照片并退出选择（不保留选区）",
+            "Clear the selection and leave selection mode"))
+        self.cancel_sel_btn.clicked.connect(self._cancel_select)
+        sb.addWidget(self.cancel_sel_btn)
+        self.done_btn = QPushButton(t("完成", "Done"))
+        self.done_btn.setCursor(Qt.PointingHandCursor)
+        self.done_btn.setToolTip(t(
+            "结束选择但保留已选照片（可继续用工具条批量操作；点「取消选择」清空）",
+            "Finish selecting but keep the selected photos for batch "
+            "actions; use \"Cancel selection\" to clear them"))
+        self.done_btn.clicked.connect(self._complete_select)
+        sb.addWidget(self.done_btn)
         self.sel_bar.setVisible(False)
         return self.sel_bar
 
@@ -1229,7 +1432,7 @@ class SelectBarMixin:
         """多选工具条「过片…」(TL3): 以选区(显示顺序)开过片对话框。
         BT-SELECT-001: 先过滤失效 ID；跨筛选隐藏的已选照片按拍板 5.7
         保留并一并进入（排在可见选区之后）。"""
-        valid = set(self._valid_selected_ids())
+        valid = set(self._require_selection_ids())
         if not valid:
             return
         order = list(getattr(self, "_visible_order", [])
@@ -1266,7 +1469,7 @@ class SelectBarMixin:
         """改鸟种(多选工具条): 弹选鸟器, 确认文案照鸟种页「改鸟种…」
         (含「候选里本就包含目标鸟种的有几张」), 调 lib.set_species_batch
         写人工确认(AI原值不动)。时间线不限来源鸟种(与鸟种页不同)。"""
-        ids = self._valid_selected_ids()
+        ids = self._require_selection_ids()
         if not ids:
             return
         from ..species_pick import SpeciesPickDialog
@@ -1304,7 +1507,7 @@ class SelectBarMixin:
             return
         self.lib.set_species_batch(ids, code)
         self.win.library_changed.emit()
-        self.refresh(force=True)
+        self._finish_batch_selection(True)
 
     def _top5_hit(self, ids: list[int], code: str) -> int:
         """所选照片里候选(top5)包含目标鸟种的张数(照鸟种页_top5_hit写法)。"""

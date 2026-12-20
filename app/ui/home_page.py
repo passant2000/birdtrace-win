@@ -438,6 +438,10 @@ class HomePage(QWidget):
     def _todo_card(self):
         n_review = self.lib.review_pending_counts()["photos"]
         n_adopt = self.lib.adoptable_auto_rating_count()
+        try:
+            n_backfill = self.lib.auto_rating_backfill_pending_count()
+        except Exception:
+            n_backfill = 0
         n_pending = self.lib.conn.execute(
             "SELECT COUNT(*) c FROM photos WHERE pick='pending'").fetchone()["c"]
         n_uncull = self.lib.conn.execute(
@@ -451,6 +455,10 @@ class HomePage(QWidget):
         if n_adopt:
             rows.append((n_adopt, t("待采纳建议", "Suggested stars to adopt"),
                          self._go_adoptable))
+        if n_backfill:
+            rows.append((n_backfill,
+                         t("待补算建议星", "Suggested stars to backfill"),
+                         self._go_backfill))
         if n_pending:
             rows.append((n_pending, t("待定", "Pending"), self._go_pending))
         if n_uncull:
@@ -500,6 +508,15 @@ class HomePage(QWidget):
             fn(suggest=True)
         else:
             self.win.switch_to("timeline")
+
+    def _go_backfill(self):
+        """待补算建议星: 切到设置页并弹涉及数量确认(确认后后台补算)."""
+        self.win.switch_to("settings")
+        sp = self.win.pages.get("settings") if hasattr(
+            self.win, "pages") else None
+        fn = getattr(sp, "prompt_auto_rating_backfill", None)
+        if callable(fn):
+            fn()
 
     def _go_pending(self):
         """看待定照片: 主窗口有筛选跳转接口就用之(WP-Q2)。"""

@@ -528,6 +528,12 @@ class CullDialog(QDialog):
         self._pick_ops.setdefault(pid, []).append(pick)
         self._cur_photo["pick"] = pick
         self._after_mark(advance=bool(pick))
+        # RC4 模块二 #1: 过片修改人工决定后发变更通知(查重窗口重读 DB)
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            try:
+                self.win.library_changed.emit()
+            except Exception:
+                pass
 
     def _after_mark(self, advance: bool):
         """刷新按钮态与计数; advance 为真且「自动前进」开着才跳下一张。"""

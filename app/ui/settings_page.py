@@ -11,13 +11,78 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout,
-                               QLabel, QLineEdit, QProgressDialog,
+                               QLabel, QLineEdit, QProgressBar, QProgressDialog,
                                QPlainTextEdit, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from ..core import regions
 from .. import theme
 from ..i18n import t
+
+
+def format_auto_rating_backfill_result(res: dict) -> str:
+    """把历史建议星补算结果格式化成本次任务的五类统计(展示用, 含未完成批次
+    单独计数说明; 不混历史累计)。设置页结果区与完成通知共用同一文案。"""
+    res = res if isinstance(res, dict) else {}
+    st = res.get("stats") or {}
+    processed = int(st.get("processed") or 0)
+    ok = int(st.get("metrics_ok") or 0)
+    missing = int(st.get("metrics_missing") or 0)
+    changed = int(st.get("rating_changed") or 0)
+    manual = int(st.get("manual_preserved") or 0)
+    status = str(res.get("status") or "")
+    if status == "cancelled":
+        head = t("补算已取消，已完成的结果已保留，可再次点击从断点继续。",
+                 "Backfill cancelled; finished results are kept — click again "
+                 "to resume from the last completed photo.")
+    elif status == "complete":
+        head = t("历史建议星补算完成。", "Suggested-star backfill complete.")
+    elif status == "model_unavailable":
+        head = t("模型不可用，未能补算指标；请补齐模型后重试。",
+                 "Model unavailable; metrics could not be backfilled — "
+                 "restore the model and try again.")
+    elif status == "failed":
+        err = res.get("error") or t("未知错误", "unknown error")
+        head = t(f"补算失败：{err}", f"Backfill failed: {err}")
+    elif status == "empty":
+        head = t("没有需要补算的历史照片。",
+                 "No historical photos need backfill.")
+    else:
+        head = t("补算已结束：仍有照片缺少指标或尚未处理，可再次补算。",
+                 "Backfill finished: some photos still lack metrics or are "
+                 "unprocessed; you can run it again.")
+    lines = [
+        head,
+        t(f"本次处理数：{processed} 张", f"Processed this run: {processed}"),
+        t(f"指标补算成功数：{ok} 张", f"Metrics obtained: {ok}"),
+        t(f"缺失/失效指标数：{missing} 张",
+          f"Missing/invalid metrics: {missing}"),
+        t(f"自动星级变化数：{changed} 张",
+          f"Suggested stars changed: {changed}"),
+        t(f"人工评分保留数：{manual} 张",
+          f"Manual ratings preserved: {manual}"),
+    ]
+    batch_missing = int(res.get("batch_missing") or 0)
+    if batch_missing:
+        lines.append(t(
+            f"另有 {batch_missing} 张照片没有有效导入批次，无法补算，"
+            "已单独统计（未擅自归批）。",
+            f"{batch_missing} photo(s) have no valid import batch and were "
+            "counted separately (not assigned to any batch)."))
+    remaining = res.get("remaining")
+    try:
+        remaining_n = int(remaining or 0)
+    except (TypeError, ValueError):
+        remaining_n = 0
+    if remaining_n > 0 and status != "empty":
+        lines.append(t(f"仍有 {remaining_n} 张待补算。",
+                       f"{remaining_n} photo(s) still pending backfill."))
+    extra = res.get("extra") or {}
+    reused = int(extra.get("metrics_reused") or 0)
+    if reused:
+        lines.append(t(f"其中复用已有指标：{reused} 张（未重跑模型）。",
+                       f"Reused existing metrics: {reused} (no model re-run)."))
+    return "\n".join(lines)
 
 
 # ================================================================ BT-DB-005 (B6)
@@ -500,6 +565,17 @@ class SettingsPage(QWidget):
         self._last_integrity = None
         self._diag_dialog = None
         self._build_ui()
+        ctl = getattr(win, "_ctl", None) if win is not None else None
+        if ctl is not None:
+            try:
+                if hasattr(ctl, "auto_rating_backfill_progress"):
+                    ctl.auto_rating_backfill_progress.connect(
+                        self._on_backfill_progress)
+                if hasattr(ctl, "auto_rating_backfill_finished"):
+                    ctl.auto_rating_backfill_finished.connect(
+                        self._on_backfill_finished)
+            except Exception:
+                pass
 
     def _build_ui(self):
         # 整页可滚动: 卡片多时不再撑大窗口最小高度
@@ -708,6 +784,59 @@ class SettingsPage(QWidget):
         eng_hint.setWordWrap(True)
         form2.addWidget(eng_hint)
         lay.addWidget(card2)
+
+        # ---- 自动评星建议(模块一): 历史照片补算入口 + 进度/取消/五类统计 ----
+        card_ar, form_ar = make_card(t("自动评星建议", "Suggested stars"))
+        ar_row = QHBoxLayout()
+        ar_lab = QLabel(t("历史照片补算", "Historical backfill"))
+        ar_lab.setObjectName("RowLabel")
+        self.bf_count_label = QLabel("")
+        self.bf_count_label.setObjectName("RowValue")
+        self.bf_count_label.setWordWrap(True)
+        self.bf_btn = QPushButton(t("为历史照片补算建议星",
+                                    "Backfill suggested stars"))
+        self.bf_btn.setCursor(Qt.PointingHandCursor)
+        self.bf_btn.clicked.connect(self.prompt_auto_rating_backfill)
+        ar_row.addWidget(ar_lab)
+        ar_row.addWidget(self.bf_count_label, 1)
+        ar_row.addWidget(self.bf_btn)
+        form_ar.addLayout(ar_row)
+        ar_hint = QLabel(t(
+            "为尚未自动评定建议星的历史照片补算：按原有导入批次逐批处理，"
+            "已有有效指标的照片直接复用、不重跑模型；只写建议星与指标，"
+            "不会改动人工星级和保留/拒绝标记。可随时取消，下次从断点继续。",
+            "Backfill suggested stars for historical photos not yet rated: "
+            "processed batch by batch in their original import batches; photos "
+            "with valid metrics are reused without re-running models; only "
+            "suggested stars and metrics are written — manual ratings and "
+            "keep/reject flags stay untouched. Cancellable; resumes from the "
+            "last completed photo."))
+        ar_hint.setObjectName("Hint")
+        ar_hint.setWordWrap(True)
+        form_ar.addWidget(ar_hint)
+        self.bf_progress = QProgressBar()
+        self.bf_progress.setRange(0, 1)
+        self.bf_progress.setValue(0)
+        self.bf_progress.setVisible(False)
+        form_ar.addWidget(self.bf_progress)
+        bf_row2 = QHBoxLayout()
+        self.bf_status = QLabel("")
+        self.bf_status.setObjectName("Hint")
+        self.bf_status.setWordWrap(True)
+        self.bf_cancel_btn = QPushButton(t("取消补算", "Cancel backfill"))
+        self.bf_cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.bf_cancel_btn.clicked.connect(self._cancel_backfill)
+        self.bf_cancel_btn.setVisible(False)
+        bf_row2.addWidget(self.bf_status, 1)
+        bf_row2.addWidget(self.bf_cancel_btn)
+        form_ar.addLayout(bf_row2)
+        self.bf_result = QLabel("")
+        self.bf_result.setObjectName("Hint")
+        self.bf_result.setWordWrap(True)
+        self.bf_result.setVisible(False)
+        form_ar.addWidget(self.bf_result)
+        lay.addWidget(card_ar)
+        self._refresh_backfill_ui(show_last_state=True)
 
         card3, form3 = make_card(t("照片库", "Library"))
         row3 = QHBoxLayout()
@@ -1290,6 +1419,224 @@ class SettingsPage(QWidget):
         lay.addWidget(card4)
 
         lay.addStretch(1)
+
+    # ---- 自动评星建议补算(模块一): 入口确认 / 进度 / 取消 / 结果 ----
+    def _controller(self):
+        return getattr(self.win, "_ctl", None) if self.win is not None else None
+
+    def _backfill_running(self) -> bool:
+        ctl = self._controller()
+        fn = getattr(ctl, "is_auto_rating_backfill_running", None)
+        if callable(fn):
+            try:
+                return bool(fn())
+            except Exception:
+                return False
+        return False
+
+    def _backfill_summary(self) -> dict:
+        try:
+            return self.lib.auto_rating_backfill_summary() or {}
+        except Exception:
+            return {}
+
+    def refresh(self):
+        """切到设置页时刷新(主窗 switch_to 对带 refresh 的页自动调用)。"""
+        self._refresh_backfill_ui(show_last_state=True)
+
+    def _refresh_backfill_ui(self, show_last_state: bool = False):
+        if not hasattr(self, "bf_count_label"):
+            return
+        s = self._backfill_summary()
+        total = int(s.get("total") or 0)
+        restorable = int(s.get("restorable") or 0)
+        batch_missing = int(s.get("batch_missing") or 0)
+        batches = int(s.get("batches") or 0)
+        ready = int(s.get("metrics_ready") or 0)
+        manual = int(s.get("manual_rated") or 0)
+        running = self._backfill_running()
+        if total <= 0:
+            self.bf_count_label.setText(t(
+                "全部历史照片已有建议星", "All photos have suggested stars"))
+        else:
+            txt = t(
+                f"待补算 {total} 张（{batches} 个导入批次；"
+                f"其中 {ready} 张已有可复用指标，{manual} 张已有人工评分）",
+                f"{total} pending ({batches} import batch(es); {ready} with "
+                f"reusable metrics, {manual} with manual ratings)")
+            if batch_missing:
+                txt += " " + t(
+                    f"另有 {batch_missing} 张无有效导入批次、无法补算",
+                    f"{batch_missing} without a valid import batch cannot be "
+                    "backfilled")
+            self.bf_count_label.setText(txt)
+        self.bf_btn.setEnabled(restorable > 0 and not running)
+        if running:
+            self.bf_progress.setVisible(True)
+            self.bf_cancel_btn.setVisible(True)
+            self.bf_cancel_btn.setEnabled(True)
+            if not self.bf_status.text():
+                self.bf_status.setText(t("正在补算建议星…",
+                                         "Backfilling suggested stars…"))
+            return
+        self.bf_progress.setVisible(False)
+        self.bf_cancel_btn.setVisible(False)
+        self.bf_status.setText("")
+        if not show_last_state:
+            return
+        # 进度记录仅辅助展示: 上次中断/取消时在结果区提示(不影响本次统计口径)
+        if self.bf_result.text():
+            return
+        try:
+            st = self.lib.get_auto_rating_backfill_state() or {}
+        except Exception:
+            st = {}
+        if st and str(st.get("status") or "") in (
+                "cancelled", "partial", "failed", "model_unavailable"):
+            prev = {
+                "status": st.get("status"),
+                "stats": st.get("stats") or {},
+                "extra": st.get("extra") or {},
+                "batch_missing": st.get("batch_missing") or 0,
+                "remaining": restorable,
+            }
+            self.bf_result.setText(
+                t("上次补算未完成：\n", "Last backfill did not finish:\n")
+                + format_auto_rating_backfill_result(prev))
+            self.bf_result.setVisible(True)
+        elif total <= 0:
+            self.bf_result.setVisible(False)
+
+    def prompt_auto_rating_backfill(self):
+        """入口确认(设置页按钮/首页待办共用): 展示涉及照片数, 确认后后台跑。"""
+        if self._backfill_running():
+            return
+        s = self._backfill_summary()
+        total = int(s.get("total") or 0)
+        restorable = int(s.get("restorable") or 0)
+        batch_missing = int(s.get("batch_missing") or 0)
+        batches = int(s.get("batches") or 0)
+        ready = int(s.get("metrics_ready") or 0)
+        needs = int(s.get("needs_metrics") or 0)
+        manual = int(s.get("manual_rated") or 0)
+        if restorable <= 0:
+            self._refresh_backfill_ui(show_last_state=True)
+            try:
+                from .notify_popup import NotifyPopup
+                msg = (t(f"另有 {batch_missing} 张照片没有有效导入批次，"
+                         "无法补算。",
+                         f"{batch_missing} photo(s) have no valid import "
+                         "batch and cannot be backfilled.")
+                       if batch_missing else
+                       t("没有需要补算的历史照片。",
+                         "No historical photos need backfill."))
+                NotifyPopup.show(self.win, msg, ms=3500)
+            except Exception:
+                pass
+            return
+        msg = t(
+            f"将为 {restorable} 张历史照片补算建议星，按原有 {batches} 个"
+            f"导入批次逐批处理。\n\n"
+            f"其中 {ready} 张已有可复用指标（不重跑模型），"
+            f"{needs} 张需补算/重试指标；{manual} 张已有人工评分，"
+            "不会被覆盖。\n\n"
+            "只写入建议星和指标，不会改动人工星级和保留/拒绝标记。"
+            "中途取消后可再次点击从断点继续。",
+            f"Backfill suggested stars for {restorable} photo(s), processed "
+            f"batch by batch in their original {batches} import batch(es).\n\n"
+            f"{ready} already have reusable metrics (no model re-run), "
+            f"{needs} need metrics computed/retried; {manual} have manual "
+            "ratings and will not be overwritten.\n\n"
+            "Only suggested stars and metrics are written — manual ratings "
+            "and keep/reject flags stay untouched. You can cancel anytime and "
+            "resume from the last completed photo.")
+        if batch_missing:
+            msg += t(
+                f"\n\n另有 {batch_missing} 张照片没有有效导入批次，无法补算，"
+                "将单独统计，不会擅自归批。",
+                f"\n\n{batch_missing} photo(s) have no valid import batch and "
+                "cannot be backfilled; they are counted separately and left "
+                "unassigned.")
+        msg += t("\n\n继续吗？", "\n\nContinue?")
+        from PySide6.QtWidgets import QMessageBox
+        if QMessageBox.question(
+                self, t("为历史照片补算建议星",
+                        "Backfill suggested stars"), msg,
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        ctl = self._controller()
+        fn = getattr(ctl, "start_auto_rating_backfill", None)
+        if not callable(fn):
+            return
+        w = fn()
+        if w is None:
+            self._refresh_backfill_ui(show_last_state=True)
+            try:
+                from .notify_popup import NotifyPopup
+                NotifyPopup.show(
+                    self.win,
+                    t("当前有自动评星任务在进行，请稍后再试。",
+                      "An auto-rating task is already running; try again "
+                      "later."), ms=3000)
+            except Exception:
+                pass
+            return
+        self.bf_result.setText("")
+        self.bf_result.setVisible(False)
+        self.bf_progress.setRange(0, max(1, restorable))
+        self.bf_progress.setValue(0)
+        self.bf_progress.setVisible(True)
+        self.bf_cancel_btn.setVisible(True)
+        self.bf_cancel_btn.setEnabled(True)
+        self.bf_status.setText(t(
+            f"正在补算建议星：0/{restorable}",
+            f"Backfilling suggested stars: 0/{restorable}"))
+        self.bf_btn.setEnabled(False)
+
+    def _on_backfill_progress(self, done: int, total: int):
+        if not hasattr(self, "bf_progress"):
+            return
+        try:
+            done_i, total_i = int(done), int(total)
+        except (TypeError, ValueError):
+            return
+        total_i = max(0, total_i)
+        done_i = max(0, min(done_i, total_i))
+        self.bf_progress.setRange(0, max(1, total_i))
+        self.bf_progress.setValue(min(done_i, max(1, total_i)))
+        self.bf_progress.setVisible(True)
+        self.bf_cancel_btn.setVisible(True)
+        self.bf_cancel_btn.setEnabled(True)
+        self.bf_btn.setEnabled(False)
+        self.bf_status.setText(t(
+            f"正在补算建议星：{done_i}/{total_i}（可取消，已算结果会保留）",
+            f"Backfilling suggested stars: {done_i}/{total_i} "
+            "(cancellable; finished photos are kept)"))
+
+    def _cancel_backfill(self):
+        ctl = self._controller()
+        fn = getattr(ctl, "cancel_auto_rating_backfill", None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
+        if hasattr(self, "bf_status"):
+            self.bf_status.setText(t(
+                "正在取消，等待当前照片处理结束…",
+                "Cancelling; waiting for the current photo to finish…"))
+        if hasattr(self, "bf_cancel_btn"):
+            self.bf_cancel_btn.setEnabled(False)
+
+    def _on_backfill_finished(self, res: dict):
+        if not hasattr(self, "bf_result"):
+            return
+        self.bf_progress.setVisible(False)
+        self.bf_cancel_btn.setVisible(False)
+        self.bf_status.setText("")
+        self.bf_result.setText(format_auto_rating_backfill_result(res))
+        self.bf_result.setVisible(True)
+        self._refresh_backfill_ui(show_last_state=False)
 
     # ---- WP-KEYS: 「是否内置」判断与申请方法链接 ----
     def _builtin(self) -> dict[str, bool]:

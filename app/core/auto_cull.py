@@ -22,9 +22,10 @@
   候选项不覆盖; 只是建议, 用户点「应用」才写库。
 · 画面相似组(kind=similar): 只建议保留一张(即 g["keep"], 星级>美学>
   拍摄时间), 组内其余照片不自动淘汰、不写任何标记。
-· 组的「建议保留」那张被标「不要」(pick=reject): 整组不作任何建议,
-  列入请手动选择(keep_rejected); 否则(keep/pending 人工标记等)照常处理,
-  只是没有需要写「保留」的那张。
+· 组的「建议保留」那张被标「不要」(pick=reject): 排除该张后按同一排序
+  规则改选替代候选(与查重窗口 _adopt_group/_adopt_all/_key_d 语义一致);
+  组内全部已标「不要」才整组不作任何建议, 列入请手动选择(keep_rejected);
+  否则(keep/pending 人工标记等)照常处理, 只是没有需要写「保留」的那张。
 · 组的「建议保留」那张是候选但识别不到鸟 → 保留落不了库、其余标「不要」
   就没有依据: 整组列入请手动选择(keep_unrecognized), 零写入(exact 与
   similar 同)。
@@ -36,7 +37,7 @@
 """
 from __future__ import annotations
 
-from .dup_rules import group_scope_ids
+from .dup_rules import resolve_keep
 
 # keep 写入原因: 完全相同组=最早导入 / 画面相似组=星级>美学>拍摄时间
 REASON_EXACT_KEEP = "exact_earliest"
@@ -139,19 +140,26 @@ def plan_auto_cull(cands: dict, groups: list) -> dict:
             n_exact += 1
         else:
             n_sim += 1
-        kp = int(g.get("keep") or 0)
-        # 跨日期/跨范围组(判断服从操作范围约束): 范围外照片可参与比较和
-        # 推荐, 但不能成为本次修改对象; 若建议保留那张在操作范围外, 范围
-        # 内照片无法安全地独立处置 → 整组转人工决定、零写入。
-        if kp not in group_scope_ids(g):
+        # 2026-12-20 RC4 #5b: 与查重窗口四个采用建议入口统一语义 ——
+        # 建议保留排除已标「不要」后重选(替代候选); 全部已标「不要」→
+        # 转人工(keep_rejected); 建议保留在操作范围外 → 转人工
+        # (keep_out_of_scope, 范围外照片只作比较上下文, 不可修改/不自动处置)。
+        kp_raw, kst = resolve_keep(
+            g, pick_of=lambda p, _r=rows, _c=cands: _pick_of(p, _r, _c))
+        if kst == "keep_out_of_scope":
             manual.append({"ids": list(ids),
                            "why": WHY_KEEP_OUT_OF_SCOPE})
             continue
+        if kst == "all_rejected":
+            manual.append({"ids": list(ids), "why": WHY_KEEP_REJECTED})
+            continue
+        if kst == "empty" or kp_raw is None:
+            continue
+        kp = int(kp_raw)
         keep_row = rows.get(kp) or (cands.get(kp) if kp in cands else {}) or {}
         keep_is_cand = kp in cands
         keep_pick = keep_row.get("pick") or ""
-        # 建议「保留」的那张已被标「不要」→ 整组不动, 请手动选;
-        # 否则(人工 keep/pending 或有星级)照常处理, 只是没有需要写「保留」的那张。
+        # 防御: 解析结果仍为 reject(例如只有 ids/keep 的旧形态) → 转人工
         if keep_pick == "reject":
             manual.append({"ids": list(ids), "why": WHY_KEEP_REJECTED})
             continue

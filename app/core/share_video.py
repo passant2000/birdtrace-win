@@ -107,8 +107,11 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 #     平台的官方规范**，也没有经过真机截图验证；实际遮挡必须以真机截图为准。
 #   · 维护者可通过 make_safe_zone_template(...) 自定义顶部/底部/左下/右侧
 #     遮挡区域，或用 load_safe_zone_templates_file(...) 从 JSON 载入模板。
-#   · 安全区是可选叠加层/提示（预览/验证用），默认不参与成片渲染，不改变
-#     现有成片布局。
+#   · 安全区坐标是 0..1 归一化比例，换算像素矩形时必须按实际导出画布宽高
+#     计算（见 SafeZoneTemplate.forbidden_rects），不能写死 1080x1920。
+#   · 安全区现在参与成片字幕布局：字幕候选位置同时避开平台 UI 安全区与
+#     鸟体/眼点保护区（只移动字幕，绝不移动/裁切鸟的原始画面）；预览叠加层
+#     与安全区提示仍仅用于预览，不写入成片。
 SAFE_ZONE_STATUS_INITIAL = "initial_reference"
 SAFE_ZONE_NOTE = t(
     "初始参考、未经平台验证（非官方规范）",
@@ -161,6 +164,28 @@ class SafeZoneTemplate:
                     ) -> tuple[float, float, float, float] | None:
         r = self.region(key)
         return r.rect(width, height) if r is not None else None
+
+    def forbidden_rects(self, width: int = WIDTH, height: int = HEIGHT
+                        ) -> list[tuple[float, float, float, float]]:
+        """模板 → 实际画布像素坐标禁止矩形列表 [(x1,y1,x2,y2), ...]。
+
+        把 0..1 归一化安全区按**传入的实际画布宽高**缩放并裁剪到画布范围；
+        横屏/竖屏/不同分辨率导出只需传入真实宽高，不写死 1080x1920。
+        """
+        w = float(width)
+        h = float(height)
+        if w <= 0.0 or h <= 0.0:
+            return []
+        out: list[tuple[float, float, float, float]] = []
+        for region in self.regions:
+            x1, y1, x2, y2 = region.rect(width, height)
+            x1 = max(0.0, min(w, float(x1)))
+            y1 = max(0.0, min(h, float(y1)))
+            x2 = max(0.0, min(w, float(x2)))
+            y2 = max(0.0, min(h, float(y2)))
+            if x2 - x1 > 1e-9 and y2 - y1 > 1e-9:
+                out.append((x1, y1, x2, y2))
+        return out
 
 
 def _valid_norm_rect(v) -> tuple[float, float, float, float] | None:
@@ -240,6 +265,22 @@ def get_safe_zone_template(key: str | None = None) -> SafeZoneTemplate:
     if tpl is None:
         raise KeyError(f"未知安全区模板: {k}")  # i18n:ok
     return tpl
+
+
+def _resolve_safe_zone_template(template: SafeZoneTemplate | str | None
+                                ) -> SafeZoneTemplate:
+    """模板/模板key/None → SafeZoneTemplate（None=内置初始参考模板）。"""
+    if isinstance(template, str) or template is None:
+        return get_safe_zone_template(template)
+    return template
+
+
+def safe_zone_forbidden_rects(template: SafeZoneTemplate | str | None = None,
+                              width: int = WIDTH, height: int = HEIGHT
+                              ) -> list[tuple[float, float, float, float]]:
+    """模板 → 实际画布像素禁止矩形（按实际宽高换算归一化坐标）。"""
+    return _resolve_safe_zone_template(template).forbidden_rects(
+        width, height)
 
 
 def load_safe_zone_templates_file(path: str | Path) -> dict[str, SafeZoneTemplate]:
@@ -709,62 +750,313 @@ def _rect_intersection_area(a: tuple[float, float, float, float],
     return w * h if w > 0.0 and h > 0.0 else 0.0
 
 
+# 字幕排版度量的统一常量（布局计算与绘制共用，避免两处漂移）
+CAPTION_MARGIN_X = 84.0
+CAPTION_ACCENT_W = 6.0
+CAPTION_TEXT_X = CAPTION_MARGIN_X + CAPTION_ACCENT_W + 22.0
+CAPTION_SPECIES_H = 66.0
+CAPTION_DATE_H = 44.0
+CAPTION_LINE_GAP = 4.0
+CAPTION_SAFE_GAP_PX = 16.0       # 字幕块与禁止区之间的候选留白
+CAPTION_PREFER_GAP_PX = 12.0     # 候选优选时额外偏好留白(非硬约束)
+
+
+def _caption_metrics(text: str) -> tuple[str, str, float]:
+    """字幕文本 → (鸟种名, 日期, 信息块高度)。"""
+    species, day = _split_caption(text)
+    block_h = 0.0
+    if species:
+        block_h += CAPTION_SPECIES_H
+    if day:
+        block_h += CAPTION_DATE_H
+    if species and day:
+        block_h += CAPTION_LINE_GAP
+    return species, day, block_h
+
+
+def _caption_block_rect(top: float, block_h: float,
+                        width: int = WIDTH
+                        ) -> tuple[float, float, float, float]:
+    """字幕信息块保守包围盒(全宽左侧对齐区域)，用于避让判定。"""
+    x1 = min(CAPTION_MARGIN_X, float(width) / 2.0)
+    x2 = max(x1, float(width) - CAPTION_MARGIN_X)
+    return (x1, float(top), x2, float(top) + float(block_h))
+
+
+def _default_caption_top(block_h: float,
+                         photo_rect: tuple[int, int, int, int] | None,
+                         height: int = HEIGHT
+                         ) -> tuple[float, float, float]:
+    """默认字幕 top(照片下留白带居中 / 满幅回落底部) + 前景底/留白带高。"""
+    fg_bottom = float(height)
+    if photo_rect is not None:
+        fg_bottom = float(photo_rect[1] + photo_rect[3])
+    band_h = float(height) - fg_bottom
+    if band_h >= block_h + 48.0:
+        top = fg_bottom + (band_h - block_h) / 2.0
+    else:
+        top = float(height) - 86.0 - block_h
+    return max(0.0, top), fg_bottom, band_h
+
+
+def _expand_forbidden(rects: list[tuple[float, float, float, float]],
+                      gap: float, width: int, height: int
+                      ) -> list[tuple[float, float, float, float]]:
+    out = []
+    for (x1, y1, x2, y2) in rects:
+        out.append((max(0.0, x1 - gap), max(0.0, y1 - gap),
+                    min(float(width), x2 + gap),
+                    min(float(height), y2 + gap)))
+    return out
+
+
 def _caption_candidates(default_top: float, block_h: float,
                         fg_bottom: float, band_h: float,
-                        protected: list[tuple[float, float, float, float]]
+                        forbidden: list[tuple[float, float, float, float]],
+                        subject: list[tuple[float, float, float, float]],
+                        *, width: int = WIDTH, height: int = HEIGHT
                         ) -> list[float]:
-    """字幕块候选 top 位置（按偏好顺序；仅主体保护启用时尝试避让）。"""
+    """字幕块候选 top 位置（同时考虑安全区与主体保护边界 + 网格兜底）。"""
     cands: list[float] = []
+    max_top = max(0.0, float(height) - block_h)
 
     def add(top: float) -> None:
-        t = float(top)
-        if t < 0.0 or t + block_h > float(HEIGHT):
+        top_v = float(top)
+        if top_v < -1e-6 or top_v > max_top + 1e-6:
             return
-        if any(abs(t - c) < 1e-6 for c in cands):
+        top_v = max(0.0, min(max_top, top_v))
+        if any(abs(top_v - c) < 1e-6 for c in cands):
             return
-        cands.append(t)
+        cands.append(top_v)
 
     add(default_top)
-    add(float(HEIGHT) - 36.0 - block_h)
+    add(float(height) - 36.0 - block_h)
     if band_h >= block_h + 48.0:
         add(max(fg_bottom + 24.0, 24.0))
-    for (px1, py1, px2, py2) in protected:
-        add(py1 - 20.0 - block_h)      # 主体上方
-        add(py2 + 16.0)                # 主体下方
+    for (_x1, y1, _x2, y2) in subject:
+        add(y1 - 20.0 - block_h)       # 主体上方
+        add(y2 + 16.0)                 # 主体下方
     add(84.0)
     add(140.0)
+    for (_x1, y1, _x2, y2) in list(forbidden) + list(subject):
+        add(y1 - CAPTION_SAFE_GAP_PX - block_h)   # 禁止区上方(留白)
+        add(y2 + CAPTION_SAFE_GAP_PX)             # 禁止区下方(留白)
+        add(y1 - block_h)                         # 禁止区上方(贴边)
+        add(y2)                                   # 禁止区下方(贴边)
+    # 网格兜底: 覆盖由多个禁止区组合产生的任意剩余空隙
+    steps = int(max_top // 8.0)
+    for i in range(steps + 1):
+        add(i * 8.0)
+    add(max_top)
     if not cands:
-        cands.append(max(0.0, float(default_top)))
+        cands.append(max(0.0, min(max_top, float(default_top))))
     return cands
 
 
 def _choose_caption_top(default_top: float, block_h: float, fg_bottom: float,
                         band_h: float,
-                        protected: list[tuple[float, float, float, float]]
-                        ) -> float:
-    """在候选位置中选首个不与主体保护框相交的 top；都相交则取重叠最小。"""
-    if not protected:
-        return default_top
+                        forbidden: list[tuple[float, float, float, float]],
+                        subject: list[tuple[float, float, float, float]],
+                        *, width: int = WIDTH, height: int = HEIGHT
+                        ) -> tuple[float, bool, float, float]:
+    """选择字幕 top：同时避开安全区禁止矩形与主体保护区。
+
+    返回 (chosen_top, manual_adjust, safe_zone_overlap_area,
+    subject_overlap_area)。优先选与默认位置最接近、且与禁止区无交集的
+    候选；都无合法位置时取重叠面积最小者并标记 manual_adjust=True
+    （由上层提示用户人工调整；绝不移动/裁切鸟的原始画面）。
+    """
+    all_rects = list(forbidden or []) + list(subject or [])
+    if not all_rects:
+        return float(default_top), False, 0.0, 0.0
     cands = _caption_candidates(default_top, block_h, fg_bottom, band_h,
-                                protected)
-    block_x1, block_x2 = 84.0, float(WIDTH) - 84.0
+                                list(forbidden or []), list(subject or []),
+                                width=width, height=height)
 
     def block_rect(top: float) -> tuple[float, float, float, float]:
-        return (block_x1, top, block_x2, top + block_h)
+        return _caption_block_rect(top, block_h, width)
 
-    for top in cands:
+    def hit_any(top: float, rects: list[tuple[float, float, float, float]]) -> bool:
         b = block_rect(top)
-        if not any(_rect_intersects(b, p) for p in protected):
-            return top
-    best_top = cands[0]
-    best_area = None
-    for top in cands:
+        return any(_rect_intersects(b, r) for r in rects)
+
+    def overlap_areas(top: float) -> tuple[float, float]:
         b = block_rect(top)
-        area = sum(_rect_intersection_area(b, p) for p in protected)
-        if best_area is None or area < best_area - 1e-6:
-            best_area = area
-            best_top = top
-    return best_top
+        safe = sum(_rect_intersection_area(b, r) for r in (forbidden or []))
+        subj = sum(_rect_intersection_area(b, r) for r in (subject or []))
+        return safe, subj
+
+    clean = [top for top in cands if not hit_any(top, all_rects)]
+    if clean:
+        expanded = _expand_forbidden(all_rects, CAPTION_PREFER_GAP_PX,
+                                     width, height)
+        preferred = [top for top in clean if not hit_any(top, expanded)]
+        pool = preferred or clean
+        best = min(pool, key=lambda top: (abs(top - float(default_top)), top))
+        return float(best), False, 0.0, 0.0
+
+    def fallback_score(top: float) -> tuple:
+        safe, subj = overlap_areas(top)
+        return (safe + subj, safe, subj,
+                abs(top - float(default_top)), top)
+
+    best = min(cands, key=fallback_score)
+    safe_area, subj_area = overlap_areas(best)
+    return float(best), True, float(safe_area), float(subj_area)
+
+
+@dataclass(frozen=True)
+class CaptionLayout:
+    """单张照片字幕布局结果（预览与成片共用同一份）。"""
+    photo_index: int
+    text: str
+    species: str
+    day: str
+    block_h: float
+    block_top: float
+    block_rect: tuple[float, float, float, float] | None
+    default_top: float
+    moved: bool
+    moved_up: bool
+    manual_adjust: bool
+    forbidden_rects: tuple[tuple[float, float, float, float], ...] = ()
+    subject_rects: tuple[tuple[float, float, float, float], ...] = ()
+    safe_zone_overlap_area: float = 0.0
+    subject_overlap_area: float = 0.0
+
+    @property
+    def has_caption(self) -> bool:
+        return bool(self.text) and self.block_rect is not None
+
+    @property
+    def all_forbidden_rects(self) -> tuple[tuple[float, float, float, float], ...]:
+        return tuple(self.forbidden_rects) + tuple(self.subject_rects)
+
+
+@dataclass(frozen=True)
+class CaptionLayoutPlan:
+    """一次生成任务的字幕布局计划：预览与成片都消费同一实例。"""
+    canvas_width: int
+    canvas_height: int
+    template_key: str
+    template_verified: bool
+    entries: tuple[CaptionLayout, ...]
+
+    def entry(self, photo_index: int) -> CaptionLayout | None:
+        i = int(photo_index)
+        if 0 <= i < len(self.entries):
+            return self.entries[i]
+        return None
+
+    @property
+    def manual_adjust_indices(self) -> list[int]:
+        return [e.photo_index for e in self.entries if e.manual_adjust]
+
+    @property
+    def needs_manual_adjust(self) -> bool:
+        return any(e.manual_adjust for e in self.entries)
+
+
+def compute_caption_layout(
+        photo_index: int,
+        material: dict | None,
+        text: str,
+        photo_rect: tuple[int, int, int, int] | None,
+        img_w: int,
+        img_h: int,
+        *,
+        forbidden_rects: list[tuple[float, float, float, float]] | None = None,
+        width: int = WIDTH,
+        height: int = HEIGHT) -> CaptionLayout:
+    """单张照片字幕布局: 候选同时避开安全区与鸟框/眼点保护区。"""
+    forbidden = [tuple(float(k) for k in r)  # type: ignore[misc]
+                 for r in (forbidden_rects or []) if r is not None]
+    species, day, block_h = _caption_metrics(str(text or ""))
+    if not species and not day:
+        return CaptionLayout(
+            photo_index=int(photo_index), text="", species="", day="",
+            block_h=0.0, block_top=0.0, block_rect=None, default_top=0.0,
+            moved=False, moved_up=False, manual_adjust=False,
+            forbidden_rects=tuple(forbidden), subject_rects=())
+    default_top, fg_bottom, band_h = _default_caption_top(
+        block_h, photo_rect, height)
+    subject = [tuple(float(k) for k in r)  # type: ignore[misc]
+               for r in subject_protected_rects(material, photo_rect,
+                                                img_w, img_h)]
+    chosen, manual, safe_ov, subj_ov = _choose_caption_top(
+        default_top, block_h, fg_bottom, band_h, forbidden, subject,
+        width=width, height=height)
+    block_rect = _caption_block_rect(chosen, block_h, width)
+    return CaptionLayout(
+        photo_index=int(photo_index), text=str(text or ""),
+        species=species, day=day, block_h=float(block_h),
+        block_top=float(chosen), block_rect=block_rect,
+        default_top=float(default_top),
+        moved=abs(float(chosen) - float(default_top)) > 1e-6,
+        moved_up=float(chosen) < float(default_top) - 1e-6,
+        manual_adjust=bool(manual),
+        forbidden_rects=tuple(forbidden),
+        subject_rects=tuple(subject),
+        safe_zone_overlap_area=float(safe_ov),
+        subject_overlap_area=float(subj_ov))
+
+
+def _photo_transposed_size(path: str | Path) -> tuple[int, int]:
+    """只读图片头 + EXIF Orientation 得到转正后的 (宽, 高)，不完整解码。
+
+    与 load_photo_rgb(Image.open→exif_transpose) 的尺寸口径一致：方向 5..8
+    需要交换宽高。用于生成共享布局计划时避免为排版重复完整解码图片。
+    """
+    from PIL import Image
+    with Image.open(str(path)) as im:
+        iw, ih = int(im.size[0]), int(im.size[1])
+        orientation = 1
+        try:
+            exif = im.getexif()
+            if exif:
+                orientation = int(exif.get(0x0112, 1) or 1)
+        except Exception:
+            orientation = 1
+    if orientation in (5, 6, 7, 8):
+        iw, ih = ih, iw
+    if iw <= 0 or ih <= 0:
+        raise ValueError(f"无效图片尺寸: {path} ({iw}x{ih})")  # i18n:ok
+    return iw, ih
+
+
+def build_caption_layout_plan(
+        materials: list[dict],
+        *, template: SafeZoneTemplate | str | None = None,
+        width: int = WIDTH, height: int = HEIGHT) -> CaptionLayoutPlan:
+    """按素材 + 安全区模板预先计算全部照片的字幕布局计划。
+
+    计划是不可变对象：对话框预览渲染与后台编码共用同一实例，保证预览
+    字幕位置与成片完全一致（不各算一次）。
+    """
+    tpl = _resolve_safe_zone_template(template)
+    forbidden = tpl.forbidden_rects(width, height)
+    mats = [dict(m or {}) for m in (materials or [])]
+    entries: list[CaptionLayout] = []
+    for idx, mat in enumerate(mats):
+        text = caption_text(mat)
+        photo_rect: tuple[int, int, int, int] | None = None
+        iw = ih = 0
+        if text:
+            path = str(mat.get("path") or "")
+            if path and Path(path).is_file():
+                try:
+                    iw, ih = _photo_transposed_size(path)
+                    photo_rect = _contain_geometry(iw, ih)
+                except Exception:
+                    photo_rect = None
+                    iw = ih = 0
+        entries.append(compute_caption_layout(
+            idx, mat, text, photo_rect, iw, ih,
+            forbidden_rects=forbidden, width=width, height=height))
+    return CaptionLayoutPlan(
+        canvas_width=int(width), canvas_height=int(height),
+        template_key=tpl.key, template_verified=bool(tpl.verified),
+        entries=tuple(entries))
 
 
 def _contain_geometry(iw: int, ih: int) -> tuple[int, int, int, int]:
@@ -1086,14 +1378,20 @@ class FrameComposer:
     · materials: lib.share_video_materials 的行(dict)列表;
     · top_species: lib.share_video_top_species 的行(dict)列表(可为 None/[]);
     · theme: "light"(默认, 米白底) / "dark"(深底), 品牌色沿用 sharecard.THEMES;
-    · logo_path: 仅测试/覆盖用; None 时用 assets/brand/logo.png, 缺失走矢量鸟。
+    · logo_path: 仅测试/覆盖用; None 时用 assets/brand/logo.png, 缺失走矢量鸟;
+    · safe_zone_template: 平台安全区模板(默认内置初始参考模板, 未经平台验证);
+      模板转成实际画布像素 forbidden_rects 供字幕避让;
+    · layout_plan: 预先计算的共享字幕布局计划(预览与成片共用同一份);
+      None 时按需根据素材与模板计算。
     """
 
     def __init__(self, materials: list[dict],
                  top_species: list[dict] | None = None,
                  title: str | None = DEFAULT_TITLE,
                  theme: str = "light",
-                 logo_path: str | Path | None = None):
+                 logo_path: str | Path | None = None,
+                 safe_zone_template: SafeZoneTemplate | str | None = None,
+                 layout_plan: CaptionLayoutPlan | None = None):
         mats = [dict(m or {}) for m in (materials or [])]
         if not mats:
             raise ValueError("分享视频至少需要 1 张照片素材")  # i18n:ok
@@ -1104,10 +1402,17 @@ class FrameComposer:
         self.theme = THEMES[self.theme_name]
         self.logo_path = logo_path
         self.timeline = build_timeline(len(self.materials))
+        self.safe_zone_template = _resolve_safe_zone_template(
+            safe_zone_template)
+        # 安全区模板 → 实际导出画布(1080x1920)像素禁止矩形；不写死模板像素值
+        self.forbidden_rects = self.safe_zone_template.forbidden_rects(
+            WIDTH, HEIGHT)
+        self.layout_plan = layout_plan
 
         self._cache: "OrderedDict[int, QImage]" = OrderedDict()
         self._rects: dict[int, tuple[int, int, int, int]] = {}
         self._sizes: dict[int, tuple[int, int]] = {}
+        self._layouts: dict[int, CaptionLayout] = {}
         self._intro_img: QImage | None = None
         self._outro_img: QImage | None = None
         self._logo: QImage | None = None
@@ -1119,6 +1424,7 @@ class FrameComposer:
         self._cache.clear()
         self._rects.clear()
         self._sizes.clear()
+        self._layouts.clear()
         self._intro_img = None
         self._outro_img = None
         self._logo = None
@@ -1159,71 +1465,75 @@ class FrameComposer:
         return base
 
     # ---- 单帧元素 ----
-    def _draw_caption(self, p: QPainter, text: str,
-                      photo_rect: tuple[int, int, int, int] | None = None,
-                      protected: list[tuple[float, float, float, float]]
-                      | None = None) -> None:
+    def caption_layout(self, photo_index: int) -> CaptionLayout:
+        """取得某张照片的字幕布局(优先共享计划, 否则按需计算并缓存)。"""
+        idx = int(photo_index)
+        if idx in self._layouts:
+            return self._layouts[idx]
+        if idx < 0 or idx >= len(self.materials):
+            raise IndexError(f"照片序号超界: {idx}")  # i18n:ok
+        mat = self.materials[idx]
+        text = caption_text(mat)
+        entry: CaptionLayout | None = None
+        if self.layout_plan is not None:
+            planned = self.layout_plan.entry(idx)
+            if planned is not None and planned.text == text:
+                entry = planned
+        if entry is None:
+            photo_rect = self._rects.get(idx)
+            iw, ih = self._sizes.get(idx, (0, 0))
+            if text and photo_rect is None:
+                # 确保已解码取得 contain 几何(调用方通常已调用 _base_for)
+                self._base_for(idx)
+                photo_rect = self._rects.get(idx)
+                iw, ih = self._sizes.get(idx, (0, 0))
+            entry = compute_caption_layout(
+                idx, mat, text, photo_rect, iw, ih,
+                forbidden_rects=self.forbidden_rects,
+                width=WIDTH, height=HEIGHT)
+        self._layouts[idx] = entry
+        return entry
+
+    def _draw_caption(self, p: QPainter, layout: CaptionLayout) -> None:
         """照片页轻量信息排版: 构图感知的软渐变 + 左下两级轻文字。
 
         · 鸟种 48px(600)、日期 30px(400) 低对比次级色, 橄榄细竖条呼应品牌;
-        · 位置不再固定贴底: 信息块在照片下留白带内垂直居中; 满幅/超窄图
-          留白不足时回落到底部安全区(统一规则, 随构图微调);
-        · 若已有主体位置数据(protected), 在候选位置中优先避开主体框,
-          并尽量让渐变不覆盖主体; 无数据时完全保持原有布局;
-        · 深色渐变锚定在信息块周围并平滑收边, 仅作用于下部, 保留原色;
+        · 字幕位置来自 CaptionLayout: 同时避开平台 UI 安全区与鸟体/眼点
+          保护区; 无合法位置时已标记 manual_adjust 由上层提示人工调整;
+          任何情况下都不移动/裁切鸟的原始画面;
+        · 深色渐变锚定在信息块周围并平滑收边, 保留原色;
         · 数据仍来自 caption_text(): species 与 date 都为空时不画。
         """
-        species, day = _split_caption(text)
-        if not species and not day:
+        if not layout.has_caption:
             return
-
+        species, day = layout.species, layout.day
         cream = _on_photo_text_color(self.theme_name, self.theme)
         date_color = _tone_color(cream, 0.18)
         accent = QColor(self.theme["pinyin"])
-        margin_x = 84.0
-        accent_w = 6.0
-        text_x = margin_x + accent_w + 22.0
+        margin_x = CAPTION_MARGIN_X
+        accent_w = CAPTION_ACCENT_W
+        text_x = CAPTION_TEXT_X
         max_w = float(WIDTH) - text_x - margin_x
-        sp_h = 66.0
-        date_h = 44.0
-        gap = 4.0
-        block_h = 0.0
-        if species:
-            block_h += sp_h
-        if day:
-            block_h += date_h
-        if species and day:
-            block_h += gap
+        sp_h = CAPTION_SPECIES_H
+        date_h = CAPTION_DATE_H
+        gap = CAPTION_LINE_GAP
+        block_h = layout.block_h
+        block_top = layout.block_top
 
-        # 统一构图规则: 照片下方留白足够时, 信息块居中于留白带;
-        # 否则(满幅/近满幅图)回落到底部安全区。
-        fg_bottom = float(HEIGHT)
-        if photo_rect is not None:
-            fg_bottom = float(photo_rect[1] + photo_rect[3])
-        band_h = float(HEIGHT) - fg_bottom
-        if band_h >= block_h + 48.0:
-            default_top = fg_bottom + (band_h - block_h) / 2.0
-        else:
-            default_top = float(HEIGHT) - 86.0 - block_h
-        default_top = max(0.0, default_top)
-        prot = [tuple(float(k) for k in r)  # type: ignore[misc]
-                for r in (protected or []) if r is not None]
-        # 无可靠主体位置(prot 为空)时 block_top 与原逻辑逐字节一致
-        block_top = _choose_caption_top(
-            default_top, block_h, fg_bottom, band_h, prot)
-        moved_up = bool(prot) and block_top < default_top - 1e-6
-
-        if moved_up:
-            # 字幕上移到非底部位置时改用局部渐变, 避免把整段底图压暗
-            _paint_localized_caption_gradient(p, block_top, block_h, prot)
+        if layout.moved:
+            # 字幕离开默认位置时改用局部渐变(围绕字幕块), 避免压暗整段底图;
+            # 同时避开安全区/主体保护区, 防止渐变覆盖受保护画面。
+            _paint_localized_caption_gradient(
+                p, block_top, block_h, list(layout.all_forbidden_rects))
         else:
             # 深色渐变锚定在信息块附近: 0 → 文字顶部柔和起雾 → 底部收暗;
             # 不再用整条固定高度的字幕条遮罩。
             grad_top = max(0.0, block_top - 280.0)
+            prot = list(layout.subject_rects)
             if prot:
                 # 主体位于字幕上方时, 尽量让渐变从主体下缘之后才开始
                 subj_bottom = 0.0
-                for (px1, py1, px2, py2) in prot:
+                for (_px1, py1, _px2, py2) in prot:
                     if py2 <= block_top + 1.0:
                         subj_bottom = max(subj_bottom, py2)
                 if subj_bottom > grad_top:
@@ -1307,12 +1617,9 @@ class FrameComposer:
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         _draw_photo_zoom(p, base, scale)
-        cap = caption_text(self.materials[idx])
-        if cap:
-            rect = self._rects.get(idx)
-            iw, ih = self._sizes.get(idx, (0, 0))
-            prot = subject_protected_rects(self.materials[idx], rect, iw, ih)
-            self._draw_caption(p, cap, rect, protected=prot)
+        layout = self.caption_layout(idx)
+        if layout.has_caption:
+            self._draw_caption(p, layout)
         p.end()
         return out
 
@@ -1747,7 +2054,11 @@ def draw_platform_overlay(img: QImage, template: SafeZoneTemplate | None = None,
 def draw_safe_zone_guide(img: QImage, template: SafeZoneTemplate | None = None,
                          *, width: int | None = None,
                          height: int | None = None) -> QImage:
-    """在预览帧上画出安全区遮挡范围提示（初始参考、未经平台验证）。"""
+    """在预览帧上画出安全区参考边界（初始参考、未经平台验证）。
+
+    仅辅助参考图层: 只画虚线轮廓 + 小角标, **不填充半透明色块**,
+    避免遮住/压暗预览内容, 不妨碍观看; 不写入成片。
+    """
     tpl = template if template is not None else get_safe_zone_template()
     if img is None or img.isNull():
         return img
@@ -1760,21 +2071,19 @@ def draw_safe_zone_guide(img: QImage, template: SafeZoneTemplate | None = None,
     for region in tpl.regions:
         x1, y1, x2, y2 = region.rect(out_w, out_h)
         rect = QRectF(x1, y1, x2 - x1, y2 - y1)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 92, 64, 38))
-        p.drawRect(rect)
-        pen = QPen(QColor(255, 176, 96, 235), 3.0,
+        pen = QPen(QColor(255, 176, 96, 235), 2.0,
                    Qt.PenStyle.DashLine)
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(rect)
-        tag_w = max(54.0, 13.0 * len(region.key) + 20.0)
-        tag_rect = QRectF(x1 + 10.0, y1 + 10.0, tag_w, 28.0)
+        tag_w = max(48.0, 12.0 * len(region.key) + 16.0)
+        tag_h = 22.0
+        tag_rect = QRectF(x1 + 6.0, y1 + 6.0, tag_w, tag_h)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 176, 96, 225))
-        p.drawRoundedRect(tag_rect, 6.0, 6.0)
+        p.setBrush(QColor(255, 176, 96, 200))
+        p.drawRoundedRect(tag_rect, 5.0, 5.0)
         p.setPen(QColor(24, 24, 18))
-        p.setFont(_font(16, 600))
+        p.setFont(_font(13, 600))
         p.drawText(tag_rect, Qt.AlignmentFlag.AlignCenter, region.key)
     p.end()
     return out
@@ -1786,22 +2095,23 @@ def build_publish_preview(
         overlay: bool = True, show_safe_zone: bool = False,
         photo_index: int = 0, progress: float = 0.0,
         title: str | None = DEFAULT_TITLE, theme: str = "light",
-        logo_path: str | Path | None = None) -> QImage:
+        logo_path: str | Path | None = None,
+        layout_plan: CaptionLayoutPlan | None = None) -> QImage:
     """生成导出前关键帧预览（成片同一合成器 + 可选平台叠加层/安全区提示）。
 
-    仅用于预览，不写入成片；叠加层/安全区不改变 FrameComposer 成片输出。
+    · 与成片共用同一合成器与安全区避让规则；传入 layout_plan 时直接消费
+      同一份字幕布局结果（不重新计算字幕位置）；
+    · 仅返回预览图，叠加层/安全区参考边界不写入成片，也不改变成片输出。
     """
     mats = [dict(m or {}) for m in (materials or [])]
     if not mats:
         raise ValueError("预览至少需要 1 张照片素材")  # i18n:ok
     idx = max(0, min(int(photo_index), len(mats) - 1))
+    tpl = _resolve_safe_zone_template(template)
     with FrameComposer(mats, top_species=[], title=title, theme=theme,
-                       logo_path=logo_path) as comp:
+                       logo_path=logo_path, safe_zone_template=tpl,
+                       layout_plan=layout_plan) as comp:
         img = comp.render_photo(idx, float(progress))
-    if isinstance(template, str) or template is None:
-        tpl = get_safe_zone_template(template)
-    else:
-        tpl = template
     if overlay:
         img = draw_platform_overlay(img, tpl)
     if show_safe_zone:
@@ -1818,7 +2128,9 @@ class _EncodeWorker(QObject):
 
     def __init__(self, materials: list[dict], top_species: list[dict],
                  output_path: str, title: str, theme: str,
-                 cancel_event: threading.Event):
+                 cancel_event: threading.Event,
+                 layout_plan: CaptionLayoutPlan | None = None,
+                 safe_zone_template: SafeZoneTemplate | str | None = None):
         super().__init__()
         self._materials = materials
         self._top_species = top_species
@@ -1828,6 +2140,8 @@ class _EncodeWorker(QObject):
         self._title = title
         self._theme = theme
         self._cancel_event = cancel_event
+        self._layout_plan = layout_plan
+        self._safe_zone_template = safe_zone_template
 
         self.thread_ref: QThread | None = None
         self.main_ident: int | None = None
@@ -1949,7 +2263,17 @@ class _EncodeWorker(QObject):
             self._create_timers()
             self._composer = FrameComposer(
                 self._materials, self._top_species,
-                title=self._title, theme=self._theme)
+                title=self._title, theme=self._theme,
+                safe_zone_template=self._safe_zone_template,
+                layout_plan=self._layout_plan)
+            self.lifecycle["layout_plan_shared"] = bool(
+                self._layout_plan is not None)
+            if self._layout_plan is not None:
+                self.lifecycle["caption_layouts"] = [
+                    {"photo_index": e.photo_index,
+                     "block_rect": e.block_rect,
+                     "manual_adjust": bool(e.manual_adjust)}
+                    for e in self._layout_plan.entries]
             self._total = self._composer.timeline.total_frames
 
             if self._cancel_event.is_set():
@@ -2633,6 +2957,7 @@ class ShareVideoEncoder(QObject):
         self._running = False
         self.last_result: dict = {}
         self.lifecycle: dict = {}
+        self.last_layout_plan: CaptionLayoutPlan | None = None
 
     @property
     def is_running(self) -> bool:
@@ -2643,8 +2968,14 @@ class ShareVideoEncoder(QObject):
               top_species: list[dict] | None = None,
               title: str | None = DEFAULT_TITLE,
               theme: str = "light",
-              lib=None) -> bool:
-        """启动后台编码(非阻塞)。主线程只发启动, 不触碰任何媒体对象。"""
+              lib=None,
+              layout_plan: CaptionLayoutPlan | None = None,
+              safe_zone_template: SafeZoneTemplate | str | None = None) -> bool:
+        """启动后台编码(非阻塞)。主线程只发启动, 不触碰任何媒体对象。
+
+        layout_plan: 对话框预先算好的共享字幕布局计划(与预览共用同一
+        实例); 不传时由 FrameComposer 按素材+安全区模板自行计算同样规则。
+        """
         if self.is_running or self._thread is not None:
             self.error.emit("已有编码任务在运行")  # i18n:ok
             return False
@@ -2666,11 +2997,14 @@ class ShareVideoEncoder(QObject):
         theme_s = theme if theme in THEMES else "light"
 
         self.last_result = {}
+        self.last_layout_plan = layout_plan
         self._cancel_event = threading.Event()
         thread = QThread()
         thread.setObjectName("BirdTraceShareVideoEncode")
-        worker = _EncodeWorker(mats, tops, str(output_path), title_s,
-                               theme_s, self._cancel_event)
+        worker = _EncodeWorker(
+            mats, tops, str(output_path), title_s, theme_s,
+            self._cancel_event, layout_plan=layout_plan,
+            safe_zone_template=safe_zone_template)
         worker.thread_ref = thread
         worker.main_ident = threading.get_ident()
         self.lifecycle = worker.lifecycle
@@ -2697,7 +3031,10 @@ class ShareVideoEncoder(QObject):
     def start_from_library(self, lib, photo_ids: list[int],
                            output_path: str | Path, *,
                            title: str | None = DEFAULT_TITLE,
-                           theme: str = "light") -> bool:
+                           theme: str = "light",
+                           layout_plan: CaptionLayoutPlan | None = None,
+                           safe_zone_template: SafeZoneTemplate | str | None = None
+                           ) -> bool:
         """直接消费阶段1数据层接口: 查素材 + 统计主要鸟种 + 启动编码。"""
         try:
             materials = lib.share_video_materials(list(photo_ids or []))
@@ -2713,7 +3050,8 @@ class ShareVideoEncoder(QObject):
             self.error.emit(f"主要鸟种统计失败: {e}")  # i18n:ok
             return False
         return self.start(materials, output_path, top_species=top,
-                          title=title, theme=theme)
+                          title=title, theme=theme, layout_plan=layout_plan,
+                          safe_zone_template=safe_zone_template)
 
     def cancel(self) -> None:
         """请求取消(线程安全): 设置事件 + 队列唤醒 worker。"""

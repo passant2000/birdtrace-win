@@ -53,6 +53,7 @@ except Exception:
 
 from PySide6.QtCore import (QEventLoop, QObject, Qt, QTimer,  # noqa: E402
                             QUrl, Signal)
+from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtMultimedia import QMediaPlayer  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QFileDialog, QLabel,  # noqa: E402
                                QMessageBox, QPushButton)
@@ -221,6 +222,46 @@ def part_files_under(root: Path) -> list[Path]:
     return sorted(root.rglob("*.part.mp4"))
 
 
+def widget_inside(child, ancestor) -> bool:
+    """子控件当前可见且其矩形完全位于 ancestor 内。"""
+    try:
+        if child is None or not child.isVisibleTo(ancestor):
+            return False
+        if child.width() <= 0 or child.height() <= 0:
+            return False
+        tl = child.mapTo(ancestor, child.rect().topLeft())
+        br = child.mapTo(ancestor, child.rect().bottomRight())
+        ar = ancestor.rect()
+        return ar.contains(tl) and ar.contains(br)
+    except Exception:
+        return False
+
+
+def geometry_within_screen(widget, avail) -> bool:
+    """窗口几何完全位于屏幕可用区域内(不超屏)。"""
+    try:
+        g = widget.geometry()
+        return (g.left() >= avail.left() and g.top() >= avail.top()
+                and g.right() <= avail.right()
+                and g.bottom() <= avail.bottom())
+    except Exception:
+        return False
+
+
+def qimage_to_pil(img):
+    from PIL import Image
+    c = img.convertToFormat(QImage.Format.Format_RGB888)
+    w, h = c.width(), c.height()
+    raw = bytes(c.constBits())
+    return Image.frombytes("RGB", (w, h), raw[:w * h * 3])
+
+
+def pil_diff_count(a, b) -> int:
+    from PIL import ImageChops
+    d = ImageChops.difference(a, b).convert("L")
+    return sum(d.histogram()[1:])
+
+
 def run(app, tmp: Path, msg: _MsgCapture) -> None:
     from app import i18n
     from app.core import prefs
@@ -378,6 +419,16 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               and not dlg_pub.publish_card.isVisibleTo(dlg_pub),
               "导出前预览: 素材检查期间不显示预览卡片")
         check(wait_check(app, dlg_pub), "导出前预览: 后台解码检查完成")
+        avail = app.primaryScreen().availableGeometry()
+        check(dlg_pub.preview_stack.isVisible()
+              and dlg_pub.preview_stack.currentWidget() is dlg_pub.publish_card
+              and not dlg_pub.preview_card.isVisibleTo(dlg_pub),
+              "QStackedWidget 二选一: 当前=导出前预览页, 成片预览页隐藏")
+        check(dlg_pub._caption_layout_plan is not None
+              and dlg_pub._safe_zone_template is not None
+              and dlg_pub._caption_layout_plan.entries[0].block_rect is not None
+              and dlg_pub._caption_layout_plan.template_verified is False,
+              "素材检查后生成共享字幕布局计划(模板仍标未验证)")
         check(dlg_pub.publish_card.isVisibleTo(dlg_pub)
               and dlg_pub.overlay_cb.isChecked()
               and not dlg_pub.safe_zone_cb.isChecked(),
@@ -396,11 +447,61 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
                      and not dlg_pub.publish_image_label.pixmap().isNull()),
             12.0)
         pm = dlg_pub.publish_image_label.pixmap()
+        pump(app, 80)
         check(got_pix and not dlg_pub._publish_preview_error
-              and pm is not None and pm.width() == 270
-              and pm.height() == 480,
-              f"导出前预览异步渲染关键帧缩略图 "
-              f"({pm.width() if pm else 0}x{pm.height() if pm else 0})")
+              and pm is not None and pm.width() > 0 and pm.height() > 0
+              and abs(pm.width() / pm.height() - 9.0 / 16.0) < 0.03
+              and pm.height() <= dlg_pub.publish_image_label.height()
+              and pm.width() <= dlg_pub.publish_image_label.width(),
+              f"导出前预览异步渲染关键帧缩略图(9:16 自适应 "
+              f"{pm.width() if pm else 0}x{pm.height() if pm else 0}, "
+              f"显示区 {dlg_pub.publish_display.width()}x"
+              f"{dlg_pub.publish_display.height()})")
+        check(geometry_within_screen(dlg_pub, avail)
+              and dlg_pub.width() <= avail.width()
+              and dlg_pub.height() <= avail.height(),
+              f"对话框几何不超屏 (dlg={dlg_pub.geometry().getRect()}, "
+              f"屏幕可用={avail.getRect()})")
+        check(widget_inside(dlg_pub.publish_card, dlg_pub)
+              and widget_inside(dlg_pub.publish_display, dlg_pub)
+              and widget_inside(dlg_pub.close_btn, dlg_pub)
+              and widget_inside(dlg_pub.generate_btn, dlg_pub)
+              and dlg_pub.publish_image_label.height() > 100,
+              f"底部操作行常驻视口内且预览可见(预览区 "
+              f"{dlg_pub.publish_image_label.width()}x"
+              f"{dlg_pub.publish_image_label.height()})")
+        check(dlg_pub.publish_image_label.maximumHeight() > 480
+              and dlg_pub.publish_image_label.minimumHeight() < 480
+              and dlg_pub.video_widget.maximumHeight() > 480
+              and dlg_pub.video_widget.minimumHeight() < 480,
+              "去掉 min=max=480 硬约束(预览/视频控件按可用高度伸缩)")
+        # 预览与成片共用同一份字幕布局结果(共享 layout_plan)
+        from app.core import share_video as svcore
+        material0 = dict(dlg_pub._materials[0])
+        plan_dbg = dlg_pub._caption_layout_plan
+        exp_preview = svcore.build_publish_preview(
+            [material0], template=dlg_pub._safe_zone_template,
+            overlay=True, show_safe_zone=False, layout_plan=plan_dbg)
+        raw_preview_img = dlg_pub._publish_preview_image
+        same_prev = (raw_preview_img is not None
+                     and not raw_preview_img.isNull()
+                     and pil_diff_count(qimage_to_pil(raw_preview_img),
+                                        qimage_to_pil(exp_preview)) == 0)
+        comp_shared = svcore.FrameComposer(
+            [material0], top_species=[], layout_plan=plan_dbg,
+            safe_zone_template=dlg_pub._safe_zone_template)
+        frame_shared = comp_shared.render_photo(0, 0.0)
+        comp_shared.close()
+        exp_export = svcore.build_publish_preview(
+            [material0], template=dlg_pub._safe_zone_template,
+            overlay=False, show_safe_zone=False, layout_plan=plan_dbg)
+        same_layout = (pil_diff_count(qimage_to_pil(frame_shared),
+                                      qimage_to_pil(exp_export)) == 0)
+        check(same_prev and same_layout
+              and plan_dbg.entries[0].block_rect is not None,
+              f"预览与成片共用同一份字幕布局结果(预览帧一致={same_prev}, "
+              f"成片帧一致={same_layout}, block="
+              f"{plan_dbg.entries[0].block_rect})")
         check(dlg_pub.generate_btn.isEnabled()
               and not dlg_pub.error_label.isVisibleTo(dlg_pub),
               "导出前预览成功不改变生成按钮/主错误提示")
@@ -468,6 +569,41 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
             pump(app, 100)
         finally:
             svd.publish_preview_render = orig_renderer
+
+        # 无合法字幕位置→对话框提示人工调整(不阻塞生成/保存)
+        orig_builder = svd.build_caption_layout_plan
+        try:
+            import dataclasses as _dc
+            from app.core import share_video as svcore
+
+            def _force_manual(materials, *, template=None, **kw):
+                plan = orig_builder(materials, template=template, **kw)
+                entries = tuple(_dc.replace(e, manual_adjust=True)
+                                for e in plan.entries)
+                return svcore.CaptionLayoutPlan(
+                    plan.canvas_width, plan.canvas_height,
+                    plan.template_key, plan.template_verified, entries)
+
+            svd.build_caption_layout_plan = _force_manual
+            dlg_m = ShareVideoDialog(lib, None, [ids["good"]])
+            dlg_m.show()
+            app.processEvents()
+            check(wait_check(app, dlg_m), "人工调整提示用例: 素材检查完成")
+            pump_until(
+                app,
+                lambda: dlg_m.layout_warning_label.isVisibleTo(dlg_m),
+                3.0)
+            check(dlg_m.layout_warning_label.isVisibleTo(dlg_m)
+                  and "人工调整" in dlg_m.layout_warning_label.text()
+                  and dlg_m.generate_btn.isEnabled()
+                  and dlg_m._previewing is False,
+                  f"无合法字幕位置→对话框提示人工调整 («"
+                  f"{dlg_m.layout_warning_label.text()}»)")
+            dlg_m.close()
+            dlg_m.deleteLater()
+            pump(app, 100)
+        finally:
+            svd.build_caption_layout_plan = orig_builder
 
         # ==================================================================
         print("\n[2b] 实际 Pillow 解码验证: 不存在/损坏/混合/全损坏/GUI 响应")
@@ -771,9 +907,14 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               f"单张素材提示 («{dlg.material_label.text()}»)")
         dlg.generate_btn.click()
         enc = dlg._encoder
+        plan_before = dlg._caption_layout_plan
         check(enc is not None and dlg._encoding
               and enc.is_running,
               "点击「生成」启动 ShareVideoEncoder 后台编码")
+        check(plan_before is not None
+              and dlg._safe_zone_template is not None
+              and getattr(enc, "last_layout_plan", None) is plan_before,
+              "编码器消费与预览同一份字幕布局计划(同一对象)")
         check(dlg._temp_dir is not None and dlg._temp_out is not None
               and str(dlg._temp_out).endswith(".mp4"),
               f"创建临时输出路径 ({dlg._temp_out})")
@@ -830,6 +971,36 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               and dlg.replay_btn.isVisibleTo(dlg)
               and dlg.save_btn.isVisibleTo(dlg),
               "完成进入成片预览, 播放/暂停/重新播放/保存可见")
+        check(dlg.preview_stack.currentWidget() is dlg.preview_card
+              and not dlg.publish_card.isVisibleTo(dlg),
+              "生成后切换到成片预览页, 导出前预览卡隐藏(替换非追加)")
+        check(enc is not None
+              and enc.lifecycle.get("layout_plan_shared") is True
+              and enc.last_layout_plan is plan_before,
+              f"后台编码 worker 使用共享布局计划 "
+              f"(shared={enc.lifecycle.get('layout_plan_shared') if enc else None})")
+        pump(app, 80)
+        avail_gen = app.primaryScreen().availableGeometry()
+        check(geometry_within_screen(dlg, avail_gen)
+              and dlg.width() <= avail_gen.width()
+              and dlg.height() <= avail_gen.height(),
+              f"生成后对话框仍不超屏 (dlg={dlg.geometry().getRect()}, "
+              f"屏幕={avail_gen.getRect()})")
+        check(widget_inside(dlg.preview_card, dlg)
+              and widget_inside(dlg.preview_display, dlg)
+              and widget_inside(dlg.video_widget, dlg)
+              and widget_inside(dlg.play_btn, dlg)
+              and widget_inside(dlg.replay_btn, dlg)
+              and widget_inside(dlg.save_btn, dlg)
+              and widget_inside(dlg.close_btn, dlg)
+              and dlg.video_widget.width() > 0
+              and dlg.video_widget.height() > 0
+              and abs(dlg.video_widget.width()
+                      / dlg.video_widget.height() - 9.0 / 16.0) < 0.03,
+              f"成片预览等比自适应且底部按钮在视口内 "
+              f"(video={dlg.video_widget.width()}x{dlg.video_widget.height()}, "
+              f"显示区={dlg.preview_display.width()}x"
+              f"{dlg.preview_display.height()})")
         check(dlg.player is not None
               and dlg.player.source().toLocalFile()
               and Path(dlg.player.source().toLocalFile()).resolve()

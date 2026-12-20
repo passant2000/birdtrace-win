@@ -275,30 +275,48 @@ def test_plan_keep_not_candidate():
     from app.core.auto_cull import (REASON_EXACT_DUP, WHY_KEEP_REJECTED,
                                     plan_auto_cull)
 
-    print("[B3] keep 被标不要 → keep_rejected; 人工 keep/pending → 不覆盖")
-    # exact 组, 建议保留那张已被标「不要」→ 整组零写入, manual(keep_rejected)
+    print("[B3] keep 被标不要 → 改选替代候选; 全不要才 keep_rejected; "
+          "人工 keep/pending → 不覆盖")
+    # RC4 #5b: exact 组建议保留(最早导入)已被标「不要」→ 排除后按同一
+    # 排序规则改选替代候选(2), 只把其余未标记候选(3)建议不要;
+    # 已被标 reject 的 1 绝不被覆盖。
     rows = {1: row(1, added_at="2026-12-01 09:00:00", pick="reject"),
             2: row(2, added_at="2026-12-02 09:00:00"),
             3: row(3, added_at="2026-12-03 09:00:00")}
     g = exact_group([1, 2, 3], rows)
-    check(g["keep"] == 1, "建议保留=最早导入(那张已被标不要)")
+    check(g["keep"] == 2, "建议保留排除已标不要后改选替代候选(2)")
     cands = {2: cand(2), 3: cand(3)}     # 1 已标记 reject, 不是候选
     p = plan_auto_cull(cands, [g])
-    check(p["manual"] == [{"ids": [2, 3], "why": WHY_KEEP_REJECTED}],
-          f"manual(keep_rejected) 且 ids=组内候选 (got {p['manual']})")
-    check(p["keep"] == {} and p["reject"] == {} and p["pending"] == {},
-          "该组零写入(其余候选也不建议不要)")
+    check(p["manual"] == [] and p["keep"] == {2: "exact_earliest"}
+          and p["reject"] == {3: "exact_dup"},
+          f"替代候选 2 建议保留, 3 建议不要(1 不写入) (got keep={p['keep']} "
+          f"reject={p['reject']} manual={p['manual']})")
+    check(1 not in written_ids(p), "已标不要的 1 不在任何自动写入集合")
     check(p["groups"] == {"exact": 1, "similar": 0},
-          "manual 组计入被处理组数")
+          "替代候选组计入被处理组数")
 
-    # similar 组同样: keep 被标不要 → keep_rejected
+    # 全部已标「不要」→ 没有可替代候选, 整组零写入 manual(keep_rejected)
+    rows_rej = {1: row(1, pick="reject", added_at="2026-12-01 09:00:00"),
+                2: row(2, pick="reject", added_at="2026-12-02 09:00:00"),
+                3: row(3, pick="reject", added_at="2026-12-03 09:00:00")}
+    g_rej = exact_group([1, 2, 3], rows_rej)
+    p_rej = plan_auto_cull(
+        {2: cand(2, pick="reject"), 3: cand(3, pick="reject")}, [g_rej])
+    check(p_rej["manual"] == [{"ids": [2, 3], "why": WHY_KEEP_REJECTED}]
+          and not written_ids(p_rej),
+          f"全组已标不要 → manual(keep_rejected) 零写入 (got {p_rej['manual']})")
+
+    # similar 组同样: 建议保留(美学最高)被标不要 → 改选替代候选
     rows = {1: row(1, pick="reject", aes=9.0),
             2: row(2, aes=8.0), 3: row(3, aes=7.0)}
     g = sim_group([1, 2, 3], rows)
-    check(g["keep"] == 1, "similar: 星级并列缺省时美学最高者被标了不要")
+    check(g["keep"] == 2,
+          "similar: 美学最高者被标不要 → 排除后改选美学次高(2)")
     p = plan_auto_cull({2: cand(2, aes=8.0), 3: cand(3, aes=7.0)}, [g])
-    check(p["manual"] and p["manual"][0]["why"] == WHY_KEEP_REJECTED
-          and not written_ids(p), "similar 组 keep 被标不要 → 整组零写入")
+    check(p["manual"] == [] and p["keep"] == {2: "similar_best"}
+          and p["reject"] == {} and 1 not in written_ids(p),
+          f"similar 替代候选 2 建议保留, 不写 reject/不覆盖 1 "
+          f"(got keep={p['keep']} reject={p['reject']})")
 
     # 第 11 项: keep 是已评星候选但已有人工 pick='keep' → 不覆盖, 也不写
     # 保留; 其余空 pick 的候选照常建议不要
@@ -470,14 +488,17 @@ def test_plan_misc():
         p = plan_auto_cull(shuffled, [g2, g])     # 组序也乱
         ok = ok and p == base
     check(ok, "乱序输入多次计算结果一致(确定性)")
-    # manual ids = 组内候选(不含已处理过的非候选)
+    # manual ids = 组内候选(不含已处理过的非候选); 全部已标不要才转 manual
+    from app.core.auto_cull import WHY_KEEP_REJECTED
     rows = {1: row(1, pick="reject", added_at="2026-12-01 09:00:00"),
-            2: row(2, added_at="2026-12-02 09:00:00"),
-            3: row(3, added_at="2026-12-03 09:00:00")}
+            2: row(2, pick="reject", added_at="2026-12-02 09:00:00"),
+            3: row(3, pick="reject", added_at="2026-12-03 09:00:00")}
     g = exact_group([1, 2, 3], rows)
-    check(g["keep"] == 1, "建议保留=最早导入那张(已被标不要)")
-    p = plan_auto_cull({2: cand(2), 3: cand(3)}, [g])
-    check(p["manual"][0]["ids"] == [2, 3], "manual ids=该组的候选清单")
+    p = plan_auto_cull({2: cand(2, pick="reject"),
+                        3: cand(3, pick="reject")}, [g])
+    check(p["manual"] and p["manual"][0]["ids"] == [2, 3]
+          and p["manual"][0]["why"] == WHY_KEEP_REJECTED,
+          "manual ids=该组的候选清单")
     # 空输入
     empty = plan_auto_cull({}, [])
     check(empty["keep"] == {} and empty["reject"] == {}

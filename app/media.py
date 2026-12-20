@@ -199,17 +199,17 @@ def ensure_thumbnail_status(lib_root: Path, path: str | Path, fhash: str,
     """
     tp = thumb_path(lib_root, fhash, size)
     repaired = False
+    is_video = Path(str(path)).suffix.lower() in _VIDEO_EXTS
     if tp.exists():
         if _is_decodable(tp):
             return tp, "ok"
         # 确认损坏的自有缓存：删除后自愈重建（不碰原图）
         _remove_own_cache(tp)
         repaired = True
-    # 视频归档(⑬): 缩略图由 controller 抽帧队列用 Qt 多媒体生成后写入
-    # 同一缓存; 这里绝不碰视频文件本身
-    if Path(str(path)).suffix.lower() in _VIDEO_EXTS:
-        return None, "video"
-    # 1) 优先用可解码的更大缓存降采样（损坏的更大缓存跳过并清理）
+    # 1) 优先用可解码的更大缓存降采样（损坏的更大缓存跳过并清理）。
+    # 2026-12-20 RC4 #5a: 视频归档(⑬)的 256/512 首帧缩略图也走这里——
+    # 列表 96 档优先复用 256/512 缓存降采样; 视频缓存不存在时下面返回
+    # (None, "video"), 绝不碰视频文件本身, 由调用方给占位并支持重试。
     for src in _cached_candidates(lib_root, fhash, size):
         try:
             if not _is_decodable(src):
@@ -225,6 +225,10 @@ def ensure_thumbnail_status(lib_root: Path, path: str | Path, fhash: str,
             _remove_own_cache(tp)
         except Exception:
             continue
+    # 视频归档(⑬): 缩略图由 controller 抽帧队列用 Qt 多媒体生成后写入
+    # 同一缓存; 没有 256/512 缓存时这里绝不碰视频文件本身
+    if is_video:
+        return None, "video"
     # 2) 所有缓存不可用/降采样失败 → 回退原图重建
     source = Path(str(path))
     if not source.exists():

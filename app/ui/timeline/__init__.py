@@ -77,6 +77,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._vis_ok = (None, None)      # 上次物化行时覆盖的视口范围
         self._select_mode = False
         self._selected: set[int] = set()
+        self._sel_cancelled = False      # 四态机: 是否由「取消选择」清空
         self._anchor_id: int | None = None   # Shift范围选择的锚点
         self._order_ids: list[int] = []      # 当前显示顺序(refresh填充)
         self._iso_dates: dict[int, str] = {}  # photo_id → YYYY-MM-DD
@@ -304,14 +305,17 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             "FROM records WHERE confirmed_code IS NOT NULL ORDER BY id"
         ).fetchall())
         return (p[0], p[1], r[0], r[1], r[2], datetime.date.today(),
-                g, self._collapse_on(), m[0], m[1],
+                g, self._collapse_on(), self._select_mode, m[0], m[1],
                 pt[0], pt[1], pt[2], pt[3],
                 cp[0], cp[1], cp[2], cp[3],
                 tt[0], tt[1], cc[0], cc[1],
                 e[0], e[1], conf)
 
     def _collapse_on(self) -> bool:
-        """连拍折叠生效: 开关开 且 不在多选模式(多选必须看到每一张)。"""
+        """连拍折叠生效: 开关开 且 不在选择模式(选择中必须看到每一张;
+        完成/取消选择后 _select_mode=False → 自动恢复折叠)。
+        模式切换由 _sync_selection_view 强制 refresh(force=True) 并纳入
+        _data_sig, 确保展开/折叠立即生效不残留旧网格。"""
         return self.burst_btn.isChecked() and not self._select_mode
 
     def _toggle_collapse(self, on: bool):
