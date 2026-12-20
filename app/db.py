@@ -6496,11 +6496,17 @@ class Library:
             box_json=原图像素坐标[x1,y1,x2,y2](EXIF转正后);
             eye_json=整图归一化[x,y]。仅供视频排版/预览"尽量"避让主体,
             识别框不是眼睛定位，不能据此宣称已保护眼睛。
+          spot_id: int|None   照片挂载的鸟点 id; 未挂鸟点=None
+          spot_name/spot_short: str  鸟点名称/简称(spots 表只读 JOIN); 无=""
+          province: str       批次所属地区显示名(app.core.regions.
+            region_display(region_id)); region_id 为空或 GLOBAL 时=""。
+            供视频字幕鸟点行(caption_spot_text)使用, 不触发任何写库。
         """
         ids = list(dict.fromkeys(photo_ids or []))
         if not ids:
             return []
         from .core.exporter import RAW_EXTS
+        from .core.regions import region_display
         from .core.video import VIDEO_EXTS
         q = ",".join("?" * len(ids))
         rows = self.conn.execute(
@@ -6511,6 +6517,9 @@ class Library:
             "  v.box_json AS box_json, v.eye_json AS eye_json, "
             "  COALESCE(s.cn, s.en, v.eff_code) AS cn, "
             "  s.en AS en, s.sci AS sci, "
+            "  p.spot_id AS spot_id, "
+            "  st.name AS spot_name, st.short_name AS spot_short, "
+            "  b.region_id AS region_id, "
             "  (CASE WHEN v.record_id IS NULL THEN 0 ELSE "
             f"    {species_displayable_sql('v')} END) AS species_displayable "
             "FROM photos p "
@@ -6519,15 +6528,25 @@ class Library:
             "  SELECT MIN(v2.record_id) FROM v_records v2 "
             "  WHERE v2.photo_id=p.id AND v2.rank=1) "
             "LEFT JOIN species s ON s.code=v.eff_code "
+            "LEFT JOIN spots st ON st.id = p.spot_id "
+            "LEFT JOIN batches b ON b.id = p.batch_id "
             f"WHERE p.id IN ({q}) "
             "ORDER BY COALESCE(e.dt_original, p.added_at) DESC, p.id ASC",
             ids).fetchall()
+        region_cache: dict[str, str] = {}
         out: list[dict] = []
         for r in rows:
             suffix = Path(r["path"] or "").suffix.lower()
             if int(r["is_video"] or 0) or suffix in VIDEO_EXTS \
                     or suffix in RAW_EXTS:
                 continue
+            rid = r["region_id"] or ""
+            if not rid or rid == "GLOBAL":
+                province = ""
+            else:
+                if rid not in region_cache:
+                    region_cache[rid] = region_display(rid)
+                province = region_cache[rid]
             out.append({
                 "photo_id": int(r["photo_id"]),
                 "path": r["path"] or "",
@@ -6539,6 +6558,11 @@ class Library:
                 "species_displayable": bool(r["species_displayable"]),
                 "box_json": r["box_json"] or "",
                 "eye_json": r["eye_json"] or "",
+                "spot_id": (int(r["spot_id"])
+                            if r["spot_id"] is not None else None),
+                "spot_name": r["spot_name"] or "",
+                "spot_short": r["spot_short"] or "",
+                "province": province,
             })
         return out
 

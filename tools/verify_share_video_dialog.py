@@ -207,6 +207,19 @@ def make_library(root: Path, imgs: dict):
         "video": add("video", "clip.mp4", "hash_video", is_video=True),
         "raw": add("raw", "raw.cr3", "hash_raw"),
     }
+    # good 照片挂鸟点 + 批次地区(V3 字幕第三行 + 省份)
+    cur = lib.conn.execute(
+        "INSERT INTO batches(mode,dest,region_id,count) VALUES(?,?,?,?)",
+        ("import", "", "CN-SH", 1))
+    batch_id = cur.lastrowid
+    cur = lib.conn.execute(
+        "INSERT INTO spots(name,short_name,city) VALUES(?,?,?)",
+        ("南汇魔术林湿地", "南汇魔术林", "上海"))
+    spot_id = cur.lastrowid
+    lib.conn.execute(
+        "UPDATE photos SET batch_id=?, spot_id=? WHERE id=?",
+        (batch_id, spot_id, ids["good"]))
+    lib.conn.commit()
     return lib, ids
 
 
@@ -429,6 +442,13 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
               and dlg_pub._caption_layout_plan.entries[0].block_rect is not None
               and dlg_pub._caption_layout_plan.template_verified is False,
               "素材检查后生成共享字幕布局计划(模板仍标未验证)")
+        _plan_e0 = dlg_pub._caption_layout_plan.entries[0]
+        check(_plan_e0.spot == "中国·上海·南汇魔术林"
+              and abs(_plan_e0.block_h - 162.0) < 1e-6
+              and _plan_e0.block_rect is not None
+              and _plan_e0.block_rect[3] <= 1600.0,
+              f"导出前预览字幕三行版式(鸟点行): spot={_plan_e0.spot!r}, "
+              f"block_h={_plan_e0.block_h}, block={_plan_e0.block_rect}")
         check(dlg_pub.publish_card.isVisibleTo(dlg_pub)
               and dlg_pub.overlay_cb.isChecked()
               and not dlg_pub.safe_zone_cb.isChecked(),

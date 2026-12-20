@@ -538,7 +538,35 @@ class SelectBarMixin:
             "stored metrics; only suggested stars (auto_rating) change — "
             "manual ratings and keep/reject flags stay untouched."
             "\n\nContinue?")
-        if QMessageBox.question(
+        # 缺指标(需补算)时提供「去补算…」入口; 参与重算为 0 张时不再给
+        # 无效的「继续」按钮(点了也白点), 只留 去补算 / 取消。
+        n_miss_q = 0
+        p_done_q = -1      # -1=预演失败未知(沿用原 继续/取消 问答)
+        if isinstance(preview, dict):
+            p_done_q = int(preview.get("processed", 0) or 0)
+            n_miss_q = int((preview.get("skipped_reasons") or {}).get(
+                "missing_metrics") or 0)
+        if n_miss_q > 0:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle(t("重新自动评星", "Re-rate suggested stars"))
+            box.setText(msg)
+            btn_backfill = box.addButton(
+                t("去补算…", "Backfill…"), QMessageBox.AcceptRole)
+            btn_go = None
+            if p_done_q != 0:
+                btn_go = box.addButton(
+                    t("继续重算", "Re-score now"), QMessageBox.AcceptRole)
+            box.addButton(t("取消", "Cancel"), QMessageBox.RejectRole)
+            box.setDefaultButton(btn_backfill if btn_go is None else btn_go)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is btn_backfill:
+                self._go_auto_rating_backfill()
+                return
+            if btn_go is None or clicked is not btn_go:
+                return
+        elif QMessageBox.question(
                 self, t("重新自动评星", "Re-rate suggested stars"), msg,
                 QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
@@ -597,6 +625,26 @@ class SelectBarMixin:
             NotifyPopup.show(self.win, txt, ms=5500)
         except Exception:
             pass
+
+    def _go_auto_rating_backfill(self):
+        """「去补算…」: 切到设置页并弹出历史建议星补算确认框(选区保留)."""
+        win = self.win
+        if win is None:
+            return
+        fn_sw = getattr(win, "switch_to", None)
+        if callable(fn_sw):
+            try:
+                fn_sw("settings")
+            except Exception:
+                pass
+        pages = getattr(win, "pages", None)
+        sp = pages.get("settings") if hasattr(pages, "get") else None
+        fn = getattr(sp, "prompt_auto_rating_backfill", None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
 
     def _select_date_range(self, d1: str, d2: str, append: bool = False):
         """选中拍摄日期在 [d1,d2] 的照片(字符串ISO日期可直接比较)。"""

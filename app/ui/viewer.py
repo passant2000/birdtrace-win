@@ -331,13 +331,19 @@ class PhotoViewer(QDialog):
                                      "Clear rating (shortcut 0)"))
         self.star_clear.clicked.connect(lambda: self._rate(0))
         star_row.addWidget(self.star_clear)
-        # 自动评星建议星(SuperPicky V2, D8): 星级旁灰色显示, 不写入 rating;
-        # 一键采纳只把 1–3★ 写进人工星, -1/0 不写
+        star_row.addStretch(1)
+        pl.addLayout(star_row)
+
+        # 自动评星建议星(SuperPicky V2, D8): 单独一行放星级下面, 避免与
+        # 5 颗星挤一行导致右栏超宽「采纳建议」文字被裁; 建议星灰色显示,
+        # 不写入 rating; 一键采纳只把 1–3★ 写进人工星, -1/0 不写
+        auto_row = QHBoxLayout()
+        auto_row.setSpacing(4)
         self.auto_star_lab = QLabel("")
         self.auto_star_lab.setStyleSheet(
             f"font-size:13px;color:{theme.LABEL_3};"
             "background:transparent;")
-        star_row.addWidget(self.auto_star_lab)
+        auto_row.addWidget(self.auto_star_lab)
         self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
         self.adopt_btn.setCursor(Qt.PointingHandCursor)
         self.adopt_btn.setVisible(False)
@@ -346,9 +352,9 @@ class PhotoViewer(QDialog):
             "Adopt this photo's suggested stars (only 1–3★; never overwrites "
             "a manual rating)"))
         self.adopt_btn.clicked.connect(self._adopt_auto_rating)
-        star_row.addWidget(self.adopt_btn)
-        star_row.addStretch(1)
-        pl.addLayout(star_row)
+        auto_row.addWidget(self.adopt_btn)
+        auto_row.addStretch(1)
+        pl.addLayout(auto_row)
 
         pick_row = QHBoxLayout()
         pick_row.setSpacing(4)
@@ -875,6 +881,7 @@ class PhotoViewer(QDialog):
         elif ar is None and reason == "detection_failed":
             text = t("建议星：未评分", "Suggested stars: unscored")
         lab.setText(text)
+        lab.setVisible(bool(text))
         if reason:
             lab.setToolTip(reason)
         else:

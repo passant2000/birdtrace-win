@@ -344,9 +344,10 @@ def main():
             "素材行带 eff_code/中文名/英文名/学名")
         req_keys = {"photo_id", "path", "taken_at", "eff_code",
                     "cn", "en", "sci", "species_displayable",
-                    "box_json", "eye_json"}
+                    "box_json", "eye_json",
+                    "spot_id", "spot_name", "spot_short", "province"}
         check(all(req_keys <= set(m) for m in materials),
-              "素材行字段齐全(含只读 box_json/eye_json)")
+              "素材行字段齐全(含只读 box_json/eye_json 与鸟点/省份字段)")
         check(all(isinstance(m["species_displayable"], bool)
                   for m in materials),
               "species_displayable 为 bool")
@@ -355,8 +356,13 @@ def main():
                   and isinstance(m["taken_at"], str)
                   and isinstance(m["box_json"], str)
                   and isinstance(m["eye_json"], str)
+                  and isinstance(m["spot_name"], str)
+                  and isinstance(m["spot_short"], str)
+                  and isinstance(m["province"], str)
+                  and (m["spot_id"] is None or isinstance(m["spot_id"], int))
                   for m in materials),
-              "photo_id=int, path/taken_at/box_json/eye_json=str")
+              "photo_id=int, path/taken_at/box_json/eye_json/鸟点/省份=str, "
+              "spot_id=int|None")
         check(m8["box_json"] == box_val and m8["eye_json"] == eye_val,
               f"素材行只读透传主鸟 box_json/eye_json "
               f"(got={m8['box_json']!r}, {m8['eye_json']!r})")
@@ -374,6 +380,89 @@ def main():
                   "SELECT eye_json FROM records WHERE id=?",
                   (rid_by_name["high.jpg"],)).fetchone()["eye_json"] is None,
               "素材查询只读: box/eye 原文不变且未触发眼点推理写库")
+
+        # ---------- [4b] 鸟点/省份字段(spots/batches 只读 JOIN) ----------
+        print("\n[4b] 鸟点/省份字段(spots/batches 只读 JOIN + 缓存)")
+        cur = lib.conn.execute(
+            "INSERT INTO batches(mode,dest,region_id,count) VALUES(?,?,?,?)",
+            ("import", "", "CN-SH", 2))
+        sh_batch = cur.lastrowid
+        cur = lib.conn.execute(
+            "INSERT INTO batches(mode,dest,region_id,count) VALUES(?,?,?,?)",
+            ("import", "", "GLOBAL", 1))
+        global_batch = cur.lastrowid
+        cur = lib.conn.execute(
+            "INSERT INTO spots(name,short_name,city) VALUES(?,?,?)",
+            ("南汇魔术林湿地", "南汇魔术林", "上海"))
+        spot_full = cur.lastrowid
+        cur = lib.conn.execute(
+            "INSERT INTO spots(name,short_name,city) VALUES(?,?,?)",
+            ("无名鸟点", "", ""))
+        spot_noname = cur.lastrowid
+        lib.conn.execute(
+            "UPDATE photos SET spot_id=?, batch_id=? WHERE id=?",
+            (spot_full, sh_batch, pid_by_name["confirmed.jpg"]))
+        lib.conn.execute(
+            "UPDATE photos SET spot_id=?, batch_id=? WHERE id=?",
+            (spot_noname, sh_batch, pid_by_name["high.jpg"]))
+        lib.conn.execute(
+            "UPDATE photos SET spot_id=?, batch_id=? WHERE id=?",
+            (spot_full, global_batch, pid_by_name["no_record.jpg"]))
+        lib.conn.commit()
+
+        mats_spot = {m["photo_id"]: m for m in lib.share_video_materials(
+            [pid_by_name["confirmed.jpg"], pid_by_name["high.jpg"],
+             pid_by_name["no_record.jpg"], pid_by_name["tie_jpg.jpg"]])}
+        m_full = mats_spot[pid_by_name["confirmed.jpg"]]
+        check(m_full["spot_id"] == spot_full
+              and m_full["spot_name"] == "南汇魔术林湿地"
+              and m_full["spot_short"] == "南汇魔术林"
+              and m_full["province"] == "中国·上海",
+              f"鸟点+省份 JOIN: spot_id={m_full['spot_id']}, "
+              f"spot_name={m_full['spot_name']!r}, "
+              f"spot_short={m_full['spot_short']!r}, "
+              f"province={m_full['province']!r}")
+        m_noname = mats_spot[pid_by_name["high.jpg"]]
+        check(m_noname["spot_id"] == spot_noname
+              and m_noname["spot_name"] == "无名鸟点"
+              and m_noname["spot_short"] == ""
+              and m_noname["province"] == "中国·上海",
+              "无简称鸟点: spot_short='' 保留 spot_name, 省份照常显示")
+        m_global = mats_spot[pid_by_name["no_record.jpg"]]
+        check(m_global["spot_id"] == spot_full
+              and m_global["spot_name"] == "南汇魔术林湿地"
+              and m_global["province"] == "",
+              "region_id=GLOBAL: province='' (不返回「全球」)")
+        m_plain = mats_spot[pid_by_name["tie_jpg.jpg"]]
+        check(m_plain["spot_id"] is None and m_plain["spot_name"] == ""
+              and m_plain["spot_short"] == "" and m_plain["province"] == "",
+              "未挂鸟点/无批次: spot_id=None, 其余鸟点/省份字段为空串")
+
+        # region_display 结果做 dict 缓存: 同一 region_id 多行只查一次
+        import app.core.regions as _regions
+        orig_region_display = _regions.region_display
+        rd_calls: list[str] = []
+
+        def _counting_region_display(rid):
+            rd_calls.append(str(rid))
+            return orig_region_display(rid)
+
+        _regions.region_display = _counting_region_display
+        try:
+            mats_cache = lib.share_video_materials(
+                [pid_by_name["confirmed.jpg"], pid_by_name["high.jpg"],
+                 pid_by_name["no_record.jpg"]])
+        finally:
+            _regions.region_display = orig_region_display
+        cache_by_pid = {m["photo_id"]: m for m in mats_cache}
+        check(rd_calls == ["CN-SH"]
+              and cache_by_pid[pid_by_name["confirmed.jpg"]]["province"]
+              == "中国·上海"
+              and cache_by_pid[pid_by_name["high.jpg"]]["province"]
+              == "中国·上海"
+              and cache_by_pid[pid_by_name["no_record.jpg"]]["province"] == "",
+              f"region_display dict 缓存: 同一 region 多行仅调用一次 "
+              f"(calls={rd_calls})")
 
         # ---------- [5] 主要鸟种统计 ----------
         print("\n[5] 主要鸟种统计")

@@ -550,14 +550,16 @@ class CullDialog(QDialog):
 
     def _advance(self):
         """自动前进: 「跳过已处理」开着时跳过已有星级或已有标记的照片;
-        后面没有照片了就结束本次过片。"""
+        后面没有照片了就结束本次过片(小结页提示本次跳过的张数)。"""
         j = self._idx + 1
+        skipped = 0
         if self.chk_skip.isChecked():
             lst = self._scope_ids
             while j < len(lst) and self._is_done(lst[j]):
                 j += 1
+                skipped += 1
         if j >= len(self._scope_ids):
-            self._finish()
+            self._finish(skipped=skipped)
             return
         self._idx = j
         self._reload()
@@ -640,17 +642,25 @@ class CullDialog(QDialog):
         else:
             self._finish()
 
-    def _finish(self):
-        """结束本次过片: 有改动→大图位置换小结; 没有改动→直接关闭。"""
+    def _finish(self, skipped: int = 0):
+        """结束本次过片: 有改动→大图位置换小结; 没有改动→直接关闭。
+        skipped>0 时在小结文本末尾追加一行说明(本次因「跳过已处理」跳过)。"""
         if not any(self._pick_ops) and not any(self._rating_ops):
             self.reject()
             return
         c = self._counts()
-        self.sum_lab.setText(t(
+        text = t(
             f"本次：保留 {c['a']} · 待定 {c['b']} · 拒绝 {c['c']} · "
             f"打星 {c['d']}",
             f"This session: keep {c['a']} · pending {c['b']} · "
-            f"reject {c['c']} · rated {c['d']}"))
+            f"reject {c['c']} · rated {c['d']}")
+        if skipped > 0:
+            text += "\n" + t(
+                f"（已跳过 {skipped} 张已处理照片：勾了「跳过已处理」，"
+                f"取消勾选可逐张看）",
+                f"({skipped} processed photo(s) skipped: \"Skip processed\" "
+                f"is on; uncheck it to review them one by one)")
+        self.sum_lab.setText(text)
         # 「生成分享卡」= 本次保留与 ★4+ 的照片
         ids = self._share_ids()
         self.sum_share_btn.setEnabled(bool(ids))

@@ -198,12 +198,14 @@ def text_bands_multi(pil, box, rgbs, tol: int = 6, min_pixels: int = 4):
 
 
 def mk_material(path, taken_at="", cn="", displayable=False, eff_code="",
-                photo_id=0):
+                photo_id=0, province="", spot_name="", spot_short=""):
     return {
         "photo_id": int(photo_id), "path": str(path),
         "taken_at": str(taken_at), "eff_code": str(eff_code),
         "cn": str(cn), "en": "", "sci": "",
         "species_displayable": bool(displayable),
+        "province": str(province),
+        "spot_name": str(spot_name), "spot_short": str(spot_short),
     }
 
 
@@ -509,7 +511,8 @@ def run(app, tmp: Path) -> None:
     check(frame.width() == 1080 and frame.height() == 1920,
           f"合成照片帧尺寸 {frame.width()}x{frame.height()} == 1080x1920")
     pil = qimage_to_pil(frame)
-    for y, tag in ((900, "中上"), (1500, "中下")):
+    # 采样行避开 V3 字幕块/局部渐变影响区(其顶部约在 block_top-200)
+    for y, tag in ((900, "中上"), (1100, "中下")):
         left = pil.getpixel((200, y))
         right = pil.getpixel((880, y))
         check(near(left, (30, 60, 220), 12) and near(right, (220, 40, 40), 12),
@@ -731,6 +734,22 @@ def run(app, tmp: Path) -> None:
               imgs["landscape"], "2026-13-40 08:30:00", "白鹭", True,
               "SP1", 8)) == "白鹭",
           "无效 taken_at 日期不显示(仅鸟种名, 与 _valid_date 同口径)")
+    check(sv.caption_spot_text({
+              "province": "中国·上海", "spot_short": "南汇魔术林",
+              "spot_name": "南汇魔术林湿地"}) == "中国·上海·南汇魔术林"
+          and sv.caption_spot_text({
+              "province": "中国·上海", "spot_name": "南汇魔术林湿地"})
+          == "中国·上海·南汇魔术林湿地"
+          and sv.caption_spot_text({"province": "中国·上海"}) == "中国·上海"
+          and sv.caption_spot_text({"spot_short": "南汇魔术林"})
+          == "南汇魔术林"
+          and sv.caption_spot_text({}) == "",
+          "鸟点行 = 省份·(简称优先/回落名称), 缺谁只给谁, 全缺返回空串")
+    check(sv._caption_metrics("白鹭 · 2026-05-10", "中国·上海·南汇")[3]
+          == 162.0
+          and sv._caption_metrics("白鹭 · 2026-05-10")[3] == 114.0
+          and sv._caption_metrics("", "中国·上海·南汇")[3] == 44.0,
+          "三行块高: 鸟种+日期+鸟点 66+4+44+4+44=162; 两行 114; 仅鸟点 44")
 
     def _photo_rgb(theme_name):
         from PySide6.QtGui import QColor
@@ -742,10 +761,11 @@ def run(app, tmp: Path) -> None:
     cream_dark = _photo_rgb("dark")
     olive_light = (138, 148, 85)
     olive_dark = (168, 179, 110)
-    # V3 文字色阶: 片头 鸟种 12% / 日期 26% 压暗; 照片页日期 18% 压暗
+    # V3 文字色阶: 片头 鸟种 12% / 日期 26% 压暗; 照片页日期 18% / 鸟点 26%
     intro_sp_rgb = tone_rgb(cream, 0.12)
     intro_dt_rgb = tone_rgb(cream, 0.26)
     caption_dt_rgb = tone_rgb(cream, 0.18)
+    caption_spot_rgb = tone_rgb(cream, 0.26)
 
     # ---- 片头 = 封面作品(照片底图 + 柔和遮罩 + 平面标题/鸟种/日期) ----
     intro_calls = []
@@ -932,14 +952,20 @@ def run(app, tmp: Path) -> None:
     comp_dt = sv.FrameComposer(
         [mk_material(imgs["square"], "2026-05-10 08:30:00", "", False)],
         top_species=[])
+    comp_spot = sv.FrameComposer(
+        [mk_material(imgs["square"], "2026-05-10 08:30:00", "白鹭", True,
+                     province="中国·上海", spot_short="南汇魔术林")],
+        top_species=[])
     pil_yes = qimage_to_pil(comp_yes.render_photo(0, 0.0))
     pil_no = qimage_to_pil(comp_no.render_photo(0, 0.0))
     pil_bd = qimage_to_pil(comp_bd.render_photo(0, 0.0))
     pil_dt = qimage_to_pil(comp_dt.render_photo(0, 0.0))
+    pil_spot = qimage_to_pil(comp_spot.render_photo(0, 0.0))
     lay_yes = comp_yes.caption_layout(0)
     lay_no = comp_no.caption_layout(0)
     lay_bd = comp_bd.caption_layout(0)
     lay_dt = comp_dt.caption_layout(0)
+    lay_spot = comp_spot.caption_layout(0)
     olive_yes = count_near(pil_yes, olive_light, 3)
     olive_no = count_near(pil_no, olive_light, 3)
     olive_bd = count_near(pil_bd, olive_light, 3)
@@ -977,6 +1003,33 @@ def run(app, tmp: Path) -> None:
               f"日期({bands_bd[1][2]}px高)")
         check(bands_bd[0][0] < bands_bd[1][0],
               "鸟种名在日期上方(主次有序)")
+    # V3 三行字幕: 鸟种/日期/鸟点都实际画出(各自颜色带), 块高 162 且底≤1600
+    box_spot = _cap_box(lay_spot)
+    spot_bands = text_bands_multi(
+        pil_spot, box_spot, [cream, caption_dt_rgb, caption_spot_rgb], 6, 4)
+    _sx1 = int(sv.CAPTION_TEXT_X) - 2
+    _sx2 = 1080 - int(sv.CAPTION_MARGIN_X)
+    _stop = lay_spot.block_top
+    _sp_row = (max(0, _sx1), int(_stop), _sx2, int(_stop + 66))
+    _dt_row = (max(0, _sx1), int(_stop + 70), _sx2, int(_stop + 114))
+    _st_row = (max(0, _sx1), int(_stop + 118), _sx2, int(_stop + 162))
+    _sp_px = count_near(pil_spot.crop(_sp_row), cream, 6)
+    _dt_px = count_near(pil_spot.crop(_dt_row), caption_dt_rgb, 6)
+    _st_px = count_near(pil_spot.crop(_st_row), caption_spot_rgb, 6)
+    check(lay_spot.spot == "中国·上海·南汇魔术林"
+          and abs(lay_spot.block_h - 162.0) < 1e-6
+          and len(spot_bands) == 3
+          and _sp_px > 400 and _dt_px > 150 and _st_px > 150,
+          f"三行文字(鸟种/日期/鸟点)都画出: 块高={lay_spot.block_h}, "
+          f"行带={spot_bands}, 行内文字像素 鸟种={_sp_px}/日期={_dt_px}/"
+          f"鸟点={_st_px}")
+    caption_zones_v3 = sv.caption_forbidden_rects(tpl, 1080, 1920)
+    check(lay_spot.block_rect is not None
+          and lay_spot.block_rect[3] <= 1600.0
+          and all(not sv._rect_intersects(lay_spot.block_rect, z)
+                  for z in caption_zones_v3),
+          f"三行字幕块底 {lay_spot.block_rect[3]:.2f} <= 1600 "
+          f"(下方遮挡区上沿 1599.36 上方, block={lay_spot.block_rect})")
     # 字幕避开安全区后改用局部渐变: 远离字幕块的区域必须与原图逐像素一致
     top_cut = max(0, int(lay_yes.block_top) - 220)
     bot_cut = min(1920, int(lay_yes.block_rect[3]) + 180)
@@ -1010,7 +1063,8 @@ def run(app, tmp: Path) -> None:
     check(changed_date > 3000,
           f"照片加入日期后字幕区域产生差异(差异像素 {changed_date})")
 
-    # 默认安全区模板下字幕避开四区域; 用仅顶/底模板隔离验证构图感知逻辑
+    # 默认安全区模板下字幕只避让下方两块(bottom_left/bottom);
+    # top/right 仅用于预览叠加层, 不参与字幕避让(避免被推到中上部)
     rect_lp = sv._contain_geometry(1200, 800)
     rect_pt = sv._contain_geometry(800, 1200)
     comp_lp = sv.FrameComposer(
@@ -1023,16 +1077,18 @@ def run(app, tmp: Path) -> None:
     pil_pt = qimage_to_pil(comp_pt.render_photo(0, 0.0))
     lay_lp = comp_lp.caption_layout(0)
     lay_pt = comp_pt.caption_layout(0)
-    zones = tpl.forbidden_rects(1080, 1920)
+    zones = sv.caption_forbidden_rects(tpl, 1080, 1920)
     lp_bands = text_bands_multi(
         pil_lp, _cap_box(lay_lp), [cream, caption_dt_rgb], 6, 4)
     pt_bands = text_bands_multi(
         pil_pt, _cap_box(lay_pt), [cream, caption_dt_rgb], 6, 4)
     check(len(lp_bands) == 2 and len(pt_bands) == 2
           and all(not sv._rect_intersects(lay_lp.block_rect, z) for z in zones)
-          and all(not sv._rect_intersects(lay_pt.block_rect, z) for z in zones),
-          f"默认模板字幕块避开四安全区(横 {lay_lp.block_rect}, "
-          f"竖 {lay_pt.block_rect})")
+          and all(not sv._rect_intersects(lay_pt.block_rect, z) for z in zones)
+          and lay_lp.block_rect[3] <= 1600.0
+          and lay_pt.block_rect[3] <= 1600.0,
+          f"默认模板字幕块避开下方两块遮挡区且底≤1600 "
+          f"(横 {lay_lp.block_rect}, 竖 {lay_pt.block_rect})")
     tb_tpl = sv.make_safe_zone_template(
         "layout_probe_tb",
         {"top": [0.0, 0.0, 1.0, 0.085], "bottom": [0.0, 0.93, 1.0, 1.0]})
@@ -1061,7 +1117,7 @@ def run(app, tmp: Path) -> None:
     comp_pt2.close()
     comp_lp.close()
     comp_pt.close()
-    for c in (comp_yes, comp_no, comp_bd, comp_dt):
+    for c in (comp_yes, comp_no, comp_bd, comp_dt, comp_spot):
         c.close()
     comp.close()
 
@@ -1082,6 +1138,21 @@ def run(app, tmp: Path) -> None:
           and all(0.0 <= r.x1 < r.x2 <= 1.0
                   and 0.0 <= r.y1 < r.y2 <= 1.0 for r in tpl.regions),
           f"安全区四区域(顶部/底部/左下/右侧)坐标合法: {region_keys}")
+    bl_rect = tpl.region("bottom_left").rect(1080, 1920)
+    bt_rect = tpl.region("bottom").rect(1080, 1920)
+    check(tpl.region("bottom_left").normalized()
+          == (0.035, 0.833, 0.74, 0.925)
+          and tpl.region("bottom").normalized() == (0.0, 0.917, 1.0, 1.0)
+          and abs(bl_rect[1] - 1599.36) < 1e-6
+          and abs(bl_rect[3] - 1776.0) < 1e-6
+          and abs(bt_rect[1] - 1760.64) < 1e-6,
+          f"内置模板坐标按实际截图修正: bottom_left y {bl_rect[1]:.2f}"
+          f"→{bl_rect[3]:.0f}, bottom y {bt_rect[1]:.2f}→1920")
+    caption_zones_v3 = sv.caption_forbidden_rects(tpl, 1080, 1920)
+    check(caption_zones_v3 == [bl_rect, bt_rect]
+          and len(tpl.forbidden_rects(1080, 1920)) == 4,
+          f"字幕禁止矩形只取下方两块(bottom_left+bottom); "
+          f"预览叠加层仍用全部四区 (caption={caption_zones_v3})")
     custom = sv.make_safe_zone_template(
         "custom_test",
         {"top": [0.0, 0.0, 1.0, 0.1], "right": [0.8, 0.4, 1.0, 0.8]},
@@ -1141,22 +1212,24 @@ def run(app, tmp: Path) -> None:
     check(sv.subject_protected_rects(giant_box, portrait_rect, 800, 1200)
           == [], "近似整图检测框不当作可靠主体定位")
 
-    # 无主体数据: 默认模板下字幕块必须与四安全区全部无交集
+    # 无主体数据: 默认模板下字幕块必须与下方两块遮挡区无交集且底≤1600
     c_base = sv.FrameComposer([base_mat], top_species=[])
     pil_base = qimage_to_pil(c_base.render_photo(0, 0.0))
     lay_base = c_base.caption_layout(0)
     c_base.close()
-    zones = tpl.forbidden_rects(1080, 1920)
+    zones = sv.caption_forbidden_rects(tpl, 1080, 1920)
     base_bands = text_bands_multi(
         pil_base, _cap_box(lay_base), [cream, caption_dt_rgb], 6, 4)
     check((not lay_base.manual_adjust)
           and lay_base.block_rect is not None
+          and lay_base.block_rect[3] <= 1600.0
           and lay_base.forbidden_rects == tuple(zones)
           and all(not sv._rect_intersects(lay_base.block_rect, z)
                   for z in zones)
           and len(base_bands) == 2,
-          f"字幕块与安全区四区域无交集(block={lay_base.block_rect}, "
-          f"moved={lay_base.moved}, manual={lay_base.manual_adjust})")
+          f"字幕块避开下方两块遮挡区且底≤1600(block="
+          f"{lay_base.block_rect}, moved={lay_base.moved}, "
+          f"manual={lay_base.manual_adjust})")
 
     # 主体框远离字幕/渐变区域(仅顶/底模板隔离安全区影响) → 保持原布局
     top_box = dict(base_mat, box_json=_json.dumps([120, 60, 680, 420]))
@@ -1263,8 +1336,10 @@ def run(app, tmp: Path) -> None:
           f"眼点保护: 字幕避开眼点保护区域且渐变不覆盖(眼点框差异像素 "
           f"{changed_eye}, block={lay_eye.block_rect})")
 
-    # 无合法位置: 默认模板 + 上方大主体框占满可用带 → 标记人工调整
-    plan_manual = sv.build_caption_layout_plan([top_box])
+    # 无合法位置: 默认模板 + 主体框占满中上可用带(下沿 1486,
+    # 距下方遮挡上沿 1599.36 仅 113.36 < 块高 114) → 标记人工调整
+    cover_box = dict(base_mat, box_json=_json.dumps([0, 0, 800, 960]))
+    plan_manual = sv.build_caption_layout_plan([cover_box])
     lay_manual = plan_manual.entry(0)
     check(plan_manual.needs_manual_adjust
           and plan_manual.manual_adjust_indices == [0]
@@ -1273,7 +1348,8 @@ def run(app, tmp: Path) -> None:
                or lay_manual.subject_overlap_area > 0),
           f"无合法字幕位置→标记人工调整(安全区重叠="
           f"{lay_manual.safe_zone_overlap_area:.0f}, 主体重叠="
-          f"{lay_manual.subject_overlap_area:.0f})")
+          f"{lay_manual.subject_overlap_area:.0f}, "
+          f"block={lay_manual.block_rect})")
 
     # ---- 导出前预览: 同合成器 + 共享布局计划 + 平台叠加层/安全区参考 ----
     c_ref = sv.FrameComposer([base_mat], top_species=[])
@@ -1336,7 +1412,7 @@ def run(app, tmp: Path) -> None:
     inner_boxes = {
         "top": (120, 40, 1040, 157),
         "bottom": (120, 1825, 1040, 1914),
-        "bottom_left": (237, 1538, 779, 1756),
+        "bottom_left": (237, 1650, 779, 1756),
         "right": (1035, 894, 1070, 1573),
     }
     inner_changed = []

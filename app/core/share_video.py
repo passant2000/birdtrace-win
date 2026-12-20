@@ -15,9 +15,10 @@
   · 照片 1-5 张单张 2.8s、6-12 张 2.2s、13+ 张 1.8s；片头 1.5s（标题 +
     最多 3 个主要鸟种 + 有有效 taken_at 时显示日期范围）；片尾 1.8s
     （assets/brand/logo.png，缺失用 sharecard._draw_bird_logo 矢量鸟兜底）；
-  · 照片字幕：有可靠鸟种(species_displayable=True)时显示 cn，有有效
-    taken_at 拍摄日期(YYYY-MM-DD)时显示日期，两者都有时以「 · 」连接
-    (如「普通翠鸟 · 2026-05-01」)；两者都无则不画字幕；地点第一版完全不显示。
+  · 照片字幕（V3 三行左下版式）：有可靠鸟种(species_displayable=True)时
+    显示 cn，有有效 taken_at 拍摄日期(YYYY-MM-DD)时显示日期，两者都有时
+    以「 · 」连接(如「普通翠鸟 · 2026-05-01」)；第三行鸟点来自
+    caption_spot_text()（省份·鸟点简称/名称）；三者都无则不画字幕。
 
 编码（严格复用探针实测通过的线程架构）：
   · 独立 QThread + 工作 QObject：QMediaCaptureSession / QMediaRecorder /
@@ -103,15 +104,16 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # 平台安全区配置（可调整/可扩展；内置模板仅为「初始参考」）
 # --------------------------------------------------------------------------
 # 重要声明:
-#   · 内置坐标只是按竖向短视频常见布局给出的「初始参考」示意，**不是任何
-#     平台的官方规范**，也没有经过真机截图验证；实际遮挡必须以真机截图为准。
+#   · 内置坐标是「初始参考」：下方遮挡区坐标按实际截图测得遮挡上沿≈1600
+#     (1080x1920 画布)修正，但**不是任何平台的官方规范**，仍保持
+#     verified=False；实际遮挡变化以真机截图为准。
 #   · 维护者可通过 make_safe_zone_template(...) 自定义顶部/底部/左下/右侧
 #     遮挡区域，或用 load_safe_zone_templates_file(...) 从 JSON 载入模板。
 #   · 安全区坐标是 0..1 归一化比例，换算像素矩形时必须按实际导出画布宽高
 #     计算（见 SafeZoneTemplate.forbidden_rects），不能写死 1080x1920。
-#   · 安全区现在参与成片字幕布局：字幕候选位置同时避开平台 UI 安全区与
-#     鸟体/眼点保护区（只移动字幕，绝不移动/裁切鸟的原始画面）；预览叠加层
-#     与安全区提示仍仅用于预览，不写入成片。
+#   · 成片字幕布局只避让下方两块(bottom_left/bottom)与鸟体/眼点保护区
+#     （见 caption_forbidden_rects；只移动字幕，绝不移动/裁切鸟的原始画面）；
+#     top/right 仍参与预览叠加层/安全区参考线，不写入成片。
 SAFE_ZONE_STATUS_INITIAL = "initial_reference"
 SAFE_ZONE_NOTE = t(
     "初始参考、未经平台验证（非官方规范）",
@@ -238,8 +240,8 @@ def _builtin_safe_zone_templates() -> dict[str, SafeZoneTemplate]:
             DEFAULT_SAFE_ZONE_KEY,
             {
                 "top": (0.0, 0.0, 1.0, 0.085),
-                "bottom": (0.0, 0.93, 1.0, 1.0),
-                "bottom_left": (0.035, 0.775, 0.74, 0.925),
+                "bottom": (0.0, 0.917, 1.0, 1.0),
+                "bottom_left": (0.035, 0.833, 0.74, 0.925),
                 "right": (0.875, 0.44, 1.0, 0.83),
             },
             name=t("初始参考模板", "Initial reference template"),
@@ -281,6 +283,40 @@ def safe_zone_forbidden_rects(template: SafeZoneTemplate | str | None = None,
     """模板 → 实际画布像素禁止矩形（按实际宽高换算归一化坐标）。"""
     return _resolve_safe_zone_template(template).forbidden_rects(
         width, height)
+
+
+# 字幕避让只取「下方遮挡」区域: bottom_left + bottom。
+# top/right 仅用于预览叠加层/安全区参考线——若参与字幕避让会把左下文字块
+# 推到画面中上部(rc.4 的毛病), V3 起明确排除。
+CAPTION_FORBIDDEN_REGION_KEYS = ("bottom_left", "bottom")
+
+
+def caption_forbidden_rects(template: SafeZoneTemplate | str | None = None,
+                            width: int = WIDTH, height: int = HEIGHT
+                            ) -> list[tuple[float, float, float, float]]:
+    """字幕避让用禁止矩形: 只取模板下方两块(bottom_left + bottom)。
+
+    坐标按实际画布宽高换算并裁剪到画布范围; top/right 不参与字幕避让,
+    但仍由 draw_platform_overlay/draw_safe_zone_guide 使用完整四区。
+    """
+    tpl = _resolve_safe_zone_template(template)
+    w = float(width)
+    h = float(height)
+    if w <= 0.0 or h <= 0.0:
+        return []
+    out: list[tuple[float, float, float, float]] = []
+    for key in CAPTION_FORBIDDEN_REGION_KEYS:
+        region = tpl.region(key)
+        if region is None:
+            continue
+        x1, y1, x2, y2 = region.rect(width, height)
+        x1 = max(0.0, min(w, float(x1)))
+        y1 = max(0.0, min(h, float(y1)))
+        x2 = max(0.0, min(w, float(x2)))
+        y2 = max(0.0, min(h, float(y2)))
+        if x2 - x1 > 1e-9 and y2 - y1 > 1e-9:
+            out.append((x1, y1, x2, y2))
+    return out
 
 
 def load_safe_zone_templates_file(path: str | Path) -> dict[str, SafeZoneTemplate]:
@@ -582,6 +618,20 @@ def caption_text(material: dict) -> str:
     return " · ".join(x for x in (species, day) if x)
 
 
+def caption_spot_text(material: dict) -> str:
+    """照片字幕鸟点行: 省份/地区显示名 + 鸟点简称(或名称), 以「·」连接。
+
+    例: province="中国·上海", spot_short="南汇魔术林" →
+    「中国·上海·南汇魔术林」。缺谁就只给谁, 两者都没有返回 ""。
+    """
+    if not material:
+        return ""
+    province = str(material.get("province") or "").strip()
+    spot = (str(material.get("spot_short") or "").strip()
+            or str(material.get("spot_name") or "").strip())
+    return "·".join(x for x in (province, spot) if x)
+
+
 def intro_content(materials: list[dict], top_species: list[dict] | None = None,
                   title: str | None = None) -> dict:
     """片头展示内容(纯数据, 便于验证与复用): 标题/最多3鸟种/日期范围。"""
@@ -756,22 +806,32 @@ CAPTION_ACCENT_W = 6.0
 CAPTION_TEXT_X = CAPTION_MARGIN_X + CAPTION_ACCENT_W + 22.0
 CAPTION_SPECIES_H = 66.0
 CAPTION_DATE_H = 44.0
+CAPTION_SPOT_H = 44.0
 CAPTION_LINE_GAP = 4.0
 CAPTION_SAFE_GAP_PX = 16.0       # 字幕块与禁止区之间的候选留白
 CAPTION_PREFER_GAP_PX = 12.0     # 候选优选时额外偏好留白(非硬约束)
 
 
-def _caption_metrics(text: str) -> tuple[str, str, float]:
-    """字幕文本 → (鸟种名, 日期, 信息块高度)。"""
+def _caption_metrics(text: str, spot: str = "") -> tuple[str, str, str, float]:
+    """字幕文本 + 鸟点行 → (鸟种名, 日期, 鸟点, 信息块高度)。
+
+    三行: 鸟种(66) / 日期(44) / 鸟点(44), 相邻非空行之间 gap=4;
+    三行齐全时 block_h = 66+4+44+4+44 = 162。
+    """
     species, day = _split_caption(text)
+    spot_txt = str(spot or "").strip()
     block_h = 0.0
-    if species:
-        block_h += CAPTION_SPECIES_H
-    if day:
-        block_h += CAPTION_DATE_H
-    if species and day:
-        block_h += CAPTION_LINE_GAP
-    return species, day, block_h
+    has_prev = False
+    for present, line_h in ((bool(species), CAPTION_SPECIES_H),
+                            (bool(day), CAPTION_DATE_H),
+                            (bool(spot_txt), CAPTION_SPOT_H)):
+        if not present:
+            continue
+        if has_prev:
+            block_h += CAPTION_LINE_GAP
+        block_h += line_h
+        has_prev = True
+    return species, day, spot_txt, block_h
 
 
 def _caption_block_rect(top: float, block_h: float,
@@ -923,10 +983,11 @@ class CaptionLayout:
     subject_rects: tuple[tuple[float, float, float, float], ...] = ()
     safe_zone_overlap_area: float = 0.0
     subject_overlap_area: float = 0.0
+    spot: str = ""
 
     @property
     def has_caption(self) -> bool:
-        return bool(self.text) and self.block_rect is not None
+        return bool(self.text or self.spot) and self.block_rect is not None
 
     @property
     def all_forbidden_rects(self) -> tuple[tuple[float, float, float, float], ...]:
@@ -967,17 +1028,19 @@ def compute_caption_layout(
         *,
         forbidden_rects: list[tuple[float, float, float, float]] | None = None,
         width: int = WIDTH,
-        height: int = HEIGHT) -> CaptionLayout:
-    """单张照片字幕布局: 候选同时避开安全区与鸟框/眼点保护区。"""
+        height: int = HEIGHT,
+        spot: str = "") -> CaptionLayout:
+    """单张照片字幕布局: 候选同时避开下方遮挡区与鸟框/眼点保护区。"""
     forbidden = [tuple(float(k) for k in r)  # type: ignore[misc]
                  for r in (forbidden_rects or []) if r is not None]
-    species, day, block_h = _caption_metrics(str(text or ""))
-    if not species and not day:
+    species, day, spot_txt, block_h = _caption_metrics(
+        str(text or ""), str(spot or ""))
+    if not species and not day and not spot_txt:
         return CaptionLayout(
             photo_index=int(photo_index), text="", species="", day="",
             block_h=0.0, block_top=0.0, block_rect=None, default_top=0.0,
             moved=False, moved_up=False, manual_adjust=False,
-            forbidden_rects=tuple(forbidden), subject_rects=())
+            forbidden_rects=tuple(forbidden), subject_rects=(), spot="")
     default_top, fg_bottom, band_h = _default_caption_top(
         block_h, photo_rect, height)
     subject = [tuple(float(k) for k in r)  # type: ignore[misc]
@@ -998,7 +1061,8 @@ def compute_caption_layout(
         forbidden_rects=tuple(forbidden),
         subject_rects=tuple(subject),
         safe_zone_overlap_area=float(safe_ov),
-        subject_overlap_area=float(subj_ov))
+        subject_overlap_area=float(subj_ov),
+        spot=spot_txt)
 
 
 def _photo_transposed_size(path: str | Path) -> tuple[int, int]:
@@ -1034,14 +1098,15 @@ def build_caption_layout_plan(
     字幕位置与成片完全一致（不各算一次）。
     """
     tpl = _resolve_safe_zone_template(template)
-    forbidden = tpl.forbidden_rects(width, height)
+    forbidden = caption_forbidden_rects(tpl, width, height)
     mats = [dict(m or {}) for m in (materials or [])]
     entries: list[CaptionLayout] = []
     for idx, mat in enumerate(mats):
         text = caption_text(mat)
+        spot = caption_spot_text(mat)
         photo_rect: tuple[int, int, int, int] | None = None
         iw = ih = 0
-        if text:
+        if text or spot:
             path = str(mat.get("path") or "")
             if path and Path(path).is_file():
                 try:
@@ -1052,7 +1117,8 @@ def build_caption_layout_plan(
                     iw = ih = 0
         entries.append(compute_caption_layout(
             idx, mat, text, photo_rect, iw, ih,
-            forbidden_rects=forbidden, width=width, height=height))
+            forbidden_rects=forbidden, width=width, height=height,
+            spot=spot))
     return CaptionLayoutPlan(
         canvas_width=int(width), canvas_height=int(height),
         template_key=tpl.key, template_verified=bool(tpl.verified),
@@ -1380,7 +1446,8 @@ class FrameComposer:
     · theme: "light"(默认, 米白底) / "dark"(深底), 品牌色沿用 sharecard.THEMES;
     · logo_path: 仅测试/覆盖用; None 时用 assets/brand/logo.png, 缺失走矢量鸟;
     · safe_zone_template: 平台安全区模板(默认内置初始参考模板, 未经平台验证);
-      模板转成实际画布像素 forbidden_rects 供字幕避让;
+      模板下方两块(bottom_left+bottom)转成实际画布像素 forbidden_rects
+      供字幕避让 (top/right 仍用于预览叠加层/安全区参考线);
     · layout_plan: 预先计算的共享字幕布局计划(预览与成片共用同一份);
       None 时按需根据素材与模板计算。
     """
@@ -1404,9 +1471,10 @@ class FrameComposer:
         self.timeline = build_timeline(len(self.materials))
         self.safe_zone_template = _resolve_safe_zone_template(
             safe_zone_template)
-        # 安全区模板 → 实际导出画布(1080x1920)像素禁止矩形；不写死模板像素值
-        self.forbidden_rects = self.safe_zone_template.forbidden_rects(
-            WIDTH, HEIGHT)
+        # 字幕避让仅取下方两块遮挡区 → 实际导出画布(1080x1920)像素矩形；
+        # top/right 不参与字幕避让(避免把左下文字块推到中上部)
+        self.forbidden_rects = caption_forbidden_rects(
+            self.safe_zone_template, WIDTH, HEIGHT)
         self.layout_plan = layout_plan
 
         self._cache: "OrderedDict[int, QImage]" = OrderedDict()
@@ -1474,15 +1542,17 @@ class FrameComposer:
             raise IndexError(f"照片序号超界: {idx}")  # i18n:ok
         mat = self.materials[idx]
         text = caption_text(mat)
+        spot = caption_spot_text(mat)
         entry: CaptionLayout | None = None
         if self.layout_plan is not None:
             planned = self.layout_plan.entry(idx)
-            if planned is not None and planned.text == text:
+            if planned is not None and planned.text == text \
+                    and planned.spot == spot:
                 entry = planned
         if entry is None:
             photo_rect = self._rects.get(idx)
             iw, ih = self._sizes.get(idx, (0, 0))
-            if text and photo_rect is None:
+            if (text or spot) and photo_rect is None:
                 # 确保已解码取得 contain 几何(调用方通常已调用 _base_for)
                 self._base_for(idx)
                 photo_rect = self._rects.get(idx)
@@ -1490,25 +1560,28 @@ class FrameComposer:
             entry = compute_caption_layout(
                 idx, mat, text, photo_rect, iw, ih,
                 forbidden_rects=self.forbidden_rects,
-                width=WIDTH, height=HEIGHT)
+                width=WIDTH, height=HEIGHT, spot=spot)
         self._layouts[idx] = entry
         return entry
 
     def _draw_caption(self, p: QPainter, layout: CaptionLayout) -> None:
-        """照片页轻量信息排版: 构图感知的软渐变 + 左下两级轻文字。
+        """照片页轻量信息排版: 构图感知的软渐变 + 左下三行轻文字。
 
-        · 鸟种 48px(600)、日期 30px(400) 低对比次级色, 橄榄细竖条呼应品牌;
-        · 字幕位置来自 CaptionLayout: 同时避开平台 UI 安全区与鸟体/眼点
-          保护区; 无合法位置时已标记 manual_adjust 由上层提示人工调整;
-          任何情况下都不移动/裁切鸟的原始画面;
+        · 鸟种 48px(600)、日期 30px(400)、鸟点 30px(400) 低对比次级色,
+          行间 gap 4, 橄榄细竖条呼应品牌(底端随最后一行);
+        · 字幕位置来自 CaptionLayout: 避开下方平台遮挡区(bottom_left/bottom)
+          与鸟体/眼点保护区; 无合法位置时已标记 manual_adjust 由上层提示
+          人工调整; 任何情况下都不移动/裁切鸟的原始画面;
         · 深色渐变锚定在信息块周围并平滑收边, 保留原色;
-        · 数据仍来自 caption_text(): species 与 date 都为空时不画。
+        · 数据: species/date 来自 caption_text(), spot 来自
+          caption_spot_text(); 三行都为空时不画。
         """
         if not layout.has_caption:
             return
-        species, day = layout.species, layout.day
+        species, day, spot = layout.species, layout.day, layout.spot
         cream = _on_photo_text_color(self.theme_name, self.theme)
         date_color = _tone_color(cream, 0.18)
+        spot_color = _tone_color(cream, 0.26)
         accent = QColor(self.theme["pinyin"])
         margin_x = CAPTION_MARGIN_X
         accent_w = CAPTION_ACCENT_W
@@ -1516,6 +1589,7 @@ class FrameComposer:
         max_w = float(WIDTH) - text_x - margin_x
         sp_h = CAPTION_SPECIES_H
         date_h = CAPTION_DATE_H
+        spot_h = CAPTION_SPOT_H
         gap = CAPTION_LINE_GAP
         block_h = layout.block_h
         block_top = layout.block_top
@@ -1554,22 +1628,30 @@ class FrameComposer:
         y_cursor = block_top
         species_rect: QRectF | None = None
         date_rect: QRectF | None = None
+        spot_rect: QRectF | None = None
         if species:
             species_rect = QRectF(text_x, y_cursor, max_w, sp_h)
-            y_cursor += sp_h + (gap if day else 0.0)
+            y_cursor += sp_h + gap
         if day:
             date_rect = QRectF(text_x, y_cursor, max_w, date_h)
+            y_cursor += date_h + gap
+        if spot:
+            spot_rect = QRectF(text_x, y_cursor, max_w, spot_h)
 
         # 橄榄竖向饰条(与片头饰条/片尾收尾线同一品牌语言, 更细更轻)
-        if species_rect is not None and date_rect is not None:
+        # 底端随最后一行(鸟种/日期/鸟点)更新
+        first_rect = species_rect or date_rect or spot_rect
+        last_rect = spot_rect or date_rect or species_rect
+        if species_rect is not None and (date_rect is not None
+                                         or spot_rect is not None):
             bar_top = species_rect.top() + 8.0
-            bar_bottom = date_rect.bottom() - 8.0
+            bar_bottom = last_rect.bottom() - 8.0
         elif species_rect is not None:
             bar_top = species_rect.top() + 10.0
             bar_bottom = species_rect.bottom() - 10.0
         else:
-            bar_top = date_rect.top() + 6.0
-            bar_bottom = date_rect.bottom() - 6.0
+            bar_top = first_rect.top() + 6.0
+            bar_bottom = last_rect.bottom() - 6.0
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(accent)
         p.drawRoundedRect(QRectF(margin_x, bar_top, accent_w,
@@ -1598,12 +1680,24 @@ class FrameComposer:
                 p, date_rect,
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 disp, date_color, shadow_alpha=45, offset=(1.0, 1.5))
+        if spot_rect is not None:
+            p.setFont(_font(30, 400))
+            fm = p.fontMetrics()
+            disp = spot
+            if fm.horizontalAdvance(disp) > max_w:
+                disp = fm.elidedText(
+                    disp, Qt.TextElideMode.ElideRight, int(max_w))
+            _draw_text_shadowed(
+                p, spot_rect,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                disp, spot_color, shadow_alpha=45, offset=(1.0, 1.5))
 
     def render_photo(self, photo_index: int, progress: float) -> QImage:
         """渲染一张照片在给定原始进度(0..1)下的整帧(1080x1920)。
 
         缩放以画面中心为锚点(1.0→1.02, ease-in-out); 字幕画在缩放之后
-        (不随缩放变形/裁切), 内容为可靠鸟种名 + 有效拍摄日期, 都没有时不画。
+        (不随缩放变形/裁切), 内容为可靠鸟种名 + 有效拍摄日期 + 鸟点,
+        三者都没有时不画。
         """
         idx = int(photo_index)
         if idx < 0 or idx >= len(self.materials):
