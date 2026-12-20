@@ -390,30 +390,67 @@ check(page.sel_bar.isVisible() and page.auto_rerate_btn.isEnabled()
       and not page.done_btn.isEnabled(),
       "完成后: 批量按钮仍可用(不依赖_select_mode), 改选区控件禁用")
 
-# 用户取消批量操作 → 保留选区
-_orig_question = QMessageBox.question
+def _answer_rerate_dialog(yes: bool):
+    """自动回答「重新自动评星」确认框: yes→继续重算, no→取消。
+    兼容 QMessageBox.question 与自定义 QMessageBox（去补算…/继续重算/取消）。"""
+    saved = (QMessageBox.question, QMessageBox.exec, QMessageBox.clickedButton)
+
+    def _fake_exec(box, *a, **k):
+        btn = None
+        for b in box.buttons():
+            txt = b.text() or ""
+            if yes and ("继续" in txt or "Re-score" in txt):
+                btn = b
+                break
+            if (not yes) and box.buttonRole(b) == QMessageBox.RejectRole:
+                btn = b
+                break
+        box._vt_clicked = btn
+        return 0
+
+    def _fake_clicked(box):
+        return getattr(box, "_vt_clicked", None)
+
+    QMessageBox.question = staticmethod(
+        lambda *a, **k: QMessageBox.Yes if yes else QMessageBox.No)
+    QMessageBox.exec = _fake_exec
+    QMessageBox.clickedButton = _fake_clicked
+    return saved
+
+
+def _restore_rerate_dialog(saved):
+    (QMessageBox.question, QMessageBox.exec,
+     QMessageBox.clickedButton) = saved
+
+
+# 用户取消批量操作 → 保留选区（缺指标 → 自定义确认框只有 去补算…/取消）
+_ans = _answer_rerate_dialog(False)
 try:
-    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.No)
     page._batch_rerate_auto_rating()
 finally:
-    QMessageBox.question = _orig_question
+    _restore_rerate_dialog(_ans)
 settle(200)
 check(page._selected == set(_pick) and page._sel_state() == "completed"
       and page.auto_rerate_btn.isEnabled(),
       "取消批量操作: 保留选区/仍为已完成态/批量按钮仍可用")
 
-# 批量操作失败 → 保留选区允许重试
+# 批量操作失败 → 保留选区允许重试（先给指标: 让预览有「继续重算」可点）
+for pid in _pick:
+    lib.conn.execute(
+        "UPDATE photos SET head_sharpness=500, crop_aesthetic=6.0, "
+        "eye_vis=0.9, beak_vis=0.9 WHERE id=?", (pid,))
+lib.conn.commit()
 _orig_rerate = lib.rerate_auto_rating
 lib.rerate_auto_rating = lambda ids: (_ for _ in ()).throw(
     RuntimeError("synthetic failure"))
 _fail_hints = []
 NotifyPopup.show = staticmethod(
     lambda parent, text, **kw: _fail_hints.append(text))
+_ans = _answer_rerate_dialog(True)
 try:
-    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
     page._batch_rerate_auto_rating()
 finally:
-    QMessageBox.question = _orig_question
+    _restore_rerate_dialog(_ans)
     lib.rerate_auto_rating = _orig_rerate
     NotifyPopup.show = staticmethod(_orig_np_show)
 settle(200)
@@ -427,11 +464,11 @@ for pid in _pick:
         "UPDATE photos SET head_sharpness=500, crop_aesthetic=6.0, "
         "eye_vis=0.9, beak_vis=0.9 WHERE id=?", (pid,))
 lib.conn.commit()
+_ans = _answer_rerate_dialog(True)
 try:
-    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
     page._batch_rerate_auto_rating()
 finally:
-    QMessageBox.question = _orig_question
+    _restore_rerate_dialog(_ans)
 settle(350)
 check(not page._selected and not page._select_mode
       and page._sel_state() == "browse",
