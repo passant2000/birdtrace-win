@@ -64,9 +64,11 @@ manual sharing sends content only when you initiate it — see
   不在库里的照片用**临时识别**页直接识别（多鸟/漏检可用「框选识别」
   拖框补识别），不导入。
 - **选片**：过片模式逐张打标记（星级 1–5、保留/待定/拒绝），批量标记、
-  待复核快捷键；星级可**写回照片文件**（XMP/EXIF），也可从照片读入。
-  过片窗口可「自动预选」：与查重取舍共用分组，完全相同的文件留最早导入
-  的一张、画面相似的只建议留一张，先预览再应用，Ctrl+Z 一次撤销整批。
+  待复核快捷键；导入后后台自动给出 1–3★ **建议星**（不覆盖人工星级，
+  查看器/过片/导入小结可「采纳建议」）；星级可**写回照片文件**
+  （XMP/EXIF），也可从照片读入。过片窗口可「自动预选」：与查重取舍共用
+  分组，完全相同的文件留最早导入的一张、画面相似的只建议留一张，先预览
+  再应用，Ctrl+Z 一次撤销整批。
 - **查重取舍**：画面相近的照片成组并排比较，单击选中、空格标「不要」、
   回车留下其余并跳下一组，两张也能择优对比；已取舍的组不再打扰，随时
   回头再改。
@@ -75,6 +77,9 @@ manual sharing sends content only when you initiate it — see
   今年新种 / 年度十八图 / 足迹地图）、鸟点地图。
 - **分享**：单张/批量分享卡（「个人第 N 种鸟」、署名、浅深主题，
   复制或存 PNG）；eBird 兼容的观鸟记录 CSV 导出；视频播放与抽帧。
+- **分享视频**：时间线多选 →「分享卡…」→「生成分享视频」，输出 9:16
+  竖屏（1080×1920、30fps）影集视频：片头、照片页（鸟种 · 日期 · 鸟点
+  字幕）、转场与尾页署名卡；导出前可预览平台叠加层与安全区参考。
 - **静态网站**：一键生成双语展示站（本地输出，或用你自己的 Cloudflare
   凭据「同步到云端」发布）。
 - **年度年鉴**：A4 PDF 导出（浅/深主题、两种封面样式），带进度可取消。
@@ -125,13 +130,11 @@ manual sharing sends content only when you initiate it — see
 
 ## 下载与快速开始
 
-1. 推荐当前公开候选版 **[BirdTrace 1.0.0 RC1](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0-rc.1)**
-   （附件 `BirdTrace-1.0.0-rc2-public-portable-win64.zip`）。RC1 是公开候选版
-   （Pre-release），**不是正式稳定版**；使用前请先备份照片库和数据库（见
-   [RC1 发布说明](packaging/发布说明-1.0.0-rc-公开版.md)）。附件名中的 `rc2`
-   是该构建产物沿用至 RC1 Release 的历史构建标识，ZIP 未改名、未重建。
-   历史测试版本（如 test12、test13）仅供追溯，不是新用户首选。到
-   [Releases](https://github.com/passant2000/birdtrace-win/releases)
+1. 推荐正式版 **[BirdTrace 1.0.0](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0)**
+   （附件 `BirdTrace-1.0.0-portable-win64.zip`）。使用前请先备份照片库和
+   数据库（见 [1.0.0 发布说明](packaging/发布说明-1.0.0-公开版.md)）。
+   历史 RC 与测试版本（如 RC1、test12、test13）仅供追溯，不是新用户首选。
+   到 [Releases](https://github.com/passant2000/birdtrace-win/releases)
    可查看全部版本；下载 portable zip 解压即用——没有安装器，不写注册表。
 2. 系统要求：**Windows 10 / 11，x64**。
 3. 解压到任意**可写**文件夹（例如 `D:\BirdTrace`），别放在 Program Files

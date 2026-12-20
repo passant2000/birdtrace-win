@@ -83,12 +83,14 @@ personal showcase website and a printable yearbook** with one click.
   when several share a frame or the detector misses one.
 - **Culling**: step through photos one at a time with star ratings (1–5)
   and keep/pending/reject marks; batch marking and review-queue shortcuts;
-  star ratings can be **written back to the photo files** (XMP/EXIF), or
-  read in from them. The culling window also offers “Auto preselect”:
-  it shares the grouping and suggestions of Dedup & cull — identical
-  files keep the earliest import, similar photos get one suggested
-  keep — with a preview before anything is applied (one Ctrl+Z undoes
-  the whole batch).
+  after recognition a batch gets 1–3★ **suggested stars** in the background
+  (never overwriting manual ratings; the viewer, culling window and import
+  summary offer “Adopt”); star ratings can be **written back to the photo
+  files** (XMP/EXIF), or read in from them. The culling window also offers
+  “Auto preselect”: it shares the grouping and suggestions of Dedup & cull
+  — identical files keep the earliest import, similar photos get one
+  suggested keep — with a preview before anything is applied (one Ctrl+Z
+  undoes the whole batch).
 - **Dedup & cull**: similar-looking photos side by side, group by group —
   click to select, Space to mark Drop, Enter keeps the rest and moves on;
   a pairwise compare works from two photos; decided groups stay out of
@@ -101,6 +103,11 @@ personal showcase website and a printable yearbook** with one click.
 - **Sharing**: single & batch share cards ("my Nth species", signature,
   light/dark themes — copy or save as PNG); eBird-compatible bird-record
   CSV export; video playback and frame grabbing.
+- **Share video**: timeline multi-select → “Share cards…” → “Generate share
+  video” produces a 9:16 portrait (1080×1920, 30 fps) slideshow video with
+  intro, photo pages (species · date · spot captions), transitions and a
+  credit end card; pre-export preview shows platform overlay and safe-zone
+  guides.
 - **Static site**: generate a bilingual showcase site in one click (local
   output, or publish it via "sync to cloud" with your own Cloudflare
   credentials).
@@ -159,16 +166,13 @@ click.
 
 ## Download & quick start
 
-1. The recommended build is the current public candidate
-   **[BirdTrace 1.0.0 RC1](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0-rc.1)**
-   (asset `BirdTrace-1.0.0-rc2-public-portable-win64.zip`). RC1 is a
-   **pre-release candidate, not a formal stable release**; back up your
-   photo library and database before use (see the
-   [RC1 release notes](packaging/发布说明-1.0.0-rc-公开版.md)). The `rc2`
-   in the asset filename is the historical build identifier retained for
-   the RC1 Release; the ZIP was not renamed or rebuilt. Historical test
-   builds (such as test12 and test13) are for traceability only and are
-   not the first choice for new users. See
+1. The recommended build is the stable release
+   **[BirdTrace 1.0.0](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0)**
+   (asset `BirdTrace-1.0.0-portable-win64.zip`). Back up your photo
+   library and database before use (see the
+   [1.0.0 release notes](packaging/发布说明-1.0.0-公开版.md)). Historical RC
+   and test builds (such as RC1, test12 and test13) are for traceability
+   only and are not the first choice for new users. See
    [Releases](https://github.com/passant2000/birdtrace-win/releases) for
    all versions; download the portable zip and unzip — no installer, no
    registry entries.
