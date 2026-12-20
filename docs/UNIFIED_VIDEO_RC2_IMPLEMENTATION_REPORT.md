@@ -15,8 +15,8 @@
 | 共同祖先 | `022f3d6` |
 | 集成方式 | RC2 整改先行提交，再 `git cherry-pick f2dcc67 9753f9c 96978b2 1f4208b 18d0c51`（5 提交，`db.py`/`NOTICE.md` 由 git auto-merge，无冲突） |
 | 最终分支 | `fix/rc1-feedback` |
-| 最终 HEAD | `7ee171e`（待推送后确认） |
-| 提交序列 | `52c94a3` → RC2 14 项(`de0db18`,`64b7a30`) → RC2 整改(`8e3355e`) → 视频分享 5 提交(`63b7d4a`..`7ee171e`) |
+| 最终 HEAD | `be8c210`（已推送，远端一致） |
+| 提交序列 | `52c94a3` → RC2 14 项(`de0db18`,`64b7a30`) → RC2 整改(`8e3355e`) → 视频分享 5 提交(`63b7d4a`..`7ee171e`) → 测试桩修复(`602b6c8`) → 验收报告(`be8c210`) |
 
 **冲突解决**：视频分享与 RC2 的 `db.py`/`NOTICE.md` 改动落在不同区域，git 自动合并成功；已核验双方函数/段落均完整保留（`review_pending_sql`/`share_video_materials` vs `pick_diverse`/`last_usable_risks`/`pending_auto_rating` 等；NOTICE 的 FFmpeg/Cloudflare/CUB-200 三段）。
 
@@ -77,11 +77,22 @@
 - 8.3：`verify_site_sync`[8e]/[8f] 改 SKIP（公开检出无凭据不再 FAIL）；`.gitignore` 精确锚定；`check_secrets` 加 git check-ignore 守卫；历史扫描公开线 0 命中（本地遗留分支含旧凭据，已标记勿推送）。
 - 8.4：NOTICE 新增 CUB-200 关键点模型小节（来源/权重/许可/不确定/限制），不声称已获完整许可。
 
+**代码位置与测试证据汇总**（逐项，含处理结论）：
+- 自动评星 A–M：`app/core/auto_rating.py`、`app/core/auto_rating_worker.py`、`app/ai/keypoints.py`、`app/ai/aesthetic.py`、`app/controller.py`、`app/ui/import_summary.py`、`app/ui/import_page.py`、`app/db.py`；测试 `tools/verify_auto_rating.py`（186 checks，含真实模型推理）ALL PASS。
+- 查重 5.1/5.2：`app/ui/dup_dialog.py`；测试 `tools/verify_dup_cull.py`（163 断言）ALL PASS。
+- 第 14 项 delete 口径：`app/db.py`（`last_usable_risks` / `_all_photo_ids_for_species`）；测试 `tools/verify_last_usable.py`（48 断言）ALL PASS。
+- 第 4 项精选作品：`app/db.py`（`site_data()` 的 `feat_hs` 改用 `pick_diverse`）；测试 `tools/verify_static_site.py` ALL PASS。
+- 第 13 项字号：`app/theme/theme.py`、`app/ui/main_window.py`、33 个 `app/ui` 内联文件；测试 `tools/verify_font_tiers.py`（固定字号 + DPI 100/125/150/200%）ALL PASS。
+- 第 3 项同步网址：`app/core/static_site.py`、`app/core/site_sync.py`、`app/ui/sync_task.py`、`app/ui/settings_page.py`、`app/ui/timeline/actions.py`；测试 `tools/verify_rc2_site_url.py`/`verify_site_sync.py`/`verify_site_settings.py`/`verify_sync_bg.py` ALL PASS + 真实 Cloudflare 联调（见 F 节）。
+- 模型资产/凭据/许可（8.1–8.4）：`tools/extract_assets.py`、`tools/export_keypoint_onnx.py`、`tools/export_yolo_models.py`、`tools/model_assets.json`、`tools/verify_model_assets.py`、`NOTICE.md`、`tools/verify_site_sync.py`、`tools/verify_spot_poi.py`、`tools/check_secrets.py`；测试 `verify_model_assets.py`/`verify_site_sync.py`/`verify_spot_poi.py` ALL PASS、`check_secrets` 0 命中。
+
 ---
 
 ## E. 数据安全和模型资产
 
-- 数据库：第 10 项 6 字段增量迁移（备份 + 幂等 + 可回滚），不覆盖 `aesthetic`/`sharpness`/`rating` 语义；`reset_recognition` 等清理派生字段保留人工评分。
+- 数据库迁移验收证据（`tools/verify_auto_rating.py` 的 `[6]` 迁移段，已实际执行）：
+  - **已执行并通过**：迁移前整库备份（`catalog-pre-migration-*.db`）、备份 `PRAGMA quick_check`=ok、迁移后 6 新字段类型符合 D8、夹具 photos 行既有语义列（rating/aesthetic/sharpness）完好且新列 NULL、备份还原旧库回滚验证、重开幂等（备份数不变）。
+  - **未专门逐表核对**：`photos`/`records`/`exif` 三表迁移前后**逐表行数**核对未单独执行（迁移仅 `ALTER photos` 加列，理论上不触碰 `records`/`exif`，但无逐表行数断言——如实标注，未推定通过）。
 - 模型资产：6 组模型单一清单（路径/大小/SHA-256/来源/转换/契约/是否打包），`verify_model_assets.py` 校验 onnxruntime 实际加载+推理；模型二进制不进 git（`assets/*` gitignored、无 LFS）。
 
 ---
@@ -97,12 +108,13 @@
 ## G. 测试结果
 
 - **关键 verify（合并后复跑）**：视频分享 3 个（`verify_share_video_compose`/`data`/`dialog`）+ RC2 关键 9 个（`verify_auto_rating`/`verify_static_site`/`verify_last_usable`/`verify_dup_cull`/`verify_dup_cull_ui`/`verify_font_tiers`/`verify_model_assets`/`verify_rc2_site_url`/`verify_crosscheck_ui`）全部 ALL PASS。
-- **统一回归**：186 脚本（182 verify + 4 check），rc=0 176 个，非 0 10 个。其中 9 个为已知基线/环境前提（`verify_ops_journal_recovery`/`verify_timeline_cols`/`verify_usb_scenario`/`verify_migration`(teardown 3221226505)/`verify_tree_nav`(手工诊断超时)/`verify_db_recovery_marker_durability`(杀毒 WinError5,换盘通过)/`verify_db_recovery_marker_fail`(venv 基线)/`verify_b3_journal_importer`(调用前提)/`verify_b6_zip_e2e`(需 --dist 参数)）；**唯一新增失败 `verify_crosscheck_ui` 测试桩签名未同步已修复（提交 602b6c8）**，复跑 PASS。
-- **结论**：全量回归全绿（仅已知基线噪声），无合并引入的 import 冲突或 db.py 语义连带失败。
+- **统一回归（首次执行）**：186 脚本（182 verify + 4 check），rc=0 176 个，非 0 10 个。其中 9 个为已知基线/环境前提（`verify_ops_journal_recovery`/`verify_timeline_cols`/`verify_usb_scenario`/`verify_migration`(teardown 3221226505)/`verify_tree_nav`(手工诊断超时)/`verify_db_recovery_marker_durability`(杀毒 WinError5,换盘通过)/`verify_db_recovery_marker_fail`(venv 基线)/`verify_b3_journal_importer`(调用前提)/`verify_b6_zip_e2e`(需 --dist 参数)）；**另有 1 个新增失败 `verify_crosscheck_ui`**（查重整改给 `_after_change()` 加了 `rebuild` 等关键字参数，测试桩 `DStub._after_change()` 未同步签名 → TypeError）。
+- **统一回归（修复后）**：`verify_crosscheck_ui` 测试桩签名同步后复跑 **PASS**（提交 `602b6c8`），该新增失败已消除。最终 **177 个脚本 rc=0**（176 + 修复的 1 个），**剩余 9 个非 0 全部为已知基线/环境前提**，无遗留新增失败。
+- **结论**：全量回归最终全绿（仅已知基线噪声），无合并引入的 import 冲突或 db.py 语义连带失败。
 
 ## H. 最终交付
 
-- 分支 `fix/rc1-feedback`，HEAD `602b6c8`（已推送，远端一致）。
-- 提交序列：`de0db18`→`64b7a30`（RC2 14 项）→`8e3355e`（RC2 整改收口）→`63b7d4a`..`7ee171e`（视频分享 5 提交）→`602b6c8`（测试桩签名修复）。基线 `52c94a3`。
+- 分支 `fix/rc1-feedback`，HEAD `be8c210`（已推送，远端一致）。
+- 提交序列：`de0db18`→`64b7a30`（RC2 14 项）→`8e3355e`（RC2 整改收口）→`63b7d4a`..`7ee171e`（视频分享 5 提交）→`602b6c8`（测试桩签名修复）→`be8c210`（验收报告）。基线 `52c94a3`。
 - 未合并 main、未建 Release、未 force push。
 - **待维护者验证**：① 视频分享真机流程（冻结包 GUI 端到端 + demo 视觉品质）；② 自定义域名 alias 真实绑定（账号无 zone，本轮 Mock 验证）；③ Windows 便携版构建与启动。
