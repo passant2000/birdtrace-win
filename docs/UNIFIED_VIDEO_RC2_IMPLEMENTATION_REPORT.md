@@ -15,8 +15,9 @@
 | 共同祖先 | `022f3d6` |
 | 集成方式 | RC2 整改先行提交，再 `git cherry-pick f2dcc67 9753f9c 96978b2 1f4208b 18d0c51`（5 提交，`db.py`/`NOTICE.md` 由 git auto-merge，无冲突） |
 | 最终分支 | `fix/rc1-feedback` |
-| 最终 HEAD | `be8c210`（已推送，远端一致） |
-| 提交序列 | `52c94a3` → RC2 14 项(`de0db18`,`64b7a30`) → RC2 整改(`8e3355e`) → 视频分享 5 提交(`63b7d4a`..`7ee171e`) → 测试桩修复(`602b6c8`) → 验收报告(`be8c210`) |
+| 功能实施节点 | `be8c210`（代码交付 + 原始验收报告） |
+| 当前分支 HEAD | `6161cdc`（本文档修正提交，已推送，远端一致） |
+| 提交序列 | `52c94a3` → RC2 14 项(`de0db18`,`64b7a30`) → RC2 整改(`8e3355e`) → 视频分享 5 提交(`63b7d4a`..`7ee171e`) → 测试桩修复(`602b6c8`) → 验收报告(`be8c210`) → 文档修正(`6161cdc`) |
 
 **冲突解决**：视频分享与 RC2 的 `db.py`/`NOTICE.md` 改动落在不同区域，git 自动合并成功；已核验双方函数/段落均完整保留（`review_pending_sql`/`share_video_materials` vs `pick_diverse`/`last_usable_risks`/`pending_auto_rating` 等；NOTICE 的 FFmpeg/Cloudflare/CUB-200 三段）。
 
@@ -110,11 +111,11 @@
 - **关键 verify（合并后复跑）**：视频分享 3 个（`verify_share_video_compose`/`data`/`dialog`）+ RC2 关键 9 个（`verify_auto_rating`/`verify_static_site`/`verify_last_usable`/`verify_dup_cull`/`verify_dup_cull_ui`/`verify_font_tiers`/`verify_model_assets`/`verify_rc2_site_url`/`verify_crosscheck_ui`）全部 ALL PASS。
 - **统一回归（首次执行）**：186 脚本（182 verify + 4 check），rc=0 176 个，非 0 10 个。其中 9 个为已知基线/环境前提（`verify_ops_journal_recovery`/`verify_timeline_cols`/`verify_usb_scenario`/`verify_migration`(teardown 3221226505)/`verify_tree_nav`(手工诊断超时)/`verify_db_recovery_marker_durability`(杀毒 WinError5,换盘通过)/`verify_db_recovery_marker_fail`(venv 基线)/`verify_b3_journal_importer`(调用前提)/`verify_b6_zip_e2e`(需 --dist 参数)）；**另有 1 个新增失败 `verify_crosscheck_ui`**（查重整改给 `_after_change()` 加了 `rebuild` 等关键字参数，测试桩 `DStub._after_change()` 未同步签名 → TypeError）。
 - **统一回归（修复后）**：`verify_crosscheck_ui` 测试桩签名同步后复跑 **PASS**（提交 `602b6c8`），该新增失败已消除。最终 **177 个脚本 rc=0**（176 + 修复的 1 个），**剩余 9 个非 0 全部为已知基线/环境前提**，无遗留新增失败。
-- **结论**：全量回归最终全绿（仅已知基线噪声），无合并引入的 import 冲突或 db.py 语义连带失败。
+- **结论**：新增失败项 `verify_crosscheck_ui` 单项复跑已通过；按「首次执行结果 + 该项修复结果」统计为 **177 项通过、9 项已知基线/环境前提非零**。**本轮未重新执行全部 186 项**。无合并引入的 import 冲突或 db.py 语义连带失败。
 
 ## H. 最终交付
 
-- 分支 `fix/rc1-feedback`，HEAD `be8c210`（已推送，远端一致）。
-- 提交序列：`de0db18`→`64b7a30`（RC2 14 项）→`8e3355e`（RC2 整改收口）→`63b7d4a`..`7ee171e`（视频分享 5 提交）→`602b6c8`（测试桩签名修复）→`be8c210`（验收报告）。基线 `52c94a3`。
+- 分支 `fix/rc1-feedback`，当前 HEAD `6161cdc`（本文档修正提交，已推送，远端一致）。
+- 提交序列：`de0db18`→`64b7a30`（RC2 14 项）→`8e3355e`（RC2 整改收口）→`63b7d4a`..`7ee171e`（视频分享 5 提交）→`602b6c8`（测试桩签名修复）→`be8c210`（验收报告，功能实施节点）→`6161cdc`（文档修正）。基线 `52c94a3`。
 - 未合并 main、未建 Release、未 force push。
 - **待维护者验证**：① 视频分享真机流程（冻结包 GUI 端到端 + demo 视觉品质）；② 自定义域名 alias 真实绑定（账号无 zone，本轮 Mock 验证）；③ Windows 便携版构建与启动。
