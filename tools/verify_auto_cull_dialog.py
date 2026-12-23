@@ -526,6 +526,53 @@ def run(app, win):
     dlg.done(0)
     app.processEvents()
 
+    # ---------- [1b] R2(C-03) 说明句括号构成(批次1验收修正) ----------
+    print("[1b] C-03 说明句: 括号只写非零项; 都为 0 或未启用范围时不加括号")
+    dlgC = AutoCullDialog(lib, win, ALL_IDS, win)
+    dlgC.show()
+    check(wait_plan(app, dlgC), "C-03 场景: 等待扫描结束")
+    # ① 未启用日期范围: 不加括号(句子= v1.0.0 原句)
+    dlgC._load_rows()
+    app.processEvents()
+    txt = dlgC.desc_lab.text()
+    check("张不动。" in txt and "（其中拍摄日期" not in txt
+          and "（其中无拍摄时间" not in txt,
+          f"①未启用范围: 不加括号 ({txt})")
+    # ② 只有 b(范围覆盖全部拍摄日期; 9 张 exact 组照片无 EXIF 拍摄时间)
+    dlgC.set_date_range("2026-12-01", "2026-12-07", rescan=False)
+    dlgC._load_rows()
+    app.processEvents()
+    txt = dlgC.desc_lab.text()
+    check("（其中无拍摄时间 9 张）" in txt
+          and "（其中拍摄日期在范围外" not in txt,
+          f"②只有 b: 无拍摄时间 9 张 ({txt})")
+    dlgC.done(0)
+    app.processEvents()
+    # ③ 只有 a / ④ 都为 0: 11 张都有 EXIF 拍摄时间的子集
+    dated_ids = [pids[k] for k in ("s1a", "s1b", "s1c", "s2a", "s2b",
+                                   "s2c", "unrec1", "unrec2", "solo1",
+                                   "solo2", "marked")]
+    dlgD = AutoCullDialog(lib, win, dated_ids, win)
+    dlgD.show()
+    check(wait_plan(app, dlgD), "C-03 场景: 子集扫描结束")
+    dlgD.set_date_range("2026-12-06", "2026-12-06", rescan=False)
+    dlgD._load_rows()
+    app.processEvents()
+    txt = dlgD.desc_lab.text()
+    check("（其中拍摄日期在范围外 6 张）" in txt
+          and "（其中无拍摄时间" not in txt,
+          f"③只有 a: 范围外 6 张 ({txt})")
+    # ④ 范围覆盖全部日期 → a=b=0 → 不加括号, 与 v1.0.0 原句相同
+    dlgD.set_date_range("2026-12-01", "2026-12-07", rescan=False)
+    dlgD._load_rows()
+    app.processEvents()
+    txt = dlgD.desc_lab.text()
+    check("张不动。" in txt and "（其中拍摄日期" not in txt
+          and "（其中无拍摄时间" not in txt,
+          f"④a=b=0: 不加括号 ({txt})")
+    dlgD.done(0)
+    app.processEvents()
+
     # ---------- [9a] 重复组场景: 人工修改 + 应用 ----------
     print("[9a] 重复组场景: 人工改保留/不要/不处理(人工取舍最高优先) + 应用")
     dlg = AutoCullDialog(lib, win, ALL_IDS, win)

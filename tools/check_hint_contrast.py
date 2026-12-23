@@ -234,17 +234,12 @@ def brand_exempt(fg: str, bg: str, cvals: dict) -> bool:
 def chrome_exempt(lab, fg: str, bg: str, cvals: dict) -> bool:
     """按选择器×颜色值豁免的非提示文字装饰件(每条都在整改报告里说明):
     · QLabel#SidebarGroup: 侧栏导航分组标题, 规格 10.3 保留 12px LABEL_3;
-    · QLabel#AppSubtitle 压 SIDEBAR: 品牌副标题(装饰), 非"需要阅读的提示";
-    · QLabel#Hint 压 SIDEBAR: 侧栏底部状态条(10.3 侧栏配件), V07-① 后
-      浅色 4.25:1(与 4.5 差 0.25), 属侧栏装饰件;
-    · fg==OLIVE: 橄榄色作文字, 规格划归 B14(批次4, 浅色文字改 #6F7A3E)。"""
+    · fg==OLIVE: 橄榄色作文字, 规格划归 B14(批次4, 浅色文字改 #6F7A3E,
+      届时必须删掉这条)。
+    (AppSubtitle 与侧栏状态条压 SIDEBAR 的两条豁免已删: 二者改用
+     LABEL_2_ON_SIDEBAR 令牌后真实达标 ≥4.5:1, 见 theme.py。)"""
     on = lab.objectName() or ""
     if on == "SidebarGroup" and fg == cvals["LABEL_3"].upper():
-        return True
-    if on == "AppSubtitle" and fg == cvals["LABEL_2"].upper() \
-            and bg == cvals["SIDEBAR"].upper():
-        return True
-    if on == "Hint" and bg == cvals["SIDEBAR"].upper():
         return True
     if fg == cvals["OLIVE"].upper():
         return True

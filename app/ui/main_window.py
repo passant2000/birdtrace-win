@@ -425,7 +425,9 @@ class MainWindow(QMainWindow):
                 b.installEventFilter(self)
 
         self.status_chip = QLabel("")
-        self.status_chip.setObjectName("Hint")
+        # 专属 objectName: 压在侧栏底色上, 用 LABEL_2_ON_SIDEBAR 的 QSS 规则
+        # (theme.py), 浅色 4.7:1 / 深色 6.3:1; controller 只 setText, 不动
+        self.status_chip.setObjectName("StatusChip")
         self.status_chip.setWordWrap(True)
         self.status_chip.setAlignment(Qt.AlignHCenter)
         lay.addWidget(self.status_chip)

@@ -38,6 +38,10 @@ LIGHT = {
     # 6.78, RED_TEXT 浅5.38/深6.10, ON_ACCENT 压三色填充 浅4.99~8.28
     "GREEN_TEXT": "#1E7A34", "ORANGE_TEXT": "#B25000", "RED_TEXT": "#D70015",
     "ON_ACCENT": "#1C1C1E",
+    # 侧栏上的次级文字(规格 10.1 令牌表未覆盖的组合): AppSubtitle 与侧栏
+    # 底部状态条压在 SIDEBAR 上, 用通用 LABEL_2 浅色只有 4.25:1, 专色
+    # #66666B 约 4.7:1 达标; 深色与 LABEL_2 相同(#98989F 压 #161618 约 6.3:1)
+    "LABEL_2_ON_SIDEBAR": "#66666B",
     "OLIVE": "#8A9455",
     "PRIMARY_HOVER": "#0071EB", "PRIMARY_PRESSED": "#0062CC",
     "PRIMARY_DISABLED": "#B8D6FF", "LINK_HOVER": "#0062CC",
@@ -62,6 +66,8 @@ DARK = {
     "PROG_BG": "rgba(255,255,255,30)", "INPUT_FOCUS_BG": "#3A3A3C",
     "GREEN_TEXT": "#30D158", "ORANGE_TEXT": "#FF9F0A", "RED_TEXT": "#FF8A80",
     "ON_ACCENT": "#111113",
+    # 侧栏上的次级文字: 深色与 LABEL_2 同值(压 SIDEBAR #161618 约 6.3:1)
+    "LABEL_2_ON_SIDEBAR": "#98989F",
     "PRIMARY_HOVER": "#2A94FF", "PRIMARY_PRESSED": "#1180E8",
     "PRIMARY_DISABLED": "#274568", "LINK_HOVER": "#6FB2FF",
     "DANGER_BG": "rgba(255,69,58,44)",
@@ -86,6 +92,7 @@ GREEN_TEXT = LIGHT["GREEN_TEXT"]
 ORANGE_TEXT = LIGHT["ORANGE_TEXT"]
 RED_TEXT = LIGHT["RED_TEXT"]
 ON_ACCENT = LIGHT["ON_ACCENT"]
+LABEL_2_ON_SIDEBAR = LIGHT["LABEL_2_ON_SIDEBAR"]
 FILL = LIGHT["FILL"]
 CARD = LIGHT["CARD"]
 HOVER = LIGHT["HOVER"]
@@ -191,7 +198,9 @@ QLabel#AppTitle {{
     color: {c["LABEL"]}; font-size: 20px; font-weight: 700;
     background: transparent; padding: 4px 0 0 0;
 }}
-QLabel#AppSubtitle {{ color: {c["LABEL_2"]}; font-size: 12px; background: transparent; }}
+QLabel#AppSubtitle {{ color: {c["LABEL_2_ON_SIDEBAR"]}; font-size: 12px; background: transparent; }}
+/* 侧栏底部状态条(库内 N 张照片): 同 AppSubtitle, 压 SIDEBAR 要 ≥4.5:1 */
+QLabel#StatusChip {{ color: {c["LABEL_2_ON_SIDEBAR"]}; font-size: 12px; background: transparent; }}
 /* 分组侧栏(UI重设计c2): 组标题小字+分隔线 */
 QLabel#SidebarGroup {{
     color: {c["LABEL_3"]}; font-size: 12px; font-weight: 700;
@@ -443,6 +452,7 @@ def _set_module_colors(c: dict):
         c["BLUE"], c["GREEN"], c["RED"], c["ORANGE"]
     g["GREEN_TEXT"], g["ORANGE_TEXT"], g["RED_TEXT"], g["ON_ACCENT"] = \
         c["GREEN_TEXT"], c["ORANGE_TEXT"], c["RED_TEXT"], c["ON_ACCENT"]
+    g["LABEL_2_ON_SIDEBAR"] = c["LABEL_2_ON_SIDEBAR"]
     g["FILL"], g["CARD"], g["HOVER"], g["PRESSED"] = \
         c["FILL"], c["CARD"], c["HOVER"], c["PRESSED"]
     g["VIEWER_BG"], g["CHIP_BG"], g["CHIP_FG"] = \

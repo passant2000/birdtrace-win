@@ -211,7 +211,7 @@ class _ThumbView(QFrame):
         self.img = QLabel(self)
         self.img.setGeometry(0, 0, self.W, self.H)
         self.img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.img.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;"
+        self.img.setStyleSheet(f"color:{theme.LABEL_2};font-size:11px;"
                                "background:transparent;border:none;")
         self.img.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -800,25 +800,36 @@ class AutoCullDialog(QDialog):
         self._n_marked = sum(1 for r in self._rows.values()
                              if (r.get("pick") or ""))
         self._n_excluded = excluded
-        # R2(C-03): 选了日期范围时, excluded 还包含「范围外」——追加一句,
-        # 让「不动」的张数与构成对得上(a=范围外, b=无拍摄时间, 计数现成)
+        # R2(C-03): 选了日期范围时, excluded 还包含「范围外」——在「不动」
+        # 后面用括号说明构成(a=范围外, b=无拍摄时间, 计数现成; 为 0 的项
+        # 不写, 两项都为 0 或未启用日期范围时不加括号, 句子回到 v1.0.0 原句)
         out_of_range = total - len(self._op_ids) - self._missing_time
-        extra = t(
-            f"；另有拍摄日期在范围外的 {out_of_range} 张、无拍摄时间的 "
-            f"{self._missing_time} 张只作比较参考、不会被修改。",
-            f"; another {out_of_range} outside the date range and "
-            f"{self._missing_time} without a shooting time are comparison "
-            "references only and are never modified.") if range_on else ""
+        if range_on and out_of_range > 0 and self._missing_time > 0:
+            tail = t(
+                f"（其中拍摄日期在范围外 {out_of_range} 张、无拍摄时间 "
+                f"{self._missing_time} 张）。",
+                f" (of which {out_of_range} are outside the date range and "
+                f"{self._missing_time} have no shooting time).")
+        elif range_on and out_of_range > 0:
+            tail = t(
+                f"（其中拍摄日期在范围外 {out_of_range} 张）。",
+                f" (of which {out_of_range} are outside the date range).")
+        elif range_on and self._missing_time > 0:
+            tail = t(
+                f"（其中无拍摄时间 {self._missing_time} 张）。",
+                f" (of which {self._missing_time} have no shooting time).")
+        else:
+            tail = t("。", ".")
         self.desc_lab.setText(t(
             f"本次过片范围 {total} 张：可参与自动预选 {n} 张（其中已评星 "
             f"{self._n_rated} 张、人工已标记 {self._n_marked} 张；星级与"
             f"人工标记不修改），已标「不要」/视频/原图不在本机 {excluded} "
-            "张不动。",
+            "张不动",
             f"{total} photos in this culling range: {n} can take part in "
             f"auto preselect ({self._n_rated} rated, {self._n_marked} "
             f"manually marked; stars and manual marks are not changed); "
-            f"{excluded} rejected/video/offline photo(s) stay untouched.")
-            + extra)
+            f"{excluded} rejected/video/offline photo(s) stay untouched")
+            + tail)
         default_hint = getattr(self, "_hint_default", None)
         if n == 0:
             self.hint_lab.setText(t(
