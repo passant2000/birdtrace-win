@@ -33,3 +33,8 @@ English: key UI screenshots referenced by the UX/UI remediation spec (v1.1), for
 ## 没有入库的
 
 规格附录 B 列出的其余截图（4×65 张基线、860×540 最小窗口、150% 缩放、补拍）体量大，留在编制机本地。
+
+## 补充规格的截图
+
+[补充规格 V1](../UX_UI_SUPPLEMENT_SPEC_V1.md)（云端网站、软件内年度年鉴、年鉴 PDF 导出）引用的 16 张关键图在 `supplement/`，清单见其中的 README。
+English: the 16 screenshots referenced by the supplementary spec (cloud site, in-app yearbook, yearbook PDF export) are in `supplement/`.
