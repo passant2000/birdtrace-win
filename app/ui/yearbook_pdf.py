@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
-"""年度年鉴 PDF 导出(1.0, 2026-11-20 重做; 2026-12-13 WP-P 接记忆+可取消):
-走 app/core/yearbook.py 统一 A4 页面模型——与软件内预览同一套排版规则
-(规范 §3.4), 不再单独维护版式。导出前可选深浅主题与封面样式(两选项均
-记住上次), 中文字体依赖系统字体嵌入(QPdfWriter 自带子集嵌入, verify 断言)。
+"""年度年鉴 PDF 导出(1.0, 2026-11-20 重做; 2026-12-13 WP-P 接记忆+可取消;
+2026-12-23 YS-2/YS-5 整改): 走 app/core/yearbook.py 统一 A4 页面模型——
+与软件内预览同一套排版规则(规范 §3.4), 不再单独维护版式。
+YS-2: 主题/封面选项移到年鉴页工具栏(预览即时生效, 记忆键不变), 导出
+直接用当前设置, 不再弹选项对话框——这里只剩保存路径与进度。
+中文字体依赖系统字体嵌入(QPdfWriter 自带子集嵌入, verify 断言)。
 导出在 QThread 工作对象里渲染(P3): 进度框可取消, 先写临时文件, 全部
-完成才改名到目标——取消不留半截 PDF。"""
+完成才改名到目标——取消不留半截 PDF。改名前做字符映射修正(PD-6)。
+YS-5: 完成对话框提供「打开 PDF」「打开所在文件夹」; 有降级/缺失时
+按 PD-4 追加说明与可展开清单。"""
 from __future__ import annotations
 
 import os
@@ -12,53 +16,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QMarginsF, Qt, QThread, Signal
 from PySide6.QtGui import QGuiApplication, QPageSize, QPainter, QPdfWriter
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog,
-                               QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
+                               QFileDialog, QHBoxLayout, QLabel, QMessageBox,
                                QProgressDialog, QPushButton, QTextEdit,
                                QVBoxLayout)
 
 from ..core import prefs, yearbook as YB
 from ..core.pdf_text_fix import _fix_cmap_radicals
 from ..i18n import t
-
-
-class _Options(QDialog):
-    """导出选项: 主题(浅/深) + 封面样式(A/B); 两项均记住上次(WP-P)。"""
-
-    def __init__(self, lib, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(t("导出年鉴 PDF", "Export yearbook PDF"))
-        m = prefs.recall(lib, "yearbook_pdf")
-        lay = QVBoxLayout(self)
-        form = QFormLayout()
-        self.theme = QComboBox()
-        self.theme.addItem(t("浅色主题", "Light theme"), "light")
-        self.theme.addItem(t("深色主题", "Dark theme"), "dark")
-        if m.get("theme") in ("light", "dark"):
-            i = self.theme.findData(m["theme"])
-            if i >= 0:
-                self.theme.setCurrentIndex(i)
-        self.cover = QComboBox()
-        self.cover.addItem(t("满版照片（推荐）", "Full-bleed photo"), "full")
-        self.cover.addItem(t("上下分栏", "Split cover"), "split")
-        if m.get("cover") in ("full", "split"):
-            i = self.cover.findData(m["cover"])
-            if i >= 0:
-                self.cover.setCurrentIndex(i)
-        form.addRow(t("主题", "Theme"), self.theme)
-        form.addRow(t("封面", "Cover"), self.cover)
-        lay.addLayout(form)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
-
-    def theme_key(self) -> str:
-        return self.theme.currentData()
-
-    def cover_key(self) -> str:
-        return self.cover.currentData()
 
 
 _ACTIVE_PDF_WORKERS: set = set()
@@ -272,14 +237,10 @@ def write_pdf(lib, year: str, path: str, pal=YB.LIGHT, cover: str = "full",
     return doc
 
 
-def export_yearbook_pdf(lib, win, year: str):
-    opts = _Options(lib, win)
-    if opts.exec() != QDialog.Accepted:
-        return
-    theme_key = opts.theme_key()
-    cover = opts.cover_key()
-    prefs.remember(lib, "yearbook_pdf", {"theme": theme_key, "cover": cover})
-    pal = YB.DARK if theme_key == "dark" else YB.LIGHT
+def export_yearbook_pdf(lib, win, year: str, pal=YB.LIGHT,
+                        cover: str = "full"):
+    """YS-2: 主题/封面由调用方(年鉴页工具栏)给定, 不再弹选项对话框;
+    只剩保存路径与进度。pal/cover 的记忆由年鉴页负责(键不变)。"""
     # 起始目录=上次导出文件夹(WP-P), 没有才落主目录
     default_path = str(prefs.last_dir(lib, "yearbook_pdf", Path.home())
                        / f"{t('年鉴-', 'Yearbook-')}{year}.pdf")

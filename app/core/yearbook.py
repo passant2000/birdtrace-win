@@ -294,6 +294,11 @@ class Pg:
         if img is None or img.isNull():
             self.fill(rect, self.pal.card if self.pal.bg != self.pal.card
                       else "#F0F1F4", radius)
+            if res is not None and res.kind == "missing" \
+                    and rect.width() >= self.mm(16):
+                # YS-8: 预览连一张缓存都取不到的占位块, 写明原图不可用
+                self.text(rect, t("原图不可用", "Original unavailable"),
+                          2.6, self.pal.ink3, align=Qt.AlignCenter)
             return False
         dpr = self.dpr
         tw = max(1, int(rect.width() * dpr))
@@ -319,7 +324,7 @@ class Pg:
         else:
             self.p.setClipRect(rect)
         if fit:
-            pad = "#F1F3F5" if self.pal.bg == "#FFFFFF" else "#1E262F"
+            pad = self.pal.card            # YS-6: 垫底色与卡片同色, 消卡内第二层矩形
             self.p.setPen(Qt.NoPen)
             self.p.setBrush(QColor(pad))
             self.p.drawRect(rect)
