@@ -105,7 +105,7 @@ def build_lib(d: Path):
 
 
 def run(app):
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QPoint, QEvent, Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QDialog, QLabel, QWidget
 
@@ -113,6 +113,7 @@ def run(app):
     from app.core import rating_sync
     from app.core.mark_undo import MarkUndo
     from app.db import Library
+    from app import i18n
     from app.ui.cull_dialog import CullDialog
 
     lib, PID = build_lib(LIB_DIR)
@@ -859,6 +860,122 @@ def run(app):
           and d.status_lab.text() == "已撤销：保留（1 张）",
           f"P24 再 Ctrl+Z → 撤销 B 的保留, 当前=B (got {d._cur_id()}, "
           f"{d.status_lab.text()!r})")
+    close_dlg(d)
+
+    # ---------- P24b: 计数行布局(批次2验收修正二) ----------
+    print("[P24b] 计数行: 宽窗口与按钮同行单行右对齐; 窄窗口挪到独立一行"
+          "右对齐单行; 按钮不被挤瘪 (中/英 × 1920/1280/860, en 加 1024)")
+
+    def counter_checks(tag, dlg, own_row):
+        fm = dlg.counter_lab.fontMetrics()
+        adv = fm.horizontalAdvance(dlg.counter_lab.text())
+        check(dlg.counter_lab.height() <= fm.height() + 2
+              and dlg.counter_lab.width() >= adv,
+              f"{tag}: 计数单行不折 (h={dlg.counter_lab.height()} "
+              f"fm_h={fm.height()} w={dlg.counter_lab.width()} adv={adv})")
+        squeezed = [f"{b.text()}:{b.width()}<{b.minimumSizeHint().width()}"
+                    for b in list(dlg.star_btns) + [dlg.star_clear]
+                    + list(dlg.pick_btns.values())
+                    if b.isVisibleTo(dlg)
+                    and b.width() < b.minimumSizeHint().width()]
+        check(not squeezed, f"{tag}: 按钮无挤瘪 (got {squeezed or '无'})")
+        if own_row is True:
+            star_bottom = dlg.star_bar.mapTo(
+                dlg.act_row_w, QPoint(0, dlg.star_bar.height())).y()
+            check(dlg.counter_lab.y() >= star_bottom
+                  and dlg.counter_lab.x() + dlg.counter_lab.width()
+                  <= dlg.act_row_w.width() + 2,
+                  f"{tag}: 计数在独立一行且右对齐 (got y={dlg.counter_lab.y()}, "
+                  f"star_bottom={star_bottom}, "
+                  f"right={dlg.counter_lab.x() + dlg.counter_lab.width()}, "
+                  f"row_w={dlg.act_row_w.width()})")
+        elif own_row is False:
+            star_bottom = dlg.star_bar.mapTo(
+                dlg.act_row_w, QPoint(0, dlg.star_bar.height())).y()
+            check(dlg.counter_lab.y() < star_bottom,
+                  f"{tag}: 计数与按钮同行 (got y={dlg.counter_lab.y()}, "
+                  f"star_bottom={star_bottom})")
+
+    def try_sizes(dlg, tag, sizes):
+        for width, height, own in sizes:
+            dlg.setWindowState(Qt.WindowState.WindowNoState)
+            dlg.resize(width, height)
+            for _ in range(8):
+                app.processEvents()
+                time.sleep(0.02)
+            counter_checks(f"{tag} {width}x{height}", dlg, own)
+
+    reset_states()
+    i18n.set_lang("zh")
+    d = open_dlg()
+    try_sizes(d, "P24b zh", [(1920, 940, False), (1280, 820, False),
+                             (1366, 768, False), (860, 540, True)])
+    close_dlg(d)
+    i18n.set_lang("en")
+    d = open_dlg()
+    try_sizes(d, "P24b en", [(1920, 940, False), (1280, 820, False),
+                             (1024, 600, None), (860, 540, True)])
+    close_dlg(d)
+    i18n.set_lang("zh")
+
+    # ---------- P24c: 占位页陈旧(批次2验收修正二 B) ----------
+    print("[P24c] 占位页: 别处改回未完成 → 切回离开占位页落到第一张未完成; "
+          "仍全部完成 → 留在占位页但继续处理按钮张数刷新")
+    # 全部范围: 占位页 → 别处清掉 C 的保留 → 切回落到 C
+    reset_states(S1)
+    d = open_dlg()
+    check(d._cur_id() is None and d.stack.currentIndex() == 2,
+          "P24c 前置1: 全部完成占位页")
+    lib.set_pick([PID["C"]], "")
+    lib.conn.commit()
+    d._on_reactivate()
+    app.processEvents()
+    check(d._cur_id() == PID["C"] and d.stack.currentIndex() == 0
+          and not d._ended and d.act_row_w.isVisible()
+          and "保留决定 4/5" in d.progress_lab.text()
+          and d.pick_btns["keep"].isChecked() is False,
+          f"P24c 全部范围: 切回离开占位页落到 C (got cur={d._cur_id()}, "
+          f"stack={d.stack.currentIndex()}, ended={d._ended}, "
+          f"prog={d.progress_lab.text()!r})")
+    QTest.keyClick(d, Qt.Key_Right)          # 按 → 正常前进(不再卡死)
+    app.processEvents()
+    check(d._cur_id() == PID["D"], "P24c 全部范围: 按 → 到 D")
+    close_dlg(d)
+    # 全部范围仍全部完成: 留在占位页, 按钮张数按最新数据刷新
+    reset_states(S1)
+    d = open_dlg()
+    check(d.stack.currentIndex() == 2, "P24c 前置2: 占位页")
+    rating_sync.set_rating(lib, [PID["C"]], 3)   # C 评星: 未评星剩余 1→0
+    lib.conn.commit()
+    d._on_reactivate()
+    app.processEvents()
+    cont = {getattr(b, "_cont_scope", None): b.text()
+            for b in d.done_cont_btns}
+    check(d._cur_id() is None and d.stack.currentIndex() == 2
+          and 1 not in cont and cont.get(3) == "继续处理待定 (1)",
+          f"P24c 仍全部完成: 留在占位页, 按钮张数刷新 (got cur={d._cur_id()}, "
+          f"stack={d.stack.currentIndex()}, cont={cont})")
+    close_dlg(d)
+    # 非全部范围: 未决定做完 → 占位页 → 别处清 A → 切回离开占位页
+    reset_states()
+    d = open_dlg()
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_K)
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_X)
+    app.processEvents()
+    d.scope_combo.activated.emit(d.scope_combo.currentIndex())
+    app.processEvents()
+    check(d.stack.currentIndex() == 2 and d._cur_id() is None,
+          "P24c 前置3: 未决定完成页")
+    lib.set_pick([PID["A"]], "")
+    lib.conn.commit()
+    d._on_reactivate()
+    app.processEvents()
+    check(d._cur_id() == PID["A"] and d.stack.currentIndex() == 0,
+          f"P24c 未决定范围: 切回离开占位页落到 A (got cur={d._cur_id()}, "
+          f"stack={d.stack.currentIndex()})")
     close_dlg(d)
 
     # ---------- P23b⑥: 当前张在别处被删除(放最后: 会真删夹具照片) ----------

@@ -200,28 +200,35 @@ class CullDialog(QDialog):
         # 动作行与提示行各自包一个容器, 小结页整体显隐(7.10)。
         self.counter_lab = QLabel("")       # 本次：打星 d · 保留 a · 待定 b · 拒绝 c
         self.counter_lab.setObjectName("Hint")
-        # 允许折行: 1024x600 的英文界面一行放不下 C-13 全文, 不折会被裁。
-        # 不设最小宽——860 宽中文行内的空余只有 ~60px, 任何更大的下限都会
-        # 把「清星」按钮挤瘪; 顺其自然折行(860 下是窄列), 文字完整、
-        # 控件无损、行高自己长出来
+        # 文字在标签内右下对齐: 网格项不带水平对齐才能横向填满伸展列
+        # (一带对齐 Qt 就只给 sizeHint 宽, 计数会被折行), 右对齐交给标签自身
+        self.counter_lab.setAlignment(Qt.AlignmentFlag.AlignRight
+                                      | Qt.AlignmentFlag.AlignVCenter)
+        # 折行仅作极端窄宽度的兜底: 布局用网格, 计数行放得下就与按钮同
+        # 行右对齐单行(_sync_counter_layout), 放不下整体挪到自己的一行
+        # 右对齐, 不挤按钮也不裁字(见 _sync_counter_layout 注释)
         self.counter_lab.setWordWrap(True)
-        act_row = QHBoxLayout()
-        act_row.setSpacing(4)
+        # 网格布局(批次2修正二): 第 0 行 = 各按钮, 第 1 行 = 计数独立行。
+        # 计数放第 0 行末列(该列 stretch=1 吃掉多余宽度, 计数右对齐)或
+        # 第 1 行跨全列右对齐, 由 _sync_counter_layout 按可用宽度切换。
+        from PySide6.QtWidgets import QGridLayout
+        self._act_grid = QGridLayout()
+        self._act_grid.setContentsMargins(0, 0, 0, 0)
+        self._act_grid.setHorizontalSpacing(4)
+        self._act_grid.setVerticalSpacing(2)
         # C-21: 星按钮左侧「星级」12px 小标题, 与「建议星」对称
         star_tag = QLabel(t("星级", "Stars"))
         star_tag.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                "background:transparent;")
-        act_row.addWidget(star_tag)
         # 星条(K2): 5 个 #StarBtn + 清星, 与查看器/对比共用同一构件
-        star_bar, self.star_btns, self.star_clear = make_star_bar(
+        self.star_bar, self.star_btns, self.star_clear = make_star_bar(
             self, self._set_rating)
-        act_row.addWidget(star_bar)
+        star_bar = self.star_bar
         # 建议星(SuperPicky V2, D8): 星级旁灰色, 不写 rating; 采纳只写 1–3★
         self.auto_star_lab = QLabel("")
         self.auto_star_lab.setStyleSheet(
             f"font-size:12px;color:{theme.LABEL_2};"
             "background:transparent;")
-        act_row.addWidget(self.auto_star_lab)
         # 「采纳建议」固定占位(5.4-d): 按钮在固定宽度容器里 setVisible,
         # 出现/消失时右侧的分隔线与三态按钮不横移
         self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
@@ -239,20 +246,18 @@ class CullDialog(QDialog):
         adopt_lay.setContentsMargins(0, 0, 0, 0)
         adopt_lay.addWidget(self.adopt_btn)
         self._sync_adopt_slot()
-        act_row.addWidget(self.adopt_slot)
 
         sep = QFrame()                      # 星级 | 三态 的细分隔线
         sep.setFrameShape(QFrame.Shape.VLine)
         sep.setStyleSheet(f"color:{theme.SEP};background:{theme.SEP};"
                           "max-width:1px;border:none;")
-        act_row.addWidget(sep)
-        act_row.addSpacing(10)
 
         self.pick_btns = {}
-        for k, lab in [("keep", t("保留 (K)", "Keep (K)")),
-                       ("pending", t("待定 (P)", "Pending (P)")),
-                       ("reject", t("拒绝 (X)", "Reject (X)")),
-                       ("", t("清除 (U)", "Clear (U)"))]:
+        pick_labs = [("keep", t("保留 (K)", "Keep (K)")),
+                     ("pending", t("待定 (P)", "Pending (P)")),
+                     ("reject", t("拒绝 (X)", "Reject (X)")),
+                     ("", t("清除 (U)", "Clear (U)"))]
+        for k, lab in pick_labs:
             b = QPushButton(lab)
             b.setCheckable(bool(k))   # 「清除 (U)」不选中: 不卡高亮(K1)
             b.setAutoDefault(False)
@@ -260,11 +265,22 @@ class CullDialog(QDialog):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, _k=k: self._set_pick(_k))
             self.pick_btns[k] = b
-            act_row.addWidget(b)
-        act_row.addStretch(1)
-        act_row.addWidget(self.counter_lab)
+        # 第 0 行: 9 个控件; 列 5 是分隔线后的 10px 间隔列(空, 设最小宽)
+        self._act_row_items = [star_tag, star_bar, self.auto_star_lab,
+                               self.adopt_slot, sep]
+        self._act_row_items += [self.pick_btns[k] for k, _l in pick_labs]
+        item_cols = (0, 1, 2, 3, 4, 6, 7, 8, 9)
+        for wgt, col in zip(self._act_row_items, item_cols):
+            self._act_grid.addWidget(wgt, 0, col, Qt.AlignmentFlag.AlignVCenter)
+        self._counter_col = 10              # 间隔列之后的伸展列
+        self._act_grid.setColumnMinimumWidth(5, 10)
+        self._act_grid.setColumnStretch(self._counter_col, 1)
+        self._counter_own_row = None
+        self._act_grid.addWidget(self.counter_lab, 0, self._counter_col,
+                                 Qt.AlignmentFlag.AlignRight
+                                 | Qt.AlignmentFlag.AlignVCenter)
         self.act_row_w = QWidget(self)      # 动作行容器(小结页整体隐藏)
-        self.act_row_w.setLayout(act_row)
+        self.act_row_w.setLayout(self._act_grid)
         root.addWidget(self.act_row_w)
 
         # 快捷键提示行 + 状态行(Ctrl+Z 后写「已撤销：…」)
@@ -285,6 +301,58 @@ class CullDialog(QDialog):
         self.hint_row_w = QWidget(self)     # 提示行容器
         self.hint_row_w.setLayout(hint_row)
         root.addWidget(self.hint_row_w)
+
+    def _act_item_width(self, wgt) -> int:
+        """动作行第 0 行各控件的有效占宽(决策用): sizeHint 对两个控件会
+        失真——auto_star_lab 空文本时 hint≈6(有文字后 70+), adopt_slot
+        子按钮隐藏时 hint=0 但按 5.4-d 固定宽恒占位。"""
+        hint = wgt.sizeHint().width()
+        if wgt is self.auto_star_lab:
+            hint = max(hint, self.auto_star_lab.fontMetrics()
+                       .horizontalAdvance(self.auto_star_lab.text()) + 8)
+        if wgt is self.adopt_slot:
+            hint = max(hint, self.adopt_btn.sizeHint().width())
+        return max(hint, wgt.minimumSizeHint().width())
+
+    def _sync_counter_layout(self):
+        """按可用宽度决定「本次：…」计数的位置(A, 批次2验收修正二):
+        · 第 0 行按钮宽度 + 计数单行宽度 ≤ 动作行可用宽度 → 计数留在
+          第 0 行末列(伸展列)右对齐——单行, 与按钮同行;
+        · 放不下 → 计数整体挪到第 1 行跨全列右对齐——仍是单行, 且按钮
+          不被挤瘪(伸展列吃掉多余宽, 各按钮保持自己的 sizeHint)。
+        在 resizeEvent / _sync_counter / 语言与 DPI 变化时重判。
+        可用宽度用 self.width()-32(根布局左右边距 16×2)而不是子控件
+        当前宽度——resizeEvent 阶段子控件还没按新尺寸重排, 拿旧值会在
+        放大窗口时把计数留在独立行。"""
+        grid = getattr(self, "_act_grid", None)
+        if grid is None:
+            return
+        text = self.counter_lab.text()
+        need = (self.counter_lab.fontMetrics().horizontalAdvance(text) + 8
+                if text else 0)
+        row_w = 0
+        for wgt in self._act_row_items:
+            wgt.ensurePolished()   # QSS 内边距影响 sizeHint, 先打磨再量
+            row_w += self._act_item_width(wgt)
+        row_w += 4 * (len(self._act_row_items) + 1) + 10   # 间距 + 间隔列
+        avail = max(self.width() - 32, 10)
+        own_row = row_w + need > avail
+        if own_row != self._counter_own_row:
+            self._act_grid.removeWidget(self.counter_lab)
+            # 只带 AlignVCenter: 横向填满单元格(伸展列/跨全列), 纵向居中;
+            # 带水平对齐会让 Qt 不再横向拉伸, 计数宽度缩回 sizeHint 被折行
+            v = Qt.AlignmentFlag.AlignVCenter
+            if own_row:
+                self._act_grid.addWidget(
+                    self.counter_lab, 1, 0, 1, self._counter_col + 1, v)
+            else:
+                self._act_grid.addWidget(
+                    self.counter_lab, 0, self._counter_col, v)
+            self._counter_own_row = own_row
+
+    def resizeEvent(self, ev):
+        self._sync_counter_layout()
+        super().resizeEvent(ev)
 
     def _build_summary(self) -> QWidget:
         """小结页(R3, 7.10): 标题 + 两行统计(±跳过行) + 「继续处理 X (N)」
@@ -761,6 +829,8 @@ class CullDialog(QDialog):
         show_adopt = is_adoptable_suggestion(ar, photo.get("rating"))
         if btn is not None:
             btn.setVisible(show_adopt)
+        # 建议星文字/采纳建议显隐都会改第 0 行有效占宽, 换行重判一次
+        self._sync_counter_layout()
 
     def _adopt_auto_rating(self):
         """过片窗口采纳本张建议星(1–3★ → rating; 不覆盖人工星)。
@@ -925,6 +995,7 @@ class CullDialog(QDialog):
         elif ev.type() == QEvent.Type.LanguageChange \
                 or ev.type() == QEvent.Type.DevicePixelRatioChange:
             self._sync_adopt_slot()
+            self._sync_counter_layout()   # 文字宽度/字距变了, 换行重判
         super().changeEvent(ev)
 
     def _on_reactivate(self):
@@ -933,6 +1004,11 @@ class CullDialog(QDialog):
         当前张——库里的星级/标记变了, 按钮态要跟上(16.3-9), 但**不重设
         大图**: 用户放大看图切去时间线再切回来, 缩放不该被归 1, 大图也
         不该重新解码。
+
+        占位页(空范围/都已完成)时按新快照重新定位: 范围里已有未完成的
+        照片 → 离开占位页落到第一张未完成(7.5「重新激活 → 否则进入定位
+        规则」); 仍全部完成 → 留在占位页, 「继续处理 X (N)」张数按最新
+        数据重建。小结页(_ended)不抢页面, 只刷进度与张数。
 
         成员重算规则(7.11 场景 11③④/P23②③): 新进范围的按打开顺序并入;
         原成员「不因做完而移出」仍保留——外部只可能把照片做完, 若把做完
@@ -950,12 +1026,20 @@ class CullDialog(QDialog):
             if cur is not None and cur in self._scope_ids:
                 self._idx = self._scope_ids.index(cur)
                 self._refresh_current()
+            elif self._ended:
+                pass                    # 小结页: 不抢页面
             else:
                 self._idx = self._start_index()
-                self._reload()
+                self._reload()          # 占位页按新快照重新定位/刷新
             self._sync_scope_counts()
         else:
-            self._refresh_current()
+            if self._cur_id() is None and not self._ended:
+                # 占位页: 别处可能把照片改回未完成 → 按新快照重新定位;
+                # 仍全部完成时 _reload 会留在占位页并重建继续处理按钮
+                self._idx = self._start_index()
+                self._reload()
+            else:
+                self._refresh_current()
             self._sync_progress()
             self._sync_scope_counts()
 
@@ -1040,6 +1124,7 @@ class CullDialog(QDialog):
             f"拒绝 {c['c']}",
             f"This time: rated {c['d']} · keep {c['a']} · "
             f"pending {c['b']} · reject {c['c']}"))
+        self._sync_counter_layout()   # 文字变了, 同行/换行重新判一次
 
     # ---------- 结束与小结 ----------
     def _esc(self):
