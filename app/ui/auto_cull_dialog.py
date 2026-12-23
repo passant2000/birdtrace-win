@@ -330,9 +330,11 @@ class _AutoCullTile(QFrame):
     def apply_state(self, state: dict, auto_label: str,
                     locked_text: str = ""):
         self.state = dict(state)
+        # V07-③/硬规则3: 角标文字压在亮色填充上用 ON_ACCENT 不用白字
+        # (白字压 GREEN/ORANGE/RED 只有 1.7~3.6:1); 填充色不变
         self.thumb_view.set_badge(state.get("badge") or "",
                                   state.get("badge_bg") or theme.LABEL_3,
-                                  state.get("badge_fg") or "#FFFFFF")
+                                  state.get("badge_fg") or theme.ON_ACCENT)
         self.setStyleSheet(
             f"QFrame#AutoCullTile {{ background:{theme.BG};"
             f" border:{int(state.get('border_w') or 2)}px solid "
@@ -588,7 +590,8 @@ class AutoCullDialog(QDialog):
             "Nothing to apply yet (choose keep/reject/pending below a "
             "thumbnail)."))
         self.empty_lab.setWordWrap(True)
-        self.empty_lab.setStyleSheet(f"color:{theme.ORANGE};"
+        # V07-③(硬规则2): ORANGE 当文字色→ORANGE_TEXT
+        self.empty_lab.setStyleSheet(f"color:{theme.ORANGE_TEXT};"
                                      f"font-size:13px;background:transparent;")
         self.empty_lab.setVisible(False)
         root.addWidget(self.empty_lab)
@@ -797,6 +800,15 @@ class AutoCullDialog(QDialog):
         self._n_marked = sum(1 for r in self._rows.values()
                              if (r.get("pick") or ""))
         self._n_excluded = excluded
+        # R2(C-03): 选了日期范围时, excluded 还包含「范围外」——追加一句,
+        # 让「不动」的张数与构成对得上(a=范围外, b=无拍摄时间, 计数现成)
+        out_of_range = total - len(self._op_ids) - self._missing_time
+        extra = t(
+            f"；另有拍摄日期在范围外的 {out_of_range} 张、无拍摄时间的 "
+            f"{self._missing_time} 张只作比较参考、不会被修改。",
+            f"; another {out_of_range} outside the date range and "
+            f"{self._missing_time} without a shooting time are comparison "
+            "references only and are never modified.") if range_on else ""
         self.desc_lab.setText(t(
             f"本次过片范围 {total} 张：可参与自动预选 {n} 张（其中已评星 "
             f"{self._n_rated} 张、人工已标记 {self._n_marked} 张；星级与"
@@ -805,7 +817,8 @@ class AutoCullDialog(QDialog):
             f"{total} photos in this culling range: {n} can take part in "
             f"auto preselect ({self._n_rated} rated, {self._n_marked} "
             f"manually marked; stars and manual marks are not changed); "
-            f"{excluded} rejected/video/offline photo(s) stay untouched."))
+            f"{excluded} rejected/video/offline photo(s) stay untouched.")
+            + extra)
         default_hint = getattr(self, "_hint_default", None)
         if n == 0:
             self.hint_lab.setText(t(
@@ -1210,7 +1223,7 @@ class AutoCullDialog(QDialog):
             "writable": writable, "locked": not writable,
             "decision": "none", "manual": override is not None,
             "badge": "", "color": theme.LABEL_3,
-            "badge_bg": theme.LABEL_3, "badge_fg": "#FFFFFF",
+            "badge_bg": theme.LABEL_3, "badge_fg": theme.ON_ACCENT,
             "border_w": 2, "locked_text": "",
         }
         if not cand:
@@ -1262,28 +1275,28 @@ class AutoCullDialog(QDialog):
             if override == "keep":
                 state.update(badge=t("人工保留", "Manual keep"),
                              color=theme.GREEN, badge_bg=theme.GREEN,
-                             badge_fg="#FFFFFF", border_w=3)
+                             badge_fg=theme.ON_ACCENT, border_w=3)
             elif override == "reject":
                 state.update(badge=t("人工不要", "Manual reject"),
                              color=theme.RED, badge_bg=theme.RED,
-                             badge_fg="#FFFFFF", border_w=3)
+                             badge_fg=theme.ON_ACCENT, border_w=3)
             elif override == "pending":
                 state.update(badge=t("人工待定", "Manual pending"),
                              color=theme.ORANGE, badge_bg=theme.ORANGE,
-                             badge_fg="#FFFFFF", border_w=3)
+                             badge_fg=theme.ON_ACCENT, border_w=3)
             else:
                 state.update(badge=t("人工不处理", "Manual leave"),
                              color=theme.LABEL_3, badge_bg=theme.LABEL_3,
-                             badge_fg="#FFFFFF", border_w=2)
+                             badge_fg=theme.ON_ACCENT, border_w=2)
             return state
         if suggestion == "keep":
             state.update(badge=t("建议保留", "Keep suggested"),
                          color=theme.GREEN, badge_bg=theme.GREEN,
-                         badge_fg="#FFFFFF", border_w=3)
+                         badge_fg=theme.ON_ACCENT, border_w=3)
         elif suggestion == "reject":
             state.update(badge=t("建议不要", "Reject suggested"),
                          color=theme.RED, badge_bg=theme.RED,
-                         badge_fg="#FFFFFF", border_w=3)
+                         badge_fg=theme.ON_ACCENT, border_w=3)
         elif suggestion == "unrecognized":
             if decision == "pending":
                 txt = t("未识别 · 待定", "Unrecognized · pending")
@@ -1292,12 +1305,12 @@ class AutoCullDialog(QDialog):
             else:
                 txt = t("未识别 · 不处理", "Unrecognized · leave")
             state.update(badge=txt, color=theme.ORANGE,
-                         badge_bg=theme.ORANGE, badge_fg="#FFFFFF",
+                         badge_bg=theme.ORANGE, badge_fg=theme.ON_ACCENT,
                          border_w=2)
         else:
             state.update(badge=t("不处理", "Leave"),
                          color=theme.LABEL_3, badge_bg=theme.LABEL_3,
-                         badge_fg="#FFFFFF", border_w=2)
+                         badge_fg=theme.ON_ACCENT, border_w=2)
         return state
 
     def _auto_label(self, pid: int, suggestion: str) -> str:
@@ -1507,9 +1520,9 @@ class AutoCullDialog(QDialog):
                                f"{head} | Keep: {nm(kp)}"))
             else:
                 lines.append(t(
-                    f"{head}｜建议保留：那张已有星级/标记（不写入）",
-                    f"{head} | Keep: that photo is already rated/"
-                    "marked (not written)"))
+                    f"{head}｜建议保留：那张已有人工保留/待定标记（不写入）",
+                    f"{head} | Keep: that photo already has a manual "
+                    "keep/pending mark (not written)"))
             rej = [p for p in (self._plan["reject"] or {}) if p in id_set]
             if rej:
                 names = t("、", ", ").join(nm(p) for p in rej)

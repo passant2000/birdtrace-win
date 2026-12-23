@@ -675,7 +675,7 @@ class _NewSpeciesGrid(QWidget):
         f = QFont(self.font())
         f.setPixelSize(13)
         p.setFont(f)
-        p.setPen(QColor(theme.LABEL_3))
+        p.setPen(QColor(theme.LABEL_2))
         p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
                    t("今年没有新种", "No new species this year"))
         p.end()

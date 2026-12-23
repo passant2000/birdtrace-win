@@ -31,6 +31,13 @@ LIGHT = {
     "SCROLL": "rgba(0,0,0,58)", "SCROLL_HOVER": "rgba(0,0,0,100)",
     "SEL_BG": "rgba(0,122,255,36)", "CHIP_BG": "#EAF3FF", "CHIP_FG": "#007AFF",
     "PROG_BG": "rgba(0,0,0,28)", "INPUT_FOCUS_BG": "#FFFFFF",
+    # UX/UI整改V07(2026-12-23): GREEN/ORANGE/RED 当文字色时的专用令牌
+    # (原令牌只够填充/描边用, 作小字对比度 2.0 左右); ON_ACCENT=压在
+    # GREEN/ORANGE/RED 填充上的文字色(替代白字, 硬规则3)。对比度实算见
+    # 规格 10.1/5.12 V07: GREEN_TEXT 浅5.40/深6.89, ORANGE_TEXT 浅5.20/深
+    # 6.78, RED_TEXT 浅5.38/深6.10, ON_ACCENT 压三色填充 浅4.99~8.28
+    "GREEN_TEXT": "#1E7A34", "ORANGE_TEXT": "#B25000", "RED_TEXT": "#D70015",
+    "ON_ACCENT": "#1C1C1E",
     "OLIVE": "#8A9455",
     "PRIMARY_HOVER": "#0071EB", "PRIMARY_PRESSED": "#0062CC",
     "PRIMARY_DISABLED": "#B8D6FF", "LINK_HOVER": "#0062CC",
@@ -53,6 +60,8 @@ DARK = {
     "SCROLL": "rgba(255,255,255,58)", "SCROLL_HOVER": "rgba(255,255,255,100)",
     "SEL_BG": "rgba(10,132,255,52)", "CHIP_BG": "#0E2A47", "CHIP_FG": "#6FB2FF",
     "PROG_BG": "rgba(255,255,255,30)", "INPUT_FOCUS_BG": "#3A3A3C",
+    "GREEN_TEXT": "#30D158", "ORANGE_TEXT": "#FF9F0A", "RED_TEXT": "#FF8A80",
+    "ON_ACCENT": "#111113",
     "PRIMARY_HOVER": "#2A94FF", "PRIMARY_PRESSED": "#1180E8",
     "PRIMARY_DISABLED": "#274568", "LINK_HOVER": "#6FB2FF",
     "DANGER_BG": "rgba(255,69,58,44)",
@@ -73,6 +82,10 @@ BLUE = LIGHT["BLUE"]
 GREEN = LIGHT["GREEN"]
 RED = LIGHT["RED"]
 ORANGE = LIGHT["ORANGE"]
+GREEN_TEXT = LIGHT["GREEN_TEXT"]
+ORANGE_TEXT = LIGHT["ORANGE_TEXT"]
+RED_TEXT = LIGHT["RED_TEXT"]
+ON_ACCENT = LIGHT["ON_ACCENT"]
 FILL = LIGHT["FILL"]
 CARD = LIGHT["CARD"]
 HOVER = LIGHT["HOVER"]
@@ -408,7 +421,7 @@ QSlider::handle:horizontal:hover {{ background: {c["HOVER"]}; }}
 /* ---- 文字 ---- */
 QLabel#RowLabel {{ color: {c["LABEL"]}; font-size: 14px; background: transparent; }}
 QLabel#RowValue {{ color: {c["LABEL_2"]}; font-size: 13px; background: transparent; }}
-QLabel#Hint {{ color: {c["LABEL_3"]}; font-size: 12px; background: transparent; }}
+QLabel#Hint {{ color: {c["LABEL_2"]}; font-size: 12px; background: transparent; }}
 QLabel#Badge {{
     color: white; background: {c["ORANGE"]}; border-radius: 9px;
     font-size: 12px; font-weight: 700; padding: 2px 8px;
@@ -428,6 +441,8 @@ def _set_module_colors(c: dict):
     g["OLIVE"] = c["OLIVE"]
     g["BLUE"], g["GREEN"], g["RED"], g["ORANGE"] = \
         c["BLUE"], c["GREEN"], c["RED"], c["ORANGE"]
+    g["GREEN_TEXT"], g["ORANGE_TEXT"], g["RED_TEXT"], g["ON_ACCENT"] = \
+        c["GREEN_TEXT"], c["ORANGE_TEXT"], c["RED_TEXT"], c["ON_ACCENT"]
     g["FILL"], g["CARD"], g["HOVER"], g["PRESSED"] = \
         c["FILL"], c["CARD"], c["HOVER"], c["PRESSED"]
     g["VIEWER_BG"], g["CHIP_BG"], g["CHIP_FG"] = \
@@ -459,11 +474,18 @@ def _apply_palette(app, c: dict):
             (QPalette.ColorRole.HighlightedText, QColor("white")),
             (QPalette.ColorRole.PlaceholderText, QColor(c["LABEL_3"]))):
         p.setColor(role, color)
-    for grp in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive,
-                QPalette.ColorGroup.Disabled):
-        p.setColor(grp, QPalette.ColorRole.Text, QColor(c["LABEL_3"]))
-        p.setColor(grp, QPalette.ColorRole.WindowText, QColor(c["LABEL_3"]))
-        p.setColor(grp, QPalette.ColorRole.ButtonText, QColor(c["LABEL_3"]))
+    # V07(2026-12-23)修: 原先把 Active/Inactive/Disabled 三组的
+    # Text/WindowText/ButtonText 全设成 LABEL_3——没有 QSS 规则兜底的
+    # 普通 QLabel(如「第 1 / 5」「范围」)整片变成 1.98:1 的浅灰。
+    # 现在正文组用 LABEL, 只有 Disabled 组保留 LABEL_3 的禁用态灰
+    # (与全局 QSS 的 :disabled 规则同一档)。
+    for grp in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+        p.setColor(grp, QPalette.ColorRole.Text, QColor(c["LABEL"]))
+        p.setColor(grp, QPalette.ColorRole.WindowText, QColor(c["LABEL"]))
+        p.setColor(grp, QPalette.ColorRole.ButtonText, QColor(c["LABEL"]))
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText,
+                 QPalette.ColorRole.ButtonText):
+        p.setColor(QPalette.ColorGroup.Disabled, role, QColor(c["LABEL_3"]))
     app.setPalette(p)
 
 

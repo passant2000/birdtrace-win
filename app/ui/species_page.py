@@ -175,7 +175,7 @@ class _HeatTable(QFrame):
         sub = QLabel(t("行=地区 · 色块越深=越常见（按清单频率估算）",
                        "Rows = regions · darker = more common "
                        "(from checklist frequency)"))
-        sub.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+        sub.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                           "background:transparent;")
         v.addWidget(sub)
 
@@ -217,15 +217,15 @@ class _HeatTable(QFrame):
         leg = QHBoxLayout()
         leg.setSpacing(8)
         lo = QLabel(t("少", "Less"))
-        lo.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        lo.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
         grad = QLabel()
         grad.setFixedSize(120, 10)
         grad.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
                            "stop:0 #EDF2DF, stop:1 #55631F);border-radius:4px;")
         hi = QLabel(t("多", "More"))
-        hi.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        hi.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
         note = QLabel(t("浅色 = 无记录", "Pale = no records"))
-        note.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        note.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
         leg.addWidget(lo)
         leg.addWidget(grad)
         leg.addWidget(hi)
@@ -234,7 +234,7 @@ class _HeatTable(QFrame):
         if hidden > 0:
             more = QLabel(t(f"另有 {hidden} 个地区有记录",
                             f"+ {hidden} more regions with records"))
-            more.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+            more.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                "background:transparent;")
             leg.addSpacing(14)
             leg.addWidget(more)
@@ -607,7 +607,7 @@ class SpeciesPage(QWidget):
         v.addWidget(meta)
         first = QLabel(t(f"首见 {(sp['first_at'] or '')[:10]}",
                          f"First seen {(sp['first_at'] or '')[:10]}"))
-        first.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
+        first.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
         v.addWidget(first)
         card.setCursor(Qt.PointingHandCursor)
         card.mousePressEvent = lambda e, code=sp["code"]: self._open_detail(code)
@@ -1474,7 +1474,7 @@ class SpeciesPage(QWidget):
                              "No culture stories yet · the culture library "
                              "covers about 965 species"))
             empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f"color:{theme.LABEL_3};font-size:14px;padding:40px;")
+            empty.setStyleSheet(f"color:{theme.LABEL_2};font-size:14px;padding:40px;")
             self.content_lay.addWidget(empty)
             return
         for a in assocs:
@@ -1482,7 +1482,7 @@ class SpeciesPage(QWidget):
                 txt = _icon_text("pushpin", "📌", _html.escape(a["label"]),
                                  theme.OLIVE, 16)
                 if a.get("caveat"):
-                    txt += f"　<span style='color:{theme.LABEL_3}'>{_html.escape(a['caveat'])}</span>"
+                    txt += f"　<span style='color:{theme.LABEL_2}'>{_html.escape(a['caveat'])}</span>"
                 lab = QLabel(txt)
                 lab.setTextFormat(Qt.TextFormat.RichText)
                 lab.setWordWrap(True)
@@ -1529,7 +1529,7 @@ class SpeciesPage(QWidget):
             if foot_bits:
                 foot = QLabel(t("　", "   ").join(foot_bits))
                 foot.setWordWrap(True)
-                foot.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
+                foot.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
                 v.addWidget(foot)
             self.content_lay.addWidget(card)
         self.content_lay.addStretch(1)

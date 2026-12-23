@@ -562,7 +562,9 @@ class FiltersMixin:
             cmb.setCurrentIndex(0)
 
     def _clear_all_filters(self):
-        """「清除全部」(TL5): 全部筛选一起还原为「全部」后刷新一次。"""
+        """「清除全部」(TL5): 全部筛选一起还原为「全部」后刷新一次。
+        R5(2026-12): 「清除全部」必须真的清全部——末尾连鸟种胶囊筛选
+        (_clear_species_filter, 与再点一次胶囊同语义)一起清掉。"""
         combos = (self.rating_filter, self.pick_filter, self.tag_filter,
                   self.col_filter, self.spot_filter, self.conf_filter,
                   self.suggest_filter)
@@ -571,6 +573,7 @@ class FiltersMixin:
             c.setCurrentIndex(0)
             c.blockSignals(False)
         self.refresh(force=True)
+        self._clear_species_filter()
         self._save_filters_state()
 
     # ---------- 筛选记忆(WP-Q1): 六维下拉值跨重启恢复(tl_filters键) ----------

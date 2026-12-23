@@ -437,7 +437,9 @@ class PhotoGridItem(QWidget):
             pr = QPainterPath()
             pr.addRoundedRect(QRectF(s - tw - 6, 6, tw, bh), bh / 2, bh / 2)
             p.drawPath(pr)
-            p.setPen(QColor("white"))
+            # V07-③/硬规则3: 压在亮色填充上的文字用 ON_ACCENT 不用白字
+            # (白字压 ORANGE 只有 2.06:1); 填充色本身不变(硬规则1①只豁免蓝)
+            p.setPen(QColor(theme.ON_ACCENT))
             p.drawText(QRectF(s - tw - 6, 6, tw, bh), Qt.AlignCenter, self.corner)
         if self.stack and self.stack > 1:
             # 连拍封面角标(右下): 叠层小图标 + ×N (0.8-③)

@@ -206,8 +206,9 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         act_h.setContentsMargins(0, 0, 0, 0)
         act_h.setSpacing(8)
         self._chips_active = QLabel()
+        # V07-③(硬规则2): ORANGE 当文字色→ORANGE_TEXT(填充/色点仍用原令牌)
         self._chips_active.setStyleSheet(
-            f"font-size:12px;color:{theme.ORANGE};background:transparent;")
+            f"font-size:12px;color:{theme.ORANGE_TEXT};background:transparent;")
         self._chips_active_clear = QPushButton(t("显示全部", "Show all"))
         self._chips_active_clear.setObjectName("Chip")
         self._chips_active_clear.setCursor(Qt.PointingHandCursor)
@@ -222,7 +223,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         foot_h.setContentsMargins(0, 0, 0, 0)
         foot_h.setSpacing(8)
         self._chips_tip = QLabel()
-        self._chips_tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+        self._chips_tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                       "background:transparent;")
         self._chips_tip.setWordWrap(True)
         self._chips_toggle = QPushButton()
@@ -539,7 +540,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                           "are not at their recorded location (moved, renamed, "
                           "deleted, or the paths belong to another computer)."))
             mt.setWordWrap(True)
-            mt.setStyleSheet(f"font-size:13px;color:{theme.ORANGE};"
+            mt.setStyleSheet(f"font-size:13px;color:{theme.ORANGE_TEXT};"
                              "background:transparent;")
             mh.addWidget(mt, 1)
             rb = QPushButton(t("重新链接…", "Relink…"))
@@ -548,6 +549,47 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             mh.addWidget(rb)
             self._add_content(mb)
         if not data:
+            self._keep_scroll = 0
+            self._tl_sig = self._data_sig()
+            self._grid_items = {}
+            # R5(C-23): 空结果分两种——图库为空(保持原句)与「有照片但当前
+            # 筛选无结果」(给说明+「清除全部」, 不再显示空树)。
+            # 判定: 图库照片数>0 或 有任一筛选生效(_view_narrowed) 即后者。
+            n_total = self.lib.photo_count()
+            if n_total > 0 or self._view_narrowed:
+                card = QFrame()
+                card.setObjectName("Card")
+                cv = QVBoxLayout(card)
+                cv.setContentsMargins(18, 16, 18, 18)
+                cv.setSpacing(8)
+                etitle = QLabel(t("没有符合当前筛选的照片",
+                                  "No photos match the current filters"))
+                etitle.setObjectName("CardTitle")
+                cv.addWidget(etitle)
+                edesc = QLabel(t(
+                    f"图库里有 {n_total} 张照片，当前筛选条件下没有匹配。",
+                    f"The library has {n_total} photos; none match the "
+                    "current filters."))
+                edesc.setWordWrap(True)
+                edesc.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+                                    "background:transparent;")
+                cv.addWidget(edesc)
+                erow = QHBoxLayout()
+                erow.addStretch(1)
+                ebtn = QPushButton(t("清除全部", "Clear all"))
+                ebtn.setCursor(Qt.PointingHandCursor)
+                ebtn.clicked.connect(self._clear_all_filters)
+                erow.addWidget(ebtn)
+                cv.addLayout(erow)
+                self._add_content(card)
+                # 尾部占位(规格10.3: 留白留在底部, 不把卡片拉高填满)
+                self.content_lay.addStretch(1)
+                # 筛选无结果时左侧树不再出现(没有可点的节点); 之后再
+                # refresh 出照片时 _build_tree 会重新 show 新树
+                self._build_tree({})
+                self.tree_nav.setVisible(False)
+                self._rebuild_chips()
+                return
             # 每次新建: 持久QLabel会被refresh的deleteLater删除, 复用会崩
             empty = QLabel(t("还没有照片 · 去「导入」页添加你的第一张鸟类照片吧",
                              "No photos yet · Add your first bird photo on the "
@@ -555,9 +597,6 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
             empty.setAlignment(Qt.AlignCenter)
             empty.setStyleSheet(f"color:{theme.LABEL_2};font-size:15px;padding:60px;")
             self._add_content(empty)
-            self._keep_scroll = 0
-            self._tl_sig = self._data_sig()
-            self._grid_items = {}
             # 全选删除后照片为空: 必须重建树, 否则年月日与张数留在旧状态
             # (2026-11-03用户实测"得重启才刷新")。此前直接return跳过了
             # 函数末尾的_build_tree。

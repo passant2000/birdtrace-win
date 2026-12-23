@@ -340,8 +340,10 @@ class AmapView(QWidget):
         self.placeholder.setAlignment(Qt.AlignCenter)
         from .. import theme
         # 加载占位的配色随主题(旧版写死浅色底, 深色主题下一块亮灰)
+        # V07(硬规则1): 该提示是要读的文字, VIEWER_BG 上 LABEL_2 只有
+        # 4.25:1 → 用 LABEL(规则允许 LABEL/LABEL_2 两档)
         self.placeholder.setStyleSheet(
-            f"color:{theme.LABEL_2};font-size:15px;"
+            f"color:{theme.LABEL};font-size:15px;"
             f"background:{theme.VIEWER_BG};")
         self.web = QWebEngineView(self)
         st = self.web.settings()

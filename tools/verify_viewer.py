@@ -162,9 +162,10 @@ def main():
                     dlg.info.text(), re.S)
     check(bool(row), "信息表存在 AI 美学行")
     if row:
-        # dim=True: 数值单元格带 LABEL_3 弱化色; " / 10</td>" 确保数字在
-        # 火花图标的橙色 span 之外(图标保留 theme.ORANGE)
-        check(f"<td style='color:{theme.LABEL_3}'>" in row.group(0)
+        # dim=True: 数值单元格带弱化色; " / 10</td>" 确保数字在
+        # 火花图标的橙色 span 之外(图标保留 theme.ORANGE)。
+        # V07/K3(2026-12-23): 弱化色 LABEL_3(2.21:1 不可读)→LABEL_2
+        check(f"<td style='color:{theme.LABEL_2}'>" in row.group(0)
               and " / 10</td>" in row.group(0),
               "美学分数值带弱化色 style 且在图标span之外(图标保持橙色)")
 

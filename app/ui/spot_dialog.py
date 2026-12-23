@@ -127,7 +127,7 @@ class SpotSearchList(QWidget):
         v.addWidget(self.listw, 1)
 
         self.status = QLabel("")
-        self.status.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        self.status.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                   "background:transparent;")
         v.addWidget(self.status)
 
@@ -374,7 +374,7 @@ class SpotPickDialog(QDialog):
                        "selecting one creates a spot there. For a precise "
                        "location, use \"Pick on map to create…\"."))
         tip.setWordWrap(True)
-        tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        tip.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
         v.addWidget(tip)
 
         for b in (self.attach_btn, self.detach_btn, self.new_btn, self.map_btn):
@@ -467,7 +467,8 @@ class _SegmentDelegate(QStyledItemDelegate):
             suf_col = (QColor(theme.LABEL) if color_hex == theme.LABEL
                        else QColor(theme.LABEL_2))
         else:
-            suf_col = QColor(color_hex or theme.LABEL_3)
+            # K3(V07): 后缀是要读的状态文字, 回退色 LABEL_2(原 LABEL_3)
+            suf_col = QColor(color_hex or theme.LABEL_2)
 
         avail = text_rect.width()
         flags = (Qt.AlignmentFlag.AlignLeft
@@ -543,7 +544,7 @@ class BatchSpotDialog(QDialog):
         if note:
             tip = QLabel(note)
             tip.setWordWrap(True)
-            tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+            tip.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                               "background:transparent;")
             v.addWidget(tip)
 
@@ -637,7 +638,7 @@ class BatchSpotDialog(QDialog):
                 "its own spot; already mounted photos stay put.")
         tip = QLabel(tip_txt)
         tip.setWordWrap(True)
-        tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;background:transparent;")
+        tip.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
         v.addWidget(tip)
 
         # 应用按钮可用性跟随搜索列表当前项(防误挂: 只有可应用项才点亮)
@@ -658,7 +659,7 @@ class BatchSpotDialog(QDialog):
             "Split by capture time: a new segment starts on a date change or "
             "a gap longer than the chosen interval. Select segments to mount:"))
         desc.setWordWrap(True)
-        desc.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        desc.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                            "background:transparent;")
         v.addWidget(desc)
         row = QHBoxLayout()
@@ -715,10 +716,10 @@ class BatchSpotDialog(QDialog):
                 color = theme.LABEL
             elif kind == "mixed":
                 suffix = t(" · 多个鸟点", " · Multiple spots")
-                color = theme.LABEL_3
+                color = theme.LABEL_2   # K3(V07): 状态后缀是要读的文字
             else:
                 suffix = t(" · 未设置", " · Not set")
-                color = theme.LABEL_3
+                color = theme.LABEL_2   # K3(V07): 状态后缀是要读的文字
             it = QListWidgetItem(base + suffix)
             it.setData(_SEG_BASE_ROLE, base)
             it.setData(_SEG_SUFFIX_ROLE, suffix)

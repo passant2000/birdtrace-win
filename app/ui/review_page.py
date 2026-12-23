@@ -39,7 +39,7 @@ class ReviewPage(QWidget):
         from ..theme.widgets import PageHeader
         self.title = PageHeader(t("待复核", "Pending review"))
         head.addWidget(self.title, 1)
-        tip = QLabel(t("识别没把握的照片在这里确认或纠正, 结果计入成就统计 · "
+        tip = QLabel(t("识别没把握的照片在这里确认或纠正，结果计入成就统计 · "
                        "↑↓ 换行 · 1–9 选候选 · 回车确认",
                        "Confirm or correct photos the recognizer is unsure "
                        "about here; results count toward achievement stats · "
@@ -85,7 +85,9 @@ class ReviewPage(QWidget):
             else:
                 done.setText(t("全部处理完毕 🎉", "All caught up 🎉"))
             done.setAlignment(Qt.AlignCenter)
-            done.setStyleSheet("color:#34C759;font-size:15px;padding:60px;"
+            # V15/V07-③: 空态绿字压亮底只有 1.99:1 → GREEN_TEXT(≥4.84:1);
+            # 图标里的对勾仍是图形, 继续用 GREEN
+            done.setStyleSheet(f"color:{theme.GREEN_TEXT};font-size:15px;padding:60px;"
                                "background:transparent;")
             self.content_lay.addWidget(done)
             self._cur_id = None
@@ -135,12 +137,14 @@ class ReviewPage(QWidget):
         conf = float(item["confidence"] or 0)
         conf_txt = html.escape(t(f"识别把握 {conf * 100:.0f}%",
                                  f"Confidence {conf * 100:.0f}%"))
-        bits = (f"<span style='color:{theme.LABEL_3}'>"
+        # V07/K3: 拍摄时间与「整图推断」是要读的文字→LABEL_2; 识别把握
+        # 是 ORANGE 作文字的小字→ORANGE_TEXT(硬规则2)
+        bits = (f"<span style='color:{theme.LABEL_2}'>"
                 f"{html.escape((item['taken_at'] or '')[:16])}</span>"
-                f"&nbsp;&nbsp;<span style='color:{theme.ORANGE};font-weight:600'>"
+                f"&nbsp;&nbsp;<span style='color:{theme.ORANGE_TEXT};font-weight:600'>"
                 f"{conf_txt}</span>")
         if item["source"] == "whole":
-            bits += (f"&nbsp;&nbsp;<span style='color:{theme.LABEL_3}'>"
+            bits += (f"&nbsp;&nbsp;<span style='color:{theme.LABEL_2}'>"
                      + html.escape(t("整图推断", "Whole-image inference"))
                      + "</span>")
         sub = QLabel(bits)

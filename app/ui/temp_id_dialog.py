@@ -69,7 +69,7 @@ class TempIdDialog(QDialog):
             "Take a screenshot then paste, or choose / drop an image — "
             "JPG/PNG/WebP and camera RAW (ARW/CR2/CR3/NEF/RAF/ORF/RW2/DNG/"
             "PEF/SRW) supported — results are not saved to the library"))
-        self.status.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        self.status.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                   "background:transparent;")
         self.status.setWordWrap(True)
         row.addWidget(self.status, 1)
@@ -80,7 +80,7 @@ class TempIdDialog(QDialog):
         self.preview.setMinimumSize(200, 240)
         self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.preview.setStyleSheet(
-            f"background:{theme.CHIP_BG};border-radius:10px;color:{theme.LABEL_3};")
+            f"background:{theme.CHIP_BG};border-radius:10px;color:{theme.LABEL_2};")
         v.addWidget(self.preview, 1)
 
         self.results = QLabel("")

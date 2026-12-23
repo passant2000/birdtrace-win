@@ -100,7 +100,7 @@ class CullDialog(QDialog):
                                   "font-weight:600;background:transparent;")
         top.addWidget(self.sp_lab)
         self.conf_lab = QLabel("")
-        self.conf_lab.setStyleSheet(f"color:{theme.LABEL_3};font-size:13px;"
+        self.conf_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
                                     "background:transparent;")
         top.addWidget(self.conf_lab)
         top.addStretch(1)
@@ -147,11 +147,15 @@ class CullDialog(QDialog):
         self.btn_auto.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_auto.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_auto.setToolTip(t(
-            "按本批相对排名的配额给没打星、没标记的照片分保留/待定/不要"
-            "(同一姿态的近重复只留最优); 应用后可 Ctrl+Z 一次还原",
-            "Assign keep/pending/reject by in-batch rank quotas to unrated, "
-            "unmarked photos (near-duplicate same-pose shots keep only the "
-            "best); Ctrl+Z undoes the whole batch"))
+            "自动预选只给建议、等你确认：完全相同的文件建议保留最早导入的一张、"
+            "其余标「不要」；画面相似的一组只建议保留一张（星级 → AI 美学 → "
+            "拍摄时间），其余留给你决定。只改选片状态，不动星级；应用后可 "
+            "Ctrl+Z 一次还原",
+            "Auto preselect only suggests — you confirm: identical files keep "
+            "the earliest imported one and mark the rest “Drop”; a "
+            "similar-looking group suggests one keeper (stars → AI "
+            "aesthetic → time) and leaves the rest to you. Only pick "
+            "marks change, never your stars; Ctrl+Z undoes the whole batch"))
         self.btn_auto.clicked.connect(self._auto_preselect)
         ctl.addWidget(self.btn_auto)
         root.addLayout(ctl)
@@ -193,7 +197,7 @@ class CullDialog(QDialog):
         # 建议星(SuperPicky V2, D8): 星级旁灰色, 不写 rating; 采纳只写 1–3★
         self.auto_star_lab = QLabel("")
         self.auto_star_lab.setStyleSheet(
-            f"font-size:12px;color:{theme.LABEL_3};"
+            f"font-size:12px;color:{theme.LABEL_2};"
             "background:transparent;")
         act_row.addWidget(self.auto_star_lab)
         self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))

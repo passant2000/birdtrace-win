@@ -532,7 +532,7 @@ class MigrationMapDialog(QDialog):
         few = QLabel(t("少", "Few"))
         many = QLabel(t("多", "Many"))
         for lb in (few, many):
-            lb.setStyleSheet(f"color:{theme.LABEL_3};background:transparent;")
+            lb.setStyleSheet(f"color:{theme.LABEL_2};background:transparent;")
         self._legend = _Legend()
         lrow.addWidget(few)
         lrow.addWidget(self._legend)
@@ -555,7 +555,7 @@ class MigrationMapDialog(QDialog):
                         "Hue = season · Depth = relative abundance that week · "
                         "Dark outline = year-round range · Modeled seasonal "
                         "population distribution · Data: eBird Status and Trends"))
-        hint.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        hint.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                            "background:transparent;")
         hint.setAlignment(Qt.AlignCenter)
         v.addWidget(hint)
@@ -568,7 +568,7 @@ class MigrationMapDialog(QDialog):
                           "This material uses data from the eBird Status and "
                           "Trends Project at the Cornell Lab of Ornithology, "
                           "eBird.org."))
-        attrib.setStyleSheet(f"color:{theme.LABEL_3};font-size:11px;"
+        attrib.setStyleSheet(f"color:{theme.LABEL_2};font-size:11px;"
                              "background:transparent;")
         attrib.setAlignment(Qt.AlignCenter)
         attrib.setWordWrap(True)
@@ -659,8 +659,8 @@ class MigrationMapDialog(QDialog):
             "offline": t("无法连接迁徙服务(离线或网络不可用)",
                          "Cannot reach the migration service (offline)"),
             "http": t("迁徙服务连接失败", "Failed to reach the migration service"),
-            "sha": t("下载校验失败, 请重试", "Checksum failed, please retry"),
-            "corrupt": t("迁徙数据损坏, 请重试", "Migration data corrupted, please retry"),
+            "sha": t("下载校验失败，请重试", "Checksum failed, please retry"),
+            "corrupt": t("迁徙数据损坏，请重试", "Migration data corrupted, please retry"),
             "not_in_catalog": t(
                 "该鸟种暂无迁徙数据(迁徙图层覆盖约 3000 个常见物种)",
                 "No migration data for this species "

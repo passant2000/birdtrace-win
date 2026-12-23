@@ -102,7 +102,8 @@ class BarChart(QWidget):
         w, h = self.width(), self.height()
         pad_l, pad_b, pad_t = 44, 34, 16
         if not self.series:
-            p.setPen(QColor(theme.LABEL_3))
+            # K3(V07): 空态说明是要读的文字, LABEL_2(原 LABEL_3 太浅)
+            p.setPen(QColor(theme.LABEL_2))
             p.drawText(self.rect(), Qt.AlignCenter, t("暂无数据", "No data yet"))
             p.end()
             return
@@ -277,7 +278,9 @@ class _Badge(QWidget):
             txt = self.unlock_date or t("已达成", "Achieved")
             p.drawText(QRectF(6, 70 + dy, self.width() - 12, 16), Qt.AlignCenter, txt)
         else:
-            p.setPen(QColor(theme.LABEL_3))
+            # K3(V07): 未达成徽章的进度计数是要读的数字→LABEL_2;
+            # 徽章名(上方)保持 LABEL_3 作「未达成」的状态视觉
+            p.setPen(QColor(theme.LABEL_2))
             p.drawText(QRectF(6, 68 + dy, self.width() - 12, 14), Qt.AlignCenter,
                        f"{self.cur} / {self.target}")
             bw = self.width() - 48
@@ -658,7 +661,12 @@ class LifePage(QWidget):
                 bv.addWidget(ybig)
                 ymeta = QLabel(t(f"{ysummary['new']} 新种 · {total} 张",
                                  f"{ysummary['new']} new · {total} photos"))
+                # K3(V07): 此芯片底是 FILL, LABEL_2 压 FILL 只有 4.49:1(浅)/
+                # 3.95:1(深), 达不到硬规则1 的 4.5 —— 可读文字改用 LABEL
+                # (硬规则1 允许 LABEL/LABEL_2 两档), 层级靠 12px 字号区分
                 ymeta.setObjectName("Hint")
+                ymeta.setStyleSheet(f"color:{theme.LABEL};"
+                                    "background:transparent;")
                 bv.addWidget(ymeta)
                 ybtn = QPushButton(t("年鉴 ›", "Yearbook ›"))
                 ybtn.setCursor(Qt.PointingHandCursor)
@@ -1103,7 +1111,7 @@ class LifePage(QWidget):
         h.addWidget(pic)
         mid = QVBoxLayout()
         name = QLabel(f"{sname(li['cn'], li['en'])}  "
-                      f"<span style='color:{theme.LABEL_3};font-style:italic'>"
+                      f"<span style='color:{theme.LABEL_2};font-style:italic'>"
                       f"{_html.escape(li['sci'] or '')}</span>")
         name.setStyleSheet(f"font-size:15px;font-weight:700;color:{theme.LABEL};"
                            "background:transparent;")
@@ -1113,7 +1121,7 @@ class LifePage(QWidget):
         date_txt = (li["first_at"] or "")[:10]
         meta = QLabel()
         meta.setText(
-            (f"<span style='color:{theme.LABEL_3}'>{_html.escape(date_txt)}</span> · "
+            (f"<span style='color:{theme.LABEL_2}'>{_html.escape(date_txt)}</span> · "
              + icons.markup("location", "📍", theme.LABEL_3, 14) + " "
              + _html.escape(place)) if icons.available()
             else f"{date_txt} · 📍{place}")

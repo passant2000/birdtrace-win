@@ -1073,7 +1073,7 @@ class ImportPage(QWidget):
         corner = t("已导入", "Imported") if imported else None
         w.pixmap = pm
         w.corner = corner
-        w.setToolTip(t("已在照片库中, 导入时将自动跳过",
+        w.setToolTip(t("已在照片库中，导入时将自动跳过",
                        "Already in the library; will be skipped during import") if imported else "")
         w.update()
 

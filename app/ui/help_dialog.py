@@ -116,7 +116,7 @@ class HelpDialog(QDialog):
         sv.setContentsMargins(12, 12, 12, 12)
         sv.setSpacing(6)
         cap = QLabel(t("目录", "Contents"))
-        cap.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        cap.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                           "font-weight:700;background:transparent;"
                           "padding:2px 4px;")
         sv.addWidget(cap)
@@ -176,7 +176,7 @@ class HelpDialog(QDialog):
         self._font_lbl = QLabel(f"{self._font_px}px")
         self._font_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._font_lbl.setFixedWidth(40)
-        self._font_lbl.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+        self._font_lbl.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                      "background:transparent;")
         bar.addWidget(self._font_lbl)
         self._btn_inc = QPushButton("A+")
@@ -518,7 +518,7 @@ class HelpDialog(QDialog):
         if footer:
             out.append(
                 f'<div style="border-top:1px solid {theme.SEPARATOR};'
-                f'margin-top:20px;padding-top:10px;color:{theme.LABEL_3};'
+                f'margin-top:20px;padding-top:10px;color:{theme.LABEL_2};'
                 f'font-size:{max(11, font_px - 2)}px;">{footer}</div>')
         return "".join(out)
 

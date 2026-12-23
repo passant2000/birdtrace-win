@@ -380,7 +380,7 @@ class MapPickDialog(QDialog):
         self.search_warn = QLabel()
         self.search_warn.setWordWrap(True)
         self.search_warn.setStyleSheet(
-            f"color:{theme.RED};font-size:12px;background:transparent;")
+            f"color:{theme.RED_TEXT};font-size:12px;background:transparent;")
         self.search_warn.hide()
         self._searcher.failed.connect(self._on_search_failed)
         self._pois: list[dict] = []
@@ -707,7 +707,7 @@ class SpotDetailDialog(QDialog):
         self.chips_lay.addStretch(1)
         tip = QLabel(t("点鸟种只看该种；再点一次恢复全部",
                        "Click a species to filter; click again for all"))
-        tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+        tip.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                           "background:transparent;")
         self.chips_lay.addWidget(tip)
 
@@ -1007,7 +1007,7 @@ class MapPage(QWidget):
 
         self.list_title = QLabel(t("鸟点", "Birding spots"))
         self.list_title.setStyleSheet(f"font-size:13px;font-weight:700;"
-                                      f"color:{theme.LABEL_3};background:transparent;")
+                                      f"color:{theme.LABEL_2};background:transparent;")
         sv.addWidget(self.list_title)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1155,7 +1155,7 @@ class MapPage(QWidget):
             tip = QLabel(t("（部分鸟点没有坐标，不显示在地图上）",
                            "(Some spots have no coordinates and are not "
                            "shown on the map)"))
-            tip.setStyleSheet(f"color:{theme.LABEL_3};font-size:12px;"
+            tip.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                               "background:transparent;")
             self.spot_list.insertWidget(0, tip)
 

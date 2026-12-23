@@ -1091,9 +1091,12 @@ class GroupView(QWidget):
             txt, col = t("完全相同", "Identical"), theme.RED
         else:
             txt, col = t("画面相似", "Similar"), theme.BLUE
+        # V07-③/硬规则3: 压在亮色填充上的文字用 ON_ACCENT(白字压 RED 只有
+        # 3.4~3.6:1); 蓝底白字属硬规则1① 的品牌色例外, 保持不变
+        fg = "white" if col == theme.BLUE else theme.ON_ACCENT
         self.badge_lab.setText(txt)
         self.badge_lab.setStyleSheet(
-            f"color:white;background:{col};border-radius:9px;"
+            f"color:{fg};background:{col};border-radius:9px;"
             f"font-size:12px;font-weight:700;padding:2px 10px;")
 
     def set_header(self, g, pos: int, total: int):
@@ -1139,7 +1142,7 @@ class GroupView(QWidget):
                 f"这组有 {len(g['ids'])} 张，按 C 两两择优",
                 f"{len(g['ids'])} photos here — press C to compare pairwise"))
             self.hint_lab.setStyleSheet(
-                f"color:{theme.ORANGE};font-size:12px;background:transparent;")
+                f"color:{theme.ORANGE_TEXT};font-size:12px;background:transparent;")
             return
         if g is not None:
             n = len(g["ids"])
@@ -1158,7 +1161,7 @@ class GroupView(QWidget):
                         "本组有新加入的照片",
                         "New photos joined this group"))
                 self.hint_lab.setStyleSheet(
-                    f"color:{theme.ORANGE};font-size:12px;"
+                    f"color:{theme.ORANGE_TEXT};font-size:12px;"
                     "background:transparent;")
                 return
             if 0 < marked < n:

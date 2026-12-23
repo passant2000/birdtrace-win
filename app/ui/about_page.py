@@ -149,7 +149,7 @@ class _UpdateResultDialog(QDialog):
             asset = QLabel(t(f"下载文件：{asset_name}（{mb:.1f} MB）",
                              f"Download: {asset_name} ({mb:.1f} MB)"))
             asset.setWordWrap(True)
-            asset.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+            asset.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                 "background:transparent;")
             v.addWidget(asset)
 
@@ -257,7 +257,7 @@ class AboutPage(QWidget):
         self.update_status.setAlignment(Qt.AlignHCenter)
         self.update_status.setWordWrap(True)
         self.update_status.setStyleSheet(
-            f"font-size:12px;color:{theme.LABEL_3};background:transparent;")
+            f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
         self.update_status.hide()
         hv.addWidget(self.update_status)
         cv.addWidget(head)
@@ -402,7 +402,7 @@ class AboutPage(QWidget):
                         "© 2026 BirdTrace for Windows · Free to use · "
                         "Make yourself at home"))
         tail.setAlignment(Qt.AlignHCenter)
-        tail.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};background:transparent;"
+        tail.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};background:transparent;"
                            "padding:6px;")
         cv.addWidget(tail)
         cv.addStretch(1)

@@ -341,7 +341,7 @@ class PhotoViewer(QDialog):
         auto_row.setSpacing(4)
         self.auto_star_lab = QLabel("")
         self.auto_star_lab.setStyleSheet(
-            f"font-size:13px;color:{theme.LABEL_3};"
+            f"font-size:13px;color:{theme.LABEL_2};"
             "background:transparent;")
         auto_row.addWidget(self.auto_star_lab)
         self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
@@ -679,8 +679,10 @@ class PhotoViewer(QDialog):
                 f"{open_link}</a>")
 
         def _row(lab: str, value: str, dim: bool = False):
-            vc = f" style='color:{theme.LABEL_3}'" if dim else ""
-            return (f"<tr><td width='48' style='color:{theme.LABEL_3}'>"
+            # K3(V07): 行标签与弱化值都是要读的文字, LABEL_2(原 LABEL_3 只有
+            # 2.21:1); 弱化语义由「降一档色」保留, 不再降到不可读
+            vc = f" style='color:{theme.LABEL_2}'" if dim else ""
+            return (f"<tr><td width='48' style='color:{theme.LABEL_2}'>"
                     f"{lab}</td><td{vc}>{value}</td></tr>")
 
         rows = [_row(t("拍摄", "Taken"), _html.escape(taken[:19]))]
@@ -1049,7 +1051,7 @@ class PhotoViewer(QDialog):
                         lambda _=False, rid=rec["record_id"]: self._set_main(rid))
                     head.addWidget(main_btn)
             title = QLabel(f"{sname(rec['cn'], rec['en'])}  "
-                           f"<span style='color:{theme.LABEL_3}'>{conf_pct}</span>")
+                           f"<span style='color:{theme.LABEL_2}'>{conf_pct}</span>")
             title.setTextFormat(Qt.RichText)
             # 纯展示标签: 点鸟种名弹候选改鸟的功能已按用户要求移除
             # (2026-11-05)——改鸟种走下方候选下拉或「改鸟种…」按钮

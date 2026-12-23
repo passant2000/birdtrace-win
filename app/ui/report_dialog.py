@@ -217,7 +217,7 @@ class YearlyReportDialog(QFrame):
                                  f"color:{theme.LABEL};background:transparent;")
                 nm.setAlignment(Qt.AlignCenter)
                 dt = QLabel(item["date"])
-                dt.setStyleSheet(f"font-size:12px;color:{theme.LABEL_3};"
+                dt.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                  "background:transparent;")
                 dt.setAlignment(Qt.AlignCenter)
                 cell.addWidget(thumb, 0, Qt.AlignmentFlag.AlignHCenter)
