@@ -900,7 +900,7 @@ class BatchSpotDialog(QDialog):
               f"Unmount these {len(self.photo_ids)} photos from their "
               "spots?\n\nPhotos and recognition records are unaffected; "
               "you can mount them again later."),
-            QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         self.lib.set_photos_spot(self.photo_ids, None)

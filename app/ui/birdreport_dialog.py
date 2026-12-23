@@ -11,7 +11,7 @@ import csv
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QHeaderView,
                                QLabel, QLineEdit, QMessageBox, QPushButton,
                                QSpinBox, QTableWidget, QTableWidgetItem,
@@ -78,6 +78,17 @@ class BirdReportDialog(QDialog):
         lay.addWidget(self.table, 1)
         self.table.horizontalHeader().setSectionResizeMode(
             8, QHeaderView.Stretch)
+        # B2(规格 11.2): 空表时表格区显示空态说明(叠在 viewport 上)
+        self.table_empty = QLabel(
+            t("选择日期后点「生成记录表」", "Choose dates, then click \"Build table\""),
+            self.table.viewport())
+        self.table_empty.setAlignment(Qt.AlignCenter)
+        self.table_empty.setStyleSheet(
+            f"color:{theme.LABEL_2};font-size:13px;background:{theme.CARD};")
+        self.table_empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+                                      True)
+        self.table.viewport().installEventFilter(self)
+        self.table_empty.setGeometry(self.table.viewport().rect())
 
         self.status = QLabel("")
         self.status.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
@@ -85,11 +96,14 @@ class BirdReportDialog(QDialog):
         lay.addWidget(self.status)
 
         btns = QHBoxLayout()
-        csv_btn = QPushButton(t("导出 CSV…", "Export CSV…"))
-        csv_btn.setObjectName("Primary")
-        csv_btn.setCursor(Qt.PointingHandCursor)
-        csv_btn.clicked.connect(self._export_csv)
-        btns.addWidget(csv_btn)
+        # B2: 「导出 CSV…」降为普通按钮(与「生成记录表」不再同屏双主按钮),
+        # 空表禁用并提示先生成记录表
+        self.csv_btn = QPushButton(t("导出 CSV…", "Export CSV…"))
+        self.csv_btn.setCursor(Qt.PointingHandCursor)
+        self.csv_btn.setEnabled(False)
+        self.csv_btn.setToolTip(t("先生成记录表", "Build the table first"))
+        self.csv_btn.clicked.connect(self._export_csv)
+        btns.addWidget(self.csv_btn)
         img_btn = QPushButton(t("归集最美照…", "Collect best photos…"))
         img_btn.setCursor(Qt.PointingHandCursor)
         img_btn.setToolTip(t(
@@ -108,6 +122,18 @@ class BirdReportDialog(QDialog):
         btns.addWidget(close_btn)
         lay.addLayout(btns)
         self._rows: list[dict] = []
+
+    def eventFilter(self, obj, ev):
+        """B2: 表格 viewport 尺寸变化时同步空态标签几何。"""
+        if (hasattr(self, "table_empty") and obj is self.table.viewport()
+                and ev.type() == QEvent.Type.Resize):
+            self.table_empty.setGeometry(self.table.viewport().rect())
+        return super().eventFilter(obj, ev)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if hasattr(self, "table_empty"):
+            self.table_empty.setGeometry(self.table.viewport().rect())
 
     def _build(self):
         d1 = self.d1.date().toString("yyyy-MM-dd")
@@ -137,6 +163,12 @@ class BirdReportDialog(QDialog):
             "数量/备注编辑后点导出。",
             f"{len(self._rows)} rows ({n_photo} photos); edit count/notes "
             "then export."))
+        has_rows = bool(self._rows)
+        self.csv_btn.setEnabled(has_rows)
+        self.csv_btn.setToolTip("" if has_rows else t("先生成记录表",
+                                                      "Build the table first"))
+        self.table_empty.setVisible(not has_rows)
+        self.table_empty.setGeometry(self.table.viewport().rect())
         if not self._rows:
             QMessageBox.information(self, t("记录中心导出", "Bird report"),
                                     t("该日期范围内没有识别记录。",

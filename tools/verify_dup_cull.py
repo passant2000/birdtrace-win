@@ -377,6 +377,16 @@ def run(app, win, emitted):
     check(dlg._tiles[0].sugg_keep and dlg._tiles[1].sugg_drop
           and not dlg._tiles[1].is_drop,
           "另一块带「建议不要」虚线提示(不代劳)")
+    # R7(批次4): 组标题下方常驻图例 + 三类徽章/框 tooltip
+    legend = dlg.gv.legend_lab
+    check(legend.isVisibleTo(dlg) and "图例：" in legend.text()
+          and "红色虚线框" in legend.text() and "蓝框" in legend.text(),
+          f"R7: 组标题下有常驻图例 ({legend.text()[:28]}…)")
+    check("建议保留：系统建议保留这一张" in dlg._tiles[0].toolTip()
+          and "按 空格 或 回车 采纳" in dlg._tiles[1].toolTip(),
+          "R7: 建议保留/建议不要 tooltip 写明下一步")
+    check("蓝框 = 键盘焦点" in dlg._tiles[0].toolTip(),
+          "R7: 焦点块 tooltip 沿用帮助里的蓝框说法")
     check("未取舍 4 组 · 已处理 0 组" in dlg.stat_lab.text(),
           f"页脚统计 ({dlg.stat_lab.text()})")
     check(dlg._rows[0]._decided is False and "未标记" in dlg._rows[0]._status,
@@ -707,6 +717,9 @@ def run(app, win, emitted):
     check("点击/←→ 选中" in dlg.keys_lab.text()
           and "点击或数字键" not in dlg.keys_lab.text(),
           f"R6: 提示行改为「点击/←→ 选中」新口径 ({dlg.keys_lab.text()[:26]}…)")
+    _kl = dlg.keys_lab.text().splitlines()
+    check(len(_kl) == 2 and "C 择优对比" in _kl[1],
+          f"B13: 快捷键提示拆成两行(常用/进阶) (行数={len(_kl)})")
     tile3 = dlg._tiles[2]
     check(tile3.pid == S3 and "点击=选中" in tile3.toolTip()
           and "点击=切换" not in tile3.toolTip(),

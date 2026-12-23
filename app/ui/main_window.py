@@ -7,9 +7,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow,
-                               QPushButton, QSizePolicy, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QMainWindow, QPushButton, QSizePolicy,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..db import Library
 from ..i18n import t
@@ -26,7 +26,8 @@ from .settings_page import SettingsPage
 def _nav() -> list[tuple[str, str, str]]:
     """导航项(key, 标签, 分组)。构建时求值t(), 语言切换整窗重建后随新语言。
     分组(UI重设计c2): gallery图库 / archive档案 / tidy整理 / bottom底部
-    ——档案组=生涯/作品集(年鉴随后插入此组); 首页(c7)置顶无分组。"""
+    ——档案组=生涯/作品集/年度回顾/年度年鉴; 首页(c7)置顶无分组。
+    R9: 年度回顾在前、年度年鉴在后(先看数据再出成品)。"""
     return [
         ("home", t("首页", "Home"), ""),
         ("timeline", t("时间线", "Timeline"), "gallery"),
@@ -34,8 +35,8 @@ def _nav() -> list[tuple[str, str, str]]:
         ("map", t("鸟点地图", "Map"), "gallery"),
         ("life", t("观鸟生涯", "Birding life"), "archive"),
         ("collections", t("作品集", "Collections"), "archive"),
-        ("yearbook", t("年度年鉴", "Yearbook"), "archive"),
         ("yearreview", t("年度回顾", "Year in review"), "archive"),
+        ("yearbook", t("年度年鉴", "Yearbook"), "archive"),
         ("review", t("待复核", "Pending review"), "tidy"),
         ("import", t("导入", "Import"), "tidy"),
         # 工具组(2026-12-15): 临时识别独立成页 + 查重取舍入口——
@@ -48,6 +49,19 @@ def _nav() -> list[tuple[str, str, str]]:
         # 帮助(WP-Q4): 不是页面, 点击开对话框(_nav_click里拦截)
         ("help", t("帮助", "Help"), "bottom"),
     ]
+
+
+def _nav_tooltip(key: str) -> str:
+    """R9(8.9 C-33): 年度回顾/年度年鉴两个导航项的悬停说明(随语言求值)。"""
+    return {
+        "yearreview": t(
+            "这一年的数据与图表：新种、足迹、年度十八图",
+            "Your year in numbers and charts — new species, footprint, "
+            "top 18"),
+        "yearbook": t(
+            "把这一年的照片排成 A4 年鉴，导出 PDF",
+            "Turn this year's photos into an A4 yearbook PDF"),
+    }.get(key, "")
 
 
 def _nav_group_label(group: str) -> str:
@@ -129,6 +143,12 @@ class MainWindow(QMainWindow):
         # 顿着走, 且交换后按钮跳位会让阈值反复触发(用户反馈不顺畅)。
         # 现在直接按光标Y相对各按钮中心算目标位置, 一次到位、无抖动。
         from PySide6.QtCore import QEvent, Qt
+        if obj is self and ev.type() == QEvent.Type.Resize:
+            # B4: 矮窗口品牌区收紧(走 eventFilter: verify_font_tiers 断言
+            # main_window 无窗口分档 resize 钩子方法)
+            if hasattr(self, "_brand_lay"):
+                self._apply_brand_compact(self.height() < 700)
+            return super().eventFilter(obj, ev)
         nav_vp = getattr(self, "nav_scroll", None)
         if nav_vp is not None and obj is nav_vp.viewport():
             # 导航滚动区视口: 画完内容后叠顶/底淡出带(放不下要滚时)
@@ -332,13 +352,13 @@ class MainWindow(QMainWindow):
         logo = QLabel()
         lp = str(self.assets / "brand" / "logo.png")
         pm = QIcon(lp).pixmap(60, 60)
-        if not pm.isNull():
+        self._brand_icon = None if pm.isNull() else QIcon(lp)
+        if self._brand_icon is not None:
             logo.setPixmap(pm)
             logo.setAlignment(Qt.AlignHCenter)
             logo.setCursor(Qt.PointingHandCursor)
             logo.setToolTip(t("回到首页", "Back to home"))
             logo.mousePressEvent = lambda e: self.switch_to("home")
-            lay.addWidget(logo)
 
         # 品牌区整体居中: 旧版logo居中而「鸟迹」/副标题左对齐, 头部错位
         title = QLabel(t("鸟迹", "BirdTrace"))
@@ -347,8 +367,17 @@ class MainWindow(QMainWindow):
         sub = QLabel("BirdTrace for Windows")
         sub.setObjectName("AppSubtitle")
         sub.setAlignment(Qt.AlignHCenter)
-        lay.addWidget(title)
-        lay.addWidget(sub)
+        self._brand_logo = logo
+        self._brand_title = title
+        self._brand_sub = sub
+        self._brand_lay = QGridLayout()
+        self._brand_lay.setContentsMargins(0, 0, 0, 0)
+        self._brand_lay.setHorizontalSpacing(6)
+        self._brand_lay.setVerticalSpacing(2)
+        lay.addLayout(self._brand_lay)
+        self._brand_compact = None
+        self._apply_brand_compact(False)
+        self.installEventFilter(self)      # B4: 自身 Resize 事件在 eventFilter 处理
         lay.addSpacing(6)
 
         # 导航区可滚动(2026-11-30审视): 导航项+组标题自然高超窗口最小高
@@ -419,6 +448,9 @@ class MainWindow(QMainWindow):
                 # 允许按 sizeHint 自然增高, 放不下时由导航区滚动承接
                 b.setMinimumHeight(30)
                 b.clicked.connect(lambda _=False, k=key: self._nav_click(k))
+                tip = _nav_tooltip(key)
+                if tip:
+                    b.setToolTip(tip)
                 nlay.addWidget(b)
                 self._nav_buttons[key] = b
                 self._nav_group[key] = g or ""
@@ -449,6 +481,41 @@ class MainWindow(QMainWindow):
 
         self.review_badge_btn = self._nav_buttons["review"]
         return side
+
+    # ---------- B4: 矮窗口品牌区收紧 ----------
+    def _apply_brand_compact(self, compact: bool):
+        """B4(规格 11.2): 窗口高 < 700 时品牌区收紧为「小图标 + 名称」一行,
+        隐藏副标题, 让约 3 个导航项回到可视区(导航区仍可滚动, 不改变现状
+        的下限行为)。"""
+        if getattr(self, "_brand_compact", None) == compact:
+            return
+        self._brand_compact = compact
+        lay = self._brand_lay
+        for w in (self._brand_logo, self._brand_title, self._brand_sub):
+            lay.removeWidget(w)
+        if self._brand_icon is not None:
+            px = 30 if compact else 60
+            self._brand_logo.setPixmap(self._brand_icon.pixmap(px, px))
+        self._brand_logo.setVisible(self._brand_icon is not None)
+        if compact:
+            self._brand_sub.setVisible(False)
+            self._brand_logo.setAlignment(Qt.AlignCenter)
+            self._brand_title.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+            lay.addWidget(self._brand_logo, 0, 0, 1, 1, Qt.AlignVCenter)
+            lay.addWidget(self._brand_title, 0, 1, 1, 1,
+                          Qt.AlignVCenter | Qt.AlignLeft)
+            lay.setColumnStretch(0, 0)
+            lay.setColumnStretch(1, 1)
+        else:
+            self._brand_sub.setVisible(True)
+            self._brand_logo.setAlignment(Qt.AlignHCenter)
+            self._brand_title.setAlignment(Qt.AlignHCenter)
+            self._brand_sub.setAlignment(Qt.AlignHCenter)
+            lay.addWidget(self._brand_logo, 0, 0, 1, 2, Qt.AlignHCenter)
+            lay.addWidget(self._brand_title, 1, 0, 1, 2, Qt.AlignHCenter)
+            lay.addWidget(self._brand_sub, 2, 0, 1, 2, Qt.AlignHCenter)
+            lay.setColumnStretch(0, 1)
+            lay.setColumnStretch(1, 0)
 
     # ---------- 云端同步状态条(sync_task 最小接入, 2026-12-19) ----------
     def show_sync_status(self, task):

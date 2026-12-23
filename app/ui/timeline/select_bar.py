@@ -906,8 +906,8 @@ class SelectBarMixin:
         from pathlib import Path as _P
         from PySide6.QtGui import QImage
         from PySide6.QtWidgets import QProgressDialog
-        from ..core.video import extract_frames
-        from ..paths import assets_dir
+        from ...core.video import extract_frames
+        from ...paths import assets_dir
 
         vids = []
         for pid in self._require_selection_ids():
@@ -926,7 +926,7 @@ class SelectBarMixin:
             return
         if not hasattr(self, "_vpipe"):
             a = assets_dir()
-            from ..ai.pipeline import RecognitionPipeline
+            from ...ai.pipeline import RecognitionPipeline
             self._vpipe = RecognitionPipeline(
                 detector_path=str(a / "models/BirdTraceBirdDetector_FP32.onnx"),
                 classifier_path=str(
@@ -988,11 +988,21 @@ class SelectBarMixin:
                  f"Identified {ok} · no bird found {fail}")
         if cleared:
             vmsg += t("（选区已清除）", " (selection cleared)")
-        QMessageBox.information(
-            self.win, t("视频识别完成", "Video identification done"), vmsg)
+        # B17: 只告知结果的完成提示改 5 秒不抢焦点提示条; 有失败仍用模态框
+        if fail > 0:
+            QMessageBox.information(
+                self.win, t("视频识别完成", "Video identification done"), vmsg)
+        else:
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, vmsg, ms=5000)
+            except Exception:
+                QMessageBox.information(
+                    self.win, t("视频识别完成", "Video identification done"),
+                    vmsg)
 
     def _batch_write_xmp(self):
-        from ..core.xmp_write import maybe_write_for_photo_detail
+        from ...core.xmp_write import maybe_write_for_photo_detail
         from PySide6.QtWidgets import QMessageBox, QProgressDialog
         if self.lib.get_setting("xmp_writeback", "0") != "1":
             QMessageBox.information(
@@ -1047,8 +1057,17 @@ class SelectBarMixin:
             + detail
         if cleared:
             xmsg += t("（选区已清除）", " (selection cleared)")
-        QMessageBox.information(
-            self.win, t("XMP 写回完成", "XMP write-back done"), xmsg)
+        # B17: 成功/仅跳过走 5 秒提示条; 有失败(需看失败详情)仍用模态框
+        if fail > 0:
+            QMessageBox.information(
+                self.win, t("XMP 写回完成", "XMP write-back done"), xmsg)
+        else:
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, xmsg, ms=5000)
+            except Exception:
+                QMessageBox.information(
+                    self.win, t("XMP 写回完成", "XMP write-back done"), xmsg)
 
     def _batch_set_spot(self):
         self._batch_set_spot_ids(self._require_selection_ids())
@@ -1105,7 +1124,7 @@ class SelectBarMixin:
                   "BirdTrace simply stops tracking them (recognition records "
                   "and hotspot links are removed too).")
                 + self._batch_scope_note(),
-                QMessageBox.Yes | QMessageBox.No)
+                QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
             if r != QMessageBox.Yes:
                 return
         res = self.lib.remove_photos_checked(
@@ -1200,7 +1219,7 @@ class SelectBarMixin:
               "pending/low-confidence photos and never touches manually "
               "confirmed ones; full re-run overwrites all results including "
               "manual confirmations, using each photo's import region."),
-            QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         # 地区/鸟点可选调整(2026-11-04用户: 导入时可能选错地区和鸟点)
@@ -1725,7 +1744,8 @@ class SelectBarMixin:
                     t(f"当前没有选中照片——对全库 {n} 张已评星级的照片写回？",
                       f"No photos selected — write ratings back for all {n} "
                       "rated photos in the library?"),
-                    QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                    QMessageBox.Yes | QMessageBox.No,
+                    defaultButton=QMessageBox.No) != QMessageBox.Yes:
                 return
             targets = [r["id"] for r in self.lib.conn.execute(
                 "SELECT id FROM photos WHERE IFNULL(rating,0)>0 ORDER BY id")]

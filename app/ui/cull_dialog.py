@@ -168,7 +168,8 @@ class CullDialog(QDialog):
         self.scope_combo.activated.connect(self._scope_changed)
         ctl.addWidget(self.scope_combo)
         ctl.addStretch(1)
-        # 自动预选(2026-12-15): 批内配额分档+同姿态去重, 见 auto_cull_dialog
+        # 自动预选(2026-12-15): 只给建议、等你确认——完全相同组取最早导入,
+        # 画面相似组按 星级→AI美学→拍摄时间 建议保留一张, 见 auto_cull_dialog
         self.btn_auto = QPushButton(t("自动预选…", "Auto preselect…"))
         self.btn_auto.setAutoDefault(False)
         self.btn_auto.setFocusPolicy(Qt.FocusPolicy.NoFocus)

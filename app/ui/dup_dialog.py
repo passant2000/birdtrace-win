@@ -100,8 +100,9 @@ def _font(w: QWidget, px: int, bold: bool = False) -> QFont:
     return f
 
 
-def _elide_mid(s: str, limit: int = 42) -> str:
-    """路径中间省略(尾部是文件夹名, 比右省略更有信息量)。"""
+def _elide_mid(s: str, limit: int = 32) -> str:
+    """路径中间省略(尾部是文件夹名, 比右省略更有信息量)。
+    32 字符≈200px: 1024 宽英文界面头部也放得下(再窄由 ElideLabel 省略)。"""
     if len(s) <= limit:
         return s
     half = max(4, (limit - 1) // 2)
@@ -987,11 +988,27 @@ class GroupView(QWidget):
                                     "background:transparent;")
         head.addWidget(self.hint_lab)
         head.addStretch(1)
-        self.folder_lab = QLabel("")
+        self.folder_lab = ElideLabel("")
+        # Preferred(非 Ignored): 宽窗口按 sizeHint 显示, 放不下时才收缩省略
+        self.folder_lab.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                      QSizePolicy.Policy.Preferred)
         self.folder_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                       "background:transparent;")
         head.addWidget(self.folder_lab)
         v.addLayout(head)
+        # R7(规格 5.7/8.7 C-31): 组标题行下方、照片区上方常驻图例; 无组空态
+        # 由 main_stack 的 _EmptyState 接管(本 GroupView 不可见), 不显示图例
+        self.legend_lab = QLabel(t(
+            "图例：🟡 金标 = 建议保留 · 红色虚线框 = 建议标「不要」（还没"
+            "执行）· 红色实线框 = 已标「不要」· 蓝框 = 键盘焦点",
+            "Legend: gold badge = suggested keep · red dashed frame = "
+            "suggested Drop (not applied) · red solid frame = marked Drop · "
+            "blue frame = keyboard focus"))
+        self.legend_lab.setObjectName("Hint")
+        self.legend_lab.setWordWrap(True)
+        self.legend_lab.setStyleSheet(
+            f"color:{theme.LABEL_2};font-size:12px;background:transparent;")
+        v.addWidget(self.legend_lab)
         # ---- 页栈 ----
         self.stack = QStackedWidget()
         # 页0: 照片网格 + 翻页条
@@ -1007,12 +1024,14 @@ class GroupView(QWidget):
         self.prev_btn.setToolTip(t("上一页（照片区滚轮也可翻页）",
                                    "Previous page (mouse wheel over the "
                                    "photos also flips)"))
+        self.prev_btn.setAccessibleName(self.prev_btn.toolTip())
         self.prev_btn.clicked.connect(lambda: dlg._flip_page(-1))
         pager.addWidget(self.prev_btn)
         self.next_btn = square_button("›", 30)
         self.next_btn.setToolTip(t("下一页（照片区滚轮也可翻页）",
                                    "Next page (mouse wheel over the "
                                    "photos also flips)"))
+        self.next_btn.setAccessibleName(self.next_btn.toolTip())
         self.next_btn.clicked.connect(lambda: dlg._flip_page(1))
         pager.addWidget(self.next_btn)
         self.page_lab = QLabel("")
@@ -1456,6 +1475,7 @@ class DupDialog(QDialog):
         self.collapse_btn = square_button("«", 30)
         self.collapse_btn.setToolTip(t("收起/展开组列表（Tab）",
                                        "Hide/show the group list (Tab)"))
+        self.collapse_btn.setAccessibleName(self.collapse_btn.toolTip())
         self.collapse_btn.clicked.connect(self._key_tab)
         lh.addWidget(self.collapse_btn, 0, Qt.AlignLeft)
         self.left_body = QWidget()
@@ -1585,16 +1605,17 @@ class DupDialog(QDialog):
         btns.addStretch(1)
         btns.addWidget(close_btn)
         root.addLayout(btns)
-        # 快捷键提示行
+        # 快捷键提示行(B13: 拆两行——常用 / 进阶)
         self.keys_lab = QLabel(t(
             "点击/←→ 选中 · 空格/数字键/按钮 标「不要」 · 双击/V 查看 · "
-            "C 择优对比 · D 只留建议 · K 撤回本组「不要」 · "
-            "回车 全保留并下一组 · PgUp/PgDn 换组 · Tab 收起列表 · "
-            "Ctrl+Z 撤销 · Esc 关闭",
+            "K 撤回本组「不要」 · Ctrl+Z 撤销 · Esc 关闭\n"
+            "C 择优对比 · D 只留建议 · 回车 全保留并下一组 · "
+            "PgUp/PgDn 换组 · Tab 收起列表",
             "Click/←→ select · Space/1-8/button toggle drop · "
-            "Double-click/V viewer · C pairwise · D keep suggested · "
-            "K restore this group · Enter keep-all & next · PgUp/PgDn "
-            "group · Tab list · Ctrl+Z undo · Esc close"))
+            "Double-click/V viewer · K restore this group · Ctrl+Z undo · "
+            "Esc close\n"
+            "C pairwise · D keep suggested · Enter keep-all & next · "
+            "PgUp/PgDn group · Tab list"))
         self.keys_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
                                     "background:transparent;")
         root.addWidget(self.keys_lab)
@@ -2451,6 +2472,25 @@ class DupDialog(QDialog):
         if tile.is_out_scope:
             tip += "\n" + t("日期范围外：仅作比较/推荐参考，不会被本次修改",
                             "Out of date range: context only, not modified")
+        # R7(5.7): 三类徽章/框的 tooltip 写明下一步; 蓝框沿用帮助里的说法
+        if tile.sugg_keep:
+            tip += "\n" + t(
+                "建议保留：系统建议保留这一张（完全相同组取最早导入；"
+                "画面相似组取星级最高的）。只是建议。",
+                "Suggested keep: the system suggests keeping this one "
+                "(identical groups keep the earliest imported; similar "
+                "groups keep the highest-rated). Just a suggestion.")
+        elif tile.sugg_drop:
+            tip += "\n" + t(
+                "建议不要（红色虚线框）：与建议保留那张重复。按 空格 或 "
+                "回车 采纳；也可以不动。",
+                "Suggested Drop (red dashed frame): duplicate of the "
+                "suggested keep. Press Space or Enter to accept; or leave it.")
+        if tile.is_focus:
+            tip += "\n" + t(
+                "蓝框 = 键盘焦点（单击/←→ 只选中，双击在查看器打开大图）",
+                "Blue frame = keyboard focus (click/←→ selects only; "
+                "double-click opens the viewer)")
         tile.setToolTip(tip)
         tile.update()
 
@@ -3266,7 +3306,7 @@ class DupDialog(QDialog):
             body += "\n\n" + scope_note
         r = QMessageBox.question(
             self, t("从鸟迹移除", "Remove from BirdTrace"), body,
-            QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         try:

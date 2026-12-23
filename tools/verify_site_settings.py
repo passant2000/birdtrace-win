@@ -66,6 +66,15 @@ def main():
     check("app.ui.amap_view" not in sys.modules
           and "PySide6.QtWebEngineWidgets" not in sys.modules,
           "设置页构造不导入 amap_view / QtWebEngineWidgets")
+    # B5(批次4): 默认地区为全球/无省级国家时子地区下拉隐藏
+    check(sp.sub_combo.isHidden(), "B5: 默认 GLOBAL 时子地区下拉隐藏")
+    _cn_i = sp.region_combo.findData("CN")
+    sp.region_combo.setCurrentIndex(_cn_i)
+    check(not sp.sub_combo.isHidden() and sp.sub_combo.isEnabled(),
+          "B5: 选有省级的国家(CN)后子地区下拉显示且可用")
+    sp.region_combo.setCurrentIndex(0)
+    check(sp.sub_combo.isHidden() and not sp.sub_combo.isEnabled(),
+          "B5: 切回 GLOBAL 后子地区下拉再次隐藏")
 
     print("[1] 站点卡控件")
     check(hasattr(sp, "site_title_edit") and hasattr(sp, "site_bio_edit")

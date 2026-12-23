@@ -1031,6 +1031,12 @@ class ShareVideoDialog(QDialog):
                 f"已选择 {n} 张照片，将用于生成分享视频。",
                 f"{n} photo selected for the share video.",
                 f"{n} photos selected for the share video.", n))
+            # B3/V11(规格 5.12): 实机确认检查全部通过后底部阶段标签残留
+            # 「素材检查」空节(stage_label, progress 已隐藏); 通过且跳过 0 张
+            # 时改为「素材检查通过：N 张可用」; 有跳过/失败时保持现有文案
+            self._set_stage_text(t(
+                f"素材检查通过：{n} 张可用",
+                f"Material check passed: {n} available"))
         self.generate_btn.setEnabled(True)
         self._show_publish_page()
         self._rebuild_caption_layout_plan()

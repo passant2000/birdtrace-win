@@ -105,23 +105,27 @@ def _cell_tip(rid: str, v: float) -> str:
 
 
 def _heat_rows(peaks: dict[str, float], parents: dict,
-               region_id: str | None) -> tuple[list[str], int]:
-    """热力表选行: 默认地区与其所在国置顶, 该国省级行次之(≤PROV_MAX),
-    其余按峰值降序补齐到ROWS_MAX; 返回(行, 未展示地区数)。"""
-    rows: list[str] = []
-    if region_id and region_id != "GLOBAL" and region_id in peaks:
-        rows.append(region_id)
+               region_id: str | None) -> list[str]:
+    """热力表候选行(B11 起不再截断为 ROWS_MAX): 有默认地区时取所在国与
+    该国全部省级区(默认地区/所在国置顶, 其余按峰值降序); 无地区上下文
+    (GLOBAL/无省级的国家)时取全部地区按峰值降序。展示时再按罕见度等级
+    分组, 默认只展开前 8 行。"""
+    if region_id and region_id != "GLOBAL":
         parent = parents.get(region_id)
-        if parent and parent in peaks:
-            rows.append(parent)
-            provs = sorted((p for p, par in parents.items()
-                            if par == parent and p in peaks and p not in rows),
-                           key=lambda p: (-peaks[p], p))
-            rows += provs[: _HeatTable.PROV_MAX]
-    rest = sorted((p for p in peaks if p not in rows),
-                  key=lambda p: (-peaks[p], p))
-    rows += rest[: max(0, _HeatTable.ROWS_MAX - len(rows))]
-    return rows, len(peaks) - len(rows)
+        country = parent if parent and parent != "GLOBAL" else region_id
+        fam = [p for p, par in parents.items()
+               if par == country and p in peaks]
+        if fam:
+            rows: list[str] = []
+            if region_id in peaks:
+                rows.append(region_id)
+            if country in peaks and country not in rows:
+                rows.append(country)
+            for p in sorted(fam, key=lambda x: (-peaks[x], x)):
+                if p not in rows:
+                    rows.append(p)
+            return rows
+    return sorted(peaks, key=lambda p: (-peaks[p], p))
 
 
 class _HeatTable(QFrame):
@@ -130,17 +134,28 @@ class _HeatTable(QFrame):
     数据=geo_prior priors表12个月最大值(log先验[-4,+2], 清单频率代理);
     值≤-1.49(缺席/rescue地板-1.5/-2.0)按"无记录"处理。月份维度已按
     作者指示去掉(CN各行月度值失真, 详见prior_hint模块docstring)。
+    B11(规格 11.2): 按罕见度等级分组(常见/可见/偶见/罕见), 默认只展开
+    前 8 行, 其余收进「展开全部 (N)」按钮(可再收起)。
     """
-    ROWS_MAX = 14   # 最多展示行数
-    PROV_MAX = 6    # 默认地区所在国的省级行数上限
+    PREVIEW = 8
+    TIER_ORDER = ("常见", "可见", "偶见", "罕见")   # i18n:ok (内部码, 显示经tier_display)
     NAME_W = 168
     CELL_H = 18
 
-    def __init__(self, rows: list[str], peaks: dict, hidden: int,
+    def __init__(self, rows: list[str], peaks: dict,
                  region_id: str | None, on_open_map, on_open_migration):
         super().__init__()
         self._on_open_map = on_open_map
         self._on_open_migration = on_open_migration
+        self._rows = list(rows)
+        self._peaks = dict(peaks)
+        self._region_id = region_id
+        self._expanded = False
+        by_tier: dict[str, list[str]] = {}
+        for rid in self._rows:
+            by_tier.setdefault(value_tier(float(peaks[rid])), []).append(rid)
+        self._groups: list[tuple[str, list[str]]] = [
+            (tn, by_tier[tn]) for tn in self.TIER_ORDER if by_tier.get(tn)]
         self.setObjectName("Card")
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 16, 20, 14)
@@ -179,40 +194,14 @@ class _HeatTable(QFrame):
                           "background:transparent;")
         v.addWidget(sub)
 
-        grid = QGridLayout()
-        grid.setContentsMargins(0, 2, 0, 0)
-        grid.setSpacing(4)
-        for r, rid in enumerate(rows):
-            val = peaks[rid]
-            disp = regions.region_display(rid)
-            is_default = rid == region_id
-            if is_default:
-                # 默认地区行: 圆点+加粗(原来是 emoji 📍)
-                disp = "● " + disp
-            name_lab = QLabel(disp)
-            name_lab.setObjectName("HeatName")
-            name_lab.setFixedWidth(self.NAME_W)
-            name_lab.setToolTip(disp)
-            name_lab.setStyleSheet(
-                (f"color:{theme.LABEL};font-weight:700;" if is_default
-                 else f"color:{theme.LABEL_2};")
-                + "font-size:12px;background:transparent;")
-            fm = name_lab.fontMetrics()
-            name_lab.setText(fm.elidedText(disp, Qt.ElideRight, self.NAME_W - 8))
-            grid.addWidget(name_lab, r, 0)
-            cell = QLabel()
-            cell.setObjectName("HeatCell")
-            cell.setFixedSize(120, self.CELL_H)
-            cell.setStyleSheet(f"background:{_heat_css(val)};"
-                               "border-radius:4px;")
-            cell.setToolTip(_cell_tip(rid, val))
-            grid.addWidget(cell, r, 1)
-            tier_lab = QLabel(tier_display(value_tier(val)))
-            tier_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
-                                   "background:transparent;")
-            grid.addWidget(tier_lab, r, 2)
-        grid.setColumnStretch(3, 1)
-        v.addLayout(grid)
+        self._grid_lay = QVBoxLayout()
+        self._grid_lay.setContentsMargins(0, 2, 0, 0)
+        self._grid_lay.setSpacing(4)
+        v.addLayout(self._grid_lay)
+        self._more_btn = QPushButton("")
+        self._more_btn.setCursor(Qt.PointingHandCursor)
+        self._more_btn.clicked.connect(self._toggle_expanded)
+        v.addWidget(self._more_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         leg = QHBoxLayout()
         leg.setSpacing(8)
@@ -231,15 +220,82 @@ class _HeatTable(QFrame):
         leg.addWidget(hi)
         leg.addSpacing(14)
         leg.addWidget(note)
-        if hidden > 0:
-            more = QLabel(t(f"另有 {hidden} 个地区有记录",
-                            f"+ {hidden} more regions with records"))
-            more.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
-                               "background:transparent;")
-            leg.addSpacing(14)
-            leg.addWidget(more)
         leg.addStretch(1)
         v.addLayout(leg)
+        self._rebuild_grid()
+
+    def _toggle_expanded(self):
+        self._expanded = not self._expanded
+        self._rebuild_grid()
+
+    def _rebuild_grid(self):
+        """按 _expanded 重建分组行(默认前 PREVIEW 行, 展开后全部)。"""
+        while self._grid_lay.count():
+            it = self._grid_lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        grid_w = QWidget()
+        grid = QGridLayout(grid_w)
+        grid.setContentsMargins(0, 2, 0, 0)
+        grid.setSpacing(4)
+        total = len(self._rows)
+        left = total if self._expanded else self.PREVIEW
+        r = 0
+        for tname, rids in self._groups:
+            if left <= 0:
+                break
+            show = rids if self._expanded else rids[:left]
+            left -= len(show)
+            if not show:
+                continue
+            gh = QLabel(tn(
+                f"{tier_display(tname)} · {len(rids)} 个地区",
+                f"{tier_display(tname)} · {len(rids)} region",
+                f"{tier_display(tname)} · {len(rids)} regions", len(rids)))
+            gh.setObjectName("HeatGroup")
+            gh.setStyleSheet(
+                f"color:{theme.LABEL_2};font-size:12px;font-weight:700;"
+                "background:transparent;padding-top:2px;")
+            grid.addWidget(gh, r, 0, 1, 3)
+            r += 1
+            for rid in show:
+                val = self._peaks[rid]
+                disp = regions.region_display(rid)
+                is_default = rid == self._region_id
+                if is_default:
+                    # 默认地区行: 圆点+加粗(原来是 emoji 📍)
+                    disp = "● " + disp
+                name_lab = QLabel(disp)
+                name_lab.setObjectName("HeatName")
+                name_lab.setFixedWidth(self.NAME_W)
+                name_lab.setToolTip(disp)
+                name_lab.setStyleSheet(
+                    (f"color:{theme.LABEL};font-weight:700;" if is_default
+                     else f"color:{theme.LABEL_2};")
+                    + "font-size:12px;background:transparent;")
+                fm = name_lab.fontMetrics()
+                name_lab.setText(fm.elidedText(disp, Qt.ElideRight,
+                                               self.NAME_W - 8))
+                grid.addWidget(name_lab, r, 0)
+                cell = QLabel()
+                cell.setObjectName("HeatCell")
+                cell.setFixedSize(120, self.CELL_H)
+                cell.setStyleSheet(f"background:{_heat_css(val)};"
+                                   "border-radius:4px;")
+                cell.setToolTip(_cell_tip(rid, val))
+                grid.addWidget(cell, r, 1)
+                r += 1
+        grid.setColumnStretch(2, 1)
+        self._grid_lay.addWidget(grid_w)
+        if total > self.PREVIEW:
+            self._more_btn.setText(
+                t("收起", "Collapse") if self._expanded
+                else t(f"展开全部 ({total})", f"Show all ({total})"))
+            self._more_btn.setVisible(True)
+        else:
+            self._more_btn.setVisible(False)
 
 
 class _ThumbSignals(QObject):
@@ -1457,8 +1513,8 @@ class SpeciesPage(QWidget):
         if not peaks:
             return None
         parents = hint.gp.region_parents()
-        rows, hidden = _heat_rows(peaks, parents, region_id)
-        return _HeatTable(rows, peaks, hidden, region_id,
+        rows = _heat_rows(peaks, parents, region_id)
+        return _HeatTable(rows, peaks, region_id,
                           self._open_distribution_map,
                           self._open_migration_map)
 

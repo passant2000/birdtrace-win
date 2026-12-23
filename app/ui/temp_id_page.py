@@ -667,16 +667,14 @@ class TempIdPage(QWidget):
         wrap.addStretch(1)
         lay.addLayout(wrap)
         lay.addSpacing(16)
-        hint1 = QLabel(t("粘贴截图、拖入或选择照片",
-                         "Paste a screenshot, drop, or choose photos"))
+        # B12(规格 8.10 C-35): 删除重复提示行「粘贴截图、拖入或选择照片」
+        # (与上方落地框提示和两个按钮重复), 只保留链路说明
         hint2 = QLabel(t("识别走和照片库同一条本地链路，照片不会被导入",
                          "Recognition uses the same local pipeline as the "
                          "library — photos are not imported"))
-        for lb in (hint1, hint2):
-            lb.setAlignment(Qt.AlignCenter)
-            lb.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
-                             "background:transparent;")
-        lay.addWidget(hint1)
+        hint2.setAlignment(Qt.AlignCenter)
+        hint2.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+                            "background:transparent;")
         lay.addWidget(hint2)
         lay.addStretch(3)
         return host

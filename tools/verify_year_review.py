@@ -310,10 +310,28 @@ def main():
     from app.ui.main_window import _nav
     items = _nav()
     keys = [k for k, _l, _g in items]
-    idx = keys.index("yearreview") if "yearreview" in keys else -1
-    check(idx > 0 and keys[idx - 1] == "yearbook"
-          and items[idx][2] == "archive",
-          f"yearreview 在 archive 组紧跟 yearbook ({idx})")
+    arch = [k for k, _l, g in items if g == "archive"]
+    check(arch == ["life", "collections", "yearreview", "yearbook"],
+          f"R9: 档案组默认顺序 life/collections/yearreview/yearbook ({arch})")
+    check(win._nav_buttons["yearreview"].toolTip()
+          == "这一年的数据与图表：新种、足迹、年度十八图",
+          f"R9: 年度回顾导航 tooltip ({win._nav_buttons['yearreview'].toolTip()})")
+    check(win._nav_buttons["yearbook"].toolTip()
+          == "把这一年的照片排成 A4 年鉴，导出 PDF",
+          f"R9: 年度年鉴导航 tooltip ({win._nav_buttons['yearbook'].toolTip()})")
+    win.switch_to("life")
+    for _ in range(4):
+        app.processEvents()
+    lp = win.pages["life"]
+    check(hasattr(lp, "yearreview_btn")
+          and lp.yearreview_btn.text() == "年度回顾 ›"
+          and lp.yearreview_btn.isVisibleTo(lp),
+          "R9: 生涯页有「年度回顾 ›」入口")
+    lp.yearreview_btn.click()
+    for _ in range(4):
+        app.processEvents()
+    check(win.stack.currentWidget() is win.pages["yearreview"],
+          "R9: 点「年度回顾 ›」切到年度回顾页")
 
     # 先收尾再关库: 收尾里 close() 会再走一次主窗口 closeEvent(写窗口几何到库), 库先关会报错
     _settle_before_exit()

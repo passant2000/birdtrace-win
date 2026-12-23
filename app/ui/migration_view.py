@@ -495,6 +495,8 @@ class MigrationMapDialog(QDialog):
         self._prev_btn.setToolTip(t("上一周", "Previous week"))
         self._next_btn.setToolTip(t("下一周", "Next week"))
         self._play_btn.setToolTip(t("播放 / 暂停", "Play / Pause"))
+        # B18: 纯图标播放按钮配 accessibleName(前后周按钮文字自身可读)
+        self._play_btn.setAccessibleName(self._play_btn.toolTip())
         self._prev_btn.clicked.connect(lambda: self._step(-1))
         self._next_btn.clicked.connect(lambda: self._step(1))
         self._play_btn.clicked.connect(self._toggle_play)

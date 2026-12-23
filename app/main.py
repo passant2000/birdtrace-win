@@ -251,7 +251,8 @@ class _QtStartupUI:
               "原数据库将改名存档（不会删除）；是否继续？",
               "The database will be restored from the selected backup:\n%s\n\n"
               "The original database will be renamed and archived "
-              "(not deleted). Continue?") % chosen["path"])
+              "(not deleted). Continue?") % chosen["path"],
+            defaultButton=QMessageBox.StandardButton.No)
         if ans != QMessageBox.StandardButton.Yes:
             return None
         return chosen["path"]

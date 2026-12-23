@@ -54,7 +54,8 @@ def confirm_last_usable(parent, lib, photo_ids, *, target: str = "reject"
         return True, set()
     r = QMessageBox.question(
         parent, t("最后一张可用照片", "Last usable photo"),
-        warning_text(risks), QMessageBox.Yes | QMessageBox.No)
+        warning_text(risks), QMessageBox.Yes | QMessageBox.No,
+        defaultButton=QMessageBox.No)
     if r != QMessageBox.Yes:
         return False, set()
     return True, {str(x["code"]) for x in risks}

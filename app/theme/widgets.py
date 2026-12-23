@@ -204,6 +204,7 @@ def make_star_bar(parent: QWidget | None = None, on_rate=None) -> tuple:
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setFixedSize(36, 32)
         b.setToolTip(t(f"{n} 星（快捷键 {n}）", f"{n} star (shortcut {n})"))
+        b.setAccessibleName(b.toolTip())     # B18: 纯图标按钮配 accessibleName
         if on_rate is not None:
             b.clicked.connect(lambda _=False, _n=n: on_rate(_n))
         btns.append(b)
@@ -213,6 +214,7 @@ def make_star_bar(parent: QWidget | None = None, on_rate=None) -> tuple:
     clear.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     clear.setCursor(Qt.CursorShape.PointingHandCursor)
     clear.setToolTip(t("清除星级（快捷键 0）", "Clear rating (shortcut 0)"))
+    clear.setAccessibleName(clear.toolTip())
     if on_rate is not None:
         clear.clicked.connect(lambda: on_rate(0))
     h.addWidget(clear)
@@ -285,12 +287,14 @@ class PageHeader(QWidget):
     时整条动作区自动折到标题下方(再放不下继续折行)。此前窄窗口下动作区
     控件被布局压扁, 文字成片被截。宽窗口下外观同旧版: 动作靠右一行。"""
 
-    def __init__(self, title: str, subtitle: str | None = None):
+    def __init__(self, title: str, subtitle: str | None = None, *,
+                 subtitle_below: bool = False):
         super().__init__()
         self._lay = QGridLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
         self._lay.setHorizontalSpacing(10)
         self._lay.setVerticalSpacing(10)
+        self._sub_below = bool(subtitle_below)
         self.text_col = QVBoxLayout()
         self.text_col.setSpacing(2)
         self.title_label = QLabel(title)
@@ -300,9 +304,20 @@ class PageHeader(QWidget):
         self.text_col.addWidget(self.title_label)
         self.subtitle_label: QLabel | None = None
         if subtitle:
-            self.subtitle_label = QLabel(subtitle)
-            self.subtitle_label.setObjectName("Hint")
-            self.text_col.addWidget(self.subtitle_label)
+            # 允许调用方传入现成 QLabel(如 ElideLabel)
+            if isinstance(subtitle, QLabel):
+                self.subtitle_label = subtitle
+                self.subtitle_label.setObjectName("Hint")
+            else:
+                self.subtitle_label = QLabel(subtitle)
+                self.subtitle_label.setObjectName("Hint")
+            if self._sub_below:
+                # R8: 长说明副标题独占标题/动作行下方一整行并自动换行,
+                # 不在窄列里被截断也不挤高页头
+                self.subtitle_label.setWordWrap(True)
+                self._lay.addWidget(self.subtitle_label, 1, 0, 1, 2)
+            else:
+                self.text_col.addWidget(self.subtitle_label)
         self._lay.addLayout(self.text_col, 0, 0)
         self._lay.setColumnStretch(0, 1)
         # 动作区放在一个宿主widget里: 折行/不折行只搬动这个宿主在网格里的
@@ -333,10 +348,16 @@ class PageHeader(QWidget):
             self.updateGeometry()
             return
         self._lay.removeWidget(self._actions_host)
+        if self._sub_below and self.subtitle_label is not None:
+            self._lay.removeWidget(self.subtitle_label)
         if want:
             self._lay.addWidget(self._actions_host, 1, 0, 1, 2)
+            if self._sub_below and self.subtitle_label is not None:
+                self._lay.addWidget(self.subtitle_label, 2, 0, 1, 2)
         else:
             self._lay.addWidget(self._actions_host, 0, 1)
+            if self._sub_below and self.subtitle_label is not None:
+                self._lay.addWidget(self.subtitle_label, 1, 0, 1, 2)
         self._wrapped = want
         self._lay.invalidate()
         self.updateGeometry()
@@ -530,7 +551,8 @@ class PhotoGridItem(QWidget):
         p.setClipPath(path)
         # 信纸式整图可见(0.8.5用户实测: Windows超大图标式, 横图竖图都
         # 不裁切): 短边方向留主题底色, 照片完整居中
-        p.fillRect(rect, QColor(theme.FILL))
+        # B9(规格 11.2): 信箱底色 FILL 偏亮(竖图两侧像灰板) → 页面底 BG
+        p.fillRect(rect, QColor(theme.BG))
         if self._disp:
             p.drawPixmap(QPointF((s - self._disp.width()) / 2,
                                  (s - self._disp.height()) / 2), self._disp)
@@ -751,6 +773,11 @@ class _DatePopup(QDialog):
             b.setObjectName("SquareBtn")
             b.setFixedSize(34, 34)
             b.setCursor(Qt.PointingHandCursor)
+        # B18: 纯图标翻月按钮配 tooltip + accessibleName
+        prev_btn.setToolTip(t("上个月", "Previous month"))
+        next_btn.setToolTip(t("下个月", "Next month"))
+        prev_btn.setAccessibleName(prev_btn.toolTip())
+        next_btn.setAccessibleName(next_btn.toolTip())
         bar.addWidget(self.year_combo)
         bar.addWidget(self.month_combo)
         bar.addStretch(1)
@@ -981,14 +1008,21 @@ def mark_menu_button(btn: QPushButton):
     btn.style().polish(btn)
 
 
-def square_button(text: str, size: int = 36) -> QPushButton:
+def square_button(text: str, size: int = 36,
+                  accessible_name: str = "") -> QPushButton:
     """纯图标方按钮(− ＋ × ‹ ›): objectName=SquareBtn 清掉全局按钮的左右
     内边距——固定宽 < 36px 的按钮一旦继承那 18px, 内容区为负, 字形整个
-    被裁掉只剩空框(2026-11-30审视: 打星/日期翻页/分享卡缩放三处同病)。"""
+    被裁掉只剩空框(2026-11-30审视: 打星/日期翻页/分享卡缩放三处同病)。
+    B18: 纯图标按钮应给 accessible_name(或调用方随后 setAccessibleName);
+    有可读文字时默认取文字本身。"""
     b = QPushButton(text)
     b.setObjectName("SquareBtn")
     b.setFixedSize(size, size)
     b.setCursor(Qt.PointingHandCursor)
+    if accessible_name:
+        b.setAccessibleName(accessible_name)
+    elif any(ch.isalnum() or 0x4E00 <= ord(ch) <= 0x9FFF for ch in text):
+        b.setAccessibleName(text)
     return b
 
 

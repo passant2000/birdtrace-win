@@ -736,7 +736,8 @@ class ExportDialog(QDialog):
                   "确定要修改硬盘上的文件名吗？",
                   f"Rename {len(photos)} photos in place "
                   f"({len(ops)} files including pairs)?\n\n"
-                  "Rename files on disk?"))
+                  "Rename files on disk?"),
+                defaultButton=QMessageBox.No)
             if r != QMessageBox.Yes:
                 return
         self.go_btn.setEnabled(False)

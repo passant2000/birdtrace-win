@@ -428,6 +428,16 @@ class LifePage(QWidget):
         self.ebird_btn.setCursor(Qt.PointingHandCursor)
         self.ebird_btn.clicked.connect(self._export_ebird)
         self.header.add_action(self.ebird_btn)
+        # R9(规格 5.9/8.9 C-33): 在「年度年鉴」入口旁补「年度回顾 ›」
+        self.yearreview_btn = QPushButton(t("年度回顾 ›", "Year in review ›"))
+        self.yearreview_btn.setCursor(Qt.PointingHandCursor)
+        self.yearreview_btn.setToolTip(t(
+            "这一年的数据与图表：新种、足迹、年度十八图",
+            "Your year in numbers and charts — new species, footprint, "
+            "top 18"))
+        self.yearreview_btn.clicked.connect(
+            lambda: self.win.switch_to("yearreview"))
+        self.header.add_action(self.yearreview_btn)
         # 年度入口统一为「年度年鉴」(2026-11-30审视: 此前这里叫"年度报告…"、
         # 年度卡里叫"年报…"、侧栏叫"年度年鉴", 三个名字指同一类东西, 而且
         # 旧的报告对话框和年鉴设计水平差距很大)。原来这里的蓝色主按钮去掉——

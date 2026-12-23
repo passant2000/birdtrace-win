@@ -291,7 +291,8 @@ class SpotEditDialog(QDialog):
             self, t("删除鸟点", "Delete spot"),
             t(f"删除「{self.spot['name']}」？\n照片不会被删除，只是解除挂载。",
               f"Delete “{self.spot['name']}”?\nPhotos will not be deleted, "
-              "only unlinked from this spot."))
+              "only unlinked from this spot."),
+            defaultButton=QMessageBox.No)
         if r == QMessageBox.Yes:
             self.lib.delete_spot(self.spot["id"])
             self.accept()
@@ -921,7 +922,8 @@ class SpotDetailDialog(QDialog):
             self, t("删除鸟点", "Delete spot"),
             t(f"删除「{sp['name']}」？\n照片不会被删除，只是解除挂载。",
               f"Delete “{sp['name']}”?\nPhotos will not be deleted, "
-              "only unlinked from this spot."))
+              "only unlinked from this spot."),
+            defaultButton=QMessageBox.No)
         if r == QMessageBox.Yes:
             self.lib.delete_spot(self.spot_id)
             self.deleted = True
@@ -1299,6 +1301,8 @@ class MapPage(QWidget):
         # 旧版固定宽28却继承了全局按钮的左右各18px内边距, 「×」被裁成空按钮
         from ..theme.widgets import square_button
         b_close = square_button("×", 38)
+        b_close.setToolTip(t("关闭", "Close"))     # B18: tooltip + accessibleName
+        b_close.setAccessibleName(b_close.toolTip())
         b_close.clicked.connect(self._hide_popup)
         btns.addWidget(b_close)
         lay.addLayout(btns)
@@ -1321,7 +1325,8 @@ class MapPage(QWidget):
             self, t("删除鸟点", "Delete spot"),
             t(f"删除「{sp['name']}」？\n照片不会被删除，只是解除挂载。",
               f"Delete “{sp['name']}”?\nPhotos will not be deleted, "
-              "only unlinked from this spot."))
+              "only unlinked from this spot."),
+            defaultButton=QMessageBox.No)
         if r == QMessageBox.Yes:
             self.lib.delete_spot(spot_id)
             self._hide_popup()

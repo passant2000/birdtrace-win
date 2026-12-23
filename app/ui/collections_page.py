@@ -60,7 +60,10 @@ class CollectionsPage(QWidget):
 
         from ..theme.widgets import PageHeader
         head = QHBoxLayout()
-        self.title = PageHeader(t("作品集", "Collections"))
+        # R8(5.8): 副标题独占标题/动作行下方一整行(可换行), 完整显示关系说明
+        self.title = PageHeader(t("作品集", "Collections"),
+                                subtitle=self._keep_note(),
+                                subtitle_below=True)
         head.addWidget(self.title, 1)
         # 持久按钮组(实测反馈3修复): 只建一次按模式显隐——原实现每次
         # refresh 都 add_action 一个新建"返回列表", 切几次页就堆几个
@@ -155,9 +158,39 @@ class CollectionsPage(QWidget):
         pass
 
     # ---------- list 模式 ----------
+    @staticmethod
+    def _keep_note() -> str:
+        """R8(5.8/8.8 C-32): 列表副标题——作品集与「保留」的关系说明。"""
+        return t(
+            "作品集是你按主题自选的相册；「保留」是长期去留决定。两者互相"
+            "独立——可以让「保留作品」集与当前所有保留照片同步，但之后"
+            "不会自动跟随。",
+            "Collections are albums you curate by theme; Keep is a long-term "
+            "decision. They are independent — you can sync the “Kept photos” "
+            "collection with everything marked Keep, but it does not follow "
+            "along afterwards.")
+
+    def _detail_summary(self, name: str, st: dict) -> str:
+        """R8: 详情页标题下摘要行(数据来自 collection_stats)。"""
+        from ..i18n import tn
+        n = int(st.get("n") or 0)
+        m = int(st.get("species") or 0)
+        parts = [tn(f"{n} 张", f"{n} photo", f"{n} photos", n),
+                 tn(f"{m} 种", f"{m} species", f"{m} species", m)]
+        a, b = (st.get("first") or "")[:7], (st.get("last") or "")[:7]
+        if a and b:
+            parts.append(f"{a} ~ {b}")
+        parts.append(t("手动维护的作品集", "manually curated"))
+        if name in ("保留作品", "Kept photos"):
+            parts.append(t(
+                "可用「由「保留」更新作品集…」与保留照片同步",
+                "sync with Keep via \"Update from Keep…\""))
+        return " · ".join(parts)
+
     def _show_list(self):
         self._clear_content()
         self.title.set_title(t("作品集", "Collections"))
+        self.title.set_subtitle(self._keep_note())
         self.new_btn.setVisible(True)
         self.import_btn.setVisible(True)
         self.sync_btn.setVisible(True)
@@ -307,25 +340,32 @@ class CollectionsPage(QWidget):
             "SELECT COUNT(*) c FROM photos WHERE pick='pending'"
         ).fetchone()["c"]
         # 名称/跳转参数与时间线筛选条一一对应; ★4+ 无中文不入翻译
-        for name, n, kw in (
-                (t("保留", "Keep"), n_keep, {"pick": "keep"}),
-                ("★4+", n_star, {"rating_min": 4}),                # i18n:ok
-                (t("待定", "Pending"), n_pend, {"pick": "pending"})):
-            h.addWidget(self._smart_card(name, n, kw))
+        for name, n, kw, tip in (
+                (t("保留", "Keep"), n_keep, {"pick": "keep"},
+                 t("在时间线查看所有标了「保留」的照片（实时计数，不是作品集）",
+                   "View all photos marked Keep in the timeline (live count, "
+                   "not a collection)")),
+                ("★4+", n_star, {"rating_min": 4},               # i18n:ok
+                 t("★4 及以上的照片", "Photos rated ★4 or higher")),
+                (t("待定", "Pending"), n_pend, {"pick": "pending"},
+                 t("所有标了「待定」的照片",
+                   "All photos marked Pending"))):
+            h.addWidget(self._smart_card(name, n, kw, tip))
         h.addStretch(1)
         return row
 
-    def _smart_card(self, name: str, n: int, kw: dict) -> QFrame:
+    def _smart_card(self, name: str, n: int, kw: dict, tip: str = "") -> QFrame:
         card = QFrame()
         card.setObjectName("Card")
         card.setCursor(Qt.PointingHandCursor)
-        card.setToolTip(t("在时间线查看", "View in timeline"))
+        card.setToolTip(tip or t("在时间线查看", "View in timeline"))
         v = QVBoxLayout(card)
         v.setContentsMargins(16, 8, 16, 8)
         v.setSpacing(2)
         num = QLabel(str(n))
+        # R8/B6: 与首页「我的档案」卡一致, 数字用正文色 LABEL(原 BLUE)
         num.setStyleSheet(f"font-size:20px;font-weight:700;"
-                          f"color:{theme.BLUE};background:transparent;")
+                          f"color:{theme.LABEL};background:transparent;")
         num.setAlignment(Qt.AlignHCenter)
         v.addWidget(num)
         cap = QLabel(name)
@@ -376,6 +416,8 @@ class CollectionsPage(QWidget):
             "SELECT name FROM collections WHERE id=?", (cid,)).fetchone()
         name = row["name"] if row else "?"
         self.title.set_title(name)
+        self.title.set_subtitle(
+            self._detail_summary(name, self.lib.collection_stats(cid)))
         self.new_btn.setVisible(False)
 
         # 头部动作(持久按钮, _build_ui 建一次): 本模式显隐切换
@@ -639,7 +681,8 @@ class CollectionsPage(QWidget):
             t(f"删除作品集「{name}」？\n\n只解散本作品集与照片的关联，"
               "照片与其标注安全保留在库中。",
               f"Delete collection \"{name}\"?\n\nOnly the membership is "
-              "removed; photos and their annotations stay in the library."))
+              "removed; photos and their annotations stay in the library."),
+            defaultButton=QMessageBox.No)
         if r == QMessageBox.Yes:
             self.lib.collection_delete(cid)
             if self._cur_cid == cid:

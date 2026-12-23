@@ -91,6 +91,9 @@ def main():
 
     print("\n[1] 组内拖到底部(一次到位)")
     tl = win._nav_buttons["timeline"]
+    arch = group_order(win, "archive")
+    check(arch == ["life", "collections", "yearreview", "yearbook"],
+          f"R9: 档案组默认顺序 life/collections/yearreview/yearbook ({arch})")
     g_before = group_order(win, "gallery")
     check(g_before[0] == "timeline", f"初始图库组序={g_before}")
     last_k = g_before[-1]

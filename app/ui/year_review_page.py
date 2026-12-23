@@ -303,7 +303,9 @@ def sname_join(lib, codes: list[str]) -> str:
 class _ProvinceBars(QWidget):
     """省份排行(自绘行): 「北京 86 种 · 1,240 张」+ 按照片数比例的横条。
     年度足迹Tab取前10, 多出的画一行「其他 N 个省级地区」(不滚动);
-    总览Tab取前6。行数固定 → 高度固定, 不随窗口抖动。"""
+    总览Tab取前6。行数固定 → 高度固定, 不随窗口抖动。
+    B10(规格 11.2): 每行右侧直接标出该省照片占全年省级照片的百分比;
+    单一省份时为 100%, 不再是无标注的满条。"""
 
     ROW = 30
     PAD = 4
@@ -313,14 +315,25 @@ class _ProvinceBars(QWidget):
         self._rows: list[tuple[str, int, int]] = []
         self._other = 0
         self._maxp = 1
+        self._total = 0
 
-    def set_rows(self, rows: list[tuple[str, int, int]], other_n: int = 0):
+    def set_rows(self, rows: list[tuple[str, int, int]], other_n: int = 0,
+                 total_n: int = 0):
         self._rows = [(str(n), int(sp), int(ph)) for n, sp, ph in rows]
         self._other = int(other_n)
         self._maxp = max([1] + [ph for _n, _s, ph in self._rows])
+        total = int(total_n or 0)
+        self._total = total if total > 0 else \
+            sum(ph for _n, _s, ph in self._rows)
         self.setFixedHeight(self.PAD * 2 + self.ROW * max(1, len(self._rows))
                             + (18 if self._other else 0))
         self.update()
+
+    def _pct_text(self, ph: int) -> str:
+        if self._total <= 0:
+            return ""
+        pct = ph * 100.0 / self._total
+        return f"{pct:.1f}%" if pct < 9.95 else f"{pct:.0f}%"
 
     def paintEvent(self, e):
         if not self._rows:
@@ -337,13 +350,27 @@ class _ProvinceBars(QWidget):
         ink = QColor(theme.LABEL)
         ink2 = QColor(theme.LABEL_2)
         y = float(self.PAD)
+
+        def draw_row(txt: str, ph: int, ty: float):
+            pct = self._pct_text(ph)
+            pw = (fm.horizontalAdvance(pct) + 8) if pct else 0
+            avail = max(20.0, w - pw)
+            p.setPen(ink)
+            p.drawText(QRectF(0, ty, avail, 15),
+                       Qt.AlignmentFlag.AlignLeft
+                       | Qt.AlignmentFlag.AlignVCenter,
+                       fm.elidedText(txt, Qt.TextElideMode.ElideRight,
+                                     int(avail)))
+            if pct:
+                p.setPen(ink2)
+                p.drawText(QRectF(w - pw, ty, pw - 2, 15),
+                           Qt.AlignmentFlag.AlignRight
+                           | Qt.AlignmentFlag.AlignVCenter, pct)
+
         for name, sp, ph in self._rows:
             txt = t(f"{name} {sp} 种 · {ph:,} 张",
                     f"{name} · {sp} species · {ph:,} photos")
-            p.setPen(ink)
-            p.drawText(QRectF(0, y, w, 15),
-                       Qt.AlignmentFlag.AlignLeft
-                       | Qt.AlignmentFlag.AlignVCenter, txt)
+            draw_row(txt, ph, y)
             bw = max(6.0, (w - 2) * ph / self._maxp)
             p.setPen(Qt.NoPen)
             p.setBrush(bar_bg)
@@ -352,12 +379,9 @@ class _ProvinceBars(QWidget):
             p.drawRoundedRect(QRectF(0, y + 18, bw, 5), 2.5, 2.5)
             y += self.ROW
         if self._other:
-            p.setPen(ink2)
-            p.drawText(QRectF(0, y + 2, w, 15),
-                       Qt.AlignmentFlag.AlignLeft
-                       | Qt.AlignmentFlag.AlignVCenter,
-                       t(f"其他 {self._other} 个省级地区",
-                         f"+{self._other} more regions"))
+            rest = max(0, self._total - sum(ph for _n, _s, ph in self._rows))
+            draw_row(t(f"其他 {self._other} 个省级地区",
+                       f"+{self._other} more regions"), rest, y + 2)
         p.end()
 
 
@@ -1133,8 +1157,10 @@ class YearReviewPage(QWidget):
         rows = [(_region_short(p.get("rid"), p.get("name") or ""),
                  int(p.get("species") or 0), int(p.get("n") or 0))
                 for p in provs[:6]]
+        total_ph = sum(int(p.get("n") or 0)
+                       for p in (geo.get("provinces") or []))
         pb = _ProvinceBars()
-        pb.set_rows(rows)
+        pb.set_rows(rows, total_n=total_ph)
         rv.addWidget(pb)
         content.addWidget(rcard, 1)
 
@@ -1177,6 +1203,10 @@ class YearReviewPage(QWidget):
         # 内边距会把 30px 宽按钮的内容区挤成负数, ‹› 字形整个被裁成空框
         self._new_prev = square_button("‹", 28)
         self._new_next = square_button("›", 28)
+        self._new_prev.setToolTip(t("上一页", "Previous page"))
+        self._new_next.setToolTip(t("下一页", "Next page"))
+        self._new_prev.setAccessibleName(self._new_prev.toolTip())
+        self._new_next.setAccessibleName(self._new_next.toolTip())
         self._new_prev.clicked.connect(lambda: self._flip_new(-1))
         self._new_next.clicked.connect(lambda: self._flip_new(1))
         footer.addWidget(self._new_prev)
@@ -1257,7 +1287,8 @@ class YearReviewPage(QWidget):
                      int(p.get("species") or 0), int(p.get("n") or 0))
                     for p in provs]
         pb = _ProvinceBars()
-        pb.set_rows(all_rows[:10], other_n=max(0, len(all_rows) - 10))
+        pb.set_rows(all_rows[:10], other_n=max(0, len(all_rows) - 10),
+                    total_n=sum(ph for _n, _s, ph in all_rows))
         rv.addWidget(pb)
         rv.addSpacing(4)
         # 统计块 2×2: 鸟点 / 省级地区 / 拍摄天数 / 最多产的鸟点

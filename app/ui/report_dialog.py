@@ -98,6 +98,8 @@ class YearlyReportDialog(QFrame):
 
         top = QHBoxLayout()
         title = QLabel(t("年度报告长图", "Annual report image"))
+        # B16 核对(规格 10.2): 其余对话框内标题统一 18px/700; 本窗口是
+        # 海报/长图类预览, 按 10.2 允许保留 22px/800, 故不改字号。
         title.setStyleSheet(f"font-size:22px;font-weight:800;color:{theme.LABEL};"
                             "background:transparent;")
         top.addWidget(title)

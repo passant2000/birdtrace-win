@@ -96,16 +96,16 @@ def main():
     print("\n[3] 选行规则")
     fpeaks = {r: v for r, v in peaks.items() if v > -1.49}
     parents = hint.gp.region_parents()
-    rows, hidden = sp._heat_rows(fpeaks, parents, "CN-BJ")
+    rows = sp._heat_rows(fpeaks, parents, "CN-BJ")
     check(rows[0] == "CN-BJ" and rows[1] == "CN",
           "默认地区与所在国置顶")
-    provs = [r for r in rows[2:8] if parents.get(r) == "CN"]
-    check(len(provs) == 6, f"随后是该国省级行×6 (实得{len(provs)})")
-    check(len(rows) <= 14, f"总行数≤14 (实得{len(rows)})")
-    check(hidden == len(fpeaks) - len(rows) and hidden > 0,
-          f"未展示地区数正确 ({hidden})")
-    rows_g, _ = sp._heat_rows(fpeaks, parents, "GLOBAL")
-    check(rows_g[0] != "CN-BJ", "GLOBAL时不pin任何地区")
+    _fam = [p for p, par in parents.items() if par == "CN" and p in fpeaks]
+    _exp_n = len(set(_fam) | ({"CN"} if "CN" in fpeaks else set()))
+    check(len(rows) == _exp_n and all(r == "CN" or r in _fam for r in rows),
+          f"CN-BJ: 中国+全部有记录省级行 (实得{len(rows)}/{_exp_n})")
+    rows_g = sp._heat_rows(fpeaks, parents, "GLOBAL")
+    check(len(rows_g) == len(fpeaks) and rows_g[0] != "CN-BJ",
+          f"GLOBAL时不pin地区且包含全部地区 ({len(rows_g)})")
     vals = [fpeaks[r] for r in rows_g]
     check(vals == sorted(vals, reverse=True), "GLOBAL模式按峰值降序")
 
@@ -150,16 +150,43 @@ def main():
 
     tables = page.findChildren(sp._HeatTable)
     check(len(tables) == 1, "图鉴页有1张地区分布表")
-    cells = [w for w in tables[0].findChildren(QLabel)
+    tbl = tables[0]
+    cells = [w for w in tbl.findChildren(QLabel)
              if w.objectName() == "HeatCell"]
-    check(len(cells) == len(rows), f"色块 {len(cells)} = 行数(每行1条峰值色)")
-    names = [w for w in tables[0].findChildren(QLabel)
+    names = [w for w in tbl.findChildren(QLabel)
              if w.objectName() == "HeatName"]
-    check(len(names) == len(rows), f"行名 {len(names)} = 选行数")
-    labels = [w.toolTip() for w in tables[0].findChildren(QLabel)]
+    groups = [w for w in tbl.findChildren(QLabel)
+              if w.objectName() == "HeatGroup"]
+    check(len(tbl._rows) == len(rows), f"表行池={len(tbl._rows)} = 选行数")
+    check(len(cells) == 8 and len(names) == 8,
+          f"B11: 默认只展开前 8 行 (色块{len(cells)} 行名{len(names)})")
+    check(groups and "常见" in groups[0].text(),
+          f"B11: 按罕见度等级分组 ({[g.text() for g in groups]})")
+    more = tbl._more_btn
+    check(not more.isHidden() and more.text() == f"展开全部 ({len(tbl._rows)})",
+          f"B11: 「展开全部 (N)」按钮 ({more.text()})")
+    more.click()
+    flush_delete()
+    cells_all = [w for w in tbl.findChildren(QLabel)
+                 if w.objectName() == "HeatCell"]
+    names_all = [w for w in tbl.findChildren(QLabel)
+                 if w.objectName() == "HeatName"]
+    check(len(cells_all) == len(tbl._rows)
+          and len(names_all) == len(tbl._rows),
+          f"B11: 展开后显示全部 {len(tbl._rows)} 行")
+    check(more.text() == "收起", f"B11: 展开后按钮变「收起」 ({more.text()})")
+    more.click()
+    flush_delete()
+    cells = [w for w in tbl.findChildren(QLabel)
+             if w.objectName() == "HeatCell"]
+    names = [w for w in tbl.findChildren(QLabel)
+             if w.objectName() == "HeatName"]
+    check(len(cells) == 8 and more.text() == f"展开全部 ({len(tbl._rows)})",
+          "B11: 再点收起回到前 8 行")
+    labels = [w.toolTip() for w in tbl.findChildren(QLabel)]
     # 默认地区行标记: 2026-11-30 起由 emoji 📍 改为"● +加粗"(emoji→系统单色图标那轮)
     check(any(x.startswith("● ") for x in labels), "默认地区行带●标记")
-    all_text = [w.text() for w in tables[0].findChildren(QLabel)]
+    all_text = [w.text() for w in tbl.findChildren(QLabel)]
     check(not any(re.search(r"\d+月|Jan", x) for x in all_text),
           "无月份字样残留(月份维度已去)")
     tips = [w.toolTip() for w in cells]
@@ -235,6 +262,11 @@ def main():
     en_heads = [w.text() for w in tables[0].findChildren(QLabel)]
     check(any(x == "Regional abundance" for x in en_heads),
           "EN模式分布表标题为英文")
+    _en_tbl = tables[0]
+    check(_en_tbl._more_btn.text() == f"Show all ({len(_en_tbl._rows)})"
+          and any("Common" in w.text() for w in _en_tbl.findChildren(QLabel)
+                  if w.objectName() == "HeatGroup"),
+          f"B11: EN 分组/展开按钮为英文 ({_en_tbl._more_btn.text()})")
     shots = PROJ / "data/ui_shots"
     shots.mkdir(exist_ok=True)
     page.grab().save(str(shots / "dex_feature_en.png"))

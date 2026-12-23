@@ -1209,7 +1209,7 @@ class PhotoViewer(QDialog):
               f"The species' photo count in the library drops by one "
               f"(if this is its only photo, the species disappears from "
               f"the library)."),
-            QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         self.lib.remove_record(record_id)
@@ -1282,7 +1282,7 @@ class PhotoViewer(QDialog):
                   "The original photo file is not moved or deleted; BirdTrace "
                   "simply stops tracking it (identification records and spot "
                   "links are removed too)."),
-                QMessageBox.Yes | QMessageBox.No)
+                QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
             if r != QMessageBox.Yes:
                 return
         res = self.lib.remove_photos_checked(

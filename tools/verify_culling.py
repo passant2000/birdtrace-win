@@ -545,9 +545,21 @@ check(len(kcode_rows) == 1, f"同日同种无鸟点聚合为一行(得{len(kcode
 # UI 冒烟: 生成表格+数量默认1+CSV写出
 from app.ui.birdreport_dialog import BirdReportDialog
 br = BirdReportDialog(lib, win)
+# B2(批次4): 空表时导出禁用+普通按钮+提示, 表格区空态; 生成后恢复
+check(not br.csv_btn.isEnabled() and br.csv_btn.objectName() != "Primary"
+      and br.csv_btn.toolTip() == "先生成记录表",
+      "B2: 空表时导出 CSV 禁用/普通按钮/提示先生成记录表")
+check(not br.table_empty.isHidden() and "选择日期后点「生成记录表」"
+      in br.table_empty.text(), "B2: 空表显示空态说明")
+_prim = [b for b in br.findChildren(_QPB)
+         if b.text() == "生成记录表" and b.objectName() == "Primary"]
+check(len(_prim) == 1, "B2: 空表时只剩「生成记录表」一个主按钮")
 br.d1.setDate(__import__("PySide6.QtCore", fromlist=["QDate"]).QDate(2026, 5, 1))
 br.d2.setDate(__import__("PySide6.QtCore", fromlist=["QDate"]).QDate(2026, 6, 30))
 br._build()
+check(br.csv_btn.isEnabled() and br.csv_btn.toolTip() == ""
+      and br.table_empty.isHidden(),
+      "B2: 生成记录表后导出启用并隐藏空态")
 check(br.table.rowCount() == len(rows), "表格行数=聚合行数")
 spin = br.table.cellWidget(0, 7)
 check(spin is not None and spin.value() == 1, "数量默认1(专题6: 不落库)")

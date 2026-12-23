@@ -1661,7 +1661,7 @@ class SettingsPage(QWidget):
                   "are modified).\n\nTry it on copies of one or two "
                   "photos first and make sure your third-party XMP-aware "
                   "software reads them, then enable for real. Enable now?"),
-                QMessageBox.Yes | QMessageBox.No)
+                QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
             if r != QMessageBox.Yes:
                 self.xmp_toggle.setChecked(False)
                 return
@@ -1687,7 +1687,7 @@ class SettingsPage(QWidget):
                   "Try it on copies of one or two photos first and make "
                   "sure XMP-aware third-party software / Explorer reads "
                   "them, then enable for real. Enable now?"),
-                QMessageBox.Yes | QMessageBox.No)
+                QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
             if r != QMessageBox.Yes:
                 self.rating_wb_toggle.setChecked(False)
                 return
@@ -1914,7 +1914,10 @@ class SettingsPage(QWidget):
         country = next((c for c in tree["countries"] if c["id"] == cid), None)
         self.sub_combo.blockSignals(True)
         self.sub_combo.clear()
-        if country and country["subs"]:
+        has_subs = bool(country and country["subs"])
+        # B5(规格 11.2): 没有省级子项(全球/无省国家)时隐藏空下拉框
+        self.sub_combo.setVisible(has_subs)
+        if has_subs:
             self.sub_combo.addItem(
                 t(f"整个{country['name']}", f"All of {country['name']}"),
                 country["id"])
@@ -2214,7 +2217,7 @@ class SettingsPage(QWidget):
               "the factory state? Current data is backed up first and "
               "failures roll back. Takes effect after restarting "
               "BirdTrace."),
-            QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         try:
@@ -2330,7 +2333,7 @@ class SettingsPage(QWidget):
                 self, t("清除迁徙缓存", "Clear migration cache"),
                 t("清除迁徙地图已下载的全部鸟种数据？",
                   "Delete all species data downloaded by the migration map?"),
-                ) != QMessageBox.Yes:
+                defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         shutil.rmtree(self.lib.root / "migration", ignore_errors=True)
         self._refresh_mig_size()

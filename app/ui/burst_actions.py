@@ -93,7 +93,7 @@ def reidentify_group(lib, win, parent, photo_id: int,
           "result is applied to the whole group (different frames often "
           "catch a clearer pose). Existing results — including manual "
           "confirmations — will be overwritten."),
-        QMessageBox.Yes | QMessageBox.No)
+        QMessageBox.Yes | QMessageBox.No, defaultButton=QMessageBox.No)
     if r != QMessageBox.Yes:
         return
     from ..core.worker import GroupRescueWorker

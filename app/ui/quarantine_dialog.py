@@ -182,7 +182,8 @@ class QuarantineDialog(QDialog):
                   "（识别/星级/标注保留，随时可恢复）。继续？",
                   f"Move {len(rows)} photo file(s) into the library "
                   "quarantine folder (recognition/ratings/labels kept, "
-                  "restorable anytime). Continue?")) != QMessageBox.Yes:
+                  "restorable anytime). Continue?"),
+                defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         res = self.lib.quarantine_move([r["id"] for r in rows])
         if res["failed"]:

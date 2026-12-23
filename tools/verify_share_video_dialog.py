@@ -397,6 +397,9 @@ def run(app, tmp: Path, msg: _MsgCapture) -> None:
         check(dlg_all._skipped == 0 and dlg_all.generate_btn.isEnabled()
               and "已跳过" not in dlg_all.material_label.text(),
               f"全部可用: 不显示跳过提示 («{dlg_all.material_label.text()}»)")
+        check(dlg_all.stage_label.text() == "素材检查通过：2 张可用",
+              "B3/V11: 全部通过时阶段标签显示通过文案 («"
+              f"{dlg_all.stage_label.text()}»)")
         dlg_all.close()
         dlg_all.deleteLater()
 

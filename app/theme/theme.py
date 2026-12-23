@@ -42,7 +42,9 @@ LIGHT = {
     # 底部状态条压在 SIDEBAR 上, 用通用 LABEL_2 浅色只有 4.25:1, 专色
     # #66666B 约 4.7:1 达标; 深色与 LABEL_2 相同(#98989F 压 #161618 约 6.3:1)
     "LABEL_2_ON_SIDEBAR": "#66666B",
-    "OLIVE": "#8A9455",
+    # B14(规格 10.1/11.2): 橄榄色在本软件里只作文字/图标前景色, 浅色主题
+    # 原 #8A9455 在白底仅 3.26:1 → 改 #6F7A3E(白底 4.64:1, 达标)
+    "OLIVE": "#6F7A3E",
     "PRIMARY_HOVER": "#0071EB", "PRIMARY_PRESSED": "#0062CC",
     "PRIMARY_DISABLED": "#B8D6FF", "LINK_HOVER": "#0062CC",
     "DANGER_BG": "rgba(255,59,48,26)",

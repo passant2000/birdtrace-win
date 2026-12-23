@@ -137,6 +137,24 @@ def main():
     check(all(not getattr(page, b).isVisible() for b in
               ("back_btn", "view_btn", "export_btn", "sel_btn")),
           "list模式detail按钮全部隐藏")
+    # R8(批次4): 列表副标题 / 智能视图 tooltip 与数字颜色
+    from PySide6.QtWidgets import QFrame, QLabel
+    sub = page.title.subtitle_label
+    check(sub is not None and "作品集是你按主题自选的相册" in sub.text()
+          and "「保留」是长期去留决定" in sub.text(),
+          f"R8: 列表副标题说明作品集与保留的关系 ({sub.text() if sub else None})")
+    tips = [w.toolTip() for w in page.content.findChildren(QFrame)
+            if w.toolTip()]
+    check(any("实时计数，不是作品集" in x for x in tips)
+          and any("★4 及以上" in x for x in tips)
+          and any("标了「待定」" in x for x in tips),
+          f"R8: 三张智能视图卡 tooltip 有说明 ({tips})")
+    nums = [w for w in page.content.findChildren(QLabel)
+            if "font-size:20px" in (w.styleSheet() or "")]
+    check(len(nums) == 3 and all(theme.LABEL in w.styleSheet()
+                                 and theme.BLUE not in w.styleSheet()
+                                 for w in nums),
+          "R8: 智能视图卡数字=LABEL(不再蓝色)")
     # 累积bug回归(实测反馈3): refresh多次, 「返回列表」只此一个
     page.refresh()
     page.refresh()
@@ -154,10 +172,19 @@ def main():
         app.processEvents()
     check(page._mode == "detail", "卡片点击进detail")
     check(page.title.title_label.text() == "猛禽精选", "detail标题=集名")
+    sub2 = page.title.subtitle_label
+    check(sub2 is not None and "3 张" in sub2.text() and "1 种" in sub2.text()
+          and "2026-05 ~ 2026-05" in sub2.text()
+          and "手动维护的作品集" in sub2.text(),
+          f"R8: 详情标题下摘要行 ({sub2.text() if sub2 else None})")
     n_items = len(page.content.findChildren(
         __import__("app.theme.widgets", fromlist=["PhotoGridItem"])
         .PhotoGridItem))
     check(n_items == 3, f"detail网格3张 (got {n_items})")
+    from app.theme.widgets import PhotoGridItem, grid_tile_of
+    _its = page.content.findChildren(PhotoGridItem)
+    check(_its and all(it.tile == grid_tile_of(lib) for it in _its),
+          f"B6: 详情缩略图档位=时间线同档位 ({grid_tile_of(lib)}px)")
 
     # 选择 → 移出1张
     page._toggle_sel()

@@ -390,7 +390,8 @@ class ReviewPage(QWidget):
                   "（「不是鸟」整张移到未识别只适用于单鸟照片）",
                   "This photo has other records. Delete only this "
                   "low-confidence one?\n(\"Not a bird\" (whole photo) only "
-                  "applies to single-bird photos)"))
+                  "applies to single-bird photos)"),
+                defaultButton=QMessageBox.No)
             if r == QMessageBox.StandardButton.Yes:
                 self.lib.remove_record(item["record_id"])
                 self._drop_row(item["record_id"])
