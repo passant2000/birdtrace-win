@@ -397,6 +397,12 @@ def run(app):
     check(d._cur_id() is None and d.stack.currentIndex() == 2,
           f"P16 全部完成后重开 → 无当前张, 占位页 (got {d._cur_id()}, "
           f"{d.stack.currentIndex()})")
+    # 验收修正: 占位页位置标签留空、动作行隐藏、提示行换成撤销/关闭
+    check(d.pos_lab.text() == "" and not d.act_row_w.isVisible()
+          and "Ctrl+Z 撤销上一步" in d.hint_lab.text(),
+          f"P16 占位页: 位置空/动作行隐藏/提示行=Ctrl+Z·Esc "
+          f"(got pos={d.pos_lab.text()!r}, act={d.act_row_w.isVisible()}, "
+          f"hint={d.hint_lab.text()!r})")
     done_title = next((lb for lb in d.done_empty.findChildren(QLabel)
                        if lb.text() == "这个范围里的照片都已完成"), None)
     check(done_title is not None,
@@ -412,15 +418,29 @@ def run(app):
     check(d._scope == 1 and d._cur_id() == PID["C"],
           f"P16 点继续处理未评星 → scope=1, 当前=C (got {d._scope}, "
           f"{d._cur_id()})")
+    # 回到有照片的页面: 动作行与浏览提示恢复
+    check(d.act_row_w.isVisible()
+          and "1~5 打星" in d.hint_lab.text()
+          and d.pos_lab.text() == "第 1 / 1",
+          f"P16 回到浏览: 动作行/提示行/位置恢复 (got act="
+          f"{d.act_row_w.isVisible()}, hint={d.hint_lab.text()!r}, "
+          f"pos={d.pos_lab.text()!r})")
     close_dlg(d)
 
     # ---------- P17: 各范围空队列占位 ----------
-    print("[P17] 空队列占位: 全部/未评星/未决定/待定 四种文案")
+    print("[P17] 空队列占位: 全部/未评星/未决定/待定 四种文案; 无照片页动作行隐藏")
     reset_states()
     d = open_dlg([])
     app.processEvents()
     check(placeholder_text(d) == "没有可过片的照片",
           f"P17 全部空: 没有可过片的照片 (got {placeholder_text(d)!r})")
+    # 验收修正: 空范围占位页位置/进度留空、动作行隐藏、提示行换撤销/关闭
+    check(d.pos_lab.text() == "" and d.progress_lab.text() == ""
+          and not d.act_row_w.isVisible()
+          and "Ctrl+Z 撤销上一步" in d.hint_lab.text(),
+          f"P17 空范围页: 位置/进度空、动作行隐藏、提示行换 (got "
+          f"pos={d.pos_lab.text()!r}, prog={d.progress_lab.text()!r}, "
+          f"act={d.act_row_w.isVisible()}, hint={d.hint_lab.text()!r})")
     close_dlg(d)
     reset_states()
     lib.conn.execute("UPDATE photos SET rating=3")
@@ -675,6 +695,137 @@ def run(app):
     check(bool(calls), "P23④ ActivationChange → 调用 _on_reactivate")
     close_dlg(d)
 
+    # ---------- P23b: 批次 2 验收修正的回归断言(重新激活/占位页/范围切换) ----------
+    print("[P23b] ①全部范围重新激活→当前张按钮随库 ②未决定重新激活→缩放保持、"
+          "set_image 不调 ③占位页按 → 不关窗 ④小结页换范围生效 ⑤场景 10 第 2 步"
+          "两个按钮 ⑥当前张被别处删除→大图为空")
+    # ① 全部范围: 停在只有星级的 B, 别处给 B 打保留, 回到对话框按钮选中且与库一致
+    reset_states()
+    d = open_dlg()
+    check(d._cur_id() == PID["A"], "P23b① 前置: 当前=A")
+    QTest.keyClick(d, Qt.Key_Right)          # 手动 → B(未评星未标记, 漏片典型)
+    app.processEvents()
+    check(d._cur_id() == PID["B"], "P23b① 前置: 当前=B")
+    lib.set_pick([PID["B"]], "keep")         # 不经对话框改库(时间线同路径)
+    lib.conn.commit()
+    d._on_reactivate()
+    app.processEvents()
+    check(d.pick_btns["keep"].isChecked() and state_of("B") == (3, "keep")
+          and "保留决定 4/5" in d.progress_lab.text()
+          and d.pos_lab.text() == "第 2 / 5",
+          f"P23b① 重新激活: B 的保留按钮选中、进度 4/5、位置不变 (got keep_btn="
+          f"{d.pick_btns['keep'].isChecked()}, prog={d.progress_lab.text()!r}, "
+          f"pos={d.pos_lab.text()!r})")
+    close_dlg(d)
+    # ② 未决定范围: 放大后切走再切回, 缩放保持、set_image 不被调
+    reset_states()
+    d = open_dlg()
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    check(d._cur_id() == PID["A"], "P23b② 前置: 未决定停 A")
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtCore import QPointF, QPoint
+    d.view.wheelEvent(QWheelEvent(
+        QPointF(20, 20), QPointF(20, 20), QPoint(0, 0), QPoint(0, 120),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False))
+    app.processEvents()
+    z1, uz1 = d.view._zoom, d.view._user_zoomed
+    check(uz1 and z1 > 1.0, f"P23b② 前置: 滚轮放大生效 (zoom={z1:.2f})")
+    set_image_calls = []
+    orig_set_image = d.view.set_image
+    d.view.set_image = lambda *a, **k: (
+        set_image_calls.append(a), orig_set_image(*a, **k))[1]
+    try:
+        d._on_reactivate()
+        app.processEvents()
+    finally:
+        d.view.set_image = orig_set_image
+    check(d.view._zoom == z1 and d.view._user_zoomed == uz1
+          and d._cur_id() == PID["A"] and not set_image_calls,
+          f"P23b② 未决定范围重新激活: 缩放/当前张不变、set_image 未调 "
+          f"(got zoom={d.view._zoom:.2f}/{z1:.2f}, cur={d._cur_id()}, "
+          f"set_image×{len(set_image_calls)})")
+    close_dlg(d)
+    # ③ 占位页(全部完成)按 → / 空格 / 回车: 窗口不关、不出小结
+    reset_states(S1)
+    d = open_dlg()
+    check(d.stack.currentIndex() == 2, "P23b③ 前置: 全部完成占位页")
+    for key in (Qt.Key_Right, Qt.Key_Space, Qt.Key_Return):
+        QTest.keyClick(d, key)
+        app.processEvents()
+    check(d.isVisible() and d.stack.currentIndex() == 2
+          and not d._ended and d._cur_id() is None,
+          f"P23b③ 占位页按 →/空格/回车: 窗口不关 (got visible={d.isVisible()}, "
+          f"stack={d.stack.currentIndex()}, ended={d._ended})")
+    close_dlg(d)
+    # ④ 小结页上换范围: 回到浏览态接着看(计数延续); 重选同一范围 → 占位页
+    reset_states()
+    d = open_dlg()
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_K)              # A 保留 → B
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_P)              # B 待定 → 小结
+    app.processEvents()
+    check(d._ended, "P23b④ 前置: 小结页")
+    d.scope_combo.setCurrentIndex(3)         # 换到「待定」
+    app.processEvents()
+    check(not d._ended and d._scope == 3 and d._scope_ids == [PID["B"], PID["D"]]
+          and d._cur_id() == PID["B"] and d.stack.currentIndex() == 0
+          and d.act_row_w.isVisible()
+          and "保留 1 · 待定 1" in d.counter_lab.text(),
+          f"P23b④ 小结页换范围=接着看: 浏览态 B/D、计数延续 (got scope="
+          f"{d._scope}, ids={d._scope_ids}, ended={d._ended}, "
+          f"counter={d.counter_lab.text()!r})")
+    QTest.keyClick(d, Qt.Key_K)              # B 保留 → D
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_K)              # D 保留 → 小结
+    app.processEvents()
+    check(d._ended, "P23b④ 前置2: 待定看完出小结")
+    d.scope_combo.activated.emit(d.scope_combo.currentIndex())   # 重选同一范围
+    app.processEvents()
+    check(not d._ended and d.stack.currentIndex() == 2
+          and d._cur_id() is None
+          and len(d.done_cont_btns) > 0,
+          f"P23b④ 小结页重选同一范围 → 该范围完成页 (got ended={d._ended}, "
+          f"stack={d.stack.currentIndex()}, buttons={len(d.done_cont_btns)})")
+    close_dlg(d)
+    # ⑤ 场景 10 第 2 步: 做完的范围切回来, 完成页上仍有「继续处理 X (N)」
+    reset_states()
+    d = open_dlg()
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_K)              # A 保留 → B
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_X)              # B 拒绝 → 小结
+    app.processEvents()
+    check(d._ended, "P23b⑤ 前置: 未决定看完出小结")
+    cont1 = next((b for b in d.sum_cont_btns
+                  if getattr(b, "_cont_scope", None) == 1), None)
+    check(cont1 is not None and cont1.text() == "继续处理未评星 (2)",
+          f"P23b⑤ 前置: 小结页有 继续处理未评星 (2) (got "
+          f"{None if cont1 is None else cont1.text()})")
+    if cont1 is not None:
+        cont1.click()
+        app.processEvents()
+    # 场景 10 第 3 步: 切到未评星, 队列=A、C(只有保留决定的 A 仍属未评星),
+    # 停在 A
+    check(d._scope == 1 and d._cur_id() == PID["A"]
+          and d._scope_ids == [PID["A"], PID["C"]],
+          f"P23b⑤ 点继续处理未评星 → scope=1, 队列=[A,C], 停在 A "
+          f"(got {d._scope}, {d._cur_id()}, {d._scope_ids})")
+    d.scope_combo.setCurrentIndex(2)         # 下拉切回「未决定」
+    app.processEvents()
+    cont = {getattr(b, "_cont_scope", None): b.text()
+            for b in d.done_cont_btns}
+    check(d.stack.currentIndex() == 2 and d._cur_id() is None
+          and cont.get(1) == "继续处理未评星 (2)"
+          and cont.get(3) == "继续处理待定 (1)" and 2 not in cont,
+          f"P23b⑤ 切回未决定 → 完成页带两个继续处理按钮 (got stack="
+          f"{d.stack.currentIndex()}, cont={cont})")
+    close_dlg(d)
+
     # ---------- P24: 小结页上撤销的是别处的操作 ----------
     print("[P24] 小结页撤销时间线的批量标记: 状态行含（2 张）, D/E 还原, 本次计数不变")
     reset_states()
@@ -708,6 +859,23 @@ def run(app):
           and d.status_lab.text() == "已撤销：保留（1 张）",
           f"P24 再 Ctrl+Z → 撤销 B 的保留, 当前=B (got {d._cur_id()}, "
           f"{d.status_lab.text()!r})")
+    close_dlg(d)
+
+    # ---------- P23b⑥: 当前张在别处被删除(放最后: 会真删夹具照片) ----------
+    print("[P23b⑥] 当前张在别处被删: 大图清空, 只剩「照片已不在库中」占位")
+    reset_states()
+    d = open_dlg()
+    check(d._cur_id() == PID["A"] and not d.view._item.pixmap().isNull(),
+          "P23b⑥ 前置: 当前=A 且大图已加载")
+    lib.conn.execute("DELETE FROM records WHERE photo_id=?", (PID["A"],))
+    lib.conn.execute("DELETE FROM photos WHERE id=?", (PID["A"],))
+    lib.conn.commit()
+    d._on_reactivate()
+    app.processEvents()
+    check(placeholder_text(d) == "照片已不在库中"
+          and d.view._item.pixmap().isNull(),
+          f"P23b⑥ 当前张被删: 大图清空+占位药丸 (got ph={placeholder_text(d)!r}, "
+          f"pixmap_null={d.view._item.pixmap().isNull()})")
     close_dlg(d)
 
     lib.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")

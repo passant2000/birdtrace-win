@@ -187,6 +187,15 @@ def _save_thumb(im: Image.Image, tp: Path) -> None:
 
 _VIDEO_EXTS = (".mp4", ".mov", ".avi", ".mkv")
 
+# 同一进程内缩略图生成的分条带锁: 锁数量固定(16), 按目标路径哈希取条带,
+# 不随路径数无限增长。两个线程同时生成同一张缩略图时, Windows 下
+# os.replace 会撞上另一个线程正打开校验(_is_decodable)的文件句柄
+# (PermissionError), 失败分支若再无条件删缓存, 就会把对方刚写好的文件
+# 删掉, 对方随后 QImage 得到空图 → 界面显示「无缩略图」。同路径串行后,
+# 后来者直接走 exists+decodable 快路径返回 ok。
+_THUMB_LOCK_COUNT = 16
+_THUMB_LOCKS = [threading.Lock() for _ in range(_THUMB_LOCK_COUNT)]
+
 
 def ensure_thumbnail_status(lib_root: Path, path: str | Path, fhash: str,
                             size: int = 512) -> tuple[Path | None, str]:
@@ -195,9 +204,15 @@ def ensure_thumbnail_status(lib_root: Path, path: str | Path, fhash: str,
     状态: ok / rebuilt_from_cache / rebuilt_from_source /
     repaired_corrupt_cache / video / source_missing / source_unreadable /
     failed。损坏缓存会被检测并原子重建；缓存/原图均不可读时返回明确失败
-    状态且不删除原图。
-    """
+    状态且不删除原图。同一目标路径在进程内串行(见 _THUMB_LOCKS)。"""
     tp = thumb_path(lib_root, fhash, size)
+    with _THUMB_LOCKS[hash(str(tp)) % _THUMB_LOCK_COUNT]:
+        return _ensure_thumb_locked(lib_root, path, fhash, size, tp)
+
+
+def _ensure_thumb_locked(lib_root: Path, path: str | Path, fhash: str,
+                         size: int, tp: Path) -> tuple[Path | None, str]:
+    """ensure_thumbnail_status 的实现体; 调用方已持有该路径的条带锁。"""
     repaired = False
     is_video = Path(str(path)).suffix.lower() in _VIDEO_EXTS
     if tp.exists():
@@ -241,10 +256,15 @@ def ensure_thumbnail_status(lib_root: Path, path: str | Path, fhash: str,
         if _is_decodable(tp):
             return tp, ("repaired_corrupt_cache" if repaired
                         else "rebuilt_from_source")
-        _remove_own_cache(tp)
+        # 失败也只在「此刻确实解不出」时才删: 并发下这可能已是别的线程/
+        # 进程刚写好的文件, 不许误删(原图绝不删)
+        if not _is_decodable(tp):
+            _remove_own_cache(tp)
         return None, "failed"
     except Exception:
-        _remove_own_cache(tp)
+        # 同上: 只清理确实损坏/解不出的自有缓存, 不无条件删
+        if tp.exists() and not _is_decodable(tp):
+            _remove_own_cache(tp)
         return None, ("source_unreadable" if not _is_decodable(source)
                       else "failed")
 
