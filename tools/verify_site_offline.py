@@ -40,6 +40,9 @@
      并打印环境说明; 升级完成的等待 = 在线导航触发/续跑更新检查 +
      断网探测行为特征, 未完成就回在线重试。
 6. plain 模式下场景 1–3 也要通过(不做跳转的普通托管环境不回归)。
+7. 390/360px 手机视口(WS §7.4, 独立于 SW): 全部页面 scrollWidth ==
+   clientWidth(无横向滚动/裁切); 图鉴无结果态有「清除搜索」「清除全部
+   筛选」两个按钮; 三组筛选有组标签; 作品集网格手机两列且项宽==轨道宽。
 
 环境不支持 Service Worker(QtWebEngine 缺失 / navigator.serviceWorker
 不可用 / 等很久拿不到 controller)时打印 [SKIP] 与具体原因并以 0 退出,
@@ -51,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import json
 import mimetypes
 import os
 import re
@@ -630,7 +634,276 @@ def run_mode(mode, app) -> dict[int, str]:
             app.processEvents()
 
 
+def check_mobile_viewport(app) -> bool:
+    """WS 验收(规格§7.4): 手机 390px 视口下所有页面 scrollWidth==clientWidth
+    (无横向滚动/无裁切), 并顺带断言图鉴无结果态的两个清除按钮与作品集
+    网格项宽==轨道宽(WS-1/WS-3)。与 SW 场景无关(环境不支持 SW 也应跑),
+    用独立临时库/站点/profile; 任何断言失败计入整体 FAIL。
+    注意(本环境实测): 本 QtWebEngine 的 runJavaScript 只能回传字符串
+    (数组/对象反序列化为空) → 统一用 JSON.stringify 回传;
+    本函数在独立子进程里跑(--viewport), Qt 收尾段错误不波及主进程。"""
+    from PySide6.QtCore import QEventLoop, QTimer, QUrl
+    from PySide6.QtWebEngineCore import QWebEngineProfile
+    try:
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+    except ImportError:
+        print("[SKIP] QWebEngineView 缺失, 跳过 390px 视口检查", flush=True)
+        return True
+    print("\n===== 390px 视口(全页面无横向滚动, WS §7.4) =====", flush=True)
+    before = FAILED["v"]
+    D = PROJ / "data/_site_vp"
+    SITE_OUT = PROJ / "data/_site_vp_out"
+    if D.exists():
+        shutil.rmtree(D, ignore_errors=True)
+    if SITE_OUT.exists():
+        shutil.rmtree(SITE_OUT)
+    D.mkdir(parents=True)
+    SITE_OUT.mkdir(parents=True)
+    srv = None
+    view = None
+    profile = None
+    lib = None
+
+    def js_json(expr, timeout_ms=JS_TIMEOUT_MS):
+        """JSON.stringify 回传(本环境数组/对象反序列化不可用), 解析失败给 None。"""
+        raw = js("JSON.stringify(" + expr + ")", timeout_ms)
+        if not isinstance(raw, str) or not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return None
+
+    def js(expr, timeout_ms=JS_TIMEOUT_MS):
+        loop = QEventLoop()
+        out = {"r": None}
+
+        def done(res):
+            out["r"] = res
+            loop.quit()
+
+        tm = QTimer()
+        tm.setSingleShot(True)
+        tm.timeout.connect(loop.quit)
+        tm.start(timeout_ms)
+        page.runJavaScript(expr, done)
+        loop.exec()
+        tm.stop()
+        return out["r"]
+
+    def wait_load(timeout_ms=LOAD_TIMEOUT_MS):
+        loop = QEventLoop()
+        res = {"ok": None}
+
+        def on_load(ok):
+            res["ok"] = bool(ok)
+            loop.quit()
+
+        page.loadFinished.connect(on_load)
+        tm = QTimer()
+        tm.setSingleShot(True)
+        tm.timeout.connect(loop.quit)
+        tm.start(timeout_ms)
+        loop.exec()
+        try:
+            page.loadFinished.disconnect(on_load)
+        except (RuntimeError, TypeError):
+            pass
+        tm.stop()
+        return res["ok"]
+
+    try:
+        from app.db import Library
+        import app.media as media
+        lib = Library(D)
+        lib.fill_species()
+        lib.copyright_defaults_set(creator="视口测试员")
+        lib.conn.execute(
+            "INSERT INTO batches(mode,dest,region_id,count) "
+            "VALUES('copy',?,'CN-AH',2)", (str(D / "src"),))
+        bid = lib.conn.execute(
+            "SELECT id FROM batches LIMIT 1").fetchone()["id"]
+        codes = [lib.conn.execute(
+            "SELECT code FROM species WHERE en LIKE ? LIMIT 1",
+            (kw,)).fetchone()["code"] for kw in ("%kingfisher%",
+                                                 "%mallard%")]
+        from PIL import Image
+        for i, img in enumerate(("Alcedo_atthis.jpg",
+                                 "Anas_platyrhynchos.jpg")):
+            p = D / f"b{i}.jpg"
+            shutil.copy(PROJ / "data/test_images" / img, p)
+            w, h = Image.open(p).size
+            pid = lib.add_photo(str(p), media.file_hash(p),
+                                p.stat().st_size, p.stat().st_mtime,
+                                w, h, bid)
+            lib.conn.execute(
+                "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
+                (pid, f"2026-05-2{i} 0{i + 8}:00:00"))
+            lib.conn.execute(
+                "INSERT INTO records(photo_id,species_code,rank,"
+                "confidence,source) VALUES(?,?,1,0.9,'detect')",
+                (pid, codes[i]))
+        cid = lib.collection_create("精选")
+        lib.collection_set_photos(cid, lib.collection_photos_of(cid) + [pid])
+        lib.conn.commit()
+
+        from app.core.static_site import build_site
+        dest = SITE_OUT / "site"
+        build_site(lib, dest)
+        g = json.loads((dest / "gallery.json").read_text(encoding="utf-8"))
+        sp_code = (g["species"][0]["code"] if g["species"] else "")
+        col_id = str((g.get("collections") or [{}])[0].get("id", ""))
+        year = str((g.get("years") or [{}])[0].get("y", ""))
+
+        handler = partial(_SiteHandler, directory=str(dest))
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        srv.daemon_threads = True
+        srv.state = {"net": True, "sleep": 0.0, "redirect": False}
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+
+        # off-the-record(无参构造): 本检查不需要 Service Worker/持久化
+        profile = QWebEngineProfile()
+        view = QWebEngineView()
+        page = view.page()
+        view.resize(390, 844)
+        view.show()
+
+        def one_round(width, pages):
+            view.resize(width, 844)
+            for path, name in pages:
+                page.load(QUrl(f"{base}/{path}"))
+                wait_load()
+                js("document.querySelectorAll('img[loading=lazy]').forEach("
+                   "function(i){i.loading='eager';})")
+                time.sleep(0.3)
+                dims = js_json("[document.documentElement.scrollWidth,"
+                               " document.documentElement.clientWidth]")
+                dims = dims if isinstance(dims, list) and len(dims) == 2 \
+                    else None
+                check(dims is not None and dims[0] == dims[1],
+                      f"{width}px {name}: scrollWidth==clientWidth "
+                      f"({dims[0] if dims else '?'}=={dims[1] if dims else '?'})")
+                if name == "gallery_noresult":
+                    btns = js("Array.prototype.map.call("
+                              "document.querySelectorAll('.empty .acts button'),"
+                              "function(b){return b.textContent;})"
+                              ".join('|')") or ""
+                    check(btns.count("|") == 1 and btns,
+                          f"图鉴无结果态有两个清除按钮 (「{btns}」)")
+                    check("清除搜索" in btns and "清除全部筛选" in btns,
+                          "清除按钮文案=清除搜索/清除全部筛选")
+                if name == "gallery" and width == 390:
+                    flabs = js("Array.prototype.map.call("
+                               "document.querySelectorAll('.chips .flab'),"
+                               "function(e){return e.textContent;})"
+                               ".join('|')") or ""
+                    check("地区" in flabs and "类别" in flabs
+                          and "标签 · 作品集" in flabs,
+                          f"三组筛选都有组标签 (「{flabs}」)")
+                if name == "collection":
+                    m = js_json("""(function(){
+                      var g = document.querySelector('.cgrid');
+                      if (!g) return null;
+                      var items = Array.prototype.slice.call(
+                        g.querySelectorAll(':scope > .ph'));
+                      if (!items.length) return null;
+                      var tracks = getComputedStyle(g).gridTemplateColumns
+                        .split(' ').map(parseFloat).filter(function(v){return v>0;});
+                      var ws = items.map(function(i){
+                        return i.getBoundingClientRect().width;});
+                      return {n_tracks: tracks.length, track: tracks[0] || 0,
+                              w_min: Math.min.apply(null, ws),
+                              w_max: Math.max.apply(null, ws)};
+                    })()""")
+                    check(bool(m) and m.get("n_tracks") == 2
+                          and abs(m["w_min"] - m["w_max"]) < 1
+                          and abs(m["w_min"] - m["track"]) < 1.5,
+                          f"作品集网格: 手机两列且项宽==轨道宽 "
+                          f"(tracks={(m or {}).get('n_tracks')}, "
+                          f"item={round((m or {}).get('w_min', 0), 1)}, "
+                          f"track={round((m or {}).get('track', 0), 1)})")
+
+        pages = [
+            ("index.html", "index"),
+            ("gallery.html", "gallery"),
+            (f"species.html?code={sp_code}", "species"),
+            ("timeline.html", "timeline"),
+            ("regions.html", "regions"),
+            ("life.html", "life"),
+            (f"year.html?y={year}", "year"),
+            (f"collection.html?c={col_id}", "collection"),
+            ("about.html", "about"),
+            ("404.html", "404"),
+            ("gallery.html?q=zzzzqqqq", "gallery_noresult"),
+        ]
+        one_round(390, pages)
+        one_round(360, pages)     # 规格验收宽度: 360 也要无横向滚动
+        return FAILED["v"] == before
+    finally:
+        if view is not None:
+            try:
+                view.stop()
+                view.deleteLater()
+            except Exception:
+                pass
+        if profile is not None:
+            try:
+                profile.deleteLater()
+            except Exception:
+                pass
+        if srv is not None:
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except Exception:
+                pass
+        try:
+            for _ in range(20):
+                app.processEvents()
+                time.sleep(0.05)
+        except Exception:
+            pass
+        if lib is not None:
+            try:
+                lib.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                lib.conn.close()
+            except Exception:
+                pass
+        for _ in range(5):
+            shutil.rmtree(D, ignore_errors=True)
+            if not D.exists():
+                break
+            time.sleep(0.5)
+            app.processEvents()
+
+
 def main() -> int:
+    # --viewport(内部): 只跑 390/360px 视口检查(独立子进程)。
+    # 本机 QtWebEngine 在「多 profile + QWebEngineView」的进程正常收尾时
+    # 偶发 access violation(断言全部通过后崩在退出阶段), 用子进程隔离,
+    # 结束后 os._exit 落盘退出码, 不走 Qt 清理路径。
+    if "--viewport" in sys.argv:
+        try:
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtCore import Qt
+            from PySide6.QtWebEngineCore import QWebEngineProfile  # noqa: F401
+        except ImportError:
+            print("[SKIP] PySide6/QtWebEngine 缺失, 跳过 390px 视口检查",
+                  flush=True)
+            os._exit(0)
+        app = QApplication(sys.argv)
+        app.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
+        from app import theme, i18n
+        theme.apply_theme(app, "light")
+        i18n.set_lang("zh")
+        ok = check_mobile_viewport(app)
+        print("VIEWPORT " + ("PASS" if ok else "FAIL"), flush=True)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0 if ok else 1)
+
     ap = argparse.ArgumentParser(
         description="静态站 Service Worker 离线可用验收"
                     "(pages/plain 两种托管模式)")
@@ -667,6 +940,16 @@ def main() -> int:
         all_results[mode] = res
         if "FAIL" in res.values():
             fail = True
+
+    # WS §7.4: 390/360px 视口全页面无横向滚动(与 SW 无关; 子进程隔离,
+    # 见 --viewport 分支说明)
+    r = subprocess.run(
+        [sys.executable, "-X", "utf8", str(Path(__file__).resolve()),
+         "--viewport"], cwd=str(PROJ))
+    vp_ok = r.returncode == 0
+    check(vp_ok, f"390/360px 视口检查(子进程, 退出码 {r.returncode})")
+    if not vp_ok:
+        fail = True
 
     # ---- 汇总表(模式 × 场景) ----
     print("\n===== 汇总(模式 × 场景) =====", flush=True)
