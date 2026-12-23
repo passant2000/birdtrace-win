@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter,
-                           QPainterPath, QPen, QPixmap)
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage,
+                           QLinearGradient, QPainter, QPainterPath, QPen)
 
 from ..i18n import t, sname
 from ..paths import assets_dir
@@ -125,13 +126,71 @@ def _rid_short(rid, display: str) -> str:
     return display or ""
 
 
+# ---------------- 取图状态(PD-2/PD-3) ----------------
+# 失败原因键(源自 media.ensure_thumbnail_status 的状态, 归成四类)
+_FAIL_STATES = ("source_missing", "source_unreadable", "video", "failed")
+_REASON_TEXT = {
+    "source_missing": ("文件不存在", "file missing"),         # i18n:ok 原因表
+    "source_unreadable": ("无法解码", "cannot decode"),       # i18n:ok 原因表
+    "video": ("视频", "video"),                               # i18n:ok 原因表
+    "failed": ("失败", "failed"),                             # i18n:ok 原因表
+}
+
+
+def reason_text(key: str) -> str:
+    """失败原因键 → 用户可读原因(PD-3/PD-4 清单用)。"""
+    pair = _REASON_TEXT.get(key) or _REASON_TEXT["failed"]
+    return t(pair[0], pair[1])
+
+
+class PhotoResult:
+    """加载器单次取图的结果(PD-3): 图 + 状态。
+    status: "ok" / "degraded" / "degraded:<原因键>" / "missing" /
+    "missing:<原因键>"(原因键 ∈ _FAIL_STATES, 展示经 reason_text())。
+    img: QImage | None。兼容旧调用契约: isNull/width/height/
+    devicePixelRatio/cacheKey 转发到 img(缺图时宽高=0)。"""
+
+    __slots__ = ("img", "status", "kind", "hash", "name")
+
+    def __init__(self, img, status: str, fhash: str = "", name: str = ""):
+        self.img = img
+        self.status = status
+        self.kind = status.split(":", 1)[0]
+        self.hash = fhash
+        self.name = name              # 照片文件名(汇总清单展示用)
+
+    def isNull(self) -> bool:
+        return self.img is None or self.img.isNull()
+
+    def width(self) -> int:
+        return self.img.width() if self.img is not None else 0
+
+    def height(self) -> int:
+        return self.img.height() if self.img is not None else 0
+
+    def devicePixelRatio(self) -> float:
+        return self.img.devicePixelRatio() if self.img is not None else 1.0
+
+    def cacheKey(self):
+        return self.img.cacheKey() if self.img is not None else 0
+
+    @property
+    def reason(self) -> str:
+        """失败原因键(没有冒号部分时为空串)。"""
+        return self.status.split(":", 1)[1] if ":" in self.status else ""
+
+
 # ---------------- QPainter 毫米助手 ----------------
 class Pg:
     """按毫米作画的迷你包装: 所有坐标/字号都乘 k(px per mm)。"""
 
-    def __init__(self, p: QPainter, k: float, pal: Palette, scaled=None):
+    def __init__(self, p: QPainter, k: float, pal: Palette, scaled=None,
+                 report=None, page=0, drawn=None):
         self.p, self.k, self.pal = p, k, pal
         self.scaled = scaled            # 照片缩放结果缓存(YearbookDoc._scaled)
+        self.report = report            # 取图状态汇总回调(YearbookDoc, PD-3)
+        self.page = page                # 当前页(1 基, 汇总清单用)
+        self.drawn = drawn              # 实际画过的字符集(PD-6 收集)
         dev = self.p.device()           # QPdfWriter=1.0, 屏幕预览=真实DPR
         self.dpr = dev.devicePixelRatioF() if dev is not None else 1.0
         if not self.dpr:
@@ -169,6 +228,8 @@ class Pg:
     def text(self, rect: QRectF, s: str, h_mm: float, color: str,
              bold=False, serif=False, align=Qt.AlignLeft | Qt.AlignVCenter,
              tracking=0.0):
+        if self.drawn is not None and s:
+            self.drawn.update(s)    # PD-6: 收集实际画过的字符
         self.p.setFont(self.font(h_mm, bold, serif, tracking))
         self.p.setPen(QColor(color))
         self.p.drawText(rect, int(align), s)
@@ -186,26 +247,68 @@ class Pg:
         self.p.drawLine(QPointF(self.mm(x1), self.mm(y1)),
                         QPointF(self.mm(x2), self.mm(y2)))
 
-    def photo(self, pm: QPixmap | None, rect: QRectF, radius=0.0,
+    def scrim(self, rect: QRectF, stops):
+        """半透明渐变压暗层(PD-1): 先把渐变画进 Format_ARGB32_Premultiplied
+        的 QImage 再 drawImage。QPdfWriter 把「带透明度的线性渐变笔刷」写成
+        不透明纯色渐变+蒙版, 两个主流阅读引擎都按字面渲染成整层不透明
+        (D1 根因: 封面照片被盖住); 位图路径在 PDFium/MuPDF 下都正确,
+        软件内预览走同一函数, 观感不变。
+        rect: 设备像素矩形(渐变沿竖直方向); stops: [(位置0~1, QColor)]。
+        任一边超过 1024(封面整页)时用 2×512 竖条拉伸, 避免整页位图撑大
+        文件; 小面积(年度精选标题条)按实际设备尺寸生成。"""
+        if not stops:
+            return
+        dw = max(1, int(rect.width()))
+        dh = max(1, int(rect.height()))
+        if dw > 1024 or dh > 1024:
+            w, h = 2, 512
+        else:
+            w, h = dw, dh
+        img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        ip = QPainter(img)
+        lg = QLinearGradient(0.0, 0.0, 0.0, float(h))
+        for pos, color in stops:
+            lg.setColorAt(pos, color)
+        ip.fillRect(0, 0, w, h, lg)
+        ip.end()
+        self.p.drawImage(rect, img, QRectF(0, 0, w, h))
+
+    def photo(self, pm, rect: QRectF, radius=0.0,
               pos=(0.5, 0.5), fit=False) -> bool:
         """照片填充。默认 cover 裁切(pos 控取景重心); fit=True=**整图可见**
-        (KeepAspectRatio 居中, 中性浅底垫底——竖版鸟照不被裁掉头尾,
-        实测反馈: 档案页竖图被裁切显示不全)。缺图=浅底占位。
-        缩放到**设备像素**(逻辑尺寸×DPR)再按 DPR 回画——高分屏预览不发糊;
-        结果按 (cacheKey, 设备宽, 设备高, fit) 缓存, 重绘不再重采样。"""
-        if pm is None or pm.isNull():
+        (KeepAspectRatio 居中, 中性底垫底——竖版鸟照不被裁掉头尾)。
+        缺图=占位底色。缩放到**设备像素**(逻辑尺寸×DPR)再按 DPR 回画——
+        高分屏预览不发糊; 结果按 (cacheKey, 设备宽, 设备高, fit) 缓存,
+        重绘不再重采样。
+        PD-5: 取图/缩放缓存/绘制一律 QImage(QImage 允许在界面线程之外
+        读取与缩放, QPixmap 不保证)——缓存基图入库后只做读取与 scaled()
+        这类 const 操作; scaled() 结果经 setDevicePixelRatio 内部 detach
+        分离成独享副本后才入缓存, 隐式共享对象绝不被原地改写。
+        pm: PhotoResult(加载器返回, PD-3) 或 QImage/QPixmap/None。"""
+        res = pm if isinstance(pm, PhotoResult) else None
+        img = res.img if res is not None else pm
+        if self.report is not None and res is not None \
+                and res.kind != "ok":
+            self.report(res, self.page)     # PD-3: 降级/缺图都进汇总
+        if img is None or img.isNull():
             self.fill(rect, self.pal.card if self.pal.bg != self.pal.card
                       else "#F0F1F4", radius)
+            if res is not None and res.kind == "missing" \
+                    and rect.width() >= self.mm(16):
+                # YS-8: 预览连一张缓存都取不到的占位块, 写明原图不可用
+                self.text(rect, t("原图不可用", "Original unavailable"),
+                          2.6, self.pal.ink3, align=Qt.AlignCenter)
             return False
         dpr = self.dpr
         tw = max(1, int(rect.width() * dpr))
         th = max(1, int(rect.height() * dpr))
-        key = (pm.cacheKey(), tw, th, bool(fit))
+        key = (img.cacheKey(), tw, th, bool(fit))
         scaled = self.scaled.get(key) if self.scaled is not None else None
         if scaled is None:
-            scaled = pm.scaled(tw, th, Qt.KeepAspectRatio if fit
-                               else Qt.KeepAspectRatioByExpanding,
-                               Qt.SmoothTransformation)
+            scaled = img.scaled(tw, th, Qt.KeepAspectRatio if fit
+                                else Qt.KeepAspectRatioByExpanding,
+                                Qt.SmoothTransformation)
             scaled.setDevicePixelRatio(dpr)
             if self.scaled is not None:
                 if len(self.scaled) > 300:
@@ -221,21 +324,21 @@ class Pg:
         else:
             self.p.setClipRect(rect)
         if fit:
-            pad = "#F1F3F5" if self.pal.bg == "#FFFFFF" else "#1E262F"
+            pad = self.pal.card            # YS-6: 垫底色与卡片同色, 消卡内第二层矩形
             self.p.setPen(Qt.NoPen)
             self.p.setBrush(QColor(pad))
             self.p.drawRect(rect)
-            self.p.drawPixmap(QRectF(rect.x() + (rect.width() - w) / 2,
-                                     rect.y() + (rect.height() - h) / 2,
-                                     w, h),
-                              scaled, QRectF(0, 0, scaled.width(),
-                                             scaled.height()))
+            tgt = QRectF(rect.x() + (rect.width() - w) / 2,
+                         rect.y() + (rect.height() - h) / 2, w, h)
         else:
             sx = (w - rect.width()) * pos[0]
             sy = (h - rect.height()) * pos[1]
-            self.p.drawPixmap(QRectF(rect.x() - sx, rect.y() - sy, w, h),
-                              scaled, QRectF(0, 0, scaled.width(),
-                                             scaled.height()))
+            tgt = QRectF(rect.x() - sx, rect.y() - sy, w, h)
+        src = QRectF(0, 0, scaled.width(), scaled.height())
+        if isinstance(scaled, QImage):
+            self.p.drawImage(tgt, scaled, src)
+        else:                       # 兼容测试注入的 QPixmap 降级源
+            self.p.drawPixmap(tgt, scaled, src)
         self.p.restore()
         return True
 
@@ -288,6 +391,9 @@ class YearbookDoc:
         self.pal, self.cover, self.creator = pal, cover, creator
         self.photo = photo or (lambda h, path, px: None)
         self._scaled: dict = {}            # photo() 缩放结果缓存(随文档生灭)
+        self.drawn_chars: set[str] = set() # 实际画过的字符(PD-6 CMap 修正)
+        self._photo_issues: list[dict] = []   # 取图降级/缺图汇总(PD-3)
+        self._issue_seen: set = set()
         self.month_stats, self.busiest = month_stats, busiest
         self._sp_by_code = {s.get("code"): s for s in species
                             if s.get("code")}
@@ -305,8 +411,36 @@ class YearbookDoc:
         # + 鸟种档案(自动分页) + 十八图
         return 5 + self.new_pages + self.sp_pages
 
+    # ---------- 取图状态汇总(PD-3) ----------
+    def _note_issue(self, res: PhotoResult, page: int):
+        """加载器返回降级/缺图时记一条(同图同页同状态只记一次)。"""
+        if res is None or res.kind == "ok":
+            return
+        key = (res.hash, page, res.kind)
+        if key in self._issue_seen:
+            return
+        self._issue_seen.add(key)
+        self._photo_issues.append({"hash": res.hash, "file": res.name,
+                                   "page": page, "kind": res.kind,
+                                   "reason": res.reason})
+
+    @property
+    def photo_issues(self) -> list[dict]:
+        """本次绘制取到 degraded/missing 的图(每条含 hash/file/page/kind/
+        reason; reason 为失败原因键, 展示经 yearbook.reason_text())。"""
+        return list(self._photo_issues)
+
+    def photo_issue_counts(self) -> tuple[int, int]:
+        """(降级照片数 X, 缺失照片数 Y)——按照片 hash 去重(PD-4 文案)。"""
+        deg = {i["hash"] for i in self._photo_issues
+               if i["kind"] == "degraded"}
+        mis = {i["hash"] for i in self._photo_issues if i["kind"] == "missing"}
+        return len(deg), len(mis)
+
     def draw(self, p: QPainter, index: int, k: float):
-        pg = Pg(p, k, self.pal, scaled=self._scaled)
+        pg = Pg(p, k, self.pal, scaled=self._scaled,
+                report=self._note_issue, page=index + 1,
+                drawn=self.drawn_chars)
         i = index + 1
         off = self.new_pages
         if i == 1:
@@ -369,19 +503,13 @@ class YearbookDoc:
             return
         # 满版: 深色压暗 + 白字(照片提供色彩, 不做滤镜)
         pg.photo(pm, pg.r(0, 0, PAGE_W, PAGE_H), pos=(0.5, 0.42))
-        grad = pg.r(0, 0, PAGE_W, PAGE_H)
-        pg.p.save()
-        from PySide6.QtGui import QLinearGradient
-        lg = QLinearGradient(grad.topLeft(), grad.bottomLeft())
-        lg.setColorAt(0.0, QColor(8, 10, 10, 150))
-        lg.setColorAt(0.26, QColor(8, 10, 10, 30))
-        lg.setColorAt(0.44, QColor(8, 10, 10, 0))
-        lg.setColorAt(0.74, QColor(8, 10, 10, 140))
-        lg.setColorAt(1.0, QColor(8, 10, 10, 225))
-        pg.p.setPen(Qt.NoPen)
-        pg.p.setBrush(lg)
-        pg.p.drawRect(grad)
-        pg.p.restore()
+        # 压暗层走 PD-1 scrim: 先成带透明通道的图像再贴图(色标不变)
+        pg.scrim(pg.r(0, 0, PAGE_W, PAGE_H),
+                 ((0.0, QColor(8, 10, 10, 150)),
+                  (0.26, QColor(8, 10, 10, 30)),
+                  (0.44, QColor(8, 10, 10, 0)),
+                  (0.74, QColor(8, 10, 10, 140)),
+                  (1.0, QColor(8, 10, 10, 225))))
         pg.text(pg.r(MARGIN, MARGIN, 40, 4), "BirdTrace", 3.4, "#FFFFFF",
                 serif=True, tracking=0.06)
         pg.line(MARGIN + 26, MARGIN + 2.2, PAGE_W - MARGIN - 60,
@@ -884,7 +1012,6 @@ class YearbookDoc:
             pg.text(pg.r(lx, ly + 0.4, 5, 3.4), t("少", "Few"), 2.2,
                     pal.ink3)
             lx += 5.5
-            from PySide6.QtGui import QLinearGradient
             bar_w = 22.0
             lg = QLinearGradient(pg.mm(lx), 0, pg.mm(lx + bar_w), 0)
             lg.setColorAt(0.0, _mix(pal.hi, pal.accent, 0.12))
@@ -1317,19 +1444,15 @@ class YearbookDoc:
             pm = self.photo(r["hash"], r["path"], int(cw * 7))
             pg.photo(pm, box, 0.4, pos=(0.5, 0.45))
             # 底部渐变压暗 + 名字/日期(只叠在图上, 不占额外高度)
-            from PySide6.QtGui import QLinearGradient
+            # PD-1: 小面积压暗条同样先成图像再贴图(色标不变)
             grad = QRectF(box.x(), box.bottom() - pg.mm(9), box.width(),
                           pg.mm(9))
-            lg = QLinearGradient(grad.topLeft(), grad.bottomLeft())
-            lg.setColorAt(0.0, QColor(0, 0, 0, 0))
-            lg.setColorAt(1.0, QColor(0, 0, 0, 150))
             pg.p.save()
             clip = QPainterPath()
             clip.addRoundedRect(box, pg.mm(0.4), pg.mm(0.4))
             pg.p.setClipPath(clip)
-            pg.p.setPen(Qt.NoPen)
-            pg.p.setBrush(lg)
-            pg.p.drawRect(grad)
+            pg.scrim(grad, ((0.0, QColor(0, 0, 0, 0)),
+                            (1.0, QColor(0, 0, 0, 150))))
             pg.p.restore()
             nm = sname(r["name"], r.get("en", "")) if r.get("en") is not None \
                 else r["name"]
@@ -1364,12 +1487,22 @@ def _fallback_thumb(root, fhash: str, px_eff: int):
 
 
 def make_loader(lib, max_px: int | None = None, on_missing=None):
-    """照片加载器(带内存缓存)。PDF 不传 on_missing=缓存缺了就地生成大图;
-    软件内预览传 on_missing=绝不解码原图(卡顿根源): 缓存缺了先回调给
-    调用方后台补, 同时用已缓存的较小图降级显示, 补好后调用 forget(h, px)
-    弹掉降级缓存重取。cap 可随预览缩放调(set_cap), 变了即清缓存。"""
-    from ..media import cached_thumbnail, ensure_thumbnail
-    cache: dict[tuple[str, int], QPixmap | None] = {}
+    """照片加载器(带内存缓存)。
+    PDF 不传 on_missing=缓存缺了就地生成大图, 生成失败再用已缓存的最大
+    一张缩略图降级(PD-2: 只要有缓存就绝不留空白), 全都没有才缺图——状态
+    随图返回(PD-3: PhotoResult, 原因沿用缩略图模块的四类); 软件内预览传
+    on_missing=绝不解码原图(卡顿根源): 缓存缺了先回调给调用方后台补,
+    同时用已缓存的较小图降级显示, 补好后调用 forget(h, px) 弹掉降级缓存
+    重取。cap 可随预览缩放调(set_cap), 变了即清缓存。
+    PD-5: 缓存一律 QImage(允许在界面线程之外解码与缩放)。线程约定:
+    锁只护字典读写, 解码/缩放在锁外; 缓存基图入库后只被读(隐式共享对象
+    绝不被原地改写), Pg.photo 对缩放副本 setDevicePixelRatio 前会先经
+    detach 分离成独享副本。"""
+    import threading
+
+    from ..media import cached_thumbnail, ensure_thumbnail_status
+    cache: dict[tuple[str, int], PhotoResult | None] = {}
+    lock = threading.Lock()
     state = {"cap": max_px}
 
     def px_eff_of(px: int) -> int:
@@ -1381,8 +1514,11 @@ def make_loader(lib, max_px: int | None = None, on_missing=None):
             return None
         px_eff = px_eff_of(px)
         key = (h, px_eff)
-        if key in cache:
-            return cache[key]
+        with lock:
+            if key in cache:
+                return cache[key]
+        name = Path(str(path)).name if path else ""
+        reason = ""                      # 失败原因键(四类之一)
         try:
             tp = cached_thumbnail(lib.root, h, px_eff)
             if tp is None:
@@ -1391,15 +1527,31 @@ def make_loader(lib, max_px: int | None = None, on_missing=None):
                     if path:
                         on_missing(h, path, px_eff)
                     tp = _fallback_thumb(lib.root, h, px_eff)
+                    reason = "degraded" if tp is not None else "missing"
                 elif path:
-                    tp = ensure_thumbnail(lib.root, path, h, px_eff)
+                    tp, st = ensure_thumbnail_status(lib.root, path, h,
+                                                     px_eff)
+                    if tp is None:
+                        reason = st if st in _FAIL_STATES else "failed"
+                        # PD-2: 原图读不到 → 预览降级用的同一张小缩略图
+                        tp = _fallback_thumb(lib.root, h, px_eff)
+                        if tp is not None:
+                            reason = f"degraded:{reason}"
+                        else:
+                            reason = f"missing:{reason}"
         except OSError:
             tp = None
-        pm = QPixmap(str(tp)) if tp else None
+            reason = "missing:failed"   # 缓存/原图都读不到(盘/权限类异常)
+        pm = QImage(str(tp)) if tp else None
         if pm is not None and pm.isNull():
-            return None            # 半写入文件: 不缓存, 下次重读
-        cache[key] = pm            # 降级结果也入缓存(避免每帧重复回调)
-        return pm
+            # 半写入文件: 不缓存, 下次重读
+            return PhotoResult(None, f"missing:{reason or 'failed'}",
+                               h, name)
+        status = reason if reason else "ok"
+        res = PhotoResult(pm, status, h, name)
+        with lock:
+            cache[key] = res             # 降级结果也入缓存(避免重复回调)
+        return res
 
     f.cap = max_px
 
