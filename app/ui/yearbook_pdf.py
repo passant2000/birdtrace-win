@@ -203,6 +203,9 @@ def write_pdf(lib, year: str, path: str, pal=YB.LIGHT, cover: str = "full",
     状态汇总(PD-3: doc.photo_issues / photo_issue_counts()); 返回前已在
     当前路径上做过字符映射修正(PD-6: 导出流程传入 .part 临时名, 即在
     原子改名之前; 修正失败保护: 不符条件整体跳过, 文件原样落盘)。
+    目标位置建不出文件(目录不存在/没有权限)时快速失败: 抛中英成对的
+    RuntimeError, 不再带未激活的画笔把页面空画一遍; 工作线程的失败
+    分支照常删临时文件并在「导出失败」对话框给出原因。
     progress(已完成页, 总页数)与 should_stop(返回 True 中途停下, 返回 None)
     均可选(P3 可取消/可进度)。"""
     doc = build_doc(lib, year, pal, cover)
@@ -214,6 +217,13 @@ def write_pdf(lib, year: str, path: str, pal=YB.LIGHT, cover: str = "full",
     p = QPainter(writer)
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.TextAntialiasing)
+    if not p.isActive():
+        # QPdfWriter 建不出文件(目录不存在/没有权限): 画笔没激活, 继续画
+        # 只会刷几百行 Painter not active, 最后在 os.replace 才报一个
+        # 看不懂的内部临时文件名错误——这里立刻快速失败
+        raise RuntimeError(t(
+            f"无法创建 PDF 文件，请换一个保存位置：{path}",
+            f"Could not create the PDF. Choose another location: {path}"))
     try:
         for i in range(doc.page_count):
             if should_stop is not None and should_stop():

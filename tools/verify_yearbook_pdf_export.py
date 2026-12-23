@@ -648,6 +648,21 @@ def main():
           f"E8 失败: 上报错误且不留半截 (err={str(got3.get('err'))[:40]})")
     target3.rmdir()
 
+    # E8 补充: 目标目录不存在 → write_pdf 快速失败(不再空画一遍),
+    # 消息中英成对可读, 且不留 .part 残留
+    bad_target = OUT / "no_such_dir" / "x.pdf"
+    try:
+        write_pdf(lib, YEAR, str(bad_target), YB.LIGHT, "full")
+        raised = None
+    except RuntimeError as e:
+        raised = str(e)
+    check(raised is not None and "无法创建 PDF" in raised
+          and not bad_target.exists()
+          and not (OUT / "no_such_dir").exists()
+          and not list(OUT.glob("*.part*")),
+          f"E8 快速失败: 目录不存在时报「无法创建 PDF」且无 .part 残留 "
+          f"({str(raised)[:46]}…)")
+
     # ---------- 收尾 ----------
     lib.close()
     shutil.rmtree(FIX, ignore_errors=True)
