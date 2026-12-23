@@ -27,8 +27,8 @@ English: key UI screenshots referenced by the UX/UI remediation spec (v1.1), for
 
 ## 一处遮盖
 
-`d18_quarantine_paths_hidden.png` 的「路径」列原本显示图库文件的本机路径，入库的这份把这一列用灰色块盖住了；
-界面结构、两个主按钮、空的「已隔离」列表都保持原样。原图没有入库。
+`d18_quarantine_paths_hidden.png` 的「路径」列原本显示图库文件的本机路径，入库的这份只把这一列的数据行用灰色块盖住了。
+表头、文件列、SHA-256 列、两个主按钮和空的「已隔离」列表都与原图逐像素一致。原图没有入库。
 
 ## 没有入库的
 
