@@ -649,19 +649,21 @@ def main():
     target3.rmdir()
 
     # E8 补充: 目标目录不存在 → write_pdf 快速失败(不再空画一遍),
-    # 消息中英成对可读, 且不留 .part 残留
-    bad_target = OUT / "no_such_dir" / "x.pdf"
+    # 消息中英成对可读、不含内部临时名(.part<PID>), 且不留 .part 残留。
+    # 工作线程传入的就是 .part 风格临时名, 这里按同款形态传入
+    bad_target = OUT / "no_such_dir" / f"x.pdf.part{os.getpid()}"
     try:
         write_pdf(lib, YEAR, str(bad_target), YB.LIGHT, "full")
         raised = None
     except RuntimeError as e:
         raised = str(e)
     check(raised is not None and "无法创建 PDF" in raised
+          and ".part" not in raised
           and not bad_target.exists()
           and not (OUT / "no_such_dir").exists()
           and not list(OUT.glob("*.part*")),
-          f"E8 快速失败: 目录不存在时报「无法创建 PDF」且无 .part 残留 "
-          f"({str(raised)[:46]}…)")
+          f"E8 快速失败: 目录不存在时报「无法创建 PDF」、提示不含 .part "
+          f"且无 .part 残留 ({str(raised)[:46]}…)")
 
     # ---------- 收尾 ----------
     lib.close()

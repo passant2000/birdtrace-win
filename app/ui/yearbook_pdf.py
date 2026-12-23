@@ -12,6 +12,7 @@ YS-5: 完成对话框提供「打开 PDF」「打开所在文件夹」; 有降�
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QMarginsF, Qt, QThread, Signal
@@ -220,10 +221,12 @@ def write_pdf(lib, year: str, path: str, pal=YB.LIGHT, cover: str = "full",
     if not p.isActive():
         # QPdfWriter 建不出文件(目录不存在/没有权限): 画笔没激活, 继续画
         # 只会刷几百行 Painter not active, 最后在 os.replace 才报一个
-        # 看不懂的内部临时文件名错误——这里立刻快速失败
+        # 看不懂的内部临时文件名错误——这里立刻快速失败。
+        # 提示里只给用户填的保存路径: 去掉工作线程临时名的 .part<PID> 后缀
+        shown = re.sub(r"\.part\d+$", "", path)
         raise RuntimeError(t(
-            f"无法创建 PDF 文件，请换一个保存位置：{path}",
-            f"Could not create the PDF. Choose another location: {path}"))
+            f"无法创建 PDF 文件，请换一个保存位置：{shown}",
+            f"Could not create the PDF. Choose another location: {shown}"))
     try:
         for i in range(doc.page_count):
             if should_stop is not None and should_stop():
