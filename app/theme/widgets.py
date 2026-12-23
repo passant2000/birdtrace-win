@@ -164,6 +164,118 @@ def make_card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
     return card, lay
 
 
+def pick_button_style(on_token: str | None = None) -> str:
+    """三态选片按钮(保留/待定/拒绝/清除)的统一内联样式(K1, 规格 5.4-b/12)。
+
+    未选中 = 透明底 + SEP 描边、圆角 8、padding 3px 8px; 选中 =
+    on_token(GREEN/ORANGE/RED 等模块色名)填充 + ON_ACCENT 深色字
+    (原白字对比度只有 2.0~3.4)。on_token=None(「清除」)永远中性描边、
+    不做选中填充——与 setCheckable(False) 配套。颜色在调用时读 theme
+    模块常量, 主题切换后下一次 _sync 会拿到新值。
+    查看器 _sync_pick_ui 与过片 _sync_mark_ui 都调它, 不再各写一份。
+    """
+    base = ("QPushButton{background:transparent;border:1px solid %s;"
+            "border-radius:8px;padding:3px 8px;}" % theme.SEP)
+    if not on_token:
+        return base
+    on = getattr(theme, on_token, theme.BLUE)
+    return base + ("QPushButton:checked{color:%s;background:%s;"
+                   "border:1px solid %s;}" % (theme.ON_ACCENT, on, on))
+
+
+def make_star_bar(parent: QWidget | None = None, on_rate=None) -> tuple:
+    """星条(K2, 规格 12): 5 个 #StarBtn 方框星按钮 + 「清星」, 一条横排。
+
+    返回 (容器 QWidget, 星按钮列表[1..5 星], 清星按钮); on_rate(n) 在
+    点击第 n 颗(1~5)或清星(0)时回调。查看器/过片/对比三处统一用,
+    星按钮外观由全局 QSS 的 #StarBtn 规则给(未选 SEP 框灰星、悬停橙、
+    选中金星金框)。"""
+    w = QWidget(parent)
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(4)
+    btns: list[QPushButton] = []
+    for n in range(1, 6):
+        b = QPushButton("★")
+        b.setObjectName("StarBtn")
+        b.setCheckable(True)
+        b.setAutoDefault(False)
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setFixedSize(36, 32)
+        b.setToolTip(t(f"{n} 星（快捷键 {n}）", f"{n} star (shortcut {n})"))
+        if on_rate is not None:
+            b.clicked.connect(lambda _=False, _n=n: on_rate(_n))
+        btns.append(b)
+        h.addWidget(b)
+    clear = QPushButton(t("清星", "Clear"))
+    clear.setAutoDefault(False)
+    clear.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    clear.setCursor(Qt.CursorShape.PointingHandCursor)
+    clear.setToolTip(t("清除星级（快捷键 0）", "Clear rating (shortcut 0)"))
+    if on_rate is not None:
+        clear.clicked.connect(lambda: on_rate(0))
+    h.addWidget(clear)
+    return w, btns, clear
+
+
+def make_empty_state(title: str, desc: str | None = None,
+                     action_text: str | None = None, action_fn=None,
+                     card: bool = True) -> QWidget:
+    """空态占位(K4, 规格 12): 居中标题 + 可选说明 + 可选单个动作按钮。
+
+    card=True 包一张 #Card 圆角卡(页面/表格空态), 返回整体已居中的
+    容器; card=False 裸排(过片对话框「都已完成」的大图占位页等自带
+    底色的场合), 调用方自行决定摆放位置。需要多个动作按钮时调用方
+    自己在返回布局里加(过片占位页的「继续处理 X (N)」)。"""
+    inner = QWidget()
+    v = QVBoxLayout(inner)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(8)
+    title_lab = QLabel(title)
+    title_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    # 不开 wordWrap: 折行标签的 sizeHint 与实际两行高度不一致, 在对齐
+    # 摆放时第二行会被裁掉(2026-12-23 过片占位页实测); 文案短, 单行即可
+    title_lab.setStyleSheet(f"color:{theme.LABEL};font-size:16px;"
+                            "font-weight:600;background:transparent;")
+    v.addWidget(title_lab)
+    if desc:
+        desc_lab = QLabel(desc)
+        desc_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        desc_lab.setStyleSheet(f"color:{theme.LABEL_2};font-size:13px;"
+                               "background:transparent;")
+        v.addWidget(desc_lab)
+    if action_text and action_fn is not None:
+        b = QPushButton(action_text)
+        b.setAutoDefault(False)
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.clicked.connect(action_fn)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
+    if not card:
+        return inner
+    card_w = QFrame()
+    card_w.setObjectName("Card")
+    cv = QVBoxLayout(card_w)
+    cv.setContentsMargins(32, 28, 32, 28)
+    cv.addWidget(inner)
+    outer = QWidget()
+    ov = QVBoxLayout(outer)
+    ov.setContentsMargins(0, 0, 0, 0)
+    ov.addStretch(1)
+    row = QHBoxLayout()
+    row.addStretch(1)
+    row.addWidget(card_w)
+    row.addStretch(1)
+    ov.addLayout(row)
+    ov.addStretch(1)
+    return outer
+
+
 class PageHeader(QWidget):
     """页面统一标题行(UI重设计c1): 大标题 + 可选副题 + 右侧动作区。
     收敛原先 8 页各自手写的 26px 标题(见各页面顶部)。

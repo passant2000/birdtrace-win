@@ -1,38 +1,56 @@
 # -*- coding: utf-8 -*-
-"""过片模式(TL3, 2026-12-14): 逐张看大图、打星级/标记后按开关自动前进。
-左边大图(复用查看器的缩放视图 ZoomableView, 不能看时等比适配, 窗口
-拉伸/最大化都会重新适配); 顶部「第 i / n」+ 鸟种名 + 识别把握; 底部一条
-紧凑动作行(星级 | 三态, 照查看器「选片」区的写法; 右侧「已处理 m · 保留
-a · 待定 b · 拒绝 c」计数=本次会话内的改动)+ 快捷键提示行。打星(1~5/0)
-留在当前张, 方便继续打保留/待定/拒绝; K/P/X 打上三态后按开关自动前进;
-U 清除标记留在当前张。开关: 「保留/待定/拒绝后自动前进」「跳过已处理」;
-范围下拉: 全部 / 未处理(未评星且未标记) / 待定, 切换后回到第一张。
-快捷键: 1~5、0、K、P、X、U、←/→、空格/回车(主键盘与小键盘)=切一张
-不改、Ctrl+Z 撤销、Esc=结束。写入一律先 MarkUndo 入栈; 星级走
-rating_sync.set_rating(开关打开时写回文件)。结束时若本次有改动, 在
-大图位置换成小结: 「本次：保留 a · 待定 b · 拒绝 c · 打星 d」+ 分享卡/
-加入作品集/导出/关闭(handlers 传入时按钮交给调用方的函数, 没有对应
-handler 时分享卡与导出走独立路径, 「加入作品集…」没有独立路径就隐藏);
-没有改动时直接关闭。窗口带最小化/最大化按钮, 尺寸与最大化状态用 prefs
-记忆(键 cull_dialog), 首次打开(无存档)约 90% 可用桌面并直接最大化。
+"""过片模式(TL3, 2026-12-14; R3 双轴改版 2026-12-23): 逐张看大图、打
+星级/标记后按范围的目标轴决定是否自动前进。
+
+两条轴(数据语义不变, 全部由现有字段派生): 评星轴 R(未评星→已评星)与
+保留轴 P(未决定→已保留/待定/拒绝)。范围下拉四项取代旧的 全部/未处理/
+待定: 「全部」=给每张做出保留决定(完成=pick≠''); 「未评星」=补星级
+(完成=rating>0); 「未决定」=做保留决定(完成=pick≠''); 「待定」=把待定
+定下来(完成=pick∈{keep,reject})。
+
+一条前进规则: 某个写入动作使当前照片在当前范围的目标轴上「由未完成
+变为已完成」且「完成后自动前进」勾着 → 前进(勾着「跳过已完成」就跳过
+已完成的)。清除类动作(0 清星、U 清除)永不前进; ←→/空格/回车手动切图
+永不跳过。打星只在「未评星」范围前进, 其余范围留在当前张。
+
+顶部一行右侧显示队列进度(目标轴完成了多少); 下拉四项带实时张数; 底部
+动作行右端是本次计数(打星 d · 保留 a · 待定 b · 拒绝 c)。走到末尾出
+小结(7.10): 标题/两行统计/跳过行/「继续处理 X (N)」按钮(小结页与占位
+页共用, 切到还有剩余的其它范围, 本次计数延续); 撤销(Ctrl+Z)浏览中与
+小结页都可用, 状态行写「已撤销：{标签}（N 张）」。
+
+会话内保存一份内存快照 self._st[pid]=(rating,pick), 范围/完成/计数都
+读快照, 不逐张查库; 快照只是缓存、库才是准绳——三个刷新点(7.3)直接
+读库: 显示当前张(_reload 用 photo_detail 覆盖)、回到对话框
+(_on_reactivate)、自动前进跳人时(_advance 复核跳过段)。
+
+窗口带最小化/最大化按钮, 尺寸与最大化状态用 prefs 记忆(键 cull_dialog);
+写入一律先 MarkUndo 入栈, 星级走 rating_sync.set_rating(开关打开时写回
+文件); 结束时本次没有改动直接关闭。快捷键: 1~5、0、K、P、X、U、←/→、
+空格/回车(主键盘与小键盘)=切一张不改、Ctrl+Z 撤销、Esc=结束。
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                               QHBoxLayout, QLabel, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..core import prefs, rating_sync
 from ..core.mark_undo import MarkUndo
 from ..i18n import sname, t
+from ..theme.widgets import make_empty_state, make_star_bar, pick_button_style
 from .viewer import ZoomableView
 
 PICK_ON = {"keep": "GREEN", "pending": "ORANGE", "reject": "RED"}
+
+# 范围(7.3): data 值 0~3 与下拉/小结/占位共用的名字
+SCOPE_NAMES = {0: ("全部", "All"), 1: ("未评星", "Unrated"),
+               2: ("未决定", "Undecided"), 3: ("待定", "Pending")}
 
 
 class CullDialog(QDialog):
@@ -45,8 +63,9 @@ class CullDialog(QDialog):
         self._on_closed_cb = None
         self._ids = [int(i) for i in (photo_ids or [])]   # 按显示顺序
         self._scope_ids: list[int] = []                   # 当前范围里的照片
+        self._st: dict[int, tuple[int, str]] = {}  # 快照 pid -> (rating, pick)
         self._idx = 0
-        self._scope = 0            # 0全部 1未处理 2待定
+        self._scope = 0            # 0全部 1未评星 2未决定 3待定
         self._auto_adv = True
         self._skip_done = True
         self._ended = False        # 已进小结页
@@ -56,7 +75,7 @@ class CullDialog(QDialog):
         self._build_ui()
         self._install_keys()
         self._rebuild_scope()
-        # 窗口大小/最大化接着上次(prefs.remember/recall, 键 cull_dialog);
+        # 窗口大小/最大化接着上次(prefs.recall/recall, 键 cull_dialog);
         # 首次打开(没存过尺寸)用约 90% 可用桌面, 并直接最大化
         m = prefs.recall(lib, "cull_dialog")
         if m.get("w") and m.get("h"):
@@ -71,7 +90,7 @@ class CullDialog(QDialog):
                         min(920, scr.height() - 80))
             self.setWindowState(self.windowState() | Qt.WindowMaximized)
         self._normal_w, self._normal_h = self.width(), self.height()
-        self._status_timer = QTimer(self)   # 状态行「已撤销」2 秒后清掉
+        self._status_timer = QTimer(self)   # 状态行「已撤销…」3 秒后清掉
         self._status_timer.setSingleShot(True)
         self._status_timer.timeout.connect(self._clear_status)
 
@@ -88,7 +107,7 @@ class CullDialog(QDialog):
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(8)
 
-        # 顶部一行: 第 i / n + 鸟种名 + 识别把握
+        # 顶部一行: 第 i / n + 鸟种名 + 识别把握 + (右端)队列进度
         top = QHBoxLayout()
         top.setSpacing(12)
         self.pos_lab = QLabel("")
@@ -104,39 +123,40 @@ class CullDialog(QDialog):
                                     "background:transparent;")
         top.addWidget(self.conf_lab)
         top.addStretch(1)
+        # 队列进度(R3, 7.7): 当前范围目标轴完成了多少, 与位置并列
+        self.progress_lab = QLabel("")
+        self.progress_lab.setObjectName("Hint")
+        self.progress_lab.setAlignment(Qt.AlignmentFlag.AlignRight
+                                       | Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self.progress_lab)
         root.addLayout(top)
 
         # 开关与范围
         ctl = QHBoxLayout()
         ctl.setSpacing(14)
-        self.chk_auto = QCheckBox(t("保留/待定/拒绝后自动前进",
-                                    "Auto-advance after keep/pending/reject"))
+        self.chk_auto = QCheckBox(t("完成后自动前进",
+                                    "Auto-advance when done"))
         self.chk_auto.setChecked(True)
-        self.chk_auto.setToolTip(t(
-            "打星(1~5)留在当前张，方便继续打保留/待定/拒绝；"
-            "按 K/P/X 后自动跳下一张",
-            "Rating (1–5) stays on the current photo so you can also set "
-            "keep/pending/reject; K/P/X advances automatically"))
         self.chk_auto.toggled.connect(self._auto_toggled)
         ctl.addWidget(self.chk_auto)
-        self.chk_skip = QCheckBox(t("跳过已处理", "Skip processed"))
+        self.chk_skip = QCheckBox(t("跳过已完成", "Skip completed"))
         self.chk_skip.setChecked(True)
-        self.chk_skip.setToolTip(t(
-            "自动前进时跳过已有星级或已有标记的照片",
-            "Auto-advance skips photos that already have a rating or a mark"))
         self.chk_skip.toggled.connect(self._skip_toggled)
         ctl.addWidget(self.chk_skip)
         ctl.addWidget(QLabel(t("范围", "Scope")))
         self.scope_combo = QComboBox()
-        for lab, data, tip in (
-                (t("全部", "All"), 0, ""),
-                (t("未处理", "Unprocessed"), 1,
-                 t("未评星且未标记的照片", "Photos with no rating and no mark")),
-                (t("待定", "Pending"), 2, "")):
-            self.scope_combo.addItem(lab, data)
-            if tip:
-                self.scope_combo.setItemData(
-                    self.scope_combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+        for data, tip in (
+                (0, ("这批里的全部照片", "Every photo in this batch")),
+                (1, ("还没有星级的照片", "Photos without a star rating")),
+                (2, ("还没有保留/待定/拒绝决定的照片",
+                     "Photos with no keep/pending/reject decision yet")),
+                (3, ("标了待定、还没定下来的照片",
+                     "Photos marked pending and not yet decided"))):
+            zh, en = SCOPE_NAMES[data]
+            self.scope_combo.addItem(t(f"{zh} · 0", f"{en} · 0"), data)
+            self.scope_combo.setItemData(
+                self.scope_combo.count() - 1, t(*tip),
+                Qt.ItemDataRole.ToolTipRole)
         self.scope_combo.setCurrentIndex(0)
         self.scope_combo.currentIndexChanged.connect(self._scope_changed)
         ctl.addWidget(self.scope_combo)
@@ -160,46 +180,38 @@ class CullDialog(QDialog):
         ctl.addWidget(self.btn_auto)
         root.addLayout(ctl)
 
-        # 中部: 大图(可缩放) ⇄ 小结页
+        # 中部: 大图(可缩放) ⇄ 小结页 / 「都已完成」占位页
         self.stack = QStackedWidget()
         self.view = ZoomableView()
         self.stack.addWidget(self.view)
         self.stack.addWidget(self._build_summary())
+        self.stack.addWidget(self._build_done_page())
         root.addWidget(self.stack, 1)
 
-        # 底部动作行(紧凑一行, 给大图留更多空间): 星级 | 三态, 右端计数。
-        # 「清除 (U)」不做选中态(永不蓝色高亮), 只有 保留/待定/拒绝 会亮。
-        self.counter_lab = QLabel("")       # 已处理 m · 保留 a · 待定 b · 拒绝 c
+        # 底部动作行(紧凑一行, 给大图留更多空间): 星级 | 建议星 | 三态,
+        # 右端本次计数。「清除 (U)」不做选中态(永不填充高亮)。
+        # 动作行与提示行各自包一个容器, 小结页整体显隐(7.10)。
+        self.counter_lab = QLabel("")       # 本次：打星 d · 保留 a · 待定 b · 拒绝 c
         self.counter_lab.setObjectName("Hint")
         act_row = QHBoxLayout()
         act_row.setSpacing(4)
-        self.star_btns = []
-        for n in range(1, 6):
-            b = QPushButton("★")
-            b.setObjectName("StarBtn")
-            b.setCheckable(True)
-            b.setAutoDefault(False)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedSize(36, 32)
-            b.setToolTip(t(f"{n} 星（快捷键 {n}）", f"{n} star (shortcut {n})"))
-            b.clicked.connect(lambda _=False, _n=n: self._set_rating(_n))
-            self.star_btns.append(b)
-            act_row.addWidget(b)
-        self.star_clear = QPushButton(t("清星", "Clear"))
-        self.star_clear.setAutoDefault(False)
-        self.star_clear.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.star_clear.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.star_clear.setToolTip(t("清除星级（快捷键 0）",
-                                     "Clear rating (shortcut 0)"))
-        self.star_clear.clicked.connect(lambda: self._set_rating(0))
-        act_row.addWidget(self.star_clear)
+        # C-21: 星按钮左侧「星级」12px 小标题, 与「建议星」对称
+        star_tag = QLabel(t("星级", "Stars"))
+        star_tag.setStyleSheet(f"color:{theme.LABEL_2};font-size:12px;"
+                               "background:transparent;")
+        act_row.addWidget(star_tag)
+        # 星条(K2): 5 个 #StarBtn + 清星, 与查看器/对比共用同一构件
+        star_bar, self.star_btns, self.star_clear = make_star_bar(
+            self, self._set_rating)
+        act_row.addWidget(star_bar)
         # 建议星(SuperPicky V2, D8): 星级旁灰色, 不写 rating; 采纳只写 1–3★
         self.auto_star_lab = QLabel("")
         self.auto_star_lab.setStyleSheet(
             f"font-size:12px;color:{theme.LABEL_2};"
             "background:transparent;")
         act_row.addWidget(self.auto_star_lab)
+        # 「采纳建议」固定占位(5.4-d): 按钮在固定宽度容器里 setVisible,
+        # 出现/消失时右侧的分隔线与三态按钮不横移
         self.adopt_btn = QPushButton(t("采纳建议", "Adopt"))
         self.adopt_btn.setAutoDefault(False)
         self.adopt_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -210,7 +222,12 @@ class CullDialog(QDialog):
             "a manual rating)"))
         self.adopt_btn.setVisible(False)
         self.adopt_btn.clicked.connect(self._adopt_auto_rating)
-        act_row.addWidget(self.adopt_btn)
+        self.adopt_slot = QWidget(self)
+        adopt_lay = QHBoxLayout(self.adopt_slot)
+        adopt_lay.setContentsMargins(0, 0, 0, 0)
+        adopt_lay.addWidget(self.adopt_btn)
+        self._sync_adopt_slot()
+        act_row.addWidget(self.adopt_slot)
 
         sep = QFrame()                      # 星级 | 三态 的细分隔线
         sep.setFrameShape(QFrame.Shape.VLine)
@@ -225,7 +242,7 @@ class CullDialog(QDialog):
                        ("reject", t("拒绝 (X)", "Reject (X)")),
                        ("", t("清除 (U)", "Clear (U)"))]:
             b = QPushButton(lab)
-            b.setCheckable(bool(k))   # 「清除 (U)」不选中: 不卡蓝色高亮
+            b.setCheckable(bool(k))   # 「清除 (U)」不选中: 不卡高亮(K1)
             b.setAutoDefault(False)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -234,63 +251,109 @@ class CullDialog(QDialog):
             act_row.addWidget(b)
         act_row.addStretch(1)
         act_row.addWidget(self.counter_lab)
-        root.addLayout(act_row)
+        self.act_row_w = QWidget(self)      # 动作行容器(小结页整体隐藏)
+        self.act_row_w.setLayout(act_row)
+        root.addWidget(self.act_row_w)
 
-        # 快捷键提示行 + 状态行(Ctrl+Z 后写「已撤销」)
+        # 快捷键提示行 + 状态行(Ctrl+Z 后写「已撤销：…」)
         hint_row = QHBoxLayout()
-        self.hint_lab = QLabel(t(
-            "1~5 打星(不跳) · 0 清星 · K 保留 · P 待定 · X 拒绝 · U 清除 · "
+        self._hint_browse = t(
+            "1~5 打星 · 0 清星 · K 保留 · P 待定 · X 拒绝 · U 清除 · "
             "←→/回车/空格 切图 · Ctrl+Z 撤销 · Esc 结束",
-            "1–5 rate (stays) · 0 clear · K keep · P pending · X reject · "
-            "U clear · ←→/Enter/Space nav · Ctrl+Z undo · Esc finish"))
+            "1–5 rate · 0 clear · K keep · P pending · X reject · "
+            "U clear · ←→/Enter/Space nav · Ctrl+Z undo · Esc finish")
+        self._hint_ended = t("Ctrl+Z 撤销上一步 · Esc 关闭",
+                             "Ctrl+Z undo last step · Esc close")
+        self.hint_lab = QLabel(self._hint_browse)
         self.hint_lab.setObjectName("Hint")
         hint_row.addWidget(self.hint_lab, 1)
         self.status_lab = QLabel("")
         self.status_lab.setObjectName("Hint")
         hint_row.addWidget(self.status_lab)
-        root.addLayout(hint_row)
+        self.hint_row_w = QWidget(self)     # 提示行容器
+        self.hint_row_w.setLayout(hint_row)
+        root.addWidget(self.hint_row_w)
 
     def _build_summary(self) -> QWidget:
-        """小结页: 本次改动统计 + 后续功能入口(替换大图位置)。"""
+        """小结页(R3, 7.10): 标题 + 两行统计(±跳过行) + 「继续处理 X (N)」
+        + 动作按钮行(右对齐)。进入时隐藏动作行、提示行换成撤销/关闭。"""
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(48, 32, 48, 32)
-        v.setSpacing(16)
-        title = QLabel(t("过片结束", "Culling finished"))
-        title.setStyleSheet(f"font-size:18px;font-weight:700;"
-                            "background:transparent;")
-        v.addWidget(title)
+        v.setSpacing(12)
+        self.sum_title_lab = QLabel(t("过片结束", "Culling finished"))
+        self.sum_title_lab.setStyleSheet(f"font-size:18px;font-weight:700;"
+                                         "background:transparent;")
+        v.addWidget(self.sum_title_lab)
         self.sum_lab = QLabel("")
         self.sum_lab.setWordWrap(True)
         self.sum_lab.setStyleSheet(f"font-size:14px;background:transparent;")
         v.addWidget(self.sum_lab)
+        # 「继续处理 X (N)」(C-17): 另外三个范围还有剩余的各一个
+        self.sum_cont_row = QHBoxLayout()
+        self.sum_cont_row.setSpacing(10)
+        self.sum_cont_row.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.sum_cont_btns: list[QPushButton] = []
+        v.addLayout(self.sum_cont_row)
         v.addStretch(1)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
+        # 动作按钮行(右对齐, 「关闭」在最右)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addStretch(1)
         self.sum_share_btn = QPushButton(t("生成分享卡", "Create share cards"))
         self.sum_share_btn.setObjectName("Primary")
         self.sum_share_btn.clicked.connect(self._share_from_summary)
-        grid.addWidget(self.sum_share_btn, 0, 0)
+        row.addWidget(self.sum_share_btn)
         self.sum_col_btn = QPushButton(t("加入作品集…", "Add to collection…"))
         self.sum_col_btn.clicked.connect(self._collect_from_summary)
-        grid.addWidget(self.sum_col_btn, 0, 1)
+        row.addWidget(self.sum_col_btn)
         self.sum_exp_btn = QPushButton(t("导出…", "Export…"))
         self.sum_exp_btn.clicked.connect(self._export_from_summary)
-        grid.addWidget(self.sum_exp_btn, 1, 0)
+        row.addWidget(self.sum_exp_btn)
         self.sum_close_btn = QPushButton(t("关闭", "Close"))
         self.sum_close_btn.clicked.connect(self.accept)
-        grid.addWidget(self.sum_close_btn, 1, 1)
-        v.addLayout(grid)
+        row.addWidget(self.sum_close_btn)
+        v.addLayout(row)
+        return w
+
+    def _build_done_page(self) -> QWidget:
+        """「都已完成」占位页(7.12 大图占位第二行): 有照片但当前范围全部
+        完成、且「跳过已完成」勾着时替换大图; 下面给「继续处理 X (N)」。"""
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(48, 32, 48, 32)
+        v.setSpacing(12)
+        v.addStretch(1)
+        self.done_empty = make_empty_state(
+            t("这个范围里的照片都已完成", "All done in this scope"),
+            desc=t("取消勾选「跳过已完成」可以逐张再看",
+                   "Uncheck “Skip completed” to review them one by one"),
+            card=False)
+        v.addWidget(self.done_empty, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.done_cont_row = QHBoxLayout()
+        self.done_cont_row.setSpacing(10)
+        self.done_cont_row.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.done_cont_btns: list[QPushButton] = []
+        cont_wrap = QHBoxLayout()
+        cont_wrap.addStretch(1)
+        cont_wrap.addLayout(self.done_cont_row)
+        cont_wrap.addStretch(1)
+        v.addLayout(cont_wrap)
         v.addStretch(1)
         return w
 
+    def _sync_adopt_slot(self):
+        """「采纳建议」固定占位宽度(5.4-d): 取按钮 sizeHint, 语言/DPI
+        变化时经 changeEvent 重算, 整行不因按钮出现/消失而横移。"""
+        self.adopt_slot.setFixedWidth(self.adopt_btn.sizeHint().width())
+
     def _install_keys(self):
         """快捷键(与查看器「选片」区同一套习惯): 打星(1~5/0)与清除标记(U)
-        作用后留在当前张; K/P/X 打三态后按「自动前进」开关跳下一张;
-        空格/回车(主键盘 Return 与小键盘 Enter)=切一张不改; Ctrl+Z 撤销;
-        Esc=结束(小结页上=关闭)。按钮一律 setAutoDefault(False)+NoFocus,
-        回车/空格不会被按钮吃掉; 小结页上 _ended 时 _step 直接返回。"""
+        走不走由范围目标轴决定(未评星范围打星前进, 其余留在当前张);
+        K/P/X 打三态后按「完成后自动前进」与目标轴跳下一张; 空格/回车
+        (主键盘 Return 与小键盘 Enter)=切一张不改、永不跳过; Ctrl+Z
+        撤销(浏览中与小结页都可以); Esc=结束(小结页上=关闭)。按钮一律
+        setAutoDefault(False)+NoFocus, 回车/空格不会被按钮吃掉。"""
         for k, fn in [("1", lambda: self._set_rating(1)),
                       ("2", lambda: self._set_rating(2)),
                       ("3", lambda: self._set_rating(3)),
@@ -310,31 +373,81 @@ class CullDialog(QDialog):
         QShortcut(QKeySequence("Ctrl+Z"), self, self._undo)
         QShortcut(QKeySequence(Qt.Key_Escape), self, self._esc)
 
+    # ---------- 快照(7.3): 缓存 + 三个直读库的刷新点 ----------
+    def _refresh_snapshot(self, pids: list[int] | None = None):
+        """一条(批) SQL 重读 rating/pick 覆盖快照; pids=None 读整个打开
+        列表(打开/重建范围/回到对话框), 否则只读给定的那一段。"""
+        ids = list(self._ids if pids is None else pids)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            qs = ",".join("?" * len(chunk))
+            for r in self.lib.conn.execute(
+                    f"SELECT id, rating, pick FROM photos WHERE id IN ({qs})",
+                    chunk):
+                self._st[int(r["id"])] = (int(r["rating"] or 0),
+                                          r["pick"] or "")
+
+    def _in_scope_of(self, pid: int, scope: int) -> bool:
+        """pid 是否属于 scope 范围(读快照; 7.3)。"""
+        st = self._st.get(pid)
+        if st is None:
+            return False
+        r, p = st
+        if scope == 0:
+            return True
+        if scope == 1:
+            return r == 0
+        if scope == 2:
+            return p == ""
+        return p == "pending"
+
+    def _done_in(self, pid: int, scope: int) -> bool:
+        """pid 在 scope 的目标轴上是否已完成(读快照; 7.3)。"""
+        r, p = self._st.get(pid, (0, ""))
+        if scope == 1:
+            return r > 0
+        if scope == 3:
+            return p in ("keep", "reject")
+        return p != ""              # 全部 / 未决定: 有保留决定即完成
+
+    def _in_scope(self, pid: int) -> bool:
+        return self._in_scope_of(pid, self._scope)
+
+    def _done(self, pid: int) -> bool:
+        return self._done_in(pid, self._scope)
+
     # ---------- 数据 ----------
     def _cur_id(self) -> int | None:
         if 0 <= self._idx < len(self._scope_ids):
             return self._scope_ids[self._idx]
         return None
 
-    def _in_scope(self, pid: int) -> bool:
-        """范围: 0全部; 1未处理(未评星且未标记); 2待定。"""
-        if self._scope == 0:
-            return True
-        r = self.lib.conn.execute(
-            "SELECT rating, pick FROM photos WHERE id=?", (pid,)).fetchone()
-        if not r:
-            return False
-        if self._scope == 2:
-            return (r["pick"] or "") == "pending"
-        return not (int(r["rating"] or 0) or (r["pick"] or ""))
+    def _start_index(self) -> int:
+        """进入定位(7.5): 「跳过已完成」勾着 → 第一张未完成; 否则第 1 张;
+        全部已完成(或空范围)→ 返回 len(占位页/空占位)。"""
+        if not self.chk_skip.isChecked():
+            return 0
+        for j, pid in enumerate(self._scope_ids):
+            if not self._done(pid):
+                return j
+        return len(self._scope_ids)
 
-    def _rebuild_scope(self):
+    def _rebuild_scope(self, anchor: bool = False):
+        """重建范围(7.5 六个重建点共用): 重读快照 → 过滤 → 定位 → reload
+        → 刷新下拉张数。anchor=True 且当前张仍是成员时停在当前张
+        (重新激活/撤销), 否则按进入定位规则。"""
+        self._refresh_snapshot()
+        cur = self._cur_id()
         self._scope_ids = [pid for pid in self._ids if self._in_scope(pid)]
-        self._idx = 0               # 切换范围后回到第一张
+        if anchor and cur is not None and cur in self._scope_ids:
+            self._idx = self._scope_ids.index(cur)
+        else:
+            self._idx = self._start_index()
         self._reload()
+        self._sync_scope_counts()
 
     def _reload(self):
-        """刷新当前照片: 大图/占位、顶部行、按钮态、计数行。"""
+        """刷新当前照片: 大图/占位、顶部行、按钮态、进度、计数、tooltip。"""
         pid = self._cur_id()
         n = len(self._scope_ids)
         if pid is None:
@@ -342,15 +455,30 @@ class CullDialog(QDialog):
             self.sp_lab.setText("")
             self.conf_lab.setText("")
             self._cur_photo = None
-            self.view.set_placeholder(t("这个范围里没有照片",
-                                        "No photos in this scope"))
+            if n == 0:
+                # 空范围(7.12): 按范围给占位文案
+                self.stack.setCurrentIndex(0)
+                self.view.set_image("")
+                self.view.set_placeholder(self._empty_text())
+            else:
+                # 有照片但都已完成 → 占位页(stack 2)
+                self.view.set_placeholder(None)
+                self._show_done_page()
             self._sync_mark_ui()
             self._sync_counter()
+            self._sync_progress()
+            self._sync_scope_tooltips()
             return
+        self.stack.setCurrentIndex(0)
+        self.view.set_placeholder(None)
         self.pos_lab.setText(t(f"第 {self._idx + 1} / {n}",
                                f"{self._idx + 1} / {n}"))
         photo, recs = self.lib.photo_detail(pid)
         self._cur_photo = photo
+        # 刷新点1(7.3): 显示当前张时用库覆盖快照
+        if photo is not None:
+            self._st[pid] = (int(photo.get("rating") or 0),
+                             photo.get("pick") or "")
         if photo is None:
             self.sp_lab.setText("")
             self.conf_lab.setText("")
@@ -358,6 +486,8 @@ class CullDialog(QDialog):
                                         "Photo is no longer in the library"))
             self._sync_mark_ui()
             self._sync_counter()
+            self._sync_progress()
+            self._sync_scope_tooltips()
             return
         rec = recs[0] if recs else None
         if rec is not None:
@@ -382,9 +512,132 @@ class CullDialog(QDialog):
             self.view.set_image(photo["path"])
         self._sync_mark_ui()
         self._sync_counter()
+        self._sync_progress()
+        self._sync_scope_tooltips()
+
+    def _empty_text(self) -> str:
+        zh, en = SCOPE_NAMES[self._scope]
+        if self._scope == 0:
+            return t("没有可过片的照片", "Nothing to cull")
+        if self._scope == 1:
+            return t("这批照片都已评星",
+                     "Everything in this batch is already rated")
+        if self._scope == 2:
+            return t("这批照片都已做出保留决定",
+                     "Every photo in this batch already has a keep decision")
+        return t("没有待定的照片", "No pending photos")
+
+    def _scope_remaining(self, scope: int) -> int:
+        """scope 范围里还有多少没完成(按打开列表与快照; 「继续处理」用)。"""
+        return sum(1 for pid in self._ids
+                   if self._in_scope_of(pid, scope)
+                   and not self._done_in(pid, scope))
+
+    def _make_cont_buttons(self) -> list[QPushButton]:
+        """「继续处理 X (N)」(C-17): 另外三个范围里剩余 > 0 的各一个,
+        小结页与占位页共用。"""
+        from PySide6.QtWidgets import QSizePolicy
+        out: list[QPushButton] = []
+        for s in (1, 2, 3):
+            if s == self._scope:
+                continue
+            remain = self._scope_remaining(s)
+            if remain <= 0:
+                continue
+            zh, en = SCOPE_NAMES[s]
+            b = QPushButton(t(f"继续处理{zh} ({remain})",
+                              f"Continue {en.lower()} ({remain})"))
+            # Maximum: 只取 sizeHint 宽, 不被行布局拉成通栏大条
+            b.setSizePolicy(QSizePolicy.Policy.Maximum,
+                            QSizePolicy.Policy.Fixed)
+            b._cont_scope = s
+            b.clicked.connect(lambda _=False, _s=s: self._continue_scope(_s))
+            out.append(b)
+        return out
+
+    @staticmethod
+    def _fill_cont_row(row, holder: list, btns: list[QPushButton]):
+        while holder:
+            old = holder.pop()
+            row.removeWidget(old)
+            old.deleteLater()
+        for b in btns:
+            row.addWidget(b)
+            holder.append(b)
+
+    def _show_done_page(self):
+        self._fill_cont_row(self.done_cont_row, self.done_cont_btns,
+                            self._make_cont_buttons())
+        self.stack.setCurrentIndex(2)
+
+    def _sync_scope_tooltips(self):
+        """两个复选框的 tooltip 随范围变化(C-06/C-08); 开关行为不随范围变。"""
+        if self._scope in (0, 2):
+            self.chk_auto.setToolTip(t(
+                "标了保留/待定/拒绝后自动跳下一张；打星留在当前张",
+                "Keep/Pending/Reject advances to the next photo; "
+                "rating stays"))
+            self.chk_skip.setToolTip(t(
+                "自动前进时跳过已经做出保留决定的照片",
+                "Auto-advance skips photos that already have a keep decision"))
+        elif self._scope == 1:
+            self.chk_auto.setToolTip(t(
+                "打了星级或采纳建议星后自动跳下一张；标保留状态留在当前张",
+                "Rating or adopting suggested stars advances; pick marks stay"))
+            self.chk_skip.setToolTip(t(
+                "自动前进时跳过已有星级的照片",
+                "Auto-advance skips photos that already have a star rating"))
+        else:
+            self.chk_auto.setToolTip(t(
+                "改为保留或拒绝后自动跳下一张；打星留在当前张",
+                "Changing to Keep or Reject advances; rating stays"))
+            self.chk_skip.setToolTip(t(
+                "自动前进时跳过已改为保留或拒绝的照片",
+                "Auto-advance skips photos that were already changed to "
+                "Keep or Reject"))
+
+    def _sync_scope_counts(self):
+        """下拉四项文字带实时张数(按打开列表与快照; 7.7)。"""
+        self.scope_combo.blockSignals(True)
+        try:
+            for data, (zh, en) in SCOPE_NAMES.items():
+                idx = self.scope_combo.findData(data)
+                if idx < 0:
+                    continue
+                cnt = sum(1 for pid in self._ids
+                          if self._in_scope_of(pid, data))
+                self.scope_combo.setItemText(
+                    idx, t(f"{zh} · {cnt}", f"{en} · {cnt}"))
+        finally:
+            self.scope_combo.blockSignals(False)
+
+    def _sync_progress(self):
+        """队列进度(7.7): 当前范围目标轴完成了多少; n=重建时的成员数。"""
+        n = len(self._scope_ids)
+        if self._scope == 0:
+            x = sum(1 for pid in self._scope_ids
+                    if self._st.get(pid, (0, ""))[0] > 0)
+            y = sum(1 for pid in self._scope_ids
+                    if self._st.get(pid, (0, ""))[1] != "")
+            self.progress_lab.setText(t(
+                f"评星 {x}/{n} · 保留决定 {y}/{n}",
+                f"Rated {x}/{n} · Decided {y}/{n}"))
+        elif self._scope == 1:
+            x = sum(1 for pid in self._scope_ids
+                    if self._st.get(pid, (0, ""))[0] > 0)
+            self.progress_lab.setText(t(f"已评星 {x}/{n}", f"Rated {x}/{n}"))
+        else:
+            x = sum(1 for pid in self._scope_ids
+                    if self._st.get(pid, (0, ""))[1] != "")
+            self.progress_lab.setText(t(f"已决定 {x}/{n}",
+                                        f"Decided {x}/{n}"))
+        self.progress_lab.setToolTip(t(
+            "n 是进入这个范围时的照片数；清除星级/标记会让进度回退。",
+            "n is the photo count when you entered this scope; clearing "
+            "stars or marks moves the progress back."))
 
     def _sync_mark_ui(self):
-        """星级/三态按钮的选中态与配色(照查看器 _sync_pick_ui 的写法)。"""
+        """星级/三态按钮的选中态与配色(K1: 统一走 pick_button_style)。"""
         photo = self._cur_photo or {}
         rating = int(photo.get("rating") or 0)
         pick = photo.get("pick") or ""
@@ -394,25 +647,15 @@ class CullDialog(QDialog):
             b.blockSignals(False)
         for k, b in self.pick_btns.items():
             b.blockSignals(True)
-            b.setChecked(k == pick)
+            b.setChecked(k == pick and b.isCheckable())
             b.blockSignals(False)
-            if not b.isCheckable():
-                # 「清除 (U)」: 永远中性描边, 不做选中高亮(不会卡蓝色)
-                b.setStyleSheet(
-                    "QPushButton{background:transparent;"
-                    "border:1px solid %s;border-radius:8px;"
-                    "padding:3px 8px;}" % theme.SEP)
-                continue
-            on = getattr(theme, PICK_ON.get(k, "BLUE"))
-            b.setStyleSheet(
-                "QPushButton{background:transparent;border:1px solid %s;"
-                "border-radius:8px;padding:3px 8px;}"
-                "QPushButton:checked{color:white;background:%s;"
-                "border:1px solid %s;}" % (theme.SEP, on, on))
+            # 「清除 (U)」on_token=None: 永远中性描边, 不做选中填充
+            b.setStyleSheet(pick_button_style(PICK_ON.get(k)))
         self._sync_auto_ui()
 
     def _sync_auto_ui(self):
-        """建议星(auto_rating)灰色显示在星级旁; 可采纳时显示「采纳建议」。"""
+        """建议星(auto_rating)灰色显示在星级旁; 可采纳时在固定占位里
+        显示「采纳建议」。tooltip 第一句固定说明 AI 参考的性质(C-22)。"""
         lab = getattr(self, "auto_star_lab", None)
         btn = getattr(self, "adopt_btn", None)
         if lab is None:
@@ -436,7 +679,12 @@ class CullDialog(QDialog):
         elif ar is None and reason == "detection_failed":
             text = t("建议星：未评分", "Suggested stars: unscored")
         lab.setText(text)
-        lab.setToolTip(reason)
+        lab.setToolTip(t(
+            "AI 按技术表现给的参考（清晰度、美学），不代表你的喜好，"
+            "也不会自动变成星级。\n",
+            "An AI reference based on technical quality (sharpness, "
+            "aesthetics). Not your taste, and it never becomes a star "
+            "rating by itself.\n") + reason)
         from ..core.auto_rating import is_adoptable_suggestion
         show_adopt = is_adoptable_suggestion(ar, photo.get("rating"))
         if btn is not None:
@@ -452,6 +700,7 @@ class CullDialog(QDialog):
         pid = self._cur_id()
         if pid is None:
             return
+        before = self._done(pid)
         from ..core.auto_rating import is_adoptable_suggestion
         state = self.lib.auto_rating_state(pid)
         if state is None:
@@ -481,28 +730,32 @@ class CullDialog(QDialog):
             return
         self._cur_photo["rating"] = ar_int
         self._rating_ops.setdefault(pid, []).append(ar_int)
-        self._after_mark(advance=False)
+        self._st[pid] = (ar_int, self._st.get(pid, (0, ""))[1])
+        self._after_mark(advance=(not before) and self._done(pid))
 
-    # ---------- 写入(一律先 MarkUndo 入栈) ----------
+    # ---------- 写入(一律先 MarkUndo 入栈; 目标轴刚完成才前进) ----------
     def _set_rating(self, n: int):
-        """打星(1~5)或清星(0): 只写库与刷新, 不自动前进——留在当前张,
-        方便继续打保留/待定/拒绝(按 K/P/X 或回车/空格再走)。"""
+        """打星(1~5)或清星(0): 写库+快照; 只在「未评星」范围(目标轴=星级)
+        由未完成变已完成时按开关前进, 其余范围留在当前张。"""
         if self._ended or self._cur_photo is None:
             return
         pid = self._cur_id()
+        before = self._done(pid)
         MarkUndo.get(self.lib).push_rating([pid], n)
         # WP-R 统一入口: 开关打开时顺带把星级写回照片文件
         rating_sync.set_rating(self.lib, [pid], n)
         self._rating_ops.setdefault(pid, []).append(n)
         self._cur_photo["rating"] = n
-        self._after_mark(advance=False)
+        self._st[pid] = (n, self._st.get(pid, (0, ""))[1])
+        self._after_mark(advance=(not before) and self._done(pid))
 
     def _set_pick(self, pick: str):
-        """打三态(keep/pending/reject)或清除("")。打上三态后按「自动前进」
-        开关跳下一张; 清除(U)留在当前张, 方便重新标记。"""
+        """打三态(keep/pending/reject)或清除("")。目标轴(保留决定)由未
+        完成变为已完成且开关开着才前进; 清除(U)与重复按同一态不前进。"""
         if self._ended or self._cur_photo is None:
             return
         pid = self._cur_id()
+        before = self._done(pid)
         confirmed = set()
         if pick == "reject":
             from .last_usable import confirm_last_usable, show_blocked
@@ -531,7 +784,10 @@ class CullDialog(QDialog):
             return
         self._pick_ops.setdefault(pid, []).append(pick)
         self._cur_photo["pick"] = pick
-        self._after_mark(advance=bool(pick))
+        self._st[pid] = (self._st.get(pid, (0, ""))[0], pick)
+        # pick == ''(清除)恒不前进; 目标轴刚完成且开关开着才前进
+        self._after_mark(
+            advance=bool(pick) and (not before) and self._done(pid))
         # RC4 模块二 #1: 过片修改人工决定后发变更通知(查重窗口重读 DB)
         if self.win is not None and hasattr(self.win, "library_changed"):
             try:
@@ -540,28 +796,34 @@ class CullDialog(QDialog):
                 pass
 
     def _after_mark(self, advance: bool):
-        """刷新按钮态与计数; advance 为真且「自动前进」开着才跳下一张。"""
+        """刷新按钮态与进度/计数; advance 为真且「自动前进」开着才跳。"""
         self._sync_mark_ui()
         self._sync_counter()
+        self._sync_progress()
         if advance and self.chk_auto.isChecked():
             self._advance()
 
     # ---------- 前进/后退 ----------
-    def _is_done(self, pid: int) -> bool:
-        r = self.lib.conn.execute(
-            "SELECT rating, pick FROM photos WHERE id=?", (pid,)).fetchone()
-        return bool(r) and bool(int(r["rating"] or 0) or (r["pick"] or ""))
-
     def _advance(self):
-        """自动前进: 「跳过已处理」开着时跳过已有星级或已有标记的照片;
-        后面没有照片了就结束本次过片(小结页提示本次跳过的张数)。"""
+        """自动前进(7.5): 「跳过已完成」开着时, 对要跳过的那一段先用一条
+        SQL 复核快照(刷新点3, 7.3), 再按复核后的快照判断跳不跳——库里
+        已经不是完成的就停在那张, 不会漏片。走到末尾=结束。"""
         j = self._idx + 1
-        skipped = 0
         if self.chk_skip.isChecked():
-            lst = self._scope_ids
-            while j < len(lst) and self._is_done(lst[j]):
+            verified = j - 1
+            while j < len(self._scope_ids):
+                if verified < j:
+                    # 从 j 起第一张快照里未完成的下标; 复核 [j, k) 一段
+                    k = j
+                    while k < len(self._scope_ids) \
+                            and self._done(self._scope_ids[k]):
+                        k += 1
+                    self._refresh_snapshot(self._scope_ids[j:k])
+                    verified = k
+                if not self._done(self._scope_ids[j]):
+                    break               # 停在第一张未完成的
                 j += 1
-                skipped += 1
+        skipped = j - (self._idx + 1)
         if j >= len(self._scope_ids):
             self._finish(skipped=skipped)
             return
@@ -569,8 +831,8 @@ class CullDialog(QDialog):
         self._reload()
 
     def _step(self, delta: int):
-        """←/→/空格/回车: 前进或后退一张(不改库); 退到头不动,
-        走过末尾=结束。"""
+        """←/→/空格/回车: 手动前进或后退一张(不改库、永不跳过); 退到头
+        不动, 走过末尾=结束。"""
         if self._ended:
             return
         j = self._idx + delta
@@ -582,12 +844,47 @@ class CullDialog(QDialog):
         self._idx = j
         self._reload()
 
+    # ---------- 回到对话框(刷新点2, 7.3) ----------
+    def changeEvent(self, ev):
+        if ev.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._on_reactivate()
+        elif ev.type() == QEvent.Type.LanguageChange \
+                or ev.type() == QEvent.Type.DevicePixelRatioChange:
+            self._sync_adopt_slot()
+        super().changeEvent(ev)
+
+    def _on_reactivate(self):
+        """窗口重新激活(刷新点2, 7.3): 重读整个打开列表的快照; 范围≠全部
+        时重建队列成员、锚定当前张, 全部时只重算进度与下拉张数。
+
+        成员重算规则(7.11 场景 11③④/P23②③): 新进范围的按打开顺序并入;
+        原成员「不因做完而移出」仍保留——外部只可能把照片做完, 若把做完
+        的移出, 当前张会凭空跳走, 与「成员只在重建点变、编号不跳动」的
+        结论冲突; 移出只发生在其余重建点(undo/切范围/继续处理)。"""
+        if not self._ids:
+            return
+        self._refresh_snapshot()
+        if self._scope != 0:
+            prev = set(self._scope_ids)
+            cur = self._cur_id()
+            self._scope_ids = [pid for pid in self._ids
+                               if pid in prev or self._in_scope(pid)]
+            if cur is not None and cur in self._scope_ids:
+                self._idx = self._scope_ids.index(cur)
+            else:
+                self._idx = self._start_index()
+            self._reload()
+            self._sync_scope_counts()
+        else:
+            self._sync_progress()
+            self._sync_scope_counts()
+
     # ---------- 撤销 ----------
     def _undo(self):
-        """Ctrl+Z: 直接 undo() 并刷新大图与计数(状态行写「已撤销」,
-        不弹通知)。撤销的可能不是本会话的改动(栈与时间线共用)。"""
-        if self._ended:
-            return
+        """Ctrl+Z: 浏览中与小结页都可用(7.8)。还原栈顶那一步自己的轴,
+        重新过滤范围(范围≠全部时成员可能变化), 状态行写
+        「已撤销：{标签}（N 张）」(3 秒)。撤销的可能不是本会话的改动
+        (栈与时间线共用), 本次计数只在动了本会话碰过的照片时回退。"""
         ent = MarkUndo.get(self.lib).undo()
         if not ent:
             return
@@ -603,9 +900,33 @@ class CullDialog(QDialog):
                 lst.pop()
                 if not lst:
                     ops.pop(pid, None)
-        self.status_lab.setText(t("已撤销", "Undone"))
-        self._status_timer.start(2000)
+        self._refresh_snapshot(list(ent["ids"]))
+        # 重新过滤 + 定位(7.8): 成员没变且当前张仍在范围 → 原地;
+        # 否则跳到第一张「被撤销且仍在范围内」的照片; 再否则按进入定位
+        prev_members = list(self._scope_ids)
+        cur = self._cur_id()
+        self._scope_ids = [pid for pid in self._ids if self._in_scope(pid)]
+        if cur is not None and cur in self._scope_ids \
+                and set(prev_members) == set(self._scope_ids):
+            self._idx = self._scope_ids.index(cur)
+        else:
+            target = next((p for p in ent["ids"] if p in self._scope_ids),
+                          None)
+            self._idx = (self._scope_ids.index(target) if target is not None
+                         else self._start_index())
+        if self._ended:
+            # 小结页撤销 → 回到浏览态(动作行/提示行恢复), 下次走到末尾
+            # 重新生成小结
+            self._ended = False
+            self.act_row_w.setVisible(True)
+            self.hint_lab.setText(self._hint_browse)
+            self.stack.setCurrentIndex(0)
         self._reload()
+        self._sync_scope_counts()
+        self.status_lab.setText(t(
+            f"已撤销：{ent['label']}（{ent['n']} 张）",
+            f"Undone: {ent['label']} ({ent['n']})"))
+        self._status_timer.start(3000)
 
     def _clear_status(self):
         self.status_lab.setText("")
@@ -620,12 +941,11 @@ class CullDialog(QDialog):
         return lst[-1] if lst else None
 
     def _counts(self) -> dict:
-        """本次会话内的改动计数(按每张照片会话内的最终值)。"""
+        """本次会话内的改动计数(按每张照片会话内的最终值; R3 起去掉 m)。"""
         pids = set(self._pick_ops) | set(self._rating_ops)
         picks = [self._final_pick(p) for p in pids]
         rates = [self._final_rating(p) for p in pids]
         return {
-            "m": len(pids),
             "a": sum(1 for p in picks if p == "keep"),
             "b": sum(1 for p in picks if p == "pending"),
             "c": sum(1 for p in picks if p == "reject"),
@@ -635,9 +955,10 @@ class CullDialog(QDialog):
     def _sync_counter(self):
         c = self._counts()
         self.counter_lab.setText(t(
-            f"已处理 {c['m']} · 保留 {c['a']} · 待定 {c['b']} · 拒绝 {c['c']}",
-            f"Done {c['m']} · Keep {c['a']} · Pending {c['b']} · "
-            f"Reject {c['c']}"))
+            f"本次：打星 {c['d']} · 保留 {c['a']} · 待定 {c['b']} · "
+            f"拒绝 {c['c']}",
+            f"This time: rated {c['d']} · keep {c['a']} · "
+            f"pending {c['b']} · reject {c['c']}"))
 
     # ---------- 结束与小结 ----------
     def _esc(self):
@@ -647,24 +968,37 @@ class CullDialog(QDialog):
             self._finish()
 
     def _finish(self, skipped: int = 0):
-        """结束本次过片: 有改动→大图位置换小结; 没有改动→直接关闭。
-        skipped>0 时在小结文本末尾追加一行说明(本次因「跳过已处理」跳过)。"""
+        """结束本次过片(R3, 7.10): 有改动→大图位置换小结(标题/两行统计/
+        跳过行/继续处理按钮); 没有改动→直接关闭。进入小结页时隐藏底部
+        动作行, 提示行换成「Ctrl+Z 撤销上一步 · Esc 关闭」。"""
         if not any(self._pick_ops) and not any(self._rating_ops):
             self.reject()
             return
         c = self._counts()
-        text = t(
-            f"本次：保留 {c['a']} · 待定 {c['b']} · 拒绝 {c['c']} · "
-            f"打星 {c['d']}",
-            f"This session: keep {c['a']} · pending {c['b']} · "
-            f"reject {c['c']} · rated {c['d']}")
+        if self._scope == 0:
+            self.sum_title_lab.setText(t("过片结束", "Culling finished"))
+        else:
+            zh, en = SCOPE_NAMES[self._scope]
+            self.sum_title_lab.setText(t(f"「{zh}」范围已看完",
+                                         f"“{en}” finished"))
+        total = len(self._ids)
+        x = sum(1 for pid in self._ids if self._st.get(pid, (0, ""))[0] > 0)
+        y = sum(1 for pid in self._ids if self._st.get(pid, (0, ""))[1] != "")
+        text = t(f"这批照片 {total} 张：已评星 {x} · 已决定 {y}",
+                 f"{total} photos: {x} rated · {y} decided") + "\n" + t(
+            f"本次：打星 {c['d']} · 保留 {c['a']} · 待定 {c['b']} · "
+            f"拒绝 {c['c']}",
+            f"This time: rated {c['d']} · keep {c['a']} · "
+            f"pending {c['b']} · reject {c['c']}")
         if skipped > 0:
             text += "\n" + t(
-                f"（已跳过 {skipped} 张已处理照片：勾了「跳过已处理」，"
+                f"（已跳过 {skipped} 张已完成的照片：勾着「跳过已完成」；"
                 f"取消勾选可逐张看）",
-                f"({skipped} processed photo(s) skipped: \"Skip processed\" "
+                f"({skipped} completed photos skipped — “Skip completed” "
                 f"is on; uncheck it to review them one by one)")
         self.sum_lab.setText(text)
+        self._fill_cont_row(self.sum_cont_row, self.sum_cont_btns,
+                            self._make_cont_buttons())
         # 「生成分享卡」= 本次保留与 ★4+ 的照片
         ids = self._share_ids()
         self.sum_share_btn.setEnabled(bool(ids))
@@ -673,7 +1007,26 @@ class CullDialog(QDialog):
         # 「加入作品集…」没有独立路径: 没传 handler 就隐藏按钮
         self.sum_col_btn.setVisible("collection" in self._handlers)
         self._ended = True
+        self.act_row_w.setVisible(False)
+        self.hint_lab.setText(self._hint_ended)
         self.stack.setCurrentIndex(1)
+
+    def _continue_scope(self, s: int):
+        """「继续处理 X (N)」(小结页与占位页共用): 切到范围 X, 按进入定位
+        规则落在第一张未完成; 本次计数延续不清零(同一回过片)。"""
+        self._scope = int(s)
+        self.scope_combo.blockSignals(True)
+        try:
+            idx = self.scope_combo.findData(self._scope)
+            if idx >= 0:
+                self.scope_combo.setCurrentIndex(idx)
+        finally:
+            self.scope_combo.blockSignals(False)
+        self._ended = False
+        self.act_row_w.setVisible(True)
+        self.hint_lab.setText(self._hint_browse)
+        self.stack.setCurrentIndex(0)
+        self._rebuild_scope()
 
     def _share_ids(self) -> list[int]:
         return [pid for pid in self._ids
@@ -708,14 +1061,15 @@ class CullDialog(QDialog):
 
     # ---------- 控件回调 ----------
     def _auto_preselect(self):
-        """自动预选: 打开 AutoCullDialog; 应用后重读范围(当前范围选择
-        保留), 状态行提示 2 秒。已进小结页后不再打开。"""
+        """自动预选: 打开 AutoCullDialog; 应用后重建范围(内部已含定位,
+        只重过滤+按进入定位规则落位), 状态行提示 2 秒。已进小结页后
+        不再打开。"""
         if self._ended:
             return
         from .auto_cull_dialog import AutoCullDialog
         dlg = AutoCullDialog(self.lib, self.win, list(self._ids), self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self._rebuild_scope()      # 保留 _scope: 只重过滤+回到第一张
+            self._rebuild_scope()
             plan = getattr(dlg, "plan", None) or {}
             ap = plan.get("applied") or {}
             parts = [t(f"保留 {ap.get('keep', 0)}",
@@ -744,6 +1098,11 @@ class CullDialog(QDialog):
 
     def _skip_toggled(self, on: bool):
         self._skip_done = bool(on)
+        # 不立即跳转, 只影响之后的自动前进; 但当前处于「都已完成」占位
+        # 时, 取消勾选后回到第 1 张(7.3 表)
+        if not self._ended and self._scope_ids and self._cur_id() is None:
+            self._idx = self._start_index()
+            self._reload()
 
     def _scope_changed(self, idx: int):
         if self._ended:
@@ -785,6 +1144,7 @@ class CullDialog(QDialog):
         self._handlers = handlers or {}
         self._ids = [int(i) for i in (photo_ids or [])]
         self._scope_ids = []
+        self._st = {}
         self._idx = 0
         self._scope = 0
         self._ended = False
@@ -798,6 +1158,8 @@ class CullDialog(QDialog):
         except Exception:
             pass
         try:
+            self.act_row_w.setVisible(True)
+            self.hint_lab.setText(self._hint_browse)
             self.stack.setCurrentIndex(0)
             self.status_lab.setText("")
             self._status_timer.stop()

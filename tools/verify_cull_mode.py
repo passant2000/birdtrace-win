@@ -1,20 +1,21 @@
 # -*- coding: utf-8 -*-
-"""过片模式验证(TL3, 2026-12-14): CullDialog 的
+"""过片模式验证(TL3, 2026-12-14; R3 双轴改版 2026-12-23): CullDialog 的
 · 窗口: 带最小化/最大化按钮, 最小尺寸 760x520; 首次打开(无存档)直接
   最大化; 尺寸与最大化状态用 prefs 记忆(键 cull_dialog, w/h/max),
   还原非最大化存档按记忆尺寸打开且不最大化;
-· 打星不跳: 1~5/0 写库后留在当前张, 方便继续打保留/待定/拒绝;
-· 三态: K/P/X 写库后按「保留/待定/拒绝后自动前进」开关跳下一张(开着跳、
-  关掉留); 自动前进跳过已处理(已有星级或已有标记)的照片; U 清除标记
-  留在当前张; 「清除 (U)」按钮不做选中态(不会卡在蓝色高亮);
-· 手动导航: ←/→/空格/回车(主键盘 Return 与小键盘 Enter)=切一张不改库;
-· 三种范围(全部/未处理/待定, 切换后回到第一张);
-· 计数行(本次会话内的改动: 已处理 m · 保留 a · 待定 b · 拒绝 c);
-· Ctrl+Z 撤销(库还原+计数回退+状态行「已撤销」);
-· 小结: 「本次：…」统计, 「生成分享卡」收到 本次保留∪★4+ 的照片集合,
-  「加入作品集…」收到 本次保留, 「导出…」走独立路径(向导不支持选片
-  预设, 只打开); 有 handler 调 handler 且对话框不关闭; 没有对应
-  handler 时「加入作品集…」隐藏、分享卡/导出用替身记下打开参数;
+· 打星不跳(全部/未决定/待定范围): 1~5/0 写库后留在当前张; 未评星范围
+  打星后前进(目标轴=星级);
+· 三态: K/P/X 写库后, 「完成后自动前进」开着且目标轴刚完成才前进;
+  「跳过已完成」只影响自动前进(按当前范围口径), 手动导航永不跳过;
+  U 清除标记留在当前张; 「清除 (U)」按钮不做选中态;
+· 四种范围(全部/未评星/未决定/待定, 进入定位=第一张未完成);
+· 计数行(本次：打星 d · 保留 a · 待定 b · 拒绝 c);
+· Ctrl+Z 撤销(库还原+计数回退+状态行「已撤销：{标签}（N 张）」);
+· 小结(R3 版): 标题/两行统计/跳过行/「继续处理 X (N)」按钮,
+  「生成分享卡」收到 本次保留∪★4+ 的照片集合, 「加入作品集…」收到
+  本次保留, 「导出…」走独立路径(向导不支持选片预设, 只打开); 有
+  handler 调 handler 且对话框不关闭; 没有对应 handler 时「加入作品集…」
+  隐藏、分享卡/导出用替身记下打开参数;
 · 无改动时 Esc 直接关闭(不出小结)。
 
 自包含: 临时库与合成照片放 data/_cull_mode/, 结束整个删除。
@@ -205,8 +206,8 @@ def run(app):
     check(dlg.pos_lab.text() == "第 1 / 5",
           f"打星后留在当前张 (got {dlg.pos_lab.text()!r})")
     check(dlg.star_btns[3].isChecked(), "星级按钮选中态跟随")
-    check(dlg.counter_lab.text().startswith("已处理 1"),
-          f"计数行跟随会话改动 (got {dlg.counter_lab.text()!r})")
+    check(dlg.counter_lab.text().startswith("本次：打星 1"),
+          f"计数行=本次：打星… (got {dlg.counter_lab.text()!r})")
     # K 保留 → 自动前进(开关默认开)
     QTest.keyClick(dlg, Qt.Key_K)
     app.processEvents()
@@ -221,10 +222,11 @@ def run(app):
     check(pick_of(ids1[1]) == "keep", "K 保留写库")
     check(dlg.pos_lab.text() == "第 2 / 5",
           "关掉「自动前进」后不跳")
-    check(dlg.counter_lab.text().startswith("已处理 2"),
+    check(dlg.counter_lab.text().startswith("本次：打星 1 · 保留 2"),
           f"计数行跟随会话改动 (got {dlg.counter_lab.text()!r})")
-    # 重新打开自动前进; 预先把 ids1[2] 打 5 星(库内旧值); U 清标记 →
-    # 留在当前张(清除不跳), 再按 K 才前进且跳过这张已处理的
+    # 重新打开自动前进; 预先把 ids1[2] 打 5 星(库内旧值, 无保留决定);
+    # U 清标记 → 留在当前张(清除不跳); 再按 K 前进时停在只有星级的 e3
+    # (R3: 「全部」范围里只有星级、没有保留决定的照片不再被跳过)
     dlg.chk_auto.setChecked(True)
     app.processEvents()
     lib.set_rating([ids1[2]], 5)
@@ -237,84 +239,100 @@ def run(app):
     QTest.keyClick(dlg, Qt.Key_K)
     app.processEvents()
     check(pick_of(ids1[1]) == "keep", "K 保留写库")
-    check(dlg.pos_lab.text() == "第 4 / 5",
-          f"自动前进跳过已有星级或已有标记的照片 (got {dlg.pos_lab.text()!r})")
-    # ←/→/空格/回车(主键盘+小键盘): 前进后退不改库
+    check(dlg.pos_lab.text() == "第 3 / 5" and dlg._cur_id() == ids1[2],
+          f"前进停在只有星级的 e3(不再被跳过) (got {dlg.pos_lab.text()!r})")
+    # ←/→/空格/回车(主键盘+小键盘): 前进后退不改库, 手动永不跳过
     QTest.keyClick(dlg, Qt.Key_Left)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 3 / 5", "← 后退一张")
+    check(dlg.pos_lab.text() == "第 2 / 5", "← 后退一张")
     QTest.keyClick(dlg, Qt.Key_Right)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 4 / 5", "→ 前进一张")
+    check(dlg.pos_lab.text() == "第 3 / 5", "→ 前进一张(手动不跳过)")
     QTest.keyClick(dlg, Qt.Key_Space)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 5 / 5", "空格=前进一张")
-    check(rating_of(ids1[4]) == 0 and pick_of(ids1[4]) == "",
+    check(dlg.pos_lab.text() == "第 4 / 5", "空格=前进一张")
+    check(rating_of(ids1[3]) == 0 and pick_of(ids1[3]) == "",
           "空格切图不改库")
     QTest.keyClick(dlg, Qt.Key_Left)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 4 / 5", "← 后退一张")
+    check(dlg.pos_lab.text() == "第 3 / 5", "← 后退一张")
     QTest.keyClick(dlg, Qt.Key_Return)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 5 / 5", "回车(主键盘)=前进一张")
-    check(rating_of(ids1[4]) == 0 and pick_of(ids1[4]) == "",
+    check(dlg.pos_lab.text() == "第 4 / 5", "回车(主键盘)=前进一张")
+    check(rating_of(ids1[3]) == 0 and pick_of(ids1[3]) == "",
           "回车切图不改库")
     QTest.keyClick(dlg, Qt.Key_Left)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 4 / 5", "← 后退一张")
+    check(dlg.pos_lab.text() == "第 3 / 5", "← 后退一张")
     QTest.keyClick(dlg, Qt.Key_Enter)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 5 / 5", "回车(小键盘)=前进一张")
+    check(dlg.pos_lab.text() == "第 4 / 5", "回车(小键盘)=前进一张")
     QTest.keyClick(dlg, Qt.Key_Left)
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 4 / 5", "← 后退一张")
+    check(dlg.pos_lab.text() == "第 3 / 5", "← 后退一张")
 
-    # ---------- [2] 三种范围, 切换后回到第一张 ----------
-    print("[2] 范围: 全部/未处理/待定")
+    # ---------- [2] 四种范围, 进入定位=第一张未完成(「跳过已完成」勾着) ----------
+    print("[2] 范围: 全部/未评星/未决定/待定")
     lib.set_pick([ids1[4]], "pending")
-    dlg.scope_combo.setCurrentIndex(2)   # 待定
+    dlg.scope_combo.setCurrentIndex(3)   # 待定
     app.processEvents()
     check(dlg.pos_lab.text() == "第 1 / 1",
           f"待定范围只含标了待定的照片 (got {dlg.pos_lab.text()!r})")
-    dlg.scope_combo.setCurrentIndex(1)   # 未处理
+    dlg.scope_combo.setCurrentIndex(1)   # 未评星
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 1 / 1",
-          f"未处理范围=未评星且未标记 (got {dlg.pos_lab.text()!r})")
+    check(dlg._scope_ids == [ids1[1], ids1[3], ids1[4]]
+          and dlg.pos_lab.text() == "第 1 / 3",
+          f"未评星范围=还没星级的照片(e2 只有保留决定也算) "
+          f"(got {dlg.pos_lab.text()!r}, {dlg._scope_ids})")
+    dlg.scope_combo.setCurrentIndex(2)   # 未决定
+    app.processEvents()
+    check(dlg._scope_ids == [ids1[2], ids1[3]]
+          and dlg.pos_lab.text() == "第 1 / 2",
+          f"未决定范围=还没有保留决定的照片 (got {dlg.pos_lab.text()!r})")
     dlg.scope_combo.setCurrentIndex(0)   # 全部
     app.processEvents()
-    check(dlg.pos_lab.text() == "第 1 / 5" and dlg._cur_id() == ids1[0],
-          "切回全部且回到第一张")
+    check(dlg.pos_lab.text() == "第 3 / 5" and dlg._cur_id() == ids1[2],
+          f"切回全部: 定位到第一张没有保留决定的 (got {dlg.pos_lab.text()!r})")
 
-    # ---------- [3] 结束出小结: 三个按钮收到各自的照片集合 ----------
+    # ---------- [3] 结束出小结: 统计/跳过行/继续处理/三个按钮的照片集合 ----------
     print("[3] 小结: 统计与三个按钮的照片集合")
-    QTest.keyClick(dlg, Qt.Key_Right)     # → e2 (idx1)
+    QTest.keyClick(dlg, Qt.Key_Right)     # → e4 (idx3)
     app.processEvents()
-    QTest.keyClick(dlg, Qt.Key_P)         # e2 打待定 → 自动前进跳过已处理的 e3
+    QTest.keyClick(dlg, Qt.Key_X)         # e4 打拒绝 → 前进跳过已完成的 e5 → 小结
     app.processEvents()
-    check(pick_of(ids1[1]) == "pending", "会话内再打待定")
-    check(dlg.counter_lab.text().startswith("已处理 2"),
-          f"计数行=两张会话改动过的照片 (got {dlg.counter_lab.text()!r})")
-    QTest.keyClick(dlg, Qt.Key_Right)     # → e5 (idx4)
-    app.processEvents()
-    QTest.keyClick(dlg, Qt.Key_X)         # e5 打拒绝 → 走过末尾=结束
-    app.processEvents()
+    check(pick_of(ids1[3]) == "reject", "会话内打拒绝")
+    check(dlg.counter_lab.text().startswith(
+        "本次：打星 1 · 保留 2 · 待定 0 · 拒绝 1"),
+        f"计数行=本次口径 (got {dlg.counter_lab.text()!r})")
     check(dlg.stack.currentIndex() == 1 and dlg._ended,
           "有改动时结束→大图位置换成小结")
-    check("保留 1 · 待定 1 · 拒绝 1 · 打星 1" in dlg.sum_lab.text(),
-          f"小结统计=本次会话改动 (got {dlg.sum_lab.text()!r})")
+    check(dlg.sum_title_lab.text() == "过片结束",
+          f"范围为全部时小结标题=过片结束 (got {dlg.sum_title_lab.text()!r})")
+    check("这批照片 5 张：已评星 2 · 已决定 4" in dlg.sum_lab.text(),
+          f"小结第一行=整个打开列表的两条轴 (got {dlg.sum_lab.text()!r})")
+    check("本次：打星 1 · 保留 2 · 待定 0 · 拒绝 1" in dlg.sum_lab.text(),
+          f"小结第二行=本次会话改动 (got {dlg.sum_lab.text()!r})")
+    check("已跳过 1 张已完成的照片" in dlg.sum_lab.text(),
+          f"小结含跳过行 (got {dlg.sum_lab.text()!r})")
+    cont = {getattr(b, "_cont_scope", None): b.text()
+            for b in dlg.sum_cont_btns}
+    check(cont.get(1) == "继续处理未评星 (3)"
+          and cont.get(2) == "继续处理未决定 (1)"
+          and cont.get(3) == "继续处理待定 (1)",
+          f"「继续处理 X (N)」=另外三个范围还有剩余的 (got {cont})")
     check(dlg.sum_share_btn.isEnabled(), "有保留∪★4+ 时分享卡按钮可用")
     check(dlg.sum_col_btn.isVisibleTo(dlg), "传了 handler: 「加入作品集…」可见")
     dlg.sum_share_btn.click()
     app.processEvents()
-    check(got_share == [[ids1[0]]],
+    check(got_share == [[ids1[0], ids1[1]]],
           f"分享卡收到 本次保留∪★4+ 的照片 (got {got_share})")
     dlg.sum_col_btn.click()
     app.processEvents()
-    check(got_collect == [[ids1[0]]],
+    check(got_collect == [[ids1[0], ids1[1]]],
           f"加入作品集收到 本次保留的照片 (got {got_collect})")
     dlg.sum_exp_btn.click()
     app.processEvents()
-    check(got_export == [[ids1[0]]],
+    check(got_export == [[ids1[0], ids1[1]]],
           f"导出 handler 收到 本次保留的照片(与「仅保留」同批) (got {got_export})")
     check(dlg.isVisible(), "调 handler 后过片对话框不关闭")
     dlg.sum_close_btn.click()
@@ -327,16 +345,23 @@ def run(app):
     dlg2 = CullDialog(lib, win, ids2)     # 无 handlers
     dlg2.show()
     app.processEvents()
+    # 等窗口真正成为活动窗(机器忙时 close→show 的激活切换有延迟;
+    # WindowShortcut 只在活动窗生效, 不等会偶发按键全丢)
+    from PySide6.QtWidgets import QApplication as _QA
+    t0 = time.time()
+    while _QA.activeWindow() is not dlg2 and time.time() - t0 < 5:
+        app.processEvents()
+        time.sleep(0.02)
     QTest.keyClick(dlg2, Qt.Key_4)        # e1: 4星 → 留在当前张
     app.processEvents()
     check(rating_of(ids2[0]) == 4 and dlg2.pos_lab.text() == "第 1 / 6",
           f"打星写库且留在当前张 (got {dlg2.pos_lab.text()!r})")
-    check(dlg2.counter_lab.text().startswith("已处理 1"),
+    check(dlg2.counter_lab.text().startswith("本次：打星 1"),
           f"计数行=一张会话改动过的照片 (got {dlg2.counter_lab.text()!r})")
     QTest.keyClick(dlg2, Qt.Key_Return)   # e1→e2: 回车前进一张不改
     app.processEvents()
     check(dlg2.pos_lab.text() == "第 2 / 6"
-          and dlg2.counter_lab.text().startswith("已处理 1"),
+          and dlg2.counter_lab.text().startswith("本次：打星 1"),
           f"回车=前进一张不改库 (got {dlg2.pos_lab.text()!r})")
     QTest.keyClick(dlg2, Qt.Key_P)        # e2: 待定 → 自动前进
     app.processEvents()
@@ -347,8 +372,9 @@ def run(app):
     QTest.keyClick(dlg2, Qt.Key_Z, Qt.KeyboardModifier.ControlModifier)
     app.processEvents()
     check(pick_of(ids2[2]) == "", "Ctrl+Z 撤销刚打的保留")
-    check(dlg2.status_lab.text() == "已撤销", "状态行写「已撤销」")
-    check(dlg2.counter_lab.text().startswith("已处理 2"),
+    check(dlg2.status_lab.text() == "已撤销：保留（1 张）",
+          f"状态行写「已撤销：{{标签}}（N 张）」 (got {dlg2.status_lab.text()!r})")
+    check(dlg2.counter_lab.text().startswith("本次：打星 1 · 保留 0 · 待定 1"),
           f"撤销后计数回退 (got {dlg2.counter_lab.text()!r})")
     check(dlg2.pos_lab.text() == "第 4 / 6", "撤销后停在同一张")
     QTest.keyClick(dlg2, Qt.Key_K)        # e4: 保留 → 自动前进
@@ -365,7 +391,7 @@ def run(app):
     app.processEvents()
     check(dlg2._ended and dlg2.stack.currentIndex() == 1,
           "末张再前进→结束出小结")
-    check("保留 1 · 待定 1 · 拒绝 1 · 打星 2" in dlg2.sum_lab.text(),
+    check("本次：打星 2 · 保留 1 · 待定 1 · 拒绝 1" in dlg2.sum_lab.text(),
           f"小结统计含撤销的修正 (got {dlg2.sum_lab.text()!r})")
     check(not dlg2.sum_col_btn.isVisibleTo(dlg2),
           "无 collection handler: 「加入作品集…」隐藏")
