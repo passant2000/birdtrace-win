@@ -569,6 +569,24 @@ def main():
     check("emptySearchFmt" in appjs and "clearSearch" in appjs
           and "clearFilters" in appjs and "clearfilter" in appjs,
           "app.js 无结果空态带查询词与清除搜索/清除全部筛选/清除筛选逻辑")
+    # 验收修正1: 仅筛选(无搜索词)无结果用 emptyFilters, 空引号「」不出现
+    check(L["zh"].get("emptyFilters") == "没有符合当前筛选的鸟种。"
+          and L["en"].get("emptyFilters")
+          == "No species match the current filters.",
+          "LABELS emptyFilters(仅筛选无结果) zh/en 成对")
+    check("T.emptyFilters" in appjs and "else if (F.q)" in appjs
+          and "T.emptySearchFmt" in appjs,
+          "app.js 无结果文案按 F.q 分流: 有搜索词带引号, 仅筛选用 emptyFilters")
+    # 验收修正3: 灯箱 aria-label 随站点语言 + 英文搜索占位缩短(390px 不截断)
+    check('T.lightbox || "Lightbox"' in appjs,
+          "灯箱 aria-label 用 T.lightbox(随站点语言)")
+    check(LABELS["search"] == ("搜索鸟种 / 拼音 / 英文名",
+                              "Search species / pinyin"),
+          "英文搜索占位缩短为 Search species / pinyin(390px 放得下)")
+    # 验收修正2: 年度页年份小地图条件渲染(无省映射年份不出白地图)
+    check("data-i18n=\"noProvinces\"" in appjs and "ymapbox" in appjs
+          and "(y.map" in appjs,
+          "app.js 年度页: y.map 为空渲染 noProvinces 说明, 有省映射出地图")
 
     h0 = hashes[pids[0]]
     body0 = (g["photos_by_h"].get(h0, {}).get("ex") or {}).get("body")
@@ -1731,6 +1749,13 @@ def main():
           "说明文案与 data-i18n 键齐(可切语言)")
     check('class="mapbox"' in rgn and rgn.count("<path") >= 30,
           "有省市信息的主夹具地区页仍渲染地图(不受影响)")
+    # 验收修正2: 年度页年份小地图同规则——无省映射年份 map 数据为空
+    # (app.js 渲染 noProvinces 说明), 有省映射年份照旧预渲染 SVG
+    g8 = json.loads((dest8 / "gallery.json").read_text(encoding="utf-8"))
+    check(g8["years"] and not (g8["years"][0].get("map") or ""),
+          "无省市年份: years[].map 为空(不预渲染全白中国地图)")
+    check(bool(g["years"][0].get("map")) and "<path" in g["years"][0]["map"],
+          "有省市年份(主夹具): years[].map 仍预渲染省界 SVG")
     lib8.close()
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))

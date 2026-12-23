@@ -42,7 +42,9 @@
 6. plain 模式下场景 1–3 也要通过(不做跳转的普通托管环境不回归)。
 7. 390/360px 手机视口(WS §7.4, 独立于 SW): 全部页面 scrollWidth ==
    clientWidth(无横向滚动/裁切); 图鉴无结果态有「清除搜索」「清除全部
-   筛选」两个按钮; 三组筛选有组标签; 作品集网格手机两列且项宽==轨道宽。
+   筛选」两个按钮; 仅筛选无结果(验收修正)文案不含空引号且用
+   「没有符合当前筛选的鸟种。」; 三组筛选有组标签; 作品集网格手机两列
+   且项宽==轨道宽; 有省市年份的年度页地图仍在。
 
 环境不支持 Service Worker(QtWebEngine 缺失 / navigator.serviceWorker
 不可用 / 等很久拿不到 controller)时打印 [SKIP] 与具体原因并以 0 退出,
@@ -794,6 +796,34 @@ def check_mobile_viewport(app) -> bool:
                           f"图鉴无结果态有两个清除按钮 (「{btns}」)")
                     check("清除搜索" in btns and "清除全部筛选" in btns,
                           "清除按钮文案=清除搜索/清除全部筛选")
+                if name == "gallery_filternoresult":
+                    # 验收修正1: 仅筛选(无搜索词)无结果——文案不含空引号「」,
+                    # 是「没有符合当前筛选的鸟种。」, 两个清除按钮照常在
+                    msg = js("(document.querySelector('#grid .empty p')||{})"
+                             ".textContent") or ""
+                    check("当前筛选" in msg and "「」" not in msg,
+                          f"仅筛选无结果文案不含空引号 (「{msg}」)")
+                    check("没有符合当前筛选的鸟种。" in msg,
+                          f"仅筛选无结果用 emptyFilters 文案 (「{msg}」)")
+                    btns = js("Array.prototype.map.call("
+                              "document.querySelectorAll('.empty .acts button'),"
+                              "function(b){return b.textContent;})"
+                              ".join('|')") or ""
+                    # 按钮逻辑不变: 无搜索词 → 只有「清除全部筛选」
+                    check(btns == "清除全部筛选",
+                          f"仅筛选无结果态按钮=清除全部筛选 (「{btns}」)")
+                if name == "year":
+                    # 验收修正2(运行时): 有省市数据的年份地图仍在(夹具 CN-AH)
+                    has_map = js_json("""(function(){
+                      var b = document.querySelector('.ymapbox svg');
+                      return {svg: !!b, note:
+                        (document.querySelector('#ybody .empty')
+                        ||{}).textContent || ''};
+                    })()""")
+                    check(bool(has_map) and has_map.get("svg"),
+                          "年度页(有省市数据): 年份地图仍在(ymapbox svg)")
+                    check(not (has_map or {}).get("note"),
+                          "年度页(有省市数据): 不出现无省市说明")
                 if name == "gallery" and width == 390:
                     flabs = js("Array.prototype.map.call("
                                "document.querySelectorAll('.chips .flab'),"
@@ -837,6 +867,7 @@ def check_mobile_viewport(app) -> bool:
             ("about.html", "about"),
             ("404.html", "404"),
             ("gallery.html?q=zzzzqqqq", "gallery_noresult"),
+            ("gallery.html?c=raptor", "gallery_filternoresult"),
         ]
         one_round(390, pages)
         one_round(360, pages)     # 规格验收宽度: 360 也要无横向滚动

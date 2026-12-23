@@ -70,7 +70,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "theme": ("切换深浅主题", "Toggle theme"),                        # i18n:ok
     "lang": ("切换语言", "Switch language"),                          # i18n:ok
     "search": ("搜索鸟种 / 拼音 / 英文名",
-               "Search species / pinyin / English"),                 # i18n:ok
+               "Search species / pinyin"),                           # i18n:ok
     "firstLast": ("首见 / 最近", "First / Last"),                    # i18n:ok
     "region": ("地区", "Region"),                                    # i18n:ok
     "sciName": ("学名", "Scientific name"),                          # i18n:ok
@@ -108,6 +108,8 @@ LABELS: dict[str, tuple[str, str]] = {
     "credit": ("署名", "Credit"),                                    # i18n:ok
     "usage": ("使用条款", "Usage terms"),                             # i18n:ok
     "notFound": ("页面不存在", "Page not found"),                     # i18n:ok
+    # 验收修正: 灯箱对话框的 aria-label 随站点语言
+    "lightbox": ("灯箱", "Lightbox"),                                # i18n:ok
     "backHome": ("回首页", "Back to home"),                           # i18n:ok
     "emptySpecies": ("还没有已识别的鸟种。",
                      "No identified species yet."),                   # i18n:ok
@@ -115,6 +117,9 @@ LABELS: dict[str, tuple[str, str]] = {
     # WS-3(W-B3): 无结果空态带查询词与两个清除按钮
     "emptySearchFmt": ("没有符合「{q}」的鸟种。",
                        "No species matching “{q}”."),                 # i18n:ok
+    # 验收修正: 仅筛选(无搜索词)无结果的文案, 空引号「」不出现
+    "emptyFilters": ("没有符合当前筛选的鸟种。",
+                     "No species match the current filters."),        # i18n:ok
     "clearSearch": ("清除搜索", "Clear search"),                     # i18n:ok
     "clearFilters": ("清除全部筛选", "Clear all filters"),            # i18n:ok
     "clearFilter": ("清除筛选", "Clear filters"),                    # i18n:ok
@@ -1784,9 +1789,20 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
     dest = Path(dest)
     img_dir = dest / "images"
     img_dir.mkdir(parents=True, exist_ok=True)
-    # 年度页小地图(构建期预渲染 SVG 字符串, JS 切年份注入)
+    # 年度页小地图(构建期预渲染 SVG 字符串, JS 切年份注入)。
+    # 验收修正(WS-12 同规则): 该年份没有任何省市数据(provinces 行均无省
+    # 映射, 如国家级 region "CN")时不渲染——全白中国地图像没加载出来;
+    # 置空后由 app.js 渲染「照片没有省市信息」说明。有省映射照旧出图。
+    try:
+        from .china_geo import region_province_name as _yrpn
+        _yrid_name = _yrpn()
+    except Exception:
+        _yrid_name = {}
     for y in data.get("years") or []:
-        y["map"] = _map_svg(y.get("provinces") or [])
+        has_prov = (any(_yrid_name.get(p.get("region"))
+                        for p in y.get("provinces") or [])
+                    if _yrid_name else bool(y.get("provinces")))
+        y["map"] = _map_svg(y.get("provinces") or []) if has_prov else ""
 
     # ---- 站点设置(Step5 才有设置界面; get_setting 空默认即可用) ----
     # 留空/非法时用中性占位，不再回退到维护者站点；canonical/OG/sitemap/

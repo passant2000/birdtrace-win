@@ -191,10 +191,11 @@
     host.id = "lb";
     host.className = "lb";
     host.hidden = true;
-    /* WS-16(W-A1): 灯箱是对话框, 焦点困在内部, Tab 不落到背景页 */
+    /* WS-16(W-A1): 灯箱是对话框, 焦点困在内部, Tab 不落到背景页;
+       验收修正: aria-label 随站点语言(不再写死英文) */
     host.setAttribute("role", "dialog");
     host.setAttribute("aria-modal", "true");
-    host.setAttribute("aria-label", "Lightbox");
+    host.setAttribute("aria-label", T.lightbox || "Lightbox");
     host.innerHTML =
       '<div class="lb-stage"><img class="lb-img" alt=""></div>' +
       '<button class="lb-close" aria-label="Close">✕</button>' +
@@ -609,10 +610,17 @@
           return (b.first || "").localeCompare(a.first || "");
         });
       }
-      var emptyMsg = G.species.length
-        ? (T.emptySearchFmt || T.emptySearch || "")
-            .replace("{q}", F.q || "")
-        : (T.emptySpecies || "");
+      var emptyMsg;
+      if (!G.species.length) {
+        emptyMsg = T.emptySpecies || "";
+      } else if (F.q) {
+        /* 有搜索词: 报出搜索词本身 */
+        emptyMsg = (T.emptySearchFmt || T.emptySearch || "")
+          .replace("{q}", F.q);
+      } else {
+        /* 仅筛选无结果(验收修正): 空引号「」不出现 */
+        emptyMsg = T.emptyFilters || "";
+      }
       var emptyHtml = '<div class="empty"><p>' + esc(emptyMsg) + "</p>";
       if (G.species.length) {
         /* WS-3(W-B3): 无结果空态给操作出口——清除搜索 / 清除全部筛选 */
@@ -878,9 +886,10 @@
       '<div class="ylifers"><h3 class="sect" data-i18n="newList">' +
       esc(T.newList || "") + '</h3><div class="lfgrid">' + lifers +
       "</div></div>" +
-      '<div class="ymapbox" id="ymap"></div>';
-    var ymap = document.getElementById("ymap");
-    if (ymap && y.map) ymap.innerHTML = y.map;
+      (y.map
+        ? '<div class="ymapbox" id="ymap">' + y.map + "</div>"
+        : '<div class="empty" data-i18n="noProvinces">' +
+          esc(T.noProvinces || "") + "</div>");
     lbDeepLink(y.best18 || []);
   }
 
