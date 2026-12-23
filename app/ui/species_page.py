@@ -297,6 +297,7 @@ class SpeciesPage(QWidget):
         self._thumb_sig = _ThumbSignals(self)
         self._thumb_sig.ready.connect(self._thumb_ready)
         self._cols_used = None                 # 列表当前列数(窗口变宽窄时重排)
+        self._detail_cols_used = None          # 详情概览当前列数(R10 重排)
         self._relayout_timer = QTimer(self)
         self._relayout_timer.setSingleShot(True)
         self._relayout_timer.setInterval(220)
@@ -354,10 +355,18 @@ class SpeciesPage(QWidget):
         if self._mode == "list" and self._cols_used is not None \
                 and self._cols_used != self._list_cols():
             self._show_list()
+        elif self._mode == "detail" and getattr(self, "_cur_code", None):
+            # R10-b: 详情模式也随宽度重排(列数变了才重建, 保留滚动位置)
+            from ..theme.widgets import grid_cols_for, grid_tile_of
+            cols = grid_cols_for(self.width(), grid_tile_of(self.lib))
+            if cols != self._detail_cols_used:
+                self._detail_cols_used = cols
+                self._show_detail(self._cur_code, restore=True)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if self._mode == "list":
+        # R10-b: 列表与详情都监听宽度变化(防抖后重排)
+        if self._mode in ("list", "detail"):
             self._relayout_timer.start()
 
     def on_page_hidden(self):
@@ -789,35 +798,45 @@ class SpeciesPage(QWidget):
         # 评分/选片筛选(1.0冲刺①+⑨): 每次现场重建(页面清理循环会
         # deleteLater宿主, 持久持有QComboBox=已删C++对象崩溃), 状态存
         # int 跨鸟种保持
-        from PySide6.QtWidgets import QComboBox
-        self.sp_rating_filter = QComboBox()
-        self.sp_rating_filter.addItems([
-            t("星级: 全部", "Rating: all"), t("★1+", "★1+"), t("★2+", "★2+"),
-            t("★3+", "★3+"), t("★4+", "★4+"), t("★5", "★5"),
-            t("未评星", "Unrated")])
-        self.sp_pick_filter = QComboBox()
-        self.sp_pick_filter.addItems([
-            t("选片: 全部", "Pick: all"), t("保留", "Keep"), t("待定", "Pending"),
-            t("拒绝", "Reject"), t("未标", "Unmarked")])
-        self.sp_rating_filter.blockSignals(True)   # 恢复状态不发信号(否则_show_detail递归重入)
-        self.sp_rating_filter.setCurrentIndex(getattr(self, "_sp_rating_i", 0))
-        self.sp_pick_filter.setCurrentIndex(getattr(self, "_sp_pick_i", 0))
-        self.sp_rating_filter.blockSignals(False)
-        self.sp_pick_filter.blockSignals(False)
-        self.sp_rating_filter.currentIndexChanged.connect(self._sp_filter_changed)
-        self.sp_pick_filter.currentIndexChanged.connect(self._sp_filter_changed)
-        self.sp_rating_filter.setCursor(Qt.PointingHandCursor)
-        self.sp_pick_filter.setCursor(Qt.PointingHandCursor)
-        self.sp_rating_filter.setToolTip(t(
-            "只显示达到星级的照片（作用于概览网格）",
-            "Show only photos at or above the stars (overview grid)"))
-        self.sp_pick_filter.setToolTip(t(
-            "只显示所选选片状态的照片（作用于概览网格）",
-            "Show only photos in the picked state (overview grid)"))
-        self._tab_tools.addWidget(self.sp_rating_filter)
-        self._tab_tools.addWidget(self.sp_pick_filter)
-        self._tab_tools.addWidget(make_grid_tier_control(
-            self.lib, lambda: self._show_detail(code, restore=True)))
+        # R10-c/B1: 这两个筛选与档位只作用于概览网格, 只在概览页签显示;
+        # 图鉴/文化页签右侧留空
+        if self.detail_tab == 0:
+            from PySide6.QtWidgets import QComboBox
+            self.sp_rating_filter = QComboBox()
+            self.sp_rating_filter.addItems([
+                t("星级: 全部", "Rating: all"), t("★1+", "★1+"), t("★2+", "★2+"),
+                t("★3+", "★3+"), t("★4+", "★4+"), t("★5", "★5"),
+                t("未评星", "Unrated")])
+            self.sp_pick_filter = QComboBox()
+            self.sp_pick_filter.addItems([
+                t("选片: 全部", "Pick: all"), t("保留", "Keep"),
+                t("待定", "Pending"), t("拒绝", "Reject"),
+                t("未标", "Unmarked")])
+            self.sp_rating_filter.blockSignals(True)   # 恢复状态不发信号(否则_show_detail递归重入)
+            self.sp_rating_filter.setCurrentIndex(
+                getattr(self, "_sp_rating_i", 0))
+            self.sp_pick_filter.setCurrentIndex(getattr(self, "_sp_pick_i", 0))
+            self.sp_rating_filter.blockSignals(False)
+            self.sp_pick_filter.blockSignals(False)
+            self.sp_rating_filter.currentIndexChanged.connect(
+                self._sp_filter_changed)
+            self.sp_pick_filter.currentIndexChanged.connect(
+                self._sp_filter_changed)
+            self.sp_rating_filter.setCursor(Qt.PointingHandCursor)
+            self.sp_pick_filter.setCursor(Qt.PointingHandCursor)
+            self.sp_rating_filter.setToolTip(t(
+                "只显示达到星级的照片（作用于概览网格）",
+                "Show only photos at or above the stars (overview grid)"))
+            self.sp_pick_filter.setToolTip(t(
+                "只显示所选选片状态的照片（作用于概览网格）",
+                "Show only photos in the picked state (overview grid)"))
+            self._tab_tools.addWidget(self.sp_rating_filter)
+            self._tab_tools.addWidget(self.sp_pick_filter)
+            self._tab_tools.addWidget(make_grid_tier_control(
+                self.lib, lambda: self._show_detail(code, restore=True)))
+        else:
+            self.sp_rating_filter = None
+            self.sp_pick_filter = None
         self._tab_tools.invalidate()
         # 宿主widget: 本页清理循环只deleteLater(it.widget()), 裸layout会整行
         # 漏删——旧档位控件以旧几何残留+新行叠加=重影(0.8.5实测)
@@ -831,6 +850,17 @@ class SpeciesPage(QWidget):
             self._render_culture(code)
         else:
             self._render_overview(code, li)
+        # V05: 详情模式尾部占位(Preferred/Expanding)吸收多余高度, 头部卡片与
+        # 页签行保持各自 sizeHint(文化空页签时不再被拉高一倍); 用占位控件而
+        # 不是 addStretch, 因为清理循环只处理 it.widget()
+        from PySide6.QtWidgets import QSizePolicy
+        tail = QWidget()
+        tail.setSizePolicy(QSizePolicy.Policy.Preferred,
+                           QSizePolicy.Policy.Expanding)
+        self.content_lay.addWidget(tail)
+        from ..theme.widgets import grid_cols_for, grid_tile_of
+        self._detail_cols_used = grid_cols_for(self.width(),
+                                               grid_tile_of(self.lib))
         if restore:
             self._schedule_restore(self._detail_scroll.get(self.detail_tab, 0))
 
@@ -1196,13 +1226,14 @@ class SpeciesPage(QWidget):
                            "first (used for the cover and the year's top 18)"))
             hint.setObjectName("Hint")
             self.content_lay.addWidget(hint)
-        from ..theme.widgets import PhotoGridItem, grid_tile_of
+        from ..theme.widgets import PhotoGridItem, grid_cols_for, grid_tile_of
         tile = grid_tile_of(self.lib)       # 0.8.5网格档位
         grid_widget = QWidget()
         grid = QGridLayout(grid_widget)
         grid.setContentsMargins(0, 0, 0, 12)
         grid.setSpacing(10)
-        cols = max(3, (self.width() - 80) // (tile + 10))
+        # R10-a/K9: 列数下限 1(原 max(3) 在 860 宽放不下→横向滚动条)
+        cols = grid_cols_for(self.width(), tile)
         ids = [p["photo_id"] for p in photos]
         gen = self._thumb_gen
         stop = self._thumb_stop = {}     # 新任务的新中断标记
@@ -1470,12 +1501,20 @@ class SpeciesPage(QWidget):
         stories = get_culture().stories_for(code)
         assocs = get_culture().display_associations(code)
         if not stories and not assocs:
-            empty = QLabel(t("暂无文化故事 · 文化库覆盖约 965 个物种",
-                             "No culture stories yet · the culture library "
-                             "covers about 965 species"))
-            empty.setAlignment(Qt.AlignCenter)
-            empty.setStyleSheet(f"color:{theme.LABEL_2};font-size:14px;padding:40px;")
-            self.content_lay.addWidget(empty)
+            # K4/V05: 统一空态(标题+说明), 垂直居中于剩余区域
+            from ..theme.widgets import make_empty_state
+            empty = make_empty_state(
+                t("暂无文化故事", "No culture stories yet"),
+                t("文化库覆盖约 965 个物种",
+                  "The culture library covers about 965 species"),
+                card=False)
+            holder = QWidget()
+            hv = QVBoxLayout(holder)
+            hv.setContentsMargins(0, 0, 0, 0)
+            hv.addStretch(1)
+            hv.addWidget(empty)
+            hv.addStretch(1)
+            self.content_lay.addWidget(holder, 1)
             return
         for a in assocs:
             if a.get("label"):

@@ -25,6 +25,7 @@ class QuarantineDialog(QDialog):
         self.win = win
         self.selected = list(selected or [])
         self.moved = False
+        self.moved_n = 0          # R6: 实际移入张数(供完成提示条用)
         self.setWindowTitle(t("隔离区", "Quarantine"))
         self.setWindowFlags(Qt.Window | Qt.WindowTitleHint |
                             Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
@@ -97,21 +98,33 @@ class QuarantineDialog(QDialog):
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.tree.itemSelectionChanged.connect(self._sync_restore_btn)
         # 空态=独立标签(原来把"（隔离区为空）"塞进树的第一列单元格里, 列宽
         # 不够被截成"(隔离区为…"; 跨列在该树的样式下也不生效)
         from PySide6.QtWidgets import QStackedWidget
         self.quar_stack = QStackedWidget()
         self.quar_stack.addWidget(self.tree)
-        self.quar_empty = QLabel(t("（隔离区为空）", "(quarantine is empty)"))
-        self.quar_empty.setObjectName("Hint")
-        self.quar_empty.setAlignment(Qt.AlignCenter)
+        # K4: 统一空态(标题+说明)
+        from ..theme.widgets import make_empty_state
+        self.quar_empty = make_empty_state(
+            t("（隔离区为空）", "(quarantine is empty)"),
+            t("移入隔离区的照片会列在这里，随时可以恢复到原路径。",
+              "Quarantined photos are listed here and can be restored to "
+              "their original path anytime."),
+            card=False)
         self.quar_stack.addWidget(self.quar_empty)
         lay.addWidget(self.quar_stack, 3)
 
         btns = QHBoxLayout()
+        # V09: 「恢复所选到原路径」降为普通按钮(不再主按钮), 空选区禁用;
+        # 对话框内只剩「移入隔离区」一个主按钮
         self.restore_btn = QPushButton(t("恢复所选到原路径", "Restore selected"))
-        self.restore_btn.setObjectName("Primary")
         self.restore_btn.setCursor(Qt.PointingHandCursor)
+        self.restore_btn.setToolTip(t(
+            "先在列表中选中要恢复的条目（原路径被占用时绝不覆盖）",
+            "Select entries in the list first (never overwrites an occupied "
+            "path)"))
+        self.restore_btn.setEnabled(False)
         self.restore_btn.clicked.connect(self._do_restore)
         btns.addWidget(self.restore_btn)
         btns.addStretch(1)
@@ -148,6 +161,14 @@ class QuarantineDialog(QDialog):
                 q["moved_at"], (q["file_hash"] or "")[:16]])
         self.quar_stack.setCurrentWidget(
             self.tree if self.tree.topLevelItemCount() else self.quar_empty)
+        self._sync_restore_btn()
+
+    def _sync_restore_btn(self):
+        """V09: 有选中条目才启用「恢复所选到原路径」。"""
+        btn = getattr(self, "restore_btn", None)
+        tree = getattr(self, "tree", None)
+        if btn is not None and tree is not None:
+            btn.setEnabled(bool(tree.selectedItems()))
 
     def _do_move(self):
         rows = self._preview_rows()
@@ -172,6 +193,7 @@ class QuarantineDialog(QDialog):
                                   f"{len(res['moved'])} moved, "
                                   f"{len(res['failed'])} failed:\n{detail}"))
         self.moved = bool(res["moved"])
+        self.moved_n = len(res["moved"])
         self._reload()
 
     def _do_restore(self):

@@ -17,10 +17,10 @@ import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QEventLoop, Qt, QThread, Signal
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog,
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMessageBox, QProgressBar, QPushButton,
-                               QVBoxLayout)
+                               QScrollArea, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..core import prefs, regions
@@ -237,9 +237,22 @@ class BatchShareDialog(QDialog):
     # ---------- UI ----------
     def _build_ui(self):
         m = prefs.recall(self.lib, "batch_share")   # WP-P: 上次的选项
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 20, 20, 20)
+        # 15.4: 两张大卡片放进竖向滚动区, 对话框可缩到 1024×600;
+        # 底部进度与动作行固定在滚动区外
+        root_lay = QVBoxLayout(self)
+        root_lay.setContentsMargins(20, 20, 20, 20)
+        root_lay.setSpacing(12)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
+        scroll.setWidget(content)
+        root_lay.addWidget(scroll, 1)
 
         range_card, rc = make_card(t("范围", "Range"))
         qrow = QHBoxLayout()
@@ -453,7 +466,7 @@ class BatchShareDialog(QDialog):
         self.cancel_btn.clicked.connect(self._cancel_export)
         self.cancel_btn.setVisible(False)
         prog_row.addWidget(self.cancel_btn)
-        lay.addLayout(prog_row)
+        root_lay.addLayout(prog_row)
 
         row = QHBoxLayout()
         self.open_btn = QPushButton(t("打开导出文件夹", "Open export folder"))
@@ -474,11 +487,21 @@ class BatchShareDialog(QDialog):
         self.go_btn.setCursor(Qt.PointingHandCursor)
         self.go_btn.clicked.connect(self._export)
         row.addWidget(self.go_btn)
-        lay.addLayout(row)
+        root_lay.addLayout(row)
 
         # 信号 → 计数刷新
         self.from_date.dateChanged.connect(lambda _q: self._update_count())
         self.to_date.dateChanged.connect(lambda _q: self._update_count())
+        # 内容已进滚动区: 默认高度沿用旧的 560×854(可用屏幕不够时夹到
+        # 屏幕高 − 80); 仍可缩到 1024×600
+        try:
+            from PySide6.QtGui import QGuiApplication
+            scr = QGuiApplication.primaryScreen()
+            avail_h = scr.availableGeometry().height() if scr else 0
+            h0 = min(854, avail_h - 80) if avail_h > 0 else 854
+            self.resize(560, max(480, h0))
+        except Exception:
+            pass
 
     def _default_dir(self) -> Path:
         """默认导出目录(导出时才创建, 构造不落盘)。"""

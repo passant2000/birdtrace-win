@@ -111,7 +111,12 @@ class HelpDialog(QDialog):
         # ---- 左: 目录卡 ----
         side = QFrame()
         side.setObjectName("Card")
-        side.setFixedWidth(248)
+        # V08: 目录栏不再截断最长章节标题「五、整理：鸟点、查重、标签与
+        # 作品集、隔离区」。实测该 21 字标题宽 273px(13px MiSans), 加列表项
+        # 左右内边距 20、竖向滚动条 8、卡片内边距 24 与 1px 边 → 需 ≥326;
+        # 规格按 20 字估算的 300 实测仍被省略(截图 b3_help), 取 336 留余量;
+        # 保持单行右省略, 对话框默认宽 1040 不变
+        side.setFixedWidth(336)
         sv = QVBoxLayout(side)
         sv.setContentsMargins(12, 12, 12, 12)
         sv.setSpacing(6)

@@ -595,7 +595,8 @@ class SettingsPage(QWidget):
         from ..theme.widgets import PageHeader
         lay.addWidget(PageHeader(t("设置", "Settings")))
 
-        from ..theme.widgets import SegmentedControl, make_card
+        from ..theme.widgets import (ElideLabel, FlowLayout, SegmentedControl,
+                                     make_card, make_form_row)
 
         # ---- 外观 ----
         card_ap, form_ap = make_card(t("外观", "Appearance"))
@@ -630,6 +631,7 @@ class SettingsPage(QWidget):
                            "Language and theme take effect immediately "
                            "(the window is rebuilt)."))
         ap_hint.setObjectName("Hint")
+        ap_hint.setWordWrap(True)
         form_ap.addWidget(ap_hint)
         lay.addWidget(card_ap)
 
@@ -656,19 +658,15 @@ class SettingsPage(QWidget):
             ("rights_usage_terms", t("使用条款", "Usage terms"), ""),
         ]
         for key, lab_t, ph in cp_labels:
-            r2 = QHBoxLayout()
             l2 = QLabel(lab_t)
             l2.setObjectName("RowLabel")
             l2.setFixedWidth(150)        # 标签列定宽: 各行输入框左缘对齐
             e2 = QLineEdit(defaults.get(key, ""))
-            e2.setFixedWidth(520)       # 不拉伸: 弹性空间留在右边而不是夹在中间
             e2.setPlaceholderText(ph or t("可省", "optional"))
             e2.editingFinished.connect(self._save_copyright)
             self.cp_edits[key] = e2
-            r2.addWidget(l2)
-            r2.addWidget(e2)
-            r2.addStretch(1)
-            form_cp.addLayout(r2)
+            # V01/K6: 字段 min 260 / max 560 Expanding(不再定宽 520)
+            form_cp.addLayout(make_form_row(l2, e2))
         cp_hint = QLabel(t(
             "库级默认，全部照片共用；只存鸟迹库与 sidecar，不改原图 EXIF。",
             "Library-level defaults shared by all photos; stored in the "
@@ -689,9 +687,10 @@ class SettingsPage(QWidget):
             "JPEG only; atomic write that never touches the original on failure."))
         from ..theme.widgets import ToggleSwitch as _TS
         self.xmp_toggle = _TS(self.lib.get_setting("xmp_writeback", "0") == "1")
+        xrow.setSpacing(12)
         xrow.addWidget(xl)
-        xrow.addStretch(1)
         xrow.addWidget(self.xmp_toggle)
+        xrow.addStretch(1)
         form_cp.addLayout(xrow)
         self.xmp_toggle.toggled.connect(self._toggle_xmp)
         # WP-R星级写回(可选, 默认关, 2026-12-13): 鸟迹里打的星级写进
@@ -711,9 +710,10 @@ class SettingsPage(QWidget):
             "on failure."))
         self.rating_wb_toggle = _TS(
             self.lib.get_setting("rating_writeback", "0") == "1")
+        rrow.setSpacing(12)
         rrow.addWidget(rl)
-        rrow.addStretch(1)
         rrow.addWidget(self.rating_wb_toggle)
+        rrow.addStretch(1)
         form_cp.addLayout(rrow)
         self.rating_wb_toggle.toggled.connect(self._toggle_rating_wb)
         lay.addWidget(card_cp)
@@ -724,6 +724,11 @@ class SettingsPage(QWidget):
         lab2.setObjectName("RowLabel")
         self.region_combo = QComboBox()
         self.sub_combo = QComboBox()
+        # V01 英文窄窗口: 下拉最小宽不再由最长国名决定(弹出列表仍显示全名)
+        for cb in (self.region_combo, self.sub_combo):
+            cb.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(8)
         tree = regions.build_tree()
         self.region_combo.addItem(tree["global_name"], "GLOBAL")
         for c in tree["countries"]:
@@ -740,6 +745,7 @@ class SettingsPage(QWidget):
               "Selecting a province improves accuracy; the Import page can "
               "override per batch. Applies to newly imported photos."))
         reg_hint2.setObjectName("Hint")
+        reg_hint2.setWordWrap(True)
         form2.addWidget(reg_hint2)
         # 恢复保存值(可能是国家或省, 如 CN / CN-11→实际为CN-BJ式代码)
         saved = self.lib.get_setting("default_region", "GLOBAL")
@@ -751,9 +757,11 @@ class SettingsPage(QWidget):
             if i > 0:
                 self.sub_combo.setCurrentIndex(i)
 
-        row3 = QHBoxLayout()
+        row3 = FlowLayout(spacing=8, compact_hint=True)
         lab3 = QLabel(t("检测灵敏度", "Detection sensitivity"))
         lab3.setObjectName("RowLabel")
+        lab3.setFixedHeight(36)          # 与分段控件同高, 同行时垂直居中
+        lab3.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
         self.sens_seg = SegmentedControl(
             [t("低（少误检）", "Low (fewer false hits)"),
              t("中", "Medium"), t("高（多检出）", "High (more detections)")],
@@ -763,7 +771,6 @@ class SettingsPage(QWidget):
         self.sens_seg.changed.connect(self._save_sens)
         row3.addWidget(lab3)
         row3.addWidget(self.sens_seg)
-        row3.addStretch(1)
         form2.addLayout(row3)
         hint = QLabel(
             t("灵敏度影响检测器的鸟框召回，新导入的照片生效。",
@@ -842,8 +849,11 @@ class SettingsPage(QWidget):
         row3 = QHBoxLayout()
         lab3 = QLabel(t("库位置", "Library location"))
         lab3.setObjectName("RowLabel")
-        self.lib_label = QLabel(str(self.lib.root))
+        # V01: 长库路径/备份文件名末尾省略(完整值进 tooltip), 不把 860 宽
+        # 卡片撑出横向滚动条
+        self.lib_label = ElideLabel(str(self.lib.root))
         self.lib_label.setObjectName("RowValue")
+        self.lib_label.setToolTip(str(self.lib.root))
         b = QPushButton(t("在资源管理器中打开", "Open in Explorer"))
         b.setCursor(Qt.PointingHandCursor)
         b.clicked.connect(self._open_lib)
@@ -857,13 +867,16 @@ class SettingsPage(QWidget):
               "catalog.db is the catalog database, thumbnails/ is the cache; "
               "your original photos are never touched."))
         note.setObjectName("Hint")
+        note.setWordWrap(True)
         form3.addWidget(note)
 
         bk_row = QHBoxLayout()
         bk_lab = QLabel(t("自动备份", "Auto backup"))
         bk_lab.setObjectName("RowLabel")
-        self.bk_label = QLabel(self.lib.last_backup_info())
+        _bk_txt = str(self.lib.last_backup_info() or "")
+        self.bk_label = ElideLabel(_bk_txt)
         self.bk_label.setObjectName("RowValue")
+        self.bk_label.setToolTip(_bk_txt)
         bk_btn = QPushButton(t("立即备份", "Back up now"))
         bk_btn.setCursor(Qt.PointingHandCursor)
         bk_btn.clicked.connect(self._backup_now)
@@ -985,7 +998,6 @@ class SettingsPage(QWidget):
         # 形式把Key带进界面
         stored = self.lib.get_setting("amap_key", "")
         self.key_edit = QLineEdit("")
-        self.key_edit.setFixedWidth(520)
         self.key_edit.setEchoMode(QLineEdit.Password)
         if stored:
             self.key_edit.setPlaceholderText(
@@ -1002,10 +1014,7 @@ class SettingsPage(QWidget):
                   "Not built in — apply for your own key "
                   "(see How to apply below)"))
         self.key_edit.editingFinished.connect(self._save_amap_key)
-        row5.addWidget(lab5)
-        row5.addWidget(self.key_edit)
-        row5.addStretch(1)
-        form5.addLayout(row5)
+        form5.addLayout(make_form_row(lab5, self.key_edit))
 
         row6 = QHBoxLayout()
         lab6 = QLabel(t("高德 Key（地图渲染用，JS API）",
@@ -1013,7 +1022,6 @@ class SettingsPage(QWidget):
         lab6.setObjectName("RowLabel")
         # 同Web Key: 不回填已存值(用户要求不显式显示), 留空=保持现状
         self.jskey_edit = QLineEdit("")
-        self.jskey_edit.setFixedWidth(520)
         self.jskey_edit.setEchoMode(QLineEdit.Password)   # Key不明文回显
         if (self.lib.get_setting("map_js_key", "") or "").strip():
             self.jskey_edit.setPlaceholderText(
@@ -1027,16 +1035,12 @@ class SettingsPage(QWidget):
                 t("请填写自己申请的高德 JS API Key",
                   "Enter your own Amap JS API key"))
         self.jskey_edit.editingFinished.connect(self._save_js_key)
-        row6.addWidget(lab6)
-        row6.addWidget(self.jskey_edit)
-        row6.addStretch(1)
-        form5.addLayout(row6)
+        form5.addLayout(make_form_row(lab6, self.jskey_edit))
 
         row7 = QHBoxLayout()
         lab7 = QLabel(t("安全密钥（securityJsCode）", "Security code (securityJsCode)"))
         lab7.setObjectName("RowLabel")
         self.jssec_edit = QLineEdit("")
-        self.jssec_edit.setFixedWidth(520)
         self.jssec_edit.setEchoMode(QLineEdit.Password)
         if (self.lib.get_setting("map_js_secret", "") or "").strip():
             self.jssec_edit.setPlaceholderText(
@@ -1050,10 +1054,7 @@ class SettingsPage(QWidget):
                 t("与上面的 JS Key 一起填写（安全密钥）",
                   "Enter together with the JS key above (security code)"))
         self.jssec_edit.editingFinished.connect(self._save_js_key)
-        row7.addWidget(lab7)
-        row7.addWidget(self.jssec_edit)
-        row7.addStretch(1)
-        form5.addLayout(row7)
+        form5.addLayout(make_form_row(lab7, self.jssec_edit))
 
         key_hint = QLabel(
             t("「免Key高德底图」（默认）= 开源MapLibre引擎 + 高德栅格瓦片，"
@@ -1121,9 +1122,10 @@ class SettingsPage(QWidget):
         dlab2.setObjectName("RowLabel")
         self.data_auto_toggle = _TS(
             self.lib.get_setting("data_auto_check", "0") == "1")
+        drow2.setSpacing(12)
         drow2.addWidget(dlab2)
-        drow2.addStretch(1)
         drow2.addWidget(self.data_auto_toggle)
+        drow2.addStretch(1)
         form_d.addLayout(drow2)
         self.data_auto_toggle.toggled.connect(self._toggle_data_auto)
         # 更新地址(留空用内置 DEFAULT_DATA_URL, 即 GitHub Releases 的
@@ -1198,7 +1200,6 @@ class SettingsPage(QWidget):
         st_title.setObjectName("RowLabel")
         st_title.setFixedWidth(150)
         self.site_title_edit = QLineEdit()
-        self.site_title_edit.setFixedWidth(520)
         self.site_title_edit.setText(self.lib.get_setting("site_title", "") or "")
         _creator0 = (self.lib.copyright_defaults_get() or {}).get(
             "creator", "")
@@ -1206,44 +1207,31 @@ class SettingsPage(QWidget):
             t(f"留空使用署名（{_creator0 or '版权信息-署名'}）",
               f"Leave blank to use your name ({_creator0 or 'credit'})"))
         self.site_title_edit.editingFinished.connect(self._save_site_title)
-        st_row1 = QHBoxLayout()
-        st_row1.addWidget(st_title)
-        st_row1.addWidget(self.site_title_edit)
-        st_row1.addStretch(1)
-        form_st.addLayout(st_row1)
+        form_st.addLayout(make_form_row(st_title, self.site_title_edit))
         st_bio = QLabel(t("简介", "Bio"))
         st_bio.setObjectName("RowLabel")
         st_bio.setFixedWidth(150)
         self.site_bio_edit = QPlainTextEdit()
-        self.site_bio_edit.setFixedWidth(520)
         self.site_bio_edit.setFixedHeight(72)
         self.site_bio_edit.setPlainText(self.lib.get_setting("site_bio", "") or "")
         self.site_bio_edit.setPlaceholderText(
             t("一句话简介 + 更详细的介绍（可多行）。",
               "One-line tagline + longer intro (multi-line)."))
         self.site_bio_edit.textChanged.connect(self._save_site_bio)
-        st_row2 = QHBoxLayout()
-        st_row2.addWidget(st_bio)
+        st_row2 = make_form_row(st_bio, self.site_bio_edit)
         st_row2.setAlignment(st_bio, Qt.AlignTop)
-        st_row2.addWidget(self.site_bio_edit)
         st_row2.setAlignment(self.site_bio_edit, Qt.AlignTop)
-        st_row2.addStretch(1)
         form_st.addLayout(st_row2)
         st_url = QLabel(t("网站地址", "Site URL"))
         st_url.setObjectName("RowLabel")
         st_url.setFixedWidth(150)
         self.site_url_edit = QLineEdit()
-        self.site_url_edit.setFixedWidth(520)
         self.site_url_edit.setText(self.lib.get_setting("site_url", "") or "")
         self.site_url_edit.setPlaceholderText(
             t("https://your-site.example（同步成功后自动填写）",
               "https://your-site.example (filled automatically after sync)"))
         self.site_url_edit.editingFinished.connect(self._save_site_url)
-        st_row3 = QHBoxLayout()
-        st_row3.addWidget(st_url)
-        st_row3.addWidget(self.site_url_edit)
-        st_row3.addStretch(1)
-        form_st.addLayout(st_row3)
+        form_st.addLayout(make_form_row(st_url, self.site_url_edit))
         st_hint = QLabel(t(
             "用于静态站与线上站：站名显示在首页大标题、浏览器标签与页脚；"
             "留空时用版权信息里的署名。网站地址用于 canonical、分享卡片、"
@@ -1269,7 +1257,6 @@ class SettingsPage(QWidget):
         lab_a = QLabel(t("Account ID", "Account ID"))
         lab_a.setObjectName("RowLabel")
         self.cf_acc_edit = QLineEdit()
-        self.cf_acc_edit.setFixedWidth(520)
         if self.lib.get_setting("cf_account_id", ""):
             self.cf_acc_edit.setPlaceholderText(
                 self._cred_saved_placeholder())
@@ -1281,17 +1268,13 @@ class SettingsPage(QWidget):
                 t("未内置——请填写你自己的 Account ID",
                   "Not built in — enter your own Account ID"))
         self.cf_acc_edit.editingFinished.connect(self._save_cf_account)
-        row_a.addWidget(lab_a)
-        row_a.addWidget(self.cf_acc_edit)
-        row_a.addStretch(1)
-        form_s.addLayout(row_a)
+        form_s.addLayout(make_form_row(lab_a, self.cf_acc_edit))
 
         row_t = QHBoxLayout()
         lab_t = QLabel(t("API Token", "API Token"))
         lab_t.setObjectName("RowLabel")
         # 不回填(与高德Key同款): 留空=保持现状, 输入新值=替换
         self.cf_tok_edit = QLineEdit("")
-        self.cf_tok_edit.setFixedWidth(520)
         self.cf_tok_edit.setEchoMode(QLineEdit.Password)
         if self.lib.get_setting("cf_pages_token", ""):
             self.cf_tok_edit.setPlaceholderText(
@@ -1305,17 +1288,13 @@ class SettingsPage(QWidget):
                 t("未内置——请填写你自己的 API Token",
                   "Not built in — enter your own API Token"))
         self.cf_tok_edit.editingFinished.connect(self._save_cf_token)
-        row_t.addWidget(lab_t)
-        row_t.addWidget(self.cf_tok_edit)
-        row_t.addStretch(1)
-        form_s.addLayout(row_t)
+        form_s.addLayout(make_form_row(lab_t, self.cf_tok_edit))
 
         row_p = QHBoxLayout()
         lab_p = QLabel(t("项目名", "Project name"))
         lab_p.setObjectName("RowLabel")
         self.cf_proj_edit = QLineEdit(
             self.lib.get_setting("cf_pages_project", "") or "birdtrace")
-        self.cf_proj_edit.setFixedWidth(520)
         self.cf_proj_edit.setPlaceholderText(
             t("建议改自己的项目名，被占会加随机后缀",
               "Use your own project name; if taken, a random suffix is added"))
@@ -1326,10 +1305,7 @@ class SettingsPage(QWidget):
               "added. The final deployment URL comes from the API and is "
               "saved to Site URL automatically."))
         self.cf_proj_edit.editingFinished.connect(self._save_cf_project)
-        row_p.addWidget(lab_p)
-        row_p.addWidget(self.cf_proj_edit)
-        row_p.addStretch(1)
-        form_s.addLayout(row_p)
+        form_s.addLayout(make_form_row(lab_p, self.cf_proj_edit))
 
         check_row = QHBoxLayout()
         check_btn = QPushButton(t("检查连接", "Check connection"))

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QMenu, QMessageBox,
@@ -28,8 +28,29 @@ class CollectionsPage(QWidget):
         self._cur_cid: int | None = None
         self._sel_mode = False
         self._sel: set[int] = set()
+        self._detail_cols_used = None
+        # R10: 详情网格随窗口宽度重排(防抖, 与鸟种详情同款)
+        self._relayout_timer = QTimer(self)
+        self._relayout_timer.setSingleShot(True)
+        self._relayout_timer.setInterval(220)
+        self._relayout_timer.timeout.connect(self._relayout_detail)
         self._build_ui()
         self.refresh()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._mode == "detail" and self._cur_cid is not None:
+            self._relayout_timer.start()
+
+    def _relayout_detail(self):
+        """详情模式列数变化时重建(保留滚动位置/选中态)。"""
+        if self._mode != "detail" or self._cur_cid is None:
+            return
+        from ..theme.widgets import grid_cols_for, grid_tile_of
+        cols = grid_cols_for(self.width(), grid_tile_of(self.lib))
+        if cols != self._detail_cols_used:
+            self._detail_cols_used = cols
+            self._show_detail(self._cur_cid, restore=True)
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -399,13 +420,15 @@ class CollectionsPage(QWidget):
         self.sel_bar.setVisible(False)
         self.content_lay.addWidget(self.sel_bar)
 
-        from ..theme.widgets import PhotoGridItem, grid_tile_of
+        from ..theme.widgets import PhotoGridItem, grid_cols_for, grid_tile_of
         tile = grid_tile_of(self.lib)
         grid_widget = QWidget()
         grid = QGridLayout(grid_widget)
         grid.setContentsMargins(0, 0, 0, 12)
         grid.setSpacing(10)
-        cols = max(3, (self.width() - 80) // (tile + 10))
+        # R10-a/K9: 列数下限 1(原 max(3) 在 860 宽放不下→横向滚动条)
+        cols = grid_cols_for(self.width(), tile)
+        self._detail_cols_used = cols
         for i, pid in enumerate(pids):
             row = self.lib.conn.execute(
                 "SELECT path, file_hash FROM photos WHERE id=?",

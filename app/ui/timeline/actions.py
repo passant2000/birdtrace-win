@@ -411,6 +411,18 @@ class ActionsMixin:
         a_day.triggered.connect(self._open_day_card)
         a_sync.triggered.connect(self._sync_site_cloud)
         a_rate.triggered.connect(self._read_file_ratings)
+        # B15: 窄窗口(最小窗口 860)下页头的「连拍折叠」「批量分享卡…」
+        # 收进本菜单; 宽窗口也保留菜单项(状态与头部按钮同步)
+        m.addSection(t("显示", "View"))
+        burst_btn = getattr(self, "burst_btn", None)
+        a_burst = m.addAction(t("连拍折叠", "Stack bursts"))
+        a_burst.setCheckable(True)
+        if burst_btn is not None:
+            a_burst.setChecked(burst_btn.isChecked())
+            a_burst.toggled.connect(burst_btn.setChecked)
+            burst_btn.toggled.connect(a_burst.setChecked)
+        a_bshare = m.addAction(t("批量分享卡…", "Batch share cards…"))
+        a_bshare.triggered.connect(self._batch_share)
         btn.setMenu(m)
         return btn
 

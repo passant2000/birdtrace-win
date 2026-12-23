@@ -9,16 +9,20 @@ from PySide6.QtCore import (QEvent, QRectF, QRect, Qt,
                             Signal, QUrl)
 from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
-from PySide6.QtWidgets import (QComboBox, QDialog, QGraphicsPixmapItem,
+from PySide6.QtWidgets import (QComboBox, QDialog, QFrame,
+                               QGraphicsPixmapItem,
                                QGraphicsRectItem, QGraphicsScene,
                                QGraphicsView, QHBoxLayout,
-                               QLabel, QPushButton, QSplitter, QVBoxLayout,
-                               QWidget)
+                               QLabel, QPushButton, QScrollArea, QSplitter,
+                               QVBoxLayout, QWidget)
 
 from ..core import rating_sync, regions
 from ..i18n import t, sname
 from .. import theme
-from ..theme.widgets import badge
+from ..theme.widgets import badge, make_star_bar, pick_button_style
+
+# 三态选片按钮 -> 主题模块色名(与过片 PICK_ON 同口径; K1)
+PICK_ON = {"keep": "GREEN", "pending": "ORANGE", "reject": "RED"}
 
 
 def media_problem_text(path: str) -> str:
@@ -265,7 +269,8 @@ class PhotoViewer(QDialog):
         self._left_stack = QStackedLayout(left)
         split.addWidget(left)
         self.view = ZoomableView()
-        self.view.setMinimumSize(600, 400)
+        # R11: 大图最小 400×240, 窗口可缩到 1024×600 逻辑尺寸
+        self.view.setMinimumSize(400, 240)
         self._left_stack.addWidget(self.view)
         self._video_box = self._build_video_player()
         self._left_stack.addWidget(self._video_box)
@@ -273,10 +278,29 @@ class PhotoViewer(QDialog):
         # 右: 信息面板(宽随内容自适应: 340下英文2×2动作钮两端裁切
         # "reate share car"/"nove from BirdTrac", 0.8.6英文适配实测;
         # 用按钮行sizeHint推导, 语言/DPI变了自动跟)
+        # R11: 右栏 = 上部可滚动信息区 + 底部固定动作区(两行动作始终可见)
         panel = QWidget()
-        pl = QVBoxLayout(panel)
-        pl.setContentsMargins(4, 4, 4, 4)
+        panel_lay = QVBoxLayout(panel)
+        panel_lay.setContentsMargins(4, 4, 4, 4)
+        panel_lay.setSpacing(10)
+        self.info_scroll = QScrollArea()
+        self.info_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.info_scroll.setWidgetResizable(True)
+        self.info_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.info_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # 键盘翻图(←→)由查看器 QShortcut 接管; 滚动区自身不抢焦点(备注框除外)
+        self.info_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.info_scroll.viewport().setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        info_host = QWidget()
+        info_host.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        pl = QVBoxLayout(info_host)
+        pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(10)
+        self.info_scroll.setWidget(info_host)
+        panel_lay.addWidget(self.info_scroll, 1)
+        self.info_host = info_host
 
         self.navi = QLabel("")
         self.navi.setObjectName("Hint")
@@ -308,29 +332,15 @@ class PhotoViewer(QDialog):
 
         # 选片块(1.0冲刺①+⑨): 星级/三态/备注——人工值与AI美学互不干扰;
         # 快捷键 1~5打星 0清星 K保留 P待定 X拒绝 U清除
-        pl.addWidget(QLabel(t("选片", "Culling")))
+        # R4-f/C-19/K11: 分组标题 12px LABEL_2; 三条轴分开呈现
+        pl.addWidget(self._group_title(t("星级 · 你的喜好",
+                                         "Stars · your taste")))
         star_row = QHBoxLayout()
         star_row.setSpacing(4)
-        self.star_btns = []
-        # StarBtn 样式在全局QSS(主题色)。旧版在这里逐按钮 setStyleSheet 却
-        # 没重置 padding——继承了全局按钮的左右各 18px, 36px 宽的按钮内容区
-        # 为负, 「★」整个被裁掉=五颗空框(打过分后是五个金色空框)
-        for n in range(1, 6):
-            b = QPushButton("★")
-            b.setObjectName("StarBtn")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setFixedSize(36, 32)
-            b.setToolTip(t(f"{n} 星（快捷键 {n}）", f"{n} star (shortcut {n})"))
-            b.clicked.connect(lambda _=False, _n=n: self._rate(_n))
-            self.star_btns.append(b)
-            star_row.addWidget(b)
-        self.star_clear = QPushButton(t("清星", "Clear"))
-        self.star_clear.setCursor(Qt.PointingHandCursor)
-        self.star_clear.setToolTip(t("清除星级（快捷键 0）",
-                                     "Clear rating (shortcut 0)"))
-        self.star_clear.clicked.connect(lambda: self._rate(0))
-        star_row.addWidget(self.star_clear)
+        # K2: 星条统一走 make_star_bar(#StarBtn + 清星)
+        self._star_bar_w, self.star_btns, self.star_clear = make_star_bar(
+            self, self._rate)
+        star_row.addWidget(self._star_bar_w)
         star_row.addStretch(1)
         pl.addLayout(star_row)
 
@@ -352,10 +362,20 @@ class PhotoViewer(QDialog):
             "Adopt this photo's suggested stars (only 1–3★; never overwrites "
             "a manual rating)"))
         self.adopt_btn.clicked.connect(self._adopt_auto_rating)
-        auto_row.addWidget(self.adopt_btn)
+        # R4-d: 固定宽度占位, 采纳按钮显隐时右侧按钮不横移
+        self.adopt_slot = QWidget()
+        adopt_slot_lay = QHBoxLayout(self.adopt_slot)
+        adopt_slot_lay.setContentsMargins(0, 0, 0, 0)
+        adopt_slot_lay.setSpacing(0)
+        adopt_slot_lay.addWidget(self.adopt_btn)
+        self._sync_adopt_slot()
+        auto_row.addWidget(self.adopt_slot)
         auto_row.addStretch(1)
         pl.addLayout(auto_row)
 
+        # R4-f/C-20/K11: 保留状态分组标题(三态轴)
+        pl.addWidget(self._group_title(t("保留状态 · 长期去留",
+                                         "Pick status · long-term")))
         pick_row = QHBoxLayout()
         pick_row.setSpacing(4)
         self.pick_btns = {}
@@ -364,7 +384,8 @@ class PhotoViewer(QDialog):
                        ("reject", t("拒绝 (X)", "Reject (X)")),
                        ("", t("清除 (U)", "Clear (U)"))]:
             b = QPushButton(lab)
-            b.setCheckable(True)
+            # R4-a: 「清除」不可选中(永不高亮)
+            b.setCheckable(bool(k))
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, _k=k: self._pick(_k))
             self.pick_btns[k] = b
@@ -465,14 +486,13 @@ class PhotoViewer(QDialog):
         gb.addStretch(1)
         pl.addWidget(self.group_bar)
 
-        # 底部操作区: 2×2等宽网格, 按用途分组
-        #   上行=常用(补识别/分享)  下行=管理(挂点/移除)
-        from PySide6.QtWidgets import QGridLayout
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        # 底部固定动作区(R11/6.10): 两行, 不随右栏滚动
+        #   行 1: [✚ 画框识别…] ······ [设为鸟点]
+        #   行 2: [从鸟迹移除…(红字)] ······ [生成分享卡(主按钮)]
+        self.actions_box = QWidget()
+        ab = QVBoxLayout(self.actions_box)
+        ab.setContentsMargins(0, 0, 0, 0)
+        ab.setSpacing(8)
 
         self.rebox_btn = QPushButton(t("✚ 画框识别…", "✚ Box identify…"))
         self.rebox_btn.setCursor(Qt.PointingHandCursor)
@@ -485,18 +505,15 @@ class PhotoViewer(QDialog):
               "to this photo's results.\n"
               "Good for recovering birds the first pass missed."))
         self.rebox_btn.clicked.connect(self._rebox_dialog)
-        grid.addWidget(self.rebox_btn, 0, 0)
-
-        self.share_btn = QPushButton(t("生成分享卡", "Create share card"))
-        self.share_btn.setObjectName("Primary")
-        self.share_btn.setCursor(Qt.PointingHandCursor)
-        self.share_btn.clicked.connect(self._share)
-        grid.addWidget(self.share_btn, 0, 1)
-
         self.spot_btn = QPushButton(t("设为鸟点", "Set as birding spot"))
         self.spot_btn.setCursor(Qt.PointingHandCursor)
         self.spot_btn.clicked.connect(self._pick_spot)
-        grid.addWidget(self.spot_btn, 1, 0)
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        row1.addWidget(self.rebox_btn)
+        row1.addStretch(1)
+        row1.addWidget(self.spot_btn)
+        ab.addLayout(row1)
 
         self.remove_btn = QPushButton(t("从鸟迹移除…", "Remove from BirdTrace…"))
         self.remove_btn.setCursor(Qt.PointingHandCursor)
@@ -505,16 +522,58 @@ class PhotoViewer(QDialog):
               "Removes it from the BirdTrace library only; "
               "the original photo file is untouched"))
         self.remove_btn.setStyleSheet(
-            f"QPushButton{{color:{theme.RED};}}")
+            f"QPushButton{{color:{theme.RED};background:transparent;"
+            f"border:1px solid {theme.RED};border-radius:10px;}}"
+            f"QPushButton:disabled{{color:{theme.LABEL_3};"
+            f"border-color:{theme.SEP};}}")
         self.remove_btn.clicked.connect(self._remove_photo)
-        grid.addWidget(self.remove_btn, 1, 1)
-        pl.addLayout(grid)
+        self.share_btn = QPushButton(t("生成分享卡", "Create share card"))
+        self.share_btn.setObjectName("Primary")
+        self.share_btn.setCursor(Qt.PointingHandCursor)
+        self.share_btn.clicked.connect(self._share)
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        row2.addWidget(self.remove_btn)
+        row2.addStretch(1)
+        row2.addWidget(self.share_btn)
+        ab.addLayout(row2)
+        panel_lay.addWidget(self.actions_box)
 
         split.addWidget(panel)
         split.setStretchFactor(0, 1)
-        # 面板宽=内容自适应(0.8.6): 2×2按钮行sizeHint推导, 夹[320,460]
+        # 面板宽=内容自适应(0.8.6): 信息区/底部动作区 sizeHint 推导, 夹[320,460]
         from ..theme.widgets import panel_width_of
-        panel.setFixedWidth(panel_width_of(panel, 320, 460, pad=16))
+        panel_w = max(panel_width_of(info_host, 320, 460, pad=16),
+                      panel_width_of(self.actions_box, 320, 460, pad=16))
+        panel.setFixedWidth(panel_w)
+
+    @staticmethod
+    def _group_title(text: str) -> QLabel:
+        """右栏分组标题(R4-f/C-19/C-20/K11): 12px LABEL_2(与 #Hint 同款)。"""
+        lab = QLabel(text)
+        lab.setObjectName("Hint")
+        return lab
+
+    def _sync_adopt_slot(self):
+        """R4-d: 「采纳建议」固定占位宽度 = 按钮 sizeHint(语言/DPI 变时重算)。"""
+        slot = getattr(self, "adopt_slot", None)
+        btn = getattr(self, "adopt_btn", None)
+        if slot is None or btn is None:
+            return
+        try:
+            w = max(0, int(btn.sizeHint().width()))
+            if slot.minimumWidth() != w or slot.maximumWidth() != w:
+                slot.setFixedWidth(w)
+        except RuntimeError:
+            pass
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        et = e.type()
+        dpr_ev = getattr(QEvent.Type, "DevicePixelRatioChange", None)
+        if et in (QEvent.Type.LanguageChange, QEvent.Type.FontChange) \
+                or (dpr_ev is not None and et == dpr_ev):
+            self._sync_adopt_slot()
 
     # ---------- ⑬视频播放 ----------
     def _build_video_player(self) -> QWidget:
@@ -839,17 +898,13 @@ class PhotoViewer(QDialog):
             b.blockSignals(True)
             b.setChecked(i <= rating)
             b.blockSignals(False)
+        # K1/R4-a/b/c: 共用 pick_button_style(选中=填充+ON_ACCENT 深色字;
+        # 「清除」不可选中、永远中性描边)
         for k, b in self.pick_btns.items():
             b.blockSignals(True)
-            b.setChecked(k == pick)
+            b.setChecked(bool(k) and k == pick)
             b.blockSignals(False)
-            on = {"keep": "#34C759", "pending": "#FF9F0A",
-                  "reject": "#FF453A"}.get(k, theme.BLUE)
-            b.setStyleSheet(
-                "QPushButton{background:transparent;border:1px solid %s;"
-                "border-radius:8px;padding:3px 8px;}"
-                "QPushButton:checked{color:white;background:%s;"
-                "border:1px solid %s;}" % (theme.SEP, on, on))
+            b.setStyleSheet(pick_button_style(PICK_ON.get(k)))
         if getattr(self, "_note_pid", None) is None:
             self.pick_note_edit.blockSignals(True)
             self.pick_note_edit.setText(
@@ -884,14 +939,19 @@ class PhotoViewer(QDialog):
             text = t("建议星：未评分", "Suggested stars: unscored")
         lab.setText(text)
         lab.setVisible(bool(text))
-        if reason:
-            lab.setToolTip(reason)
-        else:
-            lab.setToolTip("")
+        # C-22: 建议星 tooltip = 固定 AI 说明 + 原始 auto_reason
+        tip_head = t(
+            "AI 按技术表现给的参考（清晰度、美学），不代表你的喜好，"
+            "也不会自动变成星级。",
+            "An AI reference based on technical quality (sharpness, "
+            "aesthetics). Not your taste, and it never becomes a star "
+            "rating by itself.")
+        lab.setToolTip(f"{tip_head}\n{reason}" if reason else tip_head)
         from ..core.auto_rating import is_adoptable_suggestion
         show_adopt = is_adoptable_suggestion(ar, photo.get("rating"))
         if btn is not None:
             btn.setVisible(show_adopt)
+        self._sync_adopt_slot()
 
     def _adopt_auto_rating(self):
         """查看器采纳本张建议星(1–3★ → rating; 不覆盖人工星)。

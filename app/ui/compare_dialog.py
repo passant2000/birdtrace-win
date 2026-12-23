@@ -20,6 +20,7 @@ from ..core import rating_sync
 from ..core.dup_rules import suggest_key
 from ..db import mark_tier
 from ..i18n import t
+from ..theme.widgets import make_star_bar
 from .burst_actions import group_photo_ids
 from .viewer import (ZoomableView, media_problem_text,
                      unreadable_image_text)
@@ -115,16 +116,11 @@ class CompareDialog(QDialog):
         self.next_btn.clicked.connect(lambda: self._move_a(1))
         ops.addWidget(self.next_btn)
         ops.addStretch(1)
-        for n in range(1, 6):
-            b = QPushButton("★" * n)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(t(f"A格设 {n} 星", f"Set {n} star(s) on A"))
-            b.clicked.connect(lambda _=False, _n=n: self._rate(_n))
-            ops.addWidget(b)
-        b0 = QPushButton(t("清星", "Clear"))
-        b0.setCursor(Qt.PointingHandCursor)
-        b0.clicked.connect(lambda: self._rate(0))
-        ops.addWidget(b0)
+        # V12/K2: 星条改用 make_star_bar(#StarBtn 方框星 + 清星), 与
+        # 查看器/过片同一外观
+        self.star_bar_w, self.star_btns, self.star_clear = make_star_bar(
+            self, self._rate)
+        ops.addWidget(self.star_bar_w)
         for k, lab2 in [("keep", t("保留", "Keep")),
                         ("pending", t("待定", "Pending")),
                         ("reject", t("拒绝", "Reject")),
@@ -481,6 +477,12 @@ class CompareDialog(QDialog):
 
     def _render(self):
         af, bf = self._cur(), self._b_cur()
+        # 星按钮选中态跟随 A 格当前帧的人工星级(与查看器/过片一致)
+        rating = int((af or {}).get("rating") or 0)
+        for i, b in enumerate(self.star_btns, 1):
+            b.blockSignals(True)
+            b.setChecked(i <= rating)
+            b.blockSignals(False)
         self._show_side(0, af)
         self._show_side(1, bf)
         self.labs[0].setText(self._lab_text(af, "A", False))

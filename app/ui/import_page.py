@@ -389,6 +389,7 @@ class ImportPage(QWidget):
             "Nothing selected · JPG / PNG / WebP / HEIC supported "
             "(same-name RAW/DNG pairs are cataloged together)"))
         self.src_label.setObjectName("Hint")
+        self.src_label.setWordWrap(True)
         form.addWidget(self.src_label)
         lay.addWidget(card)
 
@@ -400,9 +401,9 @@ class ImportPage(QWidget):
         m = prefs.recall(self.lib, "import_page").get("mode")
         m_idx = MODE_SEG_KEYS.index(m) if m in MODE_SEG_KEYS else 0
         self.mode_seg = SegmentedControl(
-            [t("引用原位置（文件不动）", "Reference (files stay in place)"),
-             t("复制到新位置", "Copy to new location"),
-             t("移动到新位置", "Move to new location")], current=m_idx)
+            [t("引用原位置（文件不动）", "Reference (no move)"),
+             t("复制到新位置", "Copy to new folder"),
+             t("移动到新位置", "Move to new folder")], current=m_idx)
         form2.addWidget(self.mode_seg)
         # changed 只在用户点击段位时发(程序 setCurrent 不发): 在这里记用户
         # 手选; 构造恢复/程序赋值都不经过它, 不会把默认值写进记忆

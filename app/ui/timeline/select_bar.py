@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox,
                                QFrame, QHBoxLayout,
                                QLabel, QMessageBox,
                                QPushButton,
-                               QVBoxLayout)
+                               QVBoxLayout, QWidget)
 
 from ...i18n import t, sname
 from ... import theme
@@ -142,6 +142,14 @@ class SelectBarMixin:
                 QApplication.beep()
             except Exception:
                 pass
+
+    def _toast_done(self, text: str, ms: int = 3000):
+        """R6/K10: 结构类批量操作成功后的不抢焦点提示条(3 秒)。"""
+        try:
+            from ..notify_popup import NotifyPopup
+            NotifyPopup.show(self.win, text, ms=ms)
+        except Exception:
+            pass
 
     def _require_selection_ids(self) -> list[int]:
         """批量操作入口取有效选区; 空选时给轻提示。"""
@@ -314,9 +322,15 @@ class SelectBarMixin:
         n = len(self._selected)
         hidden = self._hidden_selected_count()
         has_sel = self._has_valid_selection()
+        selecting = bool(self._select_mode)
         # 工具条: 选择中或已完成选择(选区保留)都可见; 取消/普通浏览隐藏
-        self.sel_bar.setVisible(bool(self._select_mode or has_sel))
-        self.sel_count.setText(t(f"已选 {n} 张", f"{n} selected"))
+        self.sel_bar.setVisible(bool(selecting or has_sel))
+        # R6/C-26: 选择中「已选 N 张」; 已完成选择(选区保留)「已选 N 张 · 选区已保留」
+        if selecting or not has_sel:
+            self.sel_count.setText(t(f"已选 {n} 张", f"{n} selected"))
+        else:
+            self.sel_count.setText(t(
+                f"已选 {n} 张 · 选区已保留", f"{n} selected · kept"))
         lbl = getattr(self, "sel_hidden_lbl", None)
         if lbl is not None:
             if hidden:
@@ -325,6 +339,22 @@ class SelectBarMixin:
             else:
                 lbl.setText("")
                 lbl.setVisible(False)
+        # R6/C-27: 头部「选择」按钮文字与 tooltip 随三态(选择中/已完成/普通)
+        sb = getattr(self, "select_btn", None)
+        if sb is not None:
+            if selecting:
+                sb.setText(t("选择中…", "Selecting…"))
+                sb.setToolTip(t(
+                    "点这里结束选择并保留选区",
+                    "Click to finish selecting and keep the selection"))
+            elif has_sel:
+                sb.setText(t("选择", "Select"))
+                sb.setToolTip(t(
+                    "重新开始选择会清空当前保留的选区",
+                    "Starting again clears the kept selection"))
+            else:
+                sb.setText(t("选择", "Select"))
+                sb.setToolTip("")
         # 批量操作按钮: 「有效选区 AND 选中数量 > 0」, 不依赖 _select_mode
         for attr in ("spot_btn", "selshare_btn", "auto_rerate_btn", "rm_btn",
                      "species_btn", "cull_sel_btn", "mark_btn", "col_btn",
@@ -334,16 +364,22 @@ class SelectBarMixin:
                 btn.setEnabled(has_sel)
         # 会改变选区的控件只在「正在选择」态可用——已完成选择后不得误改集合
         if hasattr(self, "all_btn"):
-            self.all_btn.setEnabled(bool(self._select_mode))
+            self.all_btn.setEnabled(selecting)
             self.all_btn.setText(
                 t("全不选", "Deselect all") if self._all_selected()
                 else t("全选", "Select all"))
         if hasattr(self, "date_btn"):
-            self.date_btn.setEnabled(bool(self._select_mode))
+            self.date_btn.setEnabled(selecting)
         if hasattr(self, "done_btn"):
-            self.done_btn.setEnabled(bool(self._select_mode))
+            self.done_btn.setEnabled(selecting)
+            # R6/C-25: 结束选择 tooltip 带当前张数
+            self.done_btn.setToolTip(t(
+                f"结束选择并保留这 {n} 张，接着用下面的按钮批量操作；"
+                "「取消选择」才会清空",
+                f"Finish selecting and keep these {n} photos for the batch "
+                "actions below; “Cancel selection” clears them"))
         if hasattr(self, "cancel_sel_btn"):
-            self.cancel_sel_btn.setEnabled(bool(self._select_mode or has_sel))
+            self.cancel_sel_btn.setEnabled(bool(selecting or has_sel))
 
     def _on_item_click(self, pid: int, item=None, group_ids=None, ev=None):
         # TL4(2026-12-13): 连拍封面右键=组级菜单在最前, 分隔线后追加同一套
@@ -620,6 +656,8 @@ class SelectBarMixin:
                 f"{n_miss} 张缺少自动评星指标，无法重算，需补算。",
                 f"{n_miss} photo(s) lack auto-rating metrics and cannot be "
                 "re-scored; backfill is required.")
+        # R6/C-28: 结构类操作清空选区, 完成提示末尾写明
+        txt += t("（选区已清除）", " (selection cleared)")
         try:
             from ..notify_popup import NotifyPopup
             NotifyPopup.show(self.win, txt, ms=5500)
@@ -853,7 +891,12 @@ class SelectBarMixin:
         dlg = QuarantineDialog(self.lib, self.win, selected=ids)
         dlg.exec()
         if dlg.moved:
+            moved_n = int(getattr(dlg, "moved_n", 0) or len(ids))
             self._finish_batch_selection(True)
+            self._toast_done(t(
+                f"已移入隔离区 {moved_n} 张，可随时恢复（选区已清除）",
+                f"Moved {moved_n} photos to quarantine; restorable anytime "
+                "(selection cleared)"))
 
     def _batch_identify_videos(self):
         """⑬抽帧识别(独立入口): 首/中/尾帧喂现有管线, 最高置信入库;
@@ -938,12 +981,15 @@ class SelectBarMixin:
         prog.close()
         self.win.library_changed.emit()
         # 批量操作成功(未被取消且无失败) → 清空选区恢复浏览; 取消/失败保留
-        if not canceled and ok > 0 and fail == 0:
+        cleared = (not canceled and ok > 0 and fail == 0)
+        if cleared:
             self._finish_batch_selection(True)
+        vmsg = t(f"识别成功 {ok} · 未识别出鸟 {fail}",
+                 f"Identified {ok} · no bird found {fail}")
+        if cleared:
+            vmsg += t("（选区已清除）", " (selection cleared)")
         QMessageBox.information(
-            self.win, t("视频识别完成", "Video identification done"),
-            t(f"识别成功 {ok} · 未识别出鸟 {fail}",
-              f"Identified {ok} · no bird found {fail}"))
+            self.win, t("视频识别完成", "Video identification done"), vmsg)
 
     def _batch_write_xmp(self):
         from ..core.xmp_write import maybe_write_for_photo_detail
@@ -982,7 +1028,8 @@ class SelectBarMixin:
             prog.setValue(i + 1)
         prog.close()
         # 批量操作成功(未被取消且无失败) → 清空选区恢复浏览; 取消/失败保留
-        if not canceled and ok > 0 and fail == 0:
+        cleared = (not canceled and ok > 0 and fail == 0)
+        if cleared:
             self._finish_batch_selection(True)
         reason_names = {
             "disabled": t("未开启", "disabled"),
@@ -994,11 +1041,14 @@ class SelectBarMixin:
             detail = "\n" + t("跳过/失败原因：", "Skipped/failed reasons: ") + \
                 " · ".join(f"{reason_names.get(k, k)} {v}"
                            for k, v in sorted(reasons.items()))
+        xmsg = t(
+            f"成功 {ok} · 跳过(非JPEG等) {skip} · 失败 {fail}",
+            f"Written {ok} · skipped (non-JPEG etc) {skip} · failed {fail}") \
+            + detail
+        if cleared:
+            xmsg += t("（选区已清除）", " (selection cleared)")
         QMessageBox.information(
-            self.win, t("XMP 写回完成", "XMP write-back done"),
-            t(f"成功 {ok} · 跳过(非JPEG等) {skip} · 失败 {fail}",
-              f"Written {ok} · skipped (non-JPEG etc.) {skip} · failed {fail}")
-            + detail)
+            self.win, t("XMP 写回完成", "XMP write-back done"), xmsg)
 
     def _batch_set_spot(self):
         self._batch_set_spot_ids(self._require_selection_ids())
@@ -1076,6 +1126,11 @@ class SelectBarMixin:
             return
         self.win.library_changed.emit()
         self._finish_batch_selection(True)
+        removed_n = len(res.get("removed") or ids)
+        self._toast_done(t(
+            f"已从鸟迹移除 {removed_n} 张，原文件未动（选区已清除）",
+            f"Removed {removed_n} photos from BirdTrace; original files "
+            "untouched (selection cleared)"))
 
     def _batch_rerecognize(self):
         ids = self._require_selection_ids()
@@ -1231,6 +1286,10 @@ class SelectBarMixin:
                   "manual confirmations and were skipped."))
         self.win.library_changed.emit()
         self._finish_batch_selection(True)
+        self._toast_done(t(
+            f"已把 {len(reset_ids)} 张送入识别（选区已清除）",
+            f"Queued {len(reset_ids)} photos for identification "
+            "(selection cleared)"))
         if reset_ids:
             self.win.start_recognition()
 
@@ -1277,40 +1336,45 @@ class SelectBarMixin:
         self.refresh()
 
     def _build_sel_bar(self):
-        """多选工具条(TL6 2026-12-13按使用频率重排):
-        已选N张 · 全选/全不选 · 按日期… ｜ 标记▾(主按钮) · 改鸟种… · 分享卡… ·
-        设置鸟点… · 加入作品集… · 过片… ｜ 更多▾(重新识别…/写回XMP/
-        把星级写回照片…/识别视频帧…) ｜ 隔离区… · 从鸟迹移除…(红) · 完成。
-        「标记」菜单内容沿用现状, 升为主按钮样式; 「重新识别」从主按钮
-        降为「更多」里的普通项。动作区沿用可换行FlowLayout(2026-11-30
-        审视: 宽时一行靠右, 放不下折行), 「完成」固定在右端。"""
+        """多选工具条(R6 两行结构, 规格 5.6):
+        第 1 行(选区本身, FlowLayout): 已选N张 · 隐藏项 · 全选/全不选 ·
+        按日期… · 重新自动评星… ······ 取消选择 · 结束选择(靠最右);
+        第 2 行(对选区逐张生效的动作, FlowLayout, 防孤行): 标记▾(主按钮) ·
+        改鸟种… · 分享卡… · 设置鸟点… · 加入作品集… · 过片… · 更多▾
+        (重新识别…/写回XMP/把星级写回照片…/识别视频帧…) · 隔离区… │
+        从鸟迹移除…(红, 固定最后)。
+        控件对象名与属性名全部不变; 第 1 行用占满剩余宽度的透明占位把退出
+        按钮推到最右, 放不下时两个退出按钮整体折到下一行。"""
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QHBoxLayout
         self.sel_bar = QFrame()
         self.sel_bar.setObjectName("Card")
-        sb = QHBoxLayout(self.sel_bar)
-        sb.setContentsMargins(16, 10, 16, 10)
+        sb = QVBoxLayout(self.sel_bar)
+        sb.setContentsMargins(16, 12, 16, 12)
         sb.setSpacing(8)
+
+        # ---------------- 第 1 行: 选区本身 ----------------
+        self.sel_row1_lay = FlowLayout(spacing=8, compact_hint=True)
         self.sel_count = QLabel(t("已选 0 张", "0 selected"))
         self.sel_count.setStyleSheet(
             f"font-size:14px;font-weight:700;color:{theme.BLUE};background:transparent;")
-        sb.addWidget(self.sel_count)
+        self.sel_row1_lay.addWidget(self.sel_count)
         self.sel_hidden_lbl = QLabel("")
         self.sel_hidden_lbl.setStyleSheet(
             f"font-size:13px;color:{theme.ORANGE};background:transparent;")
         self.sel_hidden_lbl.setVisible(False)
-        sb.addWidget(self.sel_hidden_lbl)
+        self.sel_row1_lay.addWidget(self.sel_hidden_lbl)
         self.all_btn = QPushButton(t("全选", "Select all"))
         self.all_btn.setCursor(Qt.PointingHandCursor)
         self.all_btn.clicked.connect(self._select_all)
-        sb.addWidget(self.all_btn)
+        self.sel_row1_lay.addWidget(self.all_btn)
         self.date_btn = QPushButton(t("按日期…", "By date…"))
         self.date_btn.setCursor(Qt.PointingHandCursor)
         self.date_btn.setToolTip(t("按拍摄日期范围选择照片（可追加到当前选择）",
                                    "Select photos by shooting-date range "
                                    "(optionally adding to the current selection)"))
         self.date_btn.clicked.connect(self._select_by_date)
-        sb.addWidget(self.date_btn)
+        self.sel_row1_lay.addWidget(self.date_btn)
         # 选择集重评(模块二 P1-6): 选照片后按物种池+连拍组传递闭包全池重算
         # 建议星(只写 auto_rating/auto_reason, 不碰人工 rating/pick)
         self.auto_rerate_btn = QPushButton(
@@ -1323,10 +1387,37 @@ class SelectBarMixin:
             "species pools and burst groups (shows the scope first; "
             "manual ratings and keep/reject flags are never changed)"))
         self.auto_rerate_btn.clicked.connect(self._batch_rerate_auto_rating)
-        sb.addWidget(self.auto_rerate_btn)
-        sb.addStretch(1)
-        acts = FlowLayout(spacing=8, compact_hint=True)
-        sb.addLayout(acts)
+        self.sel_row1_lay.addWidget(self.auto_rerate_btn)
+        # 占满本行剩余宽度的透明占位: 把退出按钮推到最右; 放不下时宽 0,
+        # 退出按钮组整体折到下一行
+        self.sel_fill = self.sel_row1_lay.add_fill_remainder("SelBarFill")
+        # 模块五: 「结束选择」= 结束选择但保留选区(供批量操作消费);
+        # 「取消选择」= 清空选区, 恢复普通浏览。二者是独立动作。
+        self.sel_exit_group = QWidget()
+        exit_lay = QHBoxLayout(self.sel_exit_group)
+        exit_lay.setContentsMargins(0, 0, 0, 0)
+        exit_lay.setSpacing(8)
+        self.cancel_sel_btn = QPushButton(t("取消选择", "Cancel selection"))
+        self.cancel_sel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_sel_btn.setToolTip(t(
+            "清空已选照片并退出选择（不保留选区）",
+            "Clear the selection and leave selection mode"))
+        self.cancel_sel_btn.clicked.connect(self._cancel_select)
+        exit_lay.addWidget(self.cancel_sel_btn)
+        self.done_btn = QPushButton(t("结束选择", "Finish selecting"))
+        self.done_btn.setCursor(Qt.PointingHandCursor)
+        self.done_btn.setToolTip(t(
+            "结束选择并保留已选照片（可继续用工具条批量操作；点「取消选择」清空）",
+            "Finish selecting but keep the selected photos for batch "
+            "actions; use \"Cancel selection\" to clear them"))
+        self.done_btn.clicked.connect(self._complete_select)
+        exit_lay.addWidget(self.done_btn)
+        self.sel_row1_lay.addWidget(self.sel_exit_group)
+        sb.addLayout(self.sel_row1_lay)
+
+        # ---------------- 第 2 行: 批量动作 ----------------
+        self.sel_row2_lay = FlowLayout(spacing=8, compact_hint=True,
+                                       avoid_orphan_last=True)
         # 标记(TL6主按钮): 菜单内容沿用现状(快捷键 K/P/X/U/0-5 不变)
         self.mark_btn = QPushButton(t("标记", "Mark"))
         self.mark_btn.setObjectName("Primary")
@@ -1347,7 +1438,7 @@ class SelectBarMixin:
                     lambda: self._rate_apply(0))
         self.mark_btn.setMenu(m)
         mark_menu_button(self.mark_btn)      # 右侧留箭头位+主题色自绘箭头
-        acts.addWidget(self.mark_btn)
+        self.sel_row2_lay.addWidget(self.mark_btn)
         # 改鸟种(TL4/TL6): 弹选鸟器, 确认文案照鸟种页「改鸟种…」
         self.species_btn = QPushButton(t("改鸟种…", "Change species…"))
         self.species_btn.setCursor(Qt.PointingHandCursor)
@@ -1356,13 +1447,13 @@ class SelectBarMixin:
             "Re-assign the selected photos to another species (a manual "
             "confirmation is written; the AI's raw value is kept)"))
         self.species_btn.clicked.connect(self._batch_change_species)
-        acts.addWidget(self.species_btn)
+        self.sel_row2_lay.addWidget(self.species_btn)
         self.selshare_btn = QPushButton(t("分享卡…", "Share cards…"))
         self.selshare_btn.setCursor(Qt.PointingHandCursor)
         self.selshare_btn.setToolTip(t(
             "按所选照片逐张导出分享卡", "Export one share card per selected photo"))
         self.selshare_btn.clicked.connect(self._batch_share_sel)
-        acts.addWidget(self.selshare_btn)
+        self.sel_row2_lay.addWidget(self.selshare_btn)
         self.spot_btn = QPushButton(t("设置鸟点…", "Set spot…"))
         self.spot_btn.setCursor(Qt.PointingHandCursor)
         self.spot_btn.setToolTip(t(
@@ -1370,7 +1461,7 @@ class SelectBarMixin:
             "Mount the selected photos to one spot "
             "(search / create / unmount)"))
         self.spot_btn.clicked.connect(self._batch_set_spot)
-        acts.addWidget(self.spot_btn)
+        self.sel_row2_lay.addWidget(self.spot_btn)
         # 加入作品集(1.0冲刺⑮): 选中集追加, 也可现场新建
         self.col_btn = QPushButton(t("加入作品集…", "Add to collection…"))
         self.col_btn.setCursor(Qt.PointingHandCursor)
@@ -1380,7 +1471,7 @@ class SelectBarMixin:
             "Add selected photos to a collection (create on the fly); "
             "one photo can belong to many"))
         self.col_btn.clicked.connect(self._add_to_collection)
-        acts.addWidget(self.col_btn)
+        self.sel_row2_lay.addWidget(self.col_btn)
         # 过片(TL3): 以选区(显示顺序)开过片对话框
         self.cull_sel_btn = QPushButton(t("过片…", "Cull…"))
         self.cull_sel_btn.setCursor(Qt.PointingHandCursor)
@@ -1389,7 +1480,7 @@ class SelectBarMixin:
             "Cull mode for the selection: view one by one; marking "
             "auto-advances to the next"))
         self.cull_sel_btn.clicked.connect(self._open_cull_sel)
-        acts.addWidget(self.cull_sel_btn)
+        self.sel_row2_lay.addWidget(self.cull_sel_btn)
         # 更多▾(TL6): 中频批量动作收纳(「重新识别」自主按钮降为普通项)
         self.more_btn = QPushButton(t("更多", "More"))
         self.more_btn.setCursor(Qt.PointingHandCursor)
@@ -1425,7 +1516,7 @@ class SelectBarMixin:
         a_vrec.triggered.connect(self._batch_identify_videos)
         self.more_btn.setMenu(mm)
         mark_menu_button(self.more_btn)      # 右侧留箭头位+主题色自绘箭头
-        acts.addWidget(self.more_btn)
+        self.sel_row2_lay.addWidget(self.more_btn)
         self.quar_btn = QPushButton(t("隔离区…", "Quarantine…"))
         self.quar_btn.setCursor(Qt.PointingHandCursor)
         self.quar_btn.setToolTip(t(
@@ -1435,7 +1526,7 @@ class SelectBarMixin:
             "(preview first, restore anytime; never overwrites existing "
             "files, no permanent delete)"))
         self.quar_btn.clicked.connect(self._open_quarantine)
-        acts.addWidget(self.quar_btn)
+        self.sel_row2_lay.addWidget(self.quar_btn)
         self.rm_btn = QPushButton(t("从鸟迹移除…", "Remove from BirdTrace…"))
         # 危险动作=红字描边; 禁用态走主题的灰(旧版写死浅粉, 深色下发白)
         self.rm_btn.setStyleSheet(
@@ -1445,24 +1536,28 @@ class SelectBarMixin:
             f"border-color:{theme.SEP};}}")
         self.rm_btn.setCursor(Qt.PointingHandCursor)
         self.rm_btn.clicked.connect(self._batch_remove)
-        acts.addWidget(self.rm_btn)
-        # 模块五: 「完成」= 结束选择但保留选区(供批量操作消费);
-        # 「取消选择」= 清空选区, 恢复普通浏览。二者是独立动作。
-        self.cancel_sel_btn = QPushButton(t("取消选择", "Cancel selection"))
-        self.cancel_sel_btn.setCursor(Qt.PointingHandCursor)
-        self.cancel_sel_btn.setToolTip(t(
-            "清空已选照片并退出选择（不保留选区）",
-            "Clear the selection and leave selection mode"))
-        self.cancel_sel_btn.clicked.connect(self._cancel_select)
-        sb.addWidget(self.cancel_sel_btn)
-        self.done_btn = QPushButton(t("完成", "Done"))
-        self.done_btn.setCursor(Qt.PointingHandCursor)
-        self.done_btn.setToolTip(t(
-            "结束选择但保留已选照片（可继续用工具条批量操作；点「取消选择」清空）",
-            "Finish selecting but keep the selected photos for batch "
-            "actions; use \"Cancel selection\" to clear them"))
-        self.done_btn.clicked.connect(self._complete_select)
-        sb.addWidget(self.done_btn)
+        # 「从鸟迹移除…」固定在最后, 前面加一条 1px 竖线(SEP 色);
+        # 竖线+按钮包成一个整组, FlowLayout 防孤行会把「隔离区…」一起带下来
+        self.rm_group = QWidget()
+        rm_lay = QHBoxLayout(self.rm_group)
+        rm_lay.setContentsMargins(0, 0, 0, 0)
+        rm_lay.setSpacing(8)
+        sep_wrap = QWidget()
+        sep_wrap.setFixedWidth(1)
+        sep_lay = QVBoxLayout(sep_wrap)
+        sep_lay.setContentsMargins(0, 0, 0, 0)
+        sep_lay.setSpacing(0)
+        sep_lay.addStretch(1)
+        sep_line = QFrame()
+        sep_line.setFixedSize(1, 18)
+        sep_line.setStyleSheet(f"background:{theme.SEP};border:none;")
+        sep_lay.addWidget(sep_line, 0, Qt.AlignHCenter)
+        sep_lay.addStretch(1)
+        rm_lay.addWidget(sep_wrap)
+        rm_lay.addWidget(self.rm_btn)
+        self.sel_row2_lay.addWidget(self.rm_group)
+        sb.addLayout(self.sel_row2_lay)
+
         self.sel_bar.setVisible(False)
         return self.sel_bar
 
@@ -1556,6 +1651,10 @@ class SelectBarMixin:
         self.lib.set_species_batch(ids, code)
         self.win.library_changed.emit()
         self._finish_batch_selection(True)
+        disp = sname(sp["cn"], sp["en"]) if sp else code
+        self._toast_done(t(
+            f"已把 {len(ids)} 张改为「{disp}」（选区已清除）",
+            f"Changed {len(ids)} photos to “{disp}” (selection cleared)"))
 
     def _top5_hit(self, ids: list[int], code: str) -> int:
         """所选照片里候选(top5)包含目标鸟种的张数(照鸟种页_top5_hit写法)。"""

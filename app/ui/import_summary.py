@@ -14,7 +14,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
+                               QHBoxLayout, QLabel, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from ..i18n import sname, t
 from ..media import cached_thumbnail, ensure_thumbnail
@@ -134,9 +135,31 @@ class ImportSummaryDialog(QDialog):
         lab.setStyleSheet(f"font-size:14px;font-weight:700;"
                           f"color:{theme.LABEL};background:transparent;")
         lay.addWidget(lab)
+        self.lifer_scroll = None
         if self.lifers:
+            # V03: 首见鸟种列表放进限高滚动区(最大 260px); 条数 ≤ 5 时
+            # 行高总计 ≤ 260, 不出现滚动条
+            host = QWidget()
+            hv = QVBoxLayout(host)
+            hv.setContentsMargins(0, 0, 0, 0)
+            hv.setSpacing(0)
+            row_hs = []
             for it in self.lifers:
-                lay.addWidget(self._lifer_row(it))
+                rw = self._lifer_row(it)
+                hv.addWidget(rw)
+                row_hs.append(max(1, rw.sizeHint().height()))
+            content_h = sum(row_hs) or 1
+            self.lifer_scroll = QScrollArea()
+            self.lifer_scroll.setWidgetResizable(True)
+            self.lifer_scroll.setFrameShape(QFrame.NoFrame)
+            self.lifer_scroll.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.lifer_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self.lifer_scroll.setWidget(host)
+            self.lifer_scroll.setMaximumHeight(260)
+            self.lifer_scroll.setFixedHeight(min(260, content_h))
+            lay.addWidget(self.lifer_scroll)
         else:
             empty = QLabel(t("这次没有新的生涯鸟种",
                              "No new life species this time"))
@@ -204,8 +227,15 @@ class ImportSummaryDialog(QDialog):
         # (EN 四个按钮更宽, 固定 520 会把底排挤紧); 最小宽度兜底保证
         # 底排按钮在两种语言下都不截断
         hint = self.layout().sizeHint()
-        self.resize(max(520, hint.width() + 8),
-                    max(440, hint.height() + 8))
+        new_h = max(440, hint.height() + 8)
+        # V03: 总高夹上限 可用屏幕高 − 80(首见鸟种多时靠列表滚动)
+        from PySide6.QtGui import QGuiApplication
+        scr = QGuiApplication.primaryScreen()
+        if scr is not None:
+            avail_h = scr.availableGeometry().height()
+            if avail_h > 0:
+                new_h = min(new_h, max(200, avail_h - 80))
+        self.resize(max(520, hint.width() + 8), new_h)
         self.setMinimumWidth(430)
 
     # ---------- 自动评星(建议星 / 一键采纳 / 批次状态) ----------
@@ -492,7 +522,8 @@ class ImportSummaryDialog(QDialog):
     def _lifer_row(self, it: dict) -> QFrame:
         row = QFrame()
         h = QHBoxLayout(row)
-        h.setContentsMargins(0, 4, 0, 4)
+        # V03: 上下各 2(缩略图 48 + 4 = 52px/行), 5 行合计 260 恰好不滚
+        h.setContentsMargins(0, 2, 0, 2)
         h.setSpacing(10)
         pic = QLabel()
         pm = self._thumb_pixmap(it["path"], it["file_hash"])

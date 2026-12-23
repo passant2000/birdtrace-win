@@ -379,8 +379,8 @@ settle(350)
 check(page._sel_state() == "completed" and not page._select_mode
       and page._selected == set(_pick),
       f"完成选择: 模式关闭 + 选区保留 N={len(page._selected)}")
-check(page.sel_count.text() == f"已选 {N} 张",
-      f"完成后计数仍准确 ({page.sel_count.text()})")
+check(page.sel_count.text() == f"已选 {N} 张 · 选区已保留",
+      f"完成后计数仍准确并标明选区已保留 ({page.sel_count.text()})")
 check(all((pid in page._selected) == it.selected
           for pid, it in page._grid_items.items()),
       "完成后已物化网格高亮与选区一致")
@@ -622,7 +622,7 @@ check(page_b._collapse_on() and _n_burst_items() == 2
       f"{len(page_b._order_ids)})")
 _cov2 = page_b._grid_items.get(_cover_pid)
 check(_cov2 is not None and _cov2.selected
-      and page_b.sel_count.text() == "已选 1 张",
+      and page_b.sel_count.text() == "已选 1 张 · 选区已保留",
       "折叠视图封面高亮+计数与保留选区一致")
 page_b.cancel_sel_btn.click()
 settle(450)

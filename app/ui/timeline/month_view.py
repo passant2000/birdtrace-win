@@ -527,8 +527,21 @@ class MonthViewMixin:
                 self.tree_nav.blockSignals(False)
                 return
 
+    def _sync_narrow_actions(self):
+        """B15/15.4: 窄窗口(最小窗口 860)把「连拍折叠」「批量分享卡…」
+        收进「工具」菜单, 页头保持 ≤2 行(≤120px); 宽窗口恢复头部按钮。"""
+        narrow = 0 < self.width() < 690
+        for name in ("burst_btn", "share_btn"):
+            b = getattr(self, name, None)
+            if b is not None:
+                try:
+                    b.setVisible(not narrow)
+                except RuntimeError:
+                    pass
+
     def showEvent(self, e):
         super().showEvent(e)
+        self._sync_narrow_actions()
         # 页面显示/切换到前台时布局才就绪: 校正列数(初次打开曾固定4列,
         # 须缩放窗口才触发——不依赖resize时序的兜底)
         QTimer.singleShot(0, self._on_relayout)
@@ -537,6 +550,7 @@ class MonthViewMixin:
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self._sync_narrow_actions()
         # 列数随窗口宽度自适应(曾固定为构建时算的列数, 放大不扩展):
         # 列数变化才防抖重建; force绕过数据签名门(纯resize没有数据变化)
         if not self.isVisible():

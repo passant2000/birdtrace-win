@@ -4,8 +4,10 @@
 ② 更多筛选弹出面板: 标签/作品集/识别把握三个下拉收进面板(仍是WP-Q记忆的
    那六个控件);
 ③ 活动筛选胶囊: 每个生效筛选一枚「当前值 ×」, 点×清除该项, 末尾「清除全部」;
-④ 多选工具条结构: 标记(主按钮)·改鸟种·分享卡·设置鸟点·加入作品集·过片·
-   更多▾(重新识别/写回XMP/把星级写回照片/识别视频帧)·隔离区·移除·完成;
+④ 多选工具条结构(R6 两行): 第 1 行=计数/隐藏项/全选/按日期/重新自动评星/
+   取消选择/结束选择(退出按钮靠右); 第 2 行=标记(主按钮)·改鸟种·分享卡·
+   设置鸟点·加入作品集·过片·更多▾(重新识别/写回XMP/把星级写回照片/
+   识别视频帧)·隔离区·从鸟迹移除(最后);
 ⑤ 写回入口三种情况: 开关没开→提示+「去设置」; 有选区→只写选区内有星级的;
    无选区→先确认再对全库;
 ⑥ 重新识别范围记忆: 上次选择的「识别范围」跨次记忆(prefs.reidentify);
@@ -262,25 +264,74 @@ def run(app, holder):
     check(not page._view_narrowed and len(page._visible_ids) == 4,
           "清除后口径恢复全库")
 
-    # ---------- [4] 多选工具条结构(TL6) ----------
-    print("[4] 多选工具条结构")
+    # ---------- [4] 多选工具条结构(TL6/R6 两行) ----------
+    print("[4] 多选工具条结构(R6 两行)")
+    from PySide6.QtWidgets import QPushButton
     page._toggle_select()
     app.processEvents()
     sb = page.sel_bar.layout()
-    acts_lay = None
-    last_widget = None
-    for i in range(sb.count()):
-        it = sb.itemAt(i)
-        if it.layout() is not None:
-            acts_lay = it.layout()
-        elif it.widget() is not None:
-            last_widget = it.widget()
-    order = [acts_lay.itemAt(i).widget() for i in range(acts_lay.count())]
+    r1 = getattr(page, "sel_row1_lay", None)
+    r2 = getattr(page, "sel_row2_lay", None)
+    check(r1 is not None and r2 is not None
+          and sb.count() == 2 and sb.itemAt(0).layout() is r1
+          and sb.itemAt(1).layout() is r2,
+          "工具条=两行 FlowLayout(第 1 行在上、第 2 行在下)")
+
+    def _flow_widgets(flow):
+        out = []
+        for i in range(flow.count()):
+            it = flow.itemAt(i)
+            w = it.widget() if it is not None else None
+            if w is None or w.isHidden():
+                continue
+            out.append(w)
+        return out
+
+    def _flat_buttons(flow):
+        out = []
+
+        def walk(w):
+            if isinstance(w, QPushButton):
+                out.append(w)
+                return
+            lay = w.layout()
+            if lay is None:
+                return
+            for j in range(lay.count()):
+                it = lay.itemAt(j)
+                if it is not None and it.widget() is not None:
+                    walk(it.widget())
+
+        for w in _flow_widgets(flow):
+            if w is page.sel_fill:
+                continue
+            walk(w)
+        return out
+
+    r1_ws = [w for w in _flow_widgets(r1) if w is not page.sel_fill]
+    want_r1 = [page.sel_count, page.all_btn, page.date_btn,
+               page.auto_rerate_btn, page.sel_exit_group]
+    check(r1_ws == want_r1,
+          f"第 1 行成员=计数·全选·按日期·重新自动评星·退出组 "
+          f"(得{[getattr(w, 'text', lambda: type(w).__name__)() for w in r1_ws]})")
+    r1_all = [r1.itemAt(i).widget() for i in range(r1.count())
+              if r1.itemAt(i).widget() is not None]
+    check(page.sel_hidden_lbl in r1_all,
+          "第 1 行包含隐藏项提示(无隐藏项时隐藏)")
+    r1_btns = [page.all_btn, page.date_btn, page.auto_rerate_btn,
+               page.cancel_sel_btn, page.done_btn]
+    check(_flat_buttons(r1) == r1_btns,
+          f"第 1 行按钮顺序=全选·按日期·重新自动评星·取消选择·结束选择 "
+          f"(得{[b.text() for b in _flat_buttons(r1)]})")
+    check(page.done_btn.text() == "结束选择" and page.cancel_sel_btn.text()
+          == "取消选择", f"退出按钮改名 (得{page.done_btn.text()!r}/"
+          f"{page.cancel_sel_btn.text()!r})")
+    order = _flat_buttons(r2)
     want = [page.mark_btn, page.species_btn, page.selshare_btn,
             page.spot_btn, page.col_btn, page.cull_sel_btn,
             page.more_btn, page.quar_btn, page.rm_btn]
     check(order == want,
-          f"动作区顺序=标记·改鸟种·分享卡·设置鸟点·加入作品集·过片·"
+          f"第 2 行动作顺序=标记·改鸟种·分享卡·设置鸟点·加入作品集·过片·"
           f"更多·隔离区·移除 (得{[w.text() for w in order]})")
     check(page.mark_btn.objectName() == "Primary", "「标记」为主按钮样式")
     check(not hasattr(page, "rere_btn"), "「重新识别」不再是独立主按钮")
@@ -293,11 +344,12 @@ def run(app, holder):
                      "", "★", "★★", "★★★", "★★★★", "★★★★★",
                      "清除星级 (0)"],
           "「标记」菜单内容沿用现状")
-    check(last_widget is not None and last_widget.text() == "完成",
-          "「完成」固定右端")
     check(page.species_btn.text() == "改鸟种…"
           and page.cull_sel_btn.text() == "过片…",
           "「改鸟种…」「过片…」按钮在位")
+    check(page.sel_exit_group is not None
+          and r1.itemAt(r1.count() - 1).widget() is page.sel_exit_group,
+          "退出按钮组在第 1 行最右")
     page._toggle_select()
     app.processEvents()
 

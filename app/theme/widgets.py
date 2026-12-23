@@ -644,6 +644,45 @@ def grid_tile_of(lib) -> int:
     return 132
 
 
+def grid_cols_for(width: int, tile: int, gap: int = 10, pad: int = 80,
+                  lo: int = 1) -> int:
+    """网格列数(K9, 规格 10.3/12): max(lo, (可用宽 − 边距) // (档位 + 间距))。
+
+    原来鸟种详情与作品集详情各写一份 max(3, ...), 最小窗口 860 宽时
+    3 列放不下→整页出横向滚动条(R10); 统一收在这里, 下限可调(默认 1)。
+    """
+    try:
+        return max(int(lo),
+                   (int(width) - int(pad)) // (max(1, int(tile)) + int(gap)))
+    except (TypeError, ValueError):
+        return int(lo)
+
+
+def make_form_row(label, field, *, label_width: int = 150,
+                  field_min: int = 260, field_max: int = 560) -> QHBoxLayout:
+    """表单行(K6, 规格 12): 标签列 150 定宽 + 字段 Expanding(最小 260 /
+    最大 560)。替代 setFixedWidth(520) 的定宽输入框(V01: 860 宽卡片内
+    不再被撑出横向滚动条); label 可为 str 或现成 QLabel。"""
+    row = QHBoxLayout()
+    if isinstance(label, str):
+        lab = QLabel(label)
+        lab.setObjectName("RowLabel")
+    else:
+        lab = label
+    if label_width:
+        lab.setFixedWidth(label_width)
+    if field is not None and hasattr(field, "setMinimumWidth"):
+        if field_min:
+            field.setMinimumWidth(field_min)
+        if field_max:
+            field.setMaximumWidth(field_max)
+    row.addWidget(lab)
+    if field is not None:
+        row.addWidget(field, 1)
+    row.addStretch(1)
+    return row
+
+
 def make_grid_tier_control(lib, on_change):
     """档位切换控件(小/中/大/特大): 写库持久化+回调刷新所在页面。
     注意setCurrent不发changed(SegmentedControl既有坑), 初值手动对齐。"""
@@ -1030,21 +1069,41 @@ class AdaptiveGrid(QLayout):
                      self._item_h() + m.top() + m.bottom())
 
 
+class _FlowFillWidget(QWidget):
+    """FlowLayout.add_fill_remainder() 的透明占位控件(R6): 自然宽 0、
+    高 1, 实际宽度在 FlowLayout._do_layout 里按本行剩余宽度动态分配。"""
+
+    def sizeHint(self):
+        return QSize(0, 1)
+
+    def minimumSizeHint(self):
+        return QSize(0, 1)
+
+
 class FlowLayout(QLayout):
     """流式布局: 子项按宽度自动换行(鸟种胶囊/标签云用)。
     Qt经典FlowLayout样例的PySide移植, 精简为只管item几何。
 
     compact_hint=True(可换行工具条用): sizeHint 按"排成一行"报宽。放进
     QHBoxLayout 时先拿到单行宽度(与普通按钮行无异), 窗口不够宽才被压窄、
-    自动折行; 默认False保持旧行为(sizeHint=minimumSize, 胶囊云贴左)。"""
+    自动折行; 默认False保持旧行为(sizeHint=minimumSize, 胶囊云贴左)。
+
+    两个默认关闭的可选项(规格 5.6 R6; 胶囊云等其它使用处不变):
+    · add_fill_remainder(): 加一个占满本行剩余宽度的透明占位项——它把
+      后面的项推到本行最右; 后面项放不下时占位宽 0、照常整体折行;
+    · avoid_orphan_last=True: 排完后若最后一行只剩 1 项, 把倒数第二项
+      一起带到最后一行(防「从鸟迹移除…」孤行)。"""
 
     def __init__(self, parent=None, margin=0, spacing=8,
-                 compact_hint: bool = False):
+                 compact_hint: bool = False,
+                 avoid_orphan_last: bool = False):
         super().__init__(parent)
         self.setContentsMargins(margin, margin, margin, margin)
         self._spacing = spacing
         self._items: list = []
         self._compact_hint = compact_hint
+        self._avoid_orphan_last = bool(avoid_orphan_last)
+        self._fill_widgets: list = []
 
     def addItem(self, item):
         self._items.append(item)
@@ -1062,6 +1121,31 @@ class FlowLayout(QLayout):
         from PySide6.QtWidgets import QSpacerItem
         self.addItem(QSpacerItem(0, 0))   # 流式布局里占位无宽, 兼容QBox风格调用
 
+    def add_fill_remainder(self, object_name: str = "FlowFillRemainder"):
+        """加一个占满本行剩余宽度的透明占位项(默认不调用=旧行为)。"""
+        w = _FlowFillWidget()
+        w.setObjectName(object_name)
+        w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        w.setFixedHeight(1)
+        self._fill_widgets.append(w)
+        self.addWidget(w)
+        return w
+
+    def _is_fill(self, w) -> bool:
+        return w is not None and any(w is x for x in self._fill_widgets)
+
+    def _active(self):
+        """可见/参与排版的项: 跳过空项(hidden 控件/空 stretch), 保留占位项。"""
+        out = []
+        for it in self._items:
+            w = it.widget() if hasattr(it, "widget") else None
+            is_fill = self._is_fill(w)
+            if not is_fill and it.isEmpty():
+                continue
+            out.append((it, w, is_fill))
+        return out
+
     def expandingDirections(self):
         return Qt.Orientations(Qt.Horizontal)
 
@@ -1078,19 +1162,25 @@ class FlowLayout(QLayout):
     def sizeHint(self):
         if self._compact_hint:
             w = h = 0
-            for it in self._items:
+            n = 0
+            for it, _w, is_fill in self._active():
+                if is_fill:
+                    continue
                 s = it.sizeHint()
                 w += s.width()
                 h = max(h, s.height())
+                n += 1
             m = self.contentsMargins()
-            return QSize(w + max(0, len(self._items) - 1) * self._spacing
+            return QSize(w + max(0, n - 1) * self._spacing
                          + m.left() + m.right(),
                          h + m.top() + m.bottom())
         return self.minimumSize()
 
     def minimumSize(self):
         size = QSize()
-        for it in self._items:
+        for it, _w, is_fill in self._active():
+            if is_fill:
+                continue
             size = size.expandedTo(it.minimumSize())
         m = self.contentsMargins()
         size += QSize(m.left() + m.right(), m.top() + m.bottom())
@@ -1098,22 +1188,74 @@ class FlowLayout(QLayout):
 
     def _do_layout(self, rect, test_only):
         m = self.contentsMargins()
-        x, y = rect.x() + m.left(), rect.y() + m.top()
+        x0 = rect.x() + m.left()
+        x, y = x0, rect.y() + m.top()
         line_h = 0
         # 右边界取"不含"的那一列(rect.x()+width)。Qt 样例用的是 rect.right()
         # =最右一列, 恰好排满时最后一项会被判成超宽而折行(差 1px)
         right = rect.x() + rect.width() - m.right()
-        for it in self._items:
+        active = self._active()
+        spacing = self._spacing
+
+        # avoid_orphan_last: 先贪心模拟, 末行只剩 1 项时强制在倒数第二项前换行
+        force_break_idx = None
+        if self._avoid_orphan_last:
+            nonfill = [k for k, (_it, _w, f) in enumerate(active) if not f]
+            if len(nonfill) >= 2:
+                avail = right - x0
+                lines: list[list[int]] = []
+                cur: list[int] = []
+                cur_w = 0
+                for k in nonfill:
+                    hw = active[k][0].sizeHint().width()
+                    add = hw if not cur else hw + spacing
+                    if cur and cur_w + add > avail:
+                        lines.append(cur)
+                        cur, cur_w = [k], hw
+                    else:
+                        cur.append(k)
+                        cur_w += add
+                if cur:
+                    lines.append(cur)
+                if len(lines) >= 2 and len(lines[-1]) == 1:
+                    pos = nonfill.index(lines[-1][0])
+                    if pos > 0:
+                        force_break_idx = nonfill[pos - 1]
+
+        for idx, (it, _wgt, is_fill) in enumerate(active):
+            if is_fill:
+                # 占位项: 后续项能整体留在本行时占满剩余宽(把后续项推右);
+                # 放不下时宽 0、不消耗间距, 后续项照常折行
+                tail = 0
+                cnt = 0
+                for j in range(idx + 1, len(active)):
+                    if active[j][2]:
+                        continue
+                    hw = active[j][0].sizeHint().width()
+                    tail += hw if cnt == 0 else hw + spacing
+                    cnt += 1
+                fw, new_x = 0, x
+                if cnt and line_h > 0 and x + tail <= right:
+                    fw = max(0, right - tail - x)
+                    new_x = right - tail
+                if not test_only:
+                    it.setGeometry(QRect(QPoint(x, y), QSize(fw, 1)))
+                x = new_x
+                continue
             hint = it.sizeHint()
-            nx = x + hint.width() + self._spacing
-            if nx - self._spacing > right and line_h > 0:
-                x = rect.x() + m.left()
-                y = y + line_h + self._spacing
-                nx = x + hint.width() + self._spacing
+            if force_break_idx is not None and idx == force_break_idx \
+                    and line_h > 0:
+                x = x0
+                y += line_h + spacing
+                line_h = 0
+            nx = x + hint.width() + spacing
+            if nx - spacing > right and line_h > 0:
+                x = x0
+                y = y + line_h + spacing
+                nx = x + hint.width() + spacing
                 line_h = 0
             if not test_only:
                 it.setGeometry(QRect(QPoint(x, y), hint))
             x = nx
             line_h = max(line_h, hint.height())
-        m2 = self.contentsMargins()
-        return y + line_h + m2.bottom() - rect.y()
+        return y + line_h + m.bottom() - rect.y()
