@@ -70,7 +70,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "theme": ("切换深浅主题", "Toggle theme"),                        # i18n:ok
     "lang": ("切换语言", "Switch language"),                          # i18n:ok
     "search": ("搜索鸟种 / 拼音 / 英文名",
-               "Search species / pinyin / English"),                 # i18n:ok
+               "Search species / pinyin"),                           # i18n:ok
     "firstLast": ("首见 / 最近", "First / Last"),                    # i18n:ok
     "region": ("地区", "Region"),                                    # i18n:ok
     "sciName": ("学名", "Scientific name"),                          # i18n:ok
@@ -92,7 +92,8 @@ LABELS: dict[str, tuple[str, str]] = {
     "nextSp": ("下一鸟种", "Next"),                                   # i18n:ok
     "byDay": ("按日查看", "By day"),                                  # i18n:ok
     "newLifer": ("新", "New"),                                       # i18n:ok
-    "photosYear": ("照片", "Photos"),                                # i18n:ok
+    # WS-17: 年度回顾统计用词与首页/年鉴一致——「照片」→「作品」
+    "photosYear": ("作品", "Works"),                                 # i18n:ok
     "newSpecies": ("新种", "New species"),                            # i18n:ok
     "shootDays": ("拍摄天数", "Shooting days"),                       # i18n:ok
     "provincesVisited": ("去过的地区", "Places visited"),              # i18n:ok
@@ -107,10 +108,28 @@ LABELS: dict[str, tuple[str, str]] = {
     "credit": ("署名", "Credit"),                                    # i18n:ok
     "usage": ("使用条款", "Usage terms"),                             # i18n:ok
     "notFound": ("页面不存在", "Page not found"),                     # i18n:ok
+    # 验收修正: 灯箱对话框的 aria-label 随站点语言
+    "lightbox": ("灯箱", "Lightbox"),                                # i18n:ok
     "backHome": ("回首页", "Back to home"),                           # i18n:ok
     "emptySpecies": ("还没有已识别的鸟种。",
                      "No identified species yet."),                   # i18n:ok
     "emptySearch": ("没有匹配的鸟种。", "No matching species."),      # i18n:ok
+    # WS-3(W-B3): 无结果空态带查询词与两个清除按钮
+    "emptySearchFmt": ("没有符合「{q}」的鸟种。",
+                       "No species matching “{q}”."),                 # i18n:ok
+    # 验收修正: 仅筛选(无搜索词)无结果的文案, 空引号「」不出现
+    "emptyFilters": ("没有符合当前筛选的鸟种。",
+                     "No species match the current filters."),        # i18n:ok
+    "clearSearch": ("清除搜索", "Clear search"),                     # i18n:ok
+    "clearFilters": ("清除全部筛选", "Clear all filters"),            # i18n:ok
+    "clearFilter": ("清除筛选", "Clear filters"),                    # i18n:ok
+    "fCategory": ("类别", "Category"),                               # i18n:ok
+    # WS-14(W-S1/S2): 脚本渲染页的渲染前中性占位与 noscript 说明
+    "loading": ("加载中…", "Loading…"),                              # i18n:ok
+    "needJs": ("此页内容需要启用 JavaScript 才能显示。",
+               "Enable JavaScript to see this page's content."),     # i18n:ok
+    # WS-12(W-V10): 地区页没有任何省市信息时的说明
+    "noProvinces": ("照片没有省市信息", "No province info in photos"),  # i18n:ok
     "emptyMonths": ("还没有照片。", "No photos yet."),                # i18n:ok
     "emptyYear": ("这一年还没有记录。", "No records this year."),     # i18n:ok
     "emptyCollection": ("作品集不存在。", "Collection not found."),   # i18n:ok
@@ -417,6 +436,28 @@ def _region_rows(data: dict, L: dict, lang: str = "zh") -> str:
 
 
 # ---------------- 时间轴(构建期: 年→月→日) ----------------
+def _wall_diverse(photos: list) -> list:
+    """WS-4(J7/W-V4): 月墙展示顺序——「每种先取一张, 再按现有顺序补
+    第二张」。输入是 db.site_data 已排好的候选表(档位→美学降序, 且已按
+    连拍组去重): 本函数只做「按鸟种轮转」的重排, 不重算评分/标记/去重,
+    也不增删任何照片——同一批 12 张, 只是展示顺序变成每种至少一张在前,
+    单种连拍不再霸占墙头。纯函数, 可独立测试。"""
+    by_code: dict[str, list] = {}
+    codes: list[str] = []
+    for p in photos:
+        c = p.get("code") or ""
+        if c not in by_code:
+            by_code[c] = []
+            codes.append(c)
+        by_code[c].append(p)
+    out: list = []
+    for i in range(len(photos)):
+        for c in codes:
+            if len(by_code[c]) > i:
+                out.append(by_code[c][i])
+    return out
+
+
 def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
     Lz, Le = L["zh"], L["en"]
     Lf = L[lang]
@@ -477,7 +518,8 @@ def _timeline_html(data: dict, L: dict, lang: str = "zh") -> str:
                 msp_html = (f'<div class="msp">'
                             f'{_bi(_e(msp_zh), _e(msp_en))}</div>')
             wall = []
-            for p in (m.get("photos") or [])[:12]:
+            # WS-4: 月墙只改展示顺序(每种先一张再补位), 候选集合不变
+            for p in _wall_diverse(list(m.get("photos") or []))[:12]:
                 p_cn = p.get("cn") or ""
                 p_en = ((pbh.get(p["h"]) or {}).get("en")
                         or sp_en.get(p.get("code") or "") or p_cn)
@@ -779,10 +821,14 @@ def _featured_works_html(featured: list, L: dict, pbh: dict | None = None,
 
 
 def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
+    # WS-7(W-V11): 简介留空时给一句默认介绍(可被 data-i18n 切换),
+    # 不再只剩站名与「还没有照片」的结论性空态。
     bio = (about.get("bio") or "").strip()
-    bio_html = "".join(f"<p>{_e(x)}</p>"
-                       for x in bio.splitlines() if x.strip()) \
-        if bio else ""
+    if bio:
+        bio_html = "".join(f"<p>{_e(x)}</p>"
+                           for x in bio.splitlines() if x.strip())
+    else:
+        bio_html = (f'<p data-i18n="description">{_e(L["description"])}</p>')
     head = f'<h3 class="ab-name">{_e(site_title)}</h3>'
     gear = about.get("gear") or {}
     cols = []
@@ -796,22 +842,24 @@ def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
             f'<span class="gtrack"><i style="width:'
             f'{max(4, round(r["n"] / mx * 100))}%"></i></span>'
             f'<span class="gn">{r["n"]}</span></div>' for r in rows[:8])
-        cols.append(f'<div class="gcol"><div class="ct" data-i18n="{lab_key}">'
-                    f'{_e(L[lab_key])}</div>{bars}</div>')
-    gear_html = (f'<div class="ab-sec"><div class="ct" data-i18n="gear">'
-                 f'{_e(L["gear"])}</div>'
+        cols.append(f'<div class="gcol"><h3 class="sect" data-i18n="{lab_key}">'
+                    f'{_e(L[lab_key])}</h3>{bars}</div>')
+    gear_html = (f'<div class="ab-sec"><h3 class="sect" data-i18n="gear">'
+                 f'{_e(L["gear"])}</h3>'
                  f'<div class="gcols">{"".join(cols)}</div></div>'
                  if cols else "")
     hrs = about.get("hours") or []
     if any(hrs):
         mx = max(hrs) or 1
+        # WS-8: 非零柱顶标数值(data-v; 手机无悬停)
         bars = "".join(
-            f'<i style="height:{max(3, round(v / mx * 78))}px" '
+            f'<i style="height:{max(3, round(v / mx * 78))}px"'
+            f'{" data-v=" + json.dumps(v) if v else ""} '
             f'title="{i}h {v}"></i>' for i, v in enumerate(hrs))  # i18n:ok
         ruler = "".join(f"<span>{h}</span>" if h % 3 == 0 else "<span></span>"
                         for h in range(24))
-        hours_html = (f'<div class="ab-sec"><div class="ct" '
-                      f'data-i18n="hours">{_e(L["hours"])}</div>'
+        hours_html = (f'<div class="ab-sec"><h3 class="sect" '
+                      f'data-i18n="hours">{_e(L["hours"])}</h3>'
                       f'<div class="hbars">{bars}</div>'
                       f'<div class="hruler">{ruler}</div></div>')
     else:
@@ -826,12 +874,9 @@ def _about_html(about: dict, creator: str, site_title: str, L: dict) -> str:
         if v:
             rows.append(f'<div class="cprow"><span data-i18n="{lab}">'
                         f'{_e(L[lab])}</span><b>{_e(v)}</b></div>')
-    cp_html = (f'<div class="ab-sec cp"><div class="ct" '
-               f'data-i18n="copyright">{_e(L["copyright"])}</div>'
+    cp_html = (f'<div class="ab-sec cp"><h3 class="sect" '
+               f'data-i18n="copyright">{_e(L["copyright"])}</h3>'
                f'{"".join(rows)}</div>' if rows else "")
-    if not (bio_html or gear_html or hours_html or cp_html):
-        return (f'{head}<div class="empty" data-i18n="emptyMonths">'
-                f'{_e(L["emptyMonths"])}</div>')
     return (f'{head}{bio_html}{gear_html}{hours_html}{cp_html}')
 
 
@@ -856,6 +901,13 @@ _TAB_ICONS = {
 }
 
 
+# WS-16(W-A2): 主题按钮用内联 SVG 月亮(初值; 运行期由 app.js 在
+# 月亮/太阳之间切换 innerHTML), 不再用不同字体形状不稳的「☾」字符
+_THEME_MOON_SVG = ('<svg viewBox="0 0 24 24" aria-hidden="true">'
+                   '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4'
+                   'a8.5 8.5 0 1 0 10.5 10.5z"/></svg>')
+
+
 def _nav_html(on: str, L: dict, lang: str = "zh") -> str:
     items = [("gallery", "gallery.html"), ("timeline", "timeline.html"),
              ("regions", "regions.html"), ("life", "life.html"),
@@ -870,7 +922,7 @@ def _nav_html(on: str, L: dict, lang: str = "zh") -> str:
             f'<button id="lang" class="icon" title="{_e(L["lang"])}" '
             f'aria-label="{_e(L["lang"])}">{lang_btn}</button>'
             f'<button id="theme" class="icon" title="{_e(L["theme"])}" '
-            f'aria-label="{_e(L["theme"])}">☾</button></header>')
+            f'aria-label="{_e(L["theme"])}">{_THEME_MOON_SVG}</button></header>')
 
 
 def _tabbar_html(on: str, L: dict) -> str:
@@ -1737,9 +1789,20 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
     dest = Path(dest)
     img_dir = dest / "images"
     img_dir.mkdir(parents=True, exist_ok=True)
-    # 年度页小地图(构建期预渲染 SVG 字符串, JS 切年份注入)
+    # 年度页小地图(构建期预渲染 SVG 字符串, JS 切年份注入)。
+    # 验收修正(WS-12 同规则): 该年份没有任何省市数据(provinces 行均无省
+    # 映射, 如国家级 region "CN")时不渲染——全白中国地图像没加载出来;
+    # 置空后由 app.js 渲染「照片没有省市信息」说明。有省映射照旧出图。
+    try:
+        from .china_geo import region_province_name as _yrpn
+        _yrid_name = _yrpn()
+    except Exception:
+        _yrid_name = {}
     for y in data.get("years") or []:
-        y["map"] = _map_svg(y.get("provinces") or [])
+        has_prov = (any(_yrid_name.get(p.get("region"))
+                        for p in y.get("provinces") or [])
+                    if _yrid_name else bool(y.get("provinces")))
+        y["map"] = _map_svg(y.get("provinces") or []) if has_prov else ""
 
     # ---- 站点设置(Step5 才有设置界面; get_setting 空默认即可用) ----
     # 留空/非法时用中性占位，不再回退到维护者站点；canonical/OG/sitemap/
@@ -1972,6 +2035,16 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
 
     pages = {}
 
+    # WS-14(W-S1/S2): 脚本渲染的四个页面(图鉴/详情/年度/作品集)渲染前
+    # 只给中性「加载中」占位 + noscript 说明——不再预置「这一年还没有
+    # 记录。」之类结论性空态(慢网/爬虫/脚本禁用时不再闪现错误信息)。
+    # 脚本被禁用时「加载中」有误导(什么都不会加载了), 用 noscript 样式
+    # 把它藏掉, 只留一句说明。
+    pending = (
+        f'<div class="empty js-only">{_bi(_e(L["zh"]["loading"]), _e(L["en"]["loading"]))}</div>'
+        '<noscript><style>.js-only{display:none}</style><div class="empty">'
+        f'{_bi(_e(L["zh"]["needJs"]), _e(L["en"]["needJs"]))}</div></noscript>')
+
     def page(name: str, on: str, body: str, title: str, desc: str,
              og: str | None = None):
         pk = name[:-5] if name.endswith(".html") else name
@@ -2021,6 +2094,7 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
 
     # ---- 图鉴(JS 渲染筛选; 胶囊行构建期出壳) ----
     gal_body = _render_body("gallery.html", {
+        "__PENDING__": pending,
         "__L_GALLERY__": _e(Lf["gallery"]),
         "__EY_GALLERY__": _e(Lf["eyGallery"]),
         "__COUNT__": _bi(f'{n_species} {_e(Lz["species"])}',
@@ -2035,7 +2109,7 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
          f"{Lf['gallery']} · BirdTrace", Lf["description"])
 
     page("species.html", "gallery",
-         _render_body("species.html"),
+         _render_body("species.html", {"__PENDING__": pending}),
          f"{Lf['gallery']} · BirdTrace", Lf["description"])
 
     # ---- 时间轴(构建期: 年→月→日) ----
@@ -2051,11 +2125,25 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
          f"{Lf['timeline']} · BirdTrace", Lf["description"])
 
     # ---- 地区(构建期) ----
+    # WS-12(W-V10): 照片没有任何省市信息时不渲染地图(全白中国地图像
+    # 未加载), 改为一句说明 + 保留地区列表。
+    try:
+        from .china_geo import region_province_name as _rpn
+        rid_name = _rpn()
+        has_prov = any(rid_name.get(r.get("region"))
+                       for r in data.get("regions") or [])
+    except Exception:
+        has_prov = bool(data.get("regions"))
+    if has_prov:
+        map_block = f'<div class="mapbox">{_map_svg(data["regions"], L, lang)}</div>'
+    else:
+        map_block = (f'<div class="empty" data-i18n="noProvinces">'
+                     f'{_e(Lf["noProvinces"])}</div>')
     rgn_body = _render_body("regions.html", {
         "__L_REGIONS__": _e(Lf["regions"]),
         "__EY_REGIONS__": _e(Lf["eyRegions"]),
         "__PRIVACY__": _e(Lf["privacy"]),
-        "__MAP_SVG__": _map_svg(data["regions"], L, lang),
+        "__MAP_BLOCK__": map_block,
         "__REGION_ROWS__": _region_rows(data, L, lang),
         "__L_PRIVACY_NOTE__": _e(Lf["privacyNote"]),
     })
@@ -2066,19 +2154,19 @@ def _build_site_into(lib, dest: Path, progress=None, cancel_check=None, *,
     ychips = "".join(f'<a class="chip" href="year.html?y={_e(_url_part(y["y"]))}">'
                      f'{_e(y["y"])}</a>' for y in data.get("years") or [])
     yb_body = _render_body("year.html", {
+        "__PENDING__": pending,
         "__L_YEAR__": _e(Lf["year"]),
         "__EY_YEAR__": _e(Lf["eyYear"]),
         "__YCHIPS__": ychips,
-        "__L_EMPTYYEAR__": _e(Lf["emptyYear"]),
     })
     page("year.html", "year", yb_body,
          f"{Lf['year']} · BirdTrace", Lf["description"])
 
     # ---- 作品集(JS 按 ?c= 切换) ----
     col_body = _render_body("collection.html", {
+        "__PENDING__": pending,
         "__L_COLLECTION__": _e(Lf["collection"]),
         "__EY_COLLECTION__": _e(Lf["eyCollection"]),
-        "__L_EMPTYCOLLECTION__": _e(Lf["emptyCollection"]),
     })
     page("collection.html", "", col_body,
          f"{Lf['collection']} · BirdTrace", Lf["description"])

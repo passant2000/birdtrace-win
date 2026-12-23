@@ -5,8 +5,11 @@
 *{box-sizing:border-box;margin:0;padding:0}
 
 :root{
-  --bg:#F7F8FA; --card:#FFFFFF; --ink:#20252B; --ink2:#68727D; --ink3:#929BA5;
-  --line:#E7EBEF; --accent:#527C70; --chip:#EEF2F0; --mapbg:#EDF2F5;
+  /* WS-6(W-V1): --ink3 只留给装饰性眉题与坐标刻度, 浅色调到白底 3.7:1;
+     信息性次要文字一律 --ink2(浅 4.9:1, 深色 ≥7:1) */
+  --bg:#F7F8FA; --card:#FFFFFF; --ink:#20252B; --ink2:#68727D; --ink3:#7A8590;
+  --line:#E7EBEF; --accent:#527C70; --accent-ink:#4C7163;
+  --chip:#EEF2F0; --mapbg:#EDF2F5;
   --hiprov:#E2EFE8; --provline:#C9D4DC;
   --navbg:rgba(247,248,250,.66); --navline:rgba(32,37,43,.06);
   --shadow:0 1px 2px rgba(16,24,32,.04);
@@ -24,7 +27,8 @@
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     --bg:#111820; --card:#1B2630; --ink:#F3F5F7; --ink2:#A6B0BA;
-    --ink3:#77838F; --line:#303C47; --accent:#83B5A2; --chip:#26352F;
+    --ink3:#77838F; --line:#303C47; --accent:#83B5A2; --accent-ink:#83B5A2;
+    --chip:#26352F;
     --mapbg:#202C36; --hiprov:#26352F; --provline:#2E3C48;
     --navbg:rgba(17,24,32,.62); --navline:rgba(255,255,255,.06);
     --shadow:0 1px 2px rgba(0,0,0,.25);
@@ -34,7 +38,8 @@
 }
 :root[data-theme="dark"]{
   --bg:#111820; --card:#1B2630; --ink:#F3F5F7; --ink2:#A6B0BA;
-  --ink3:#77838F; --line:#303C47; --accent:#83B5A2; --chip:#26352F;
+  --ink3:#77838F; --line:#303C47; --accent:#83B5A2; --accent-ink:#83B5A2;
+  --chip:#26352F;
   --mapbg:#202C36; --hiprov:#26352F; --provline:#2E3C48;
   --navbg:rgba(17,24,32,.62); --navline:rgba(255,255,255,.06);
   --shadow:0 1px 2px rgba(0,0,0,.25);
@@ -75,6 +80,10 @@ html[lang="en"] .en[data-i18n]{display:none}
 .nav .icon{min-width:40px;height:40px;border-radius:var(--r-pill);display:grid;
   place-items:center;color:var(--ink2);font-size:15px;padding:0 var(--s2)}
 .nav .icon:hover{background:var(--chip);color:var(--ink)}
+/* WS-16(W-A2): 主题按钮改内联 SVG(不依赖字体的字符图形) */
+.nav .icon svg{width:18px;height:18px;display:block;fill:none;
+  stroke:currentColor;stroke-width:1.6;stroke-linecap:round;
+  stroke-linejoin:round}
 
 /* ---------- 手机底部标签栏(规格§六.2) ---------- */
 .tabbar{display:none}
@@ -103,7 +112,10 @@ html[lang="en"] .en[data-i18n]{display:none}
 .hero .credit{position:absolute;right:var(--s7);bottom:34px;z-index:1;
   color:rgba(255,255,255,.6);font-size:var(--f-xs);letter-spacing:.1em}
 .hero .scroll{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);
-  z-index:1;color:rgba(255,255,255,.7);font-size:var(--f-l)}
+  z-index:1;color:rgba(255,255,255,.7)}
+.hero .scroll svg{width:26px;height:26px;display:block;fill:none;
+  stroke:currentColor;stroke-width:1.6;stroke-linecap:round;
+  stroke-linejoin:round}
 
 /* ---------- 区块 ---------- */
 .wrap{max-width:1440px;margin:0 auto;padding:0 var(--s7)}
@@ -114,17 +126,22 @@ section.block{padding:var(--s8) 0 var(--s1)}
 .head .en{font-size:var(--f-xs);color:var(--ink3);letter-spacing:.18em;
   margin-top:var(--s2);text-transform:uppercase}
 .head .count{font-size:var(--f-s);color:var(--ink2);letter-spacing:.06em}
-.head .more{font-size:var(--f-s);color:var(--accent);letter-spacing:.04em}
+.head .more{font-size:var(--f-s);color:var(--accent-ink);letter-spacing:.04em}
 .head .chips{margin-top:0}
 
 /* ---------- 胶囊 / 搜索 ---------- */
 .chips{display:flex;gap:var(--s2);margin-top:26px;flex-wrap:wrap;align-items:center}
+/* WS-3(W-V3): 筛选组标签(地区/年份/类别/标签·作品集), 信息性文字用 --ink2 */
+.chips .flab{font-size:var(--f-xs);color:var(--ink2);letter-spacing:.06em;
+  margin-right:2px}
+/* WS-3: 计数旁的「清除筛选」 */
+.head .chip.cfilt{margin-left:var(--s2);margin-top:0}
 .chip{height:var(--tap);padding:0 var(--s4);border-radius:var(--r-pill);
   border:1px solid var(--line);background:var(--card);color:var(--ink2);
   font-size:var(--f-s);display:inline-flex;align-items:center;
   letter-spacing:.04em}
 .chip:hover{border-color:var(--accent);color:var(--accent)}
-.chip.on{background:var(--chip);border-color:var(--accent);color:var(--accent);
+.chip.on{background:var(--chip);border-color:var(--accent);color:var(--accent-ink);
   font-weight:600}
 select.chip{padding-right:var(--s3)}
 .search{margin-left:auto;height:var(--tap);width:230px;border-radius:var(--r-pill);
@@ -135,6 +152,16 @@ select.chip{padding-right:var(--s3)}
 /* ---------- 卡片网格 ---------- */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));
   gap:22px 20px;margin-top:26px}
+/* WS-1(W-B1): 作品集网格独立类——等宽轨道, 项 min-width:0, 图片按原比例;
+   手机固定两列。原 .grid 项的 min-content(256px 缩略图)会把轨道与页面
+   撑破, 这里全部收进轨道宽度。 */
+.cgrid{grid-template-columns:repeat(auto-fill,minmax(212px,1fr))}
+.cgrid > .ph{min-width:0;width:auto}
+.cgrid > .ph img{width:100%;height:auto}
+/* WS-3(W-B3): 空态在网格里横跨全部轨道(否则被最窄的一列挤在左下) */
+.grid .empty{grid-column:1/-1}
+.empty .acts{display:flex;gap:var(--s2);justify-content:center;
+  flex-wrap:wrap;margin-top:var(--s3)}
 .card{background:var(--card);border-radius:var(--r-m);overflow:hidden;
   border:1px solid var(--line);box-shadow:var(--shadow);
   transition:transform .18s ease,border-color .18s ease}
@@ -152,7 +179,7 @@ select.chip{padding-right:var(--s3)}
 .lfrow .lph.nophoto::after{font-size:18px}
 .card .cap{padding:var(--s3) var(--s3) var(--s3)}
 .card .cn{font-size:var(--f-b);font-weight:700}
-.card .en{font-size:var(--f-xs);color:var(--ink3);margin-top:3px}
+.card .en{font-size:var(--f-xs);color:var(--ink2);margin-top:3px}
 .card .n{font-size:var(--f-xs);color:var(--ink2);margin-top:7px;letter-spacing:.04em}
 
 /* ---------- 详情 ---------- */
@@ -161,7 +188,9 @@ select.chip{padding-right:var(--s3)}
 .crumb .pn{display:flex;gap:var(--s3)}
 .detail{display:grid;grid-template-columns:1.22fr 1fr;gap:44px;
   padding:18px 0 0;align-items:start}
-.detail .big{border-radius:var(--r-l);overflow:hidden;background:var(--chip)}
+/* WS-11(W-V9): 大图限高完整显示, 作品网格紧随其后, 消除右栏大留白 */
+.detail .big{border-radius:var(--r-l);overflow:hidden;background:var(--chip);
+  max-height:min(78vh,900px)}
 .detail .big img{width:100%;height:100%;object-fit:contain;cursor:zoom-in}
 .detail h3{font-size:var(--f-2xl);letter-spacing:.02em}
 .detail .en2{font-size:var(--f-s);color:var(--ink2);margin-top:7px;letter-spacing:.05em}
@@ -176,21 +205,32 @@ select.chip{padding-right:var(--s3)}
 .mrow b{color:var(--ink);font-weight:600;text-align:right}
 .mrow b i{font-style:italic}
 .mchart{margin-top:24px}
-.mchart .ct{font-size:var(--f-xs);color:var(--ink3);letter-spacing:.14em}
+.mchart .ct{font-size:var(--f-xs);color:var(--ink2);letter-spacing:.14em}
 .mbars{display:flex;align-items:flex-end;gap:5px;height:78px;margin-top:10px}
 .mbars i{flex:1;background:var(--accent);border-radius:2px 2px 0 0;opacity:.88;
-  min-height:3px}
+  min-height:3px;position:relative}
 .mbars i.z{opacity:.16}
+/* WS-8(W-V6): 非零柱顶标数值(手机无悬停) */
+.mbars i[data-v]::after,.ybars i[data-v]::after,.hbars i[data-v]::after{
+  content:attr(data-v);position:absolute;bottom:calc(100% + 2px);
+  left:50%;transform:translateX(-50%);font-size:10px;line-height:1;
+  color:var(--ink2)}
+/* 双系列: 两根柱的数值上下错开一行, 避免横向相撞 */
+.ybars i.a[data-v]::after{bottom:calc(100% + 2px)}
+.ybars i.d[data-v]::after{bottom:calc(100% + 13px)}
 .mruler{display:flex;gap:5px;margin-top:6px}
 .mruler span{flex:1;text-align:center;font-size:var(--f-xs);color:var(--ink3)}
 .rel{margin-top:28px}
-.rel .ct{font-size:var(--f-xs);color:var(--ink3);letter-spacing:.14em}
+/* WS-7(W-V2): 区块标题统一(衬线 20px, 手机 18px; 可配 12px 眉题) */
+.sect{font-family:var(--serif);font-size:20px;font-weight:700;
+  line-height:1.3;margin-top:var(--s1)}
+.rel .sect{margin-bottom:var(--s2)}
 .rel .grid{margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
 .rel .grid .ph{aspect-ratio:1/1;border-radius:var(--r-m);overflow:hidden;
   background:var(--chip);cursor:zoom-in;position:relative}
 .rel .grid .ph img{width:100%;height:100%;object-fit:cover}
 #more{display:block;margin:var(--s4) auto;height:var(--tap);padding:0 var(--s5);
-  border-radius:var(--r-pill);border:1px solid var(--line);color:var(--accent);
+  border-radius:var(--r-pill);border:1px solid var(--line);color:var(--accent-ink);
   font-size:var(--f-s)}
 #more:hover{border-color:var(--accent)}
 
@@ -202,8 +242,9 @@ select.chip{padding-right:var(--s3)}
   padding:22px 0;border-top:1px solid var(--line)}
 .mgroup .mlab{font-family:var(--serif);font-size:26px}
 .mgroup .mlab > .msub{display:block;font-size:var(--f-xs);color:var(--ink3);letter-spacing:.16em;margin-top:4px}
-.mgroup .mlab em{font-style:normal;font-size:var(--f-xs);color:var(--ink3);
-  display:block;margin-top:6px;letter-spacing:.04em}
+/* WS-10(W-V8): 月份统计不拆行, 放不下时整体换到下一行 */
+.mgroup .mlab em{font-style:normal;font-size:var(--f-xs);color:var(--ink2);
+  display:block;margin-top:6px;letter-spacing:.04em;white-space:nowrap}
 .entries{display:block;min-width:0}
 /* 第6项: 月份级全部鸟种名(去重)自然换行不横向溢出; 展开日期收起月墙 */
 .msp{font-size:var(--f-s);color:var(--ink2);line-height:1.7;
@@ -218,14 +259,15 @@ select.chip{padding-right:var(--s3)}
 .ph.miss::after{content:"◈";position:absolute;inset:0;display:grid;
   place-items:center;color:var(--ink3);font-size:22px;background:var(--chip)}
 .mwall .ph img.missing,.dthumbs .ph img.missing{visibility:hidden}
-.days summary{cursor:pointer;color:var(--accent);font-size:var(--f-s);
-  margin-top:var(--s3)}
+.days summary{cursor:pointer;color:var(--accent-ink);font-size:var(--f-s);
+  margin-top:var(--s3);min-height:var(--tap);display:inline-flex;
+  align-items:center}
 .day{display:grid;grid-template-columns:56px minmax(0,1fr) auto auto;
   gap:var(--s3);padding:var(--s2) 0;border-top:1px solid var(--line);
   font-size:var(--f-s);align-items:start}
 .day > .dsp{min-width:0;overflow-wrap:anywhere;word-break:break-word;
   line-height:1.55}
-.day em{font-style:normal;color:var(--ink3);white-space:nowrap}
+.day em{font-style:normal;color:var(--ink2);white-space:nowrap}
 .dthumbs{display:flex;gap:var(--s1)}
 .dthumbs .ph{width:48px;height:48px;border-radius:8px;overflow:hidden;
   cursor:zoom-in;border:none;padding:0;background:var(--chip);position:relative}
@@ -248,16 +290,16 @@ select.chip{padding-right:var(--s3)}
   gap:var(--s4)}
 .rrow .rmain b{font-family:var(--serif);font-size:22px}
 .rrow .rmain:hover .rn{color:var(--accent)}
-.rrow .rcount{color:var(--ink3);font-size:var(--f-xs);margin-left:var(--s2)}
+.rrow .rcount{color:var(--ink2);font-size:var(--f-xs);margin-left:var(--s2)}
 .rwall{display:flex;gap:var(--s1);margin-top:var(--s2);flex-wrap:wrap}
 .rwall a{width:48px;height:48px;border-radius:var(--r-s);overflow:hidden;
   background:var(--chip)}
 .rwall img{width:100%;height:100%;object-fit:cover}
-.note{font-size:var(--f-xs);color:var(--ink3);margin-top:18px;line-height:1.6}
+.note{font-size:var(--f-xs);color:var(--ink2);margin-top:18px;line-height:1.6}
 
 /* ---------- 首页: 年度速览 / 最近 ---------- */
 .ystats{display:flex;gap:var(--s6);margin-top:var(--s4);flex-wrap:wrap}
-.ystats div{color:var(--ink3);font-size:var(--f-xs);letter-spacing:.1em}
+.ystats div{color:var(--ink2);font-size:var(--f-xs);letter-spacing:.1em}
 .ystats b{display:block;font-family:var(--serif);font-size:30px;color:var(--ink);
   line-height:1.1}
 .ybscroll{display:flex;gap:var(--s2);overflow-x:auto;margin-top:var(--s4);
@@ -269,7 +311,7 @@ select.chip{padding-right:var(--s3)}
 .recent{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3) var(--s6);
   margin-top:var(--s4)}
 .rentry{display:flex;gap:var(--s3);align-items:center;padding:var(--s2) 0;
-  border-radius:var(--r-m)}
+  border-radius:var(--r-m);min-width:0}
 .rentry:hover{background:var(--chip)}
 .rthumbs{display:flex;gap:var(--s1);flex-wrap:wrap;min-width:0}
 .rthumbs .ph{width:72px;height:54px;border-radius:8px;overflow:hidden;
@@ -280,62 +322,69 @@ select.chip{padding-right:var(--s3)}
 .rinfo{display:flex;flex-direction:column;justify-content:center;
   min-height:var(--tap);text-decoration:none;color:inherit;flex:1;min-width:0}
 .rinfo b{font-size:var(--f-b)}
-.rinfo > span{display:block;font-size:var(--f-xs);color:var(--ink3);margin-top:3px}
+.rinfo > span{display:block;font-size:var(--f-xs);color:var(--ink2);margin-top:3px}
 
 /* ---------- 年度回顾页 ---------- */
 .y4{display:flex;gap:var(--s6);margin-top:var(--s4);flex-wrap:wrap}
-.y4 div{color:var(--ink3);font-size:var(--f-xs);letter-spacing:.1em}
+.y4 div{color:var(--ink2);font-size:var(--f-xs);letter-spacing:.1em}
 .y4 b{display:block;font-family:var(--serif);font-size:36px;color:var(--ink)}
 .ydual{margin-top:var(--s5)}
 .ydual .legend{display:flex;gap:var(--s4);font-size:var(--f-xs);
-  color:var(--ink2);margin-bottom:var(--s2)}
+  color:var(--ink2);margin-bottom:18px}
 .ydual .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;
   margin-right:6px;vertical-align:-1px}
 .ybars{display:flex;align-items:flex-end;gap:var(--s2);height:120px}
 .ybars .grp{flex:1;min-width:0;display:flex;align-items:flex-end;gap:3px;
   height:100%}
-.ybars i{flex:1;border-radius:2px 2px 0 0;min-height:2px}
+.ybars i{flex:1;border-radius:2px 2px 0 0;min-height:2px;position:relative}
 .ybars i.a{background:var(--accent)}
 .ybars i.d{background:var(--data)}
 .yruler{display:flex;gap:var(--s2);margin-top:6px}
 .yruler span{flex:1;text-align:center;font-size:var(--f-xs);color:var(--ink3)}
 .rel .grid.ybest{grid-template-columns:repeat(6,1fr)}
-/* 第8项: 今年新种多列网格用足宽度; 中英混排/长名换行不溢出 */
+/* 第8项 + WS-9(W-V7): 今年新种多列网格用足宽度; 栏最小宽 260px;
+   英文名不在单词中间断行(只在放不下整词时才断) */
 .ylifers{margin-top:var(--s5)}
 .ylifers .lfgrid{display:grid;grid-template-columns:repeat(auto-fill,
-  minmax(210px,1fr));gap:var(--s1) var(--s4);margin-top:var(--s2)}
+  minmax(260px,1fr));gap:var(--s1) var(--s4);margin-top:var(--s2)}
 .ylifers .lf{display:flex;gap:var(--s2);align-items:baseline;padding:6px 0;
   border-bottom:1px solid var(--line);font-size:var(--f-s);min-width:0}
-.ylifers .lf a{min-width:0;overflow-wrap:anywhere;word-break:break-word;
+.ylifers .lf a{min-width:0;overflow-wrap:break-word;word-break:normal;
   line-height:1.45}
 .ylifers .lf a small{white-space:normal}
-.ylifers .lf .new{flex:none;font-size:var(--f-xs);color:var(--accent);
+.ylifers .lf .new{flex:none;font-size:var(--f-xs);color:var(--accent-ink);
   border:1px solid var(--accent);border-radius:var(--r-pill);padding:0 8px}
-.ylifers .lf .lfd{flex:none;color:var(--ink3);margin-left:auto;
+.ylifers .lf .lfd{flex:none;color:var(--ink2);margin-left:auto;
   font-size:var(--f-xs);white-space:nowrap}
 .ymapbox{background:var(--mapbg);border-radius:var(--r-l);overflow:hidden;
   position:relative;margin-top:var(--s4)}
 .ymapbox svg{width:70%;height:auto;margin:0 auto;display:block}
 
 /* ---------- 作品集页 ---------- */
+/* WS-5(W-V5): 封面 16:9, 焦点偏上(鸟多在画面中上部) */
 .ccover{border-radius:var(--r-l);overflow:hidden;margin-top:var(--s4);
-  aspect-ratio:21/9;background:var(--chip);position:relative}
-.ccover img{width:100%;height:100%;object-fit:cover}
+  aspect-ratio:16/9;background:var(--chip);position:relative}
+.ccover img{width:100%;height:100%;object-fit:cover;object-position:50% 35%}
+/* WS-7: 作品集信息行套用区块标题样式(衬线 20px/手机 18px) */
 .cinfo{margin-top:var(--s3);font-size:var(--f-s);color:var(--ink2)}
+.cinfo b{font-family:var(--serif);font-size:20px;font-weight:700;
+  color:var(--ink);margin-right:var(--s1)}
 
 /* ---------- 生涯清单页(WP-WEB 16.2, 构建期渲染) ---------- */
 .lfgroup{margin-top:var(--s5);scroll-margin-top:80px}
 .lfgroup .yearh{font-size:44px;margin-top:0}
 .lfgroup .yearh .lfc{font-family:var(--sans);font-size:var(--f-s);
-  color:var(--ink3);font-weight:400;letter-spacing:.06em;
+  color:var(--ink2);font-weight:400;letter-spacing:.06em;
   margin-left:var(--s3)}
+/* WS-13(W-V12): 内容限宽 1040(R4 行宽), 缩略图 44 → 56px */
+#lifelist{max-width:1040px}
 .lfrows{margin-top:var(--s3)}
 .lfrow{display:flex;align-items:center;gap:var(--s3);padding:9px 2px;
   border-bottom:1px solid var(--line)}
 a.lfrow:hover{background:var(--chip)}
 .lfrow .lno{flex:none;min-width:2.4em;text-align:right;
-  font-family:var(--serif);font-size:var(--f-l);color:var(--ink3)}
-.lfrow .lph{flex:none;width:44px;height:44px;border-radius:var(--r-s);
+  font-family:var(--serif);font-size:var(--f-l);color:var(--ink2)}
+.lfrow .lph{flex:none;width:56px;height:56px;border-radius:var(--r-s);
   overflow:hidden;background:var(--chip);position:relative}
 .lfrow .lph img{width:100%;height:100%;object-fit:cover}
 .lfrow .lph:empty::after{content:"◈";position:absolute;inset:0;
@@ -343,7 +392,7 @@ a.lfrow:hover{background:var(--chip)}
 .lfrow .lmain{flex:1;min-width:0}
 .lfrow .lnm{display:block;font-size:var(--f-b);font-weight:600;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lfrow .lsub{display:block;font-size:var(--f-xs);color:var(--ink3);
+.lfrow .lsub{display:block;font-size:var(--f-xs);color:var(--ink2);
   margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lfrow .lreg{flex:0 1 auto;min-width:0;max-width:30%;color:var(--ink2);
   font-size:var(--f-xs);letter-spacing:.03em;overflow:hidden;
@@ -356,7 +405,7 @@ a.lfrow:hover{background:var(--chip)}
 .ab-name{font-family:var(--serif);font-size:var(--f-2xl)}
 .about p{margin-top:var(--s2);color:var(--ink2);line-height:1.8}
 .ab-sec{margin-top:var(--s6)}
-.ab-sec .ct{font-size:var(--f-xs);color:var(--ink3);letter-spacing:.14em}
+.ab-sec .sect{margin-bottom:var(--s2)}
 .gcols{display:grid;grid-template-columns:1fr 1fr;gap:var(--s5);margin-top:var(--s3)}
 .gbar{display:grid;grid-template-columns:minmax(120px,38%) 1fr auto;
   gap:var(--s2);align-items:center;margin-top:var(--s2);font-size:var(--f-s)}
@@ -364,14 +413,17 @@ a.lfrow:hover{background:var(--chip)}
 .gtrack{background:var(--chip);border-radius:var(--r-pill);height:10px;overflow:hidden}
 .gtrack i{display:block;height:100%;background:var(--accent);border-radius:var(--r-pill)}
 .gn{color:var(--ink2);font-size:var(--f-xs)}
-.hbars{display:flex;align-items:flex-end;gap:var(--s1);height:78px;margin-top:var(--s3)}
-.hbars i{flex:1;background:var(--data);border-radius:2px 2px 0 0;min-height:2px}
+/* WS-8(W-V6): 单系列柱统一强调绿(拍摄时段原为数据蓝) */
+.hbars{display:flex;align-items:flex-end;gap:var(--s1);height:78px;
+  margin-top:var(--s5)}
+.hbars i{flex:1;background:var(--accent);border-radius:2px 2px 0 0;
+  min-height:2px;position:relative}
 .hruler{display:flex;gap:var(--s1);margin-top:6px}
 .hruler span{flex:1;text-align:center;font-size:var(--f-xs);color:var(--ink3)}
 .cp{border-top:1px solid var(--line);padding-top:var(--s3)}
 .cprow{display:flex;gap:var(--s3);padding:6px 0;font-size:var(--f-s);
   color:var(--ink2)}
-.cprow span{flex:none;width:96px;color:var(--ink3)}
+.cprow span{flex:none;width:96px;color:var(--ink2)}
 .cprow b{font-weight:400;color:var(--ink)}
 
 /* ---------- 关于页: 软件介绍卡(WP-SITE2 16.4, 低调不抢内容) ---------- */
@@ -379,17 +431,20 @@ footer a.dl{color:inherit;opacity:.85}
 footer a.dl:hover{color:var(--accent);opacity:1}
 .swcard{margin-top:var(--s6);padding:var(--s4) var(--s5);
   border:1px solid var(--line);border-radius:var(--r-m);background:var(--card)}
-.swcard .ct{font-size:var(--f-xs);color:var(--ink3);letter-spacing:.14em}
+.swcard .ct{font-size:var(--f-xs);color:var(--ink2);letter-spacing:.14em}
 .swcard p{margin-top:var(--s2);color:var(--ink2);line-height:1.8;
   font-size:var(--f-s)}
 .swrow{display:flex;gap:var(--s3);margin-top:var(--s3);align-items:center;
   flex-wrap:wrap}
 .swbtn{display:inline-flex;align-items:center;height:var(--tap);
   padding:0 var(--s5);border-radius:var(--r-pill);
-  border:1px solid var(--accent);color:var(--accent);font-size:var(--f-s)}
+  border:1px solid var(--accent);color:var(--accent-ink);font-size:var(--f-s)}
 .swbtn:hover{background:var(--chip)}
-.swlink{font-size:var(--f-s);color:var(--accent)}
-.swlink:hover{text-decoration:underline}
+/* WS-7(W-V11): 「项目主页」做成次级按钮(中性描边, 与主下载按钮分层) */
+.swlink{display:inline-flex;align-items:center;height:var(--tap);
+  padding:0 var(--s5);border-radius:var(--r-pill);font-size:var(--f-s);
+  border:1px solid var(--line);color:var(--ink2)}
+.swlink:hover{border-color:var(--accent);color:var(--accent-ink)}
 
 /* ---------- 404 ---------- */
 .nf-code{font-family:var(--serif);font-size:96px;color:var(--ink3)}
@@ -420,7 +475,7 @@ footer a.dl:hover{color:var(--accent);opacity:1}
 /* ---------- 空状态 / 页脚 ---------- */
 .empty{text-align:center;color:var(--ink2);padding:64px 0;font-size:var(--f-s)}
 footer{border-top:1px solid var(--line);margin-top:72px;padding:28px 0 40px;
-  text-align:center;color:var(--ink3);font-size:var(--f-s);line-height:1.8}
+  text-align:center;color:var(--ink2);font-size:var(--f-s);line-height:1.8}
 footer .cp-note{opacity:.8}
 
 /* ---------- 响应式(规格 §4.3) ---------- */
@@ -457,7 +512,7 @@ footer .cp-note{opacity:.8}
   .lfrow .lph{width:40px;height:40px}
   .lfrow .lno{min-width:2em}
   .lfrow .ld{font-size:var(--f-xs)}
-  .tabbar a.on{color:var(--accent);font-weight:600}
+  .tabbar a.on{color:var(--accent-ink);font-weight:600}
   .tabbar a svg{width:22px;height:22px;stroke:currentColor;fill:none;
     stroke-width:1.6}
   .hero{min-height:0;display:block;background:var(--bg)}
@@ -480,7 +535,7 @@ footer .cp-note{opacity:.8}
   .chips::-webkit-scrollbar{display:none}
   .chip{flex:none}
   .search{width:100%;margin-left:0;margin-top:var(--s1)}
-  .mgroup{grid-template-columns:74px minmax(0,1fr);gap:var(--s4)}
+  .mgroup{grid-template-columns:auto minmax(0,1fr);gap:var(--s4)}
   .mgroup .mlab{font-size:22px}
   .mwall{grid-template-columns:repeat(4,1fr)}
   .day{grid-template-columns:48px minmax(0,1fr) auto}
@@ -490,12 +545,23 @@ footer .cp-note{opacity:.8}
   .lfrow .lreg{max-width:26%}
   .yearh{font-size:44px}
   .grid{grid-template-columns:repeat(2,1fr);gap:var(--s3) var(--s3)}
+  /* WS-1: 作品集网格手机固定两列, 项宽=轨道宽(minmax(0,1fr) 可收缩) */
+  .cgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .rel .grid.ybest{grid-template-columns:repeat(3,1fr)}
   .ybars,.yruler{gap:var(--s1)}
   .ybars .grp{gap:2px}
   .mapbox{height:340px}
   .detail h3{font-size:24px}
   .recent{grid-template-columns:1fr}
+  /* WS-2(W-B2): 最近记录上下排列——缩略图条在上(单行可横滑),
+     月份与张数在下。原来左右排时 .rinfo(flex-basis:0)被压成 0 宽,
+     月份文字溢出到视口外(页面级 4px 横向滚动的元凶) */
+  .rentry{flex-direction:column;align-items:stretch}
+  .rthumbs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;
+    padding-bottom:var(--s1)}
+  .rinfo{flex:auto;padding-top:var(--s2)}
+  .sect{font-size:18px}
+  .cinfo b{font-size:18px}
   .gcols{grid-template-columns:1fr}
   .y4{gap:var(--s5)} .y4 b{font-size:28px}
   .lb-prev,.lb-next{display:none}

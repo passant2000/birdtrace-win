@@ -64,8 +64,15 @@
     return d[disp] || disp || "";
   }
   function bigSrc(h) {
-    /* WP-M M4: 每张上站照片都出 1920 大图, 灯箱一律取 1920
-       (photos_by_h.big 现在只表示"鸟种详情大图/hero 的 1280 显示档") */
+    /* WP-M M4 + WS-15(W-S3): 每张上站照片都有 1920 大图; 灯箱按视口宽×
+       像素比选档——不大于 1280 且该照片确有 1280 档(photos_by_h.big=1,
+       即鸟种详情大图/hero 显示档)时取 1280, 其余一律 1920(全量灯箱档,
+       不存在 404 风险)。不改图片档位与上传协议。 */
+    try {
+      var need = (window.innerWidth || 0) * (window.devicePixelRatio || 1);
+      var m = (G.photos_by_h || {})[h];
+      if (need > 0 && need <= 1280 && m && m.big) return img(h, 1280);
+    } catch (e) {}
     return img(h, 1920);
   }
   function cardSrcset(h) {
@@ -184,6 +191,11 @@
     host.id = "lb";
     host.className = "lb";
     host.hidden = true;
+    /* WS-16(W-A1): 灯箱是对话框, 焦点困在内部, Tab 不落到背景页;
+       验收修正: aria-label 随站点语言(不再写死英文) */
+    host.setAttribute("role", "dialog");
+    host.setAttribute("aria-modal", "true");
+    host.setAttribute("aria-label", T.lightbox || "Lightbox");
     host.innerHTML =
       '<div class="lb-stage"><img class="lb-img" alt=""></div>' +
       '<button class="lb-close" aria-label="Close">✕</button>' +
@@ -207,6 +219,25 @@
       if (e.key === "ArrowLeft") lbMove(-1);
       else if (e.key === "ArrowRight") lbMove(1);
       else if (e.key === "Escape") lbClose();
+      else if (e.key === "Tab") {
+        /* 焦点陷阱: 只在灯箱自己的按钮间循环(隐藏的 prev/next 已 display:none) */
+        var btns = Array.prototype.filter.call(
+          host.querySelectorAll("button"),
+          function (b) { return b.offsetParent !== null; });
+        if (!btns.length) return;
+        var first = btns[0], last = btns[btns.length - 1];
+        var cur = document.activeElement;
+        if (!host.contains(cur)) {
+          first.focus();
+          e.preventDefault();
+        } else if (e.shiftKey && cur === first) {
+          last.focus();
+          e.preventDefault();
+        } else if (!e.shiftKey && cur === last) {
+          first.focus();
+          e.preventDefault();
+        }
+      }
     });
     var tx = null, pinch0 = 0;
     host.addEventListener("touchstart", function (e) {
@@ -307,6 +338,33 @@
 
   /* ---------- 图鉴: 筛选(年/类/地区/拼音/排序, URL 状态) ---------- */
   var F = { r: "", y: "", c: "", q: "", sort: "best", tag: "" };
+  function flab(text, key) {
+    /* WS-3(W-V3): 筛选组标签(地区/年份/类别/标签·作品集) */
+    return '<span class="flab"' +
+      (key ? ' data-i18n="' + key + '"' : "") + ">" + esc(text) + "</span>";
+  }
+  function hasFilters() {
+    return !!(F.r || F.y || F.c || F.q);
+  }
+  function syncClearFilter(forceOff) {
+    /* WS-3③: 有筛选生效时, 计数旁出现「清除筛选」; 标签视图无筛选语义 */
+    var n = document.getElementById("count");
+    if (!n) return null;
+    var cf = document.getElementById("clearfilter");
+    var want = !forceOff && hasFilters();
+    if (want && !cf) {
+      cf = document.createElement("button");
+      cf.type = "button";
+      cf.id = "clearfilter";
+      cf.className = "chip cfilt";
+      cf.textContent = T.clearFilter || "";
+      n.parentNode.insertBefore(cf, n.nextSibling);
+    } else if (!want && cf) {
+      cf.parentNode.removeChild(cf);
+      cf = null;
+    }
+    return cf;
+  }
   function initF() {
     try {
       var u = new URLSearchParams(location.search);
@@ -361,7 +419,8 @@
           if (regions.indexOf(r) < 0) regions.push(r);
         });
       });
-      var html = '<button class="chip' + (F.r ? "" : " on") +
+      var html = flab(T.region || "", "region") +
+        '<button class="chip' + (F.r ? "" : " on") +
         '" data-r="">' + esc(T.all || "") + "</button>";
       regions.forEach(function (r) {
         html += '<button class="chip' + (F.r === r ? " on" : "") +
@@ -384,7 +443,8 @@
       ych.dataset.ready = "1";
       var ys = (G.meta && G.meta.year_list) || [];
       if (ys.length > 1) {
-        var yh = '<button class="chip' + (F.y ? "" : " on") +
+        var yh = flab(T.years || "", "years") +
+          '<button class="chip' + (F.y ? "" : " on") +
           '" data-y="">' + esc(T.all || "") + "</button>";
         ys.forEach(function (y) {
           yh += '<button class="chip' + (F.y === y ? " on" : "") +
@@ -408,7 +468,7 @@
       cch.dataset.ready = "1";
       var cats = [["", T.all || ""], ["raptor", T.catRaptor || ""],
         ["waterbird", T.catWater || ""], ["other", T.catOther || ""]];
-      cch.innerHTML = cats.map(function (c) {
+      cch.innerHTML = flab(T.fCategory || "", "fCategory") + cats.map(function (c) {
         return '<button class="chip' + (F.c === c[0] ? " on" : "") +
           '" data-c="' + c[0] + '">' + esc(c[1]) + "</button>";
       }).join("");
@@ -439,9 +499,8 @@
           on: false });
       });
       if (groups.length) {
-        gch.innerHTML = '<span class="n" style="font-size:' +
-          'var(--f-xs);color:var(--ink3)">' + esc(T.groups || "") +
-          "</span>" + groups.map(function (g) {
+        gch.innerHTML = flab(T.groups || "", "groups") +
+          groups.map(function (g) {
             return '<a class="chip' + (g.on ? " on" : "") + '" href="' +
               esc(g.href) + '">' + esc(g.label) + " · " + g.n + "</a>";
           }).join("");
@@ -468,10 +527,37 @@
     }
     paint();
 
+    /* WS-3: 空态按钮(清除搜索 / 清除全部筛选)用事件委托, 重绘后仍有效 */
+    host.addEventListener("click", function (e) {
+      var cq = e.target.closest("#clearq");
+      var ca = e.target.closest("#clearall");
+      if (!cq && !ca) return;
+      if (cq) {
+        F.q = "";
+        var q0 = document.getElementById("q");
+        if (q0) q0.value = "";
+      } else {
+        F.r = F.y = F.c = F.q = "";
+        var q1 = document.getElementById("q");
+        if (q1) q1.value = "";
+        ["chips", "ychips", "cchips"].forEach(function (id) {
+          var g = document.getElementById(id);
+          if (!g) return;
+          Array.prototype.forEach.call(g.querySelectorAll(".chip"),
+            function (c, i) {
+              c.classList.toggle("on",
+                i === 0);   /* 每组第一项是「全部」 */
+            });
+        });
+      }
+      paint();
+    });
+
     function paint() {
       var tagBar = document.getElementById("tagbar");
       var n = document.getElementById("count");
       if (F.tag) {
+        syncClearFilter(true);
         if (!tagBar) {
           tagBar = document.createElement("div");
           tagBar.id = "tagbar";
@@ -524,10 +610,29 @@
           return (b.first || "").localeCompare(a.first || "");
         });
       }
-      var emptyMsg = G.species.length ? (T.emptySearch || "")
-        : (T.emptySpecies || "");
-      host.innerHTML = list.length ? list.map(card).join("")
-        : '<div class="empty">' + esc(emptyMsg) + "</div>";
+      var emptyMsg;
+      if (!G.species.length) {
+        emptyMsg = T.emptySpecies || "";
+      } else if (F.q) {
+        /* 有搜索词: 报出搜索词本身 */
+        emptyMsg = (T.emptySearchFmt || T.emptySearch || "")
+          .replace("{q}", F.q);
+      } else {
+        /* 仅筛选无结果(验收修正): 空引号「」不出现 */
+        emptyMsg = T.emptyFilters || "";
+      }
+      var emptyHtml = '<div class="empty"><p>' + esc(emptyMsg) + "</p>";
+      if (G.species.length) {
+        /* WS-3(W-B3): 无结果空态给操作出口——清除搜索 / 清除全部筛选 */
+        emptyHtml += '<div class="acts">' +
+          (F.q ? '<button type="button" class="chip" id="clearq">' +
+                 esc(T.clearSearch || "") + "</button>" : "") +
+          '<button type="button" class="chip" id="clearall">' +
+          esc(T.clearFilters || "") + "</button></div>";
+      }
+      emptyHtml += "</div>";
+      host.innerHTML = list.length ? list.map(card).join("") : emptyHtml;
+      syncClearFilter();
       if (n) {
         n.textContent = list.length + " / " + G.species.length + " " +
           (T.species || "");
@@ -596,7 +701,8 @@
       var h = Math.max(3, Math.round(v / mx * 78));
       var vnum = Number(v) || 0;
       return '<i class="' + (vnum ? "" : "z") + '" style="height:' + h +
-        'px" title="' + esc(vnum) + '"></i>';
+        'px"' + (vnum ? ' data-v="' + vnum + '"' : "") +
+        ' title="' + esc(vnum) + '"></i>';
     }).join("");
     var ruler = months.map(function (_v, i) {
       return "<span>" + (i + 1) + "</span>";
@@ -662,8 +768,8 @@
       '<div class="mchart"><div class="ct">' + esc(T.months || "") +
       '</div><div class="mbars">' + bars + '</div><div class="mruler">' +
       ruler + "</div></div></div></div>" +
-      '<div class="rel"><div class="ct">' + esc(T.works || "") + " (" +
-      photos.length + ')</div><div class="grid" id="relgrid" data-list>' +
+      '<div class="rel"><h3 class="sect">' + esc(T.works || "") + " (" +
+      photos.length + ')</h3><div class="grid" id="relgrid" data-list>' +
       rel + "</div>" + more + "</div>";
     var moreBtn = document.getElementById("more");
     if (moreBtn) {
@@ -722,10 +828,14 @@
       var h1 = Math.round((y.monthly[i] || 0) / mx1 * 120);
       var h2 = Math.round((y.monthly_species[i] || 0) / mx2 * 120);
       var mLab = lang === "zh" ? (i + 1) + "月" : MON[i];
+      var v1 = Number(y.monthly[i]) || 0;
+      var v2 = Number(y.monthly_species[i]) || 0;
       return '<div class="grp" title="' + esc(mLab) + ' ' +
-        (y.monthly[i] || 0) + ' / ' + (y.monthly_species[i] || 0) + '">' +
-        '<i class="a" style="height:' + Math.max(h1, 2) + 'px"></i>' +
-        '<i class="d" style="height:' + Math.max(h2, 2) + 'px"></i></div>';
+        v1 + ' / ' + v2 + '">' +
+        '<i class="a" style="height:' + Math.max(h1, 2) + 'px"' +
+        (v1 ? ' data-v="' + v1 + '"' : "") + "></i>" +
+        '<i class="d" style="height:' + Math.max(h2, 2) + 'px"' +
+        (v2 ? ' data-v="' + v2 + '"' : "") + "></i></div>";
     }).join("");
     var ruler = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(function (i) {
       return "<span>" + (i + 1) + "</span>";
@@ -746,7 +856,7 @@
         (x.first_record ? '<span class="new">' + esc(T.newLifer || "") +
           "</span>" : "") +
         '<a href="' + speciesUrl(x.code) + '">' + esc(xnm.main) +
-        (xnm.sub ? ' <small style="color:var(--ink3)">' + esc(xnm.sub) +
+        (xnm.sub ? ' <small style="color:var(--ink2)">' + esc(xnm.sub) +
           "</small>" : "") + "</a>" +
         '<span class="lfd">' + esc(x.d) + "</span></div>";
     }).join("");
@@ -770,15 +880,16 @@
       esc(T.newSpecies || "") + "</span></div>" +
       '<div class="ybars">' + dual + '</div><div class="yruler">' +
       ruler + "</div></div>" +
-      '<div class="rel" style="margin-top:var(--s6)"><div class="ct" ' +
-      'data-i18n="best18">' + esc(T.best18 || "") +
-      '</div><div class="grid ybest" data-list>' + b18 + "</div></div>" +
-      '<div class="ylifers"><div class="ct" data-i18n="newList">' +
-      esc(T.newList || "") + '</div><div class="lfgrid">' + lifers +
+      '<div class="rel" style="margin-top:var(--s6)"><h3 class="sect" data-i18n="best18">' +
+      esc(T.best18 || "") +
+      '</h3><div class="grid ybest" data-list>' + b18 + "</div></div>" +
+      '<div class="ylifers"><h3 class="sect" data-i18n="newList">' +
+      esc(T.newList || "") + '</h3><div class="lfgrid">' + lifers +
       "</div></div>" +
-      '<div class="ymapbox" id="ymap"></div>';
-    var ymap = document.getElementById("ymap");
-    if (ymap && y.map) ymap.innerHTML = y.map;
+      (y.map
+        ? '<div class="ymapbox" id="ymap">' + y.map + "</div>"
+        : '<div class="empty" data-i18n="noProvinces">' +
+          esc(T.noProvinces || "") + "</div>");
     lbDeepLink(y.best18 || []);
   }
 
@@ -819,11 +930,12 @@
       ? " · " + (c.first || "") + " ~ " + (c.last || "") : "";
     host.innerHTML =
       cover +
-      '<div class="cinfo"><b style="font-size:var(--f-l)">' + esc(c.name) +
+      '<div class="cinfo"><b>' + esc(c.name) +
       "</b> · " + plist.length + " " + esc(T.unit || "") + " · " + spCount +
       " " + esc(T.species || "") + esc(range) + "</div>" +
-      '<div class="grid" data-list style="margin-top:var(--s4)">' + photos +
-      "</div>";
+      /* WS-1(W-B1): 作品集网格独立类 cgrid——等宽轨道, 项不小于轨道宽 */
+      '<div class="grid cgrid" data-list style="margin-top:var(--s4)">' +
+      photos + "</div>";
     lbDeepLink(plist.map(function (p) {
       var m = (G.photos_by_h || {})[p.h] || {};
       return { h: p.h, cn: p.cn || m.cn || "", en: p.en || m.en || "",
@@ -832,6 +944,14 @@
   }
 
   /* ---------- 启动 ---------- */
+  /* WS-16(W-A2): 主题按钮改内联 SVG(月亮/太阳), 不再用字体字符 ☾/☀ */
+  var ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>';
+  var ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="4.2"/>' +
+    '<path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4' +
+    'M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7' +
+    'M6.6 17.4l-1.7 1.7"/></svg>';
   function applyI18nText() {
     document.querySelectorAll("[data-i18n]").forEach(function (el) {
       var k = el.getAttribute("data-i18n");
@@ -922,7 +1042,7 @@
         var dark = root.getAttribute("data-theme") === "dark" ||
           (!root.getAttribute("data-theme") && window.matchMedia &&
           window.matchMedia("(prefers-color-scheme: dark)").matches);
-        themeBtn.textContent = dark ? "☀" : "☾";
+        themeBtn.innerHTML = dark ? ICON_SUN : ICON_MOON;
       };
       setIcon();
       try {
