@@ -1268,7 +1268,8 @@ class _EmptyState(QWidget):
 
 
 class DupDialog(QDialog):
-    def __init__(self, lib, win, *, date_from=None, date_to=None):
+    def __init__(self, lib, win, *, date_from=None, date_to=None,
+                 range_source=None):
         super().__init__(win)
         self.lib = lib
         self.win = win
@@ -1283,6 +1284,9 @@ class DupDialog(QDialog):
         self._scan_ui_ready = False
         self._init_date_from = date_from
         self._init_date_to = date_to
+        # P1-9: 当前范围来源(如 "timeline"=继承时间线树节点/可见集范围);
+        # 用户在窗口内手动改日期后清空, 顶部不再标「当前范围（来自时间线）」。
+        self._range_source = str(range_source or "")
         self._groups = []          # 全部组(未过滤)
         self._prev_members = None  # 上次扫描各组 pid 集合(5.2 新增成员差集)
         self._visible = []         # 过滤+排序后的组(S6: 未取舍在前)
@@ -1370,6 +1374,7 @@ class DupDialog(QDialog):
         # 可选日期范围构造参数(默认全库; 供调用方/测试直接指定)
         if self._init_date_from or self._init_date_to:
             self._set_date_widgets(self._init_date_from, self._init_date_to)
+        self._update_current_scope_label()
         self._scan_ui_ready = True
         # 先显示窗口再扫(singleShot(0); 期间「正在扫描…」)
         self._set_scanning_ui(True)
@@ -1456,6 +1461,14 @@ class DupDialog(QDialog):
         self.hint.setStyleSheet(f"font-size:12px;color:{theme.LABEL_2};"
                                 "background:transparent;")
         root.addWidget(self.hint)
+        # P1-9: 从时间线打开时标明「当前范围」（继承的树节点/可见集日期）;
+        # 不进日期范围能力/不新增控件, 只把已有范围说清楚。
+        self.range_src_lab = QLabel("")
+        self.range_src_lab.setWordWrap(True)
+        self.range_src_lab.setStyleSheet(
+            f"font-size:12px;color:{theme.LABEL_2};background:transparent;")
+        self.range_src_lab.setVisible(False)
+        root.addWidget(self.range_src_lab)
         # 操作范围/判断范围与执行前提示(修改数量 / 无拍摄时间提示)
         self.scope_lab = QLabel("")
         self.scope_lab.setWordWrap(True)
@@ -1715,8 +1728,12 @@ class DupDialog(QDialog):
         return d1, d2
 
     def set_date_range(self, date_from=None, date_to=None, *,
-                       rescan: bool = True):
-        """设置日期范围(供调用方/测试): 两者皆空=全库; 否则启用范围并重扫。"""
+                       rescan: bool = True, source=None):
+        """设置日期范围(供调用方/测试): 两者皆空=全库; 否则启用范围并重扫。
+        P1-9: source="timeline" 标明范围来自时间线(窗口顶部标「当前范围」);
+        source=None 保持原来源标记, source="" 清除标记。"""
+        if source is not None:
+            self._range_source = str(source)
         if not (date_from or date_to):
             if getattr(self, "scope_chk", None):
                 self.scope_chk.blockSignals(True)
@@ -1728,6 +1745,8 @@ class DupDialog(QDialog):
             self._set_date_widgets(date_from, date_to)
         if rescan and self._scan_ui_ready:
             self._scan()
+        else:
+            self._update_current_scope_label()
 
     def _date_range_toggled(self, on: bool):
         on = bool(on)
@@ -1735,10 +1754,12 @@ class DupDialog(QDialog):
             self.date_from_edit.setEnabled(on)
             self.date_to_edit.setEnabled(on)
         if self._scan_ui_ready:
+            self._range_source = ""      # 用户手动改范围: 不再是继承时间线
             self._scan()
 
     def _date_changed(self, _d=None):
         if self._scan_ui_ready and self.scope_chk.isChecked():
+            self._range_source = ""      # 用户手动改范围: 不再是继承时间线
             self._scan()
 
     def _scope_meta(self) -> dict:
@@ -1788,6 +1809,7 @@ class DupDialog(QDialog):
         return text
 
     def _update_scope_lab(self):
+        self._update_current_scope_label()
         lab = getattr(self, "scope_lab", None)
         if lab is None:
             return
@@ -1797,6 +1819,27 @@ class DupDialog(QDialog):
         text = self._scope_brief()
         lab.setText(text)
         lab.setVisible(bool(text))
+
+    def _update_current_scope_label(self):
+        """P1-9: 窗口内标明继承自时间线的「当前范围」(全库或日期范围)。"""
+        lab = getattr(self, "range_src_lab", None)
+        if lab is None:
+            return
+        if getattr(self, "_range_source", "") != "timeline":
+            lab.setText("")
+            lab.setVisible(False)
+            return
+        d1, d2 = self._date_range()
+        if d1 or d2:
+            text = t(f"当前范围（来自时间线）：{d1 or '…'} ~ {d2 or '…'}",
+                     f"Current scope (from timeline): {d1 or '…'} ~ "
+                     f"{d2 or '…'}")
+        else:
+            text = t("当前范围（来自时间线）：全库（未筛选）",
+                     "Current scope (from timeline): whole library "
+                     "(unfiltered)")
+        lab.setText(text)
+        lab.setVisible(True)
 
     # ---------- 扫描与建组(后台线程 + 进度 + 取消 + 结果缓存) ----------
     def _set_scanning_ui(self, on: bool):
@@ -3893,17 +3936,49 @@ class DupDialog(QDialog):
             self._emit_library_changed()
         super().done(r)
 
-def open_dup_dialog(lib, win, *, owner=None, on_closed=None):
-    """打开/复用非模态查重取舍窗口（单实例；重复打开置顶现有窗口）。"""
+def open_dup_dialog(lib, win, *, owner=None, on_closed=None,
+                    date_from=None, date_to=None, range_source=None):
+    """打开/复用非模态查重取舍窗口（单实例；重复打开置顶现有窗口）。
+
+    P1-9: 传入 date_from/date_to 时按该日期范围扫描（新窗口直接作为构造
+    参数；已有窗口调 set_date_range 更新并重扫）；range_source="timeline"
+    时窗口内标明「当前范围」。不传范围(侧栏直接打开)则保持窗口现有范围。"""
     from .window_registry import get_window_registry
     from PySide6.QtWidgets import QWidget
     reg = get_window_registry()
     cls = globals()["DupDialog"]
+    want_from = str(date_from or "").strip()[:10] or None
+    want_to = str(date_to or "").strip()[:10] or None
+    if want_from and want_to and want_from > want_to:
+        want_from, want_to = want_to, want_from
+    update_scope = (range_source is not None or want_from is not None
+                    or want_to is not None)
     if reg.has("dupcull"):
         ex = reg.get("dupcull")
+        if update_scope and hasattr(ex, "set_date_range"):
+            cur = (None, None)
+            fn = getattr(ex, "_date_range", None)
+            if callable(fn):
+                try:
+                    cur = tuple(fn())
+                except Exception:
+                    cur = (None, None)
+            src_same = (getattr(ex, "_range_source", "") ==
+                        str(range_source or ""))
+            if tuple(cur) != (want_from, want_to) or not src_same:
+                try:
+                    ex.set_date_range(want_from, want_to,
+                                      source=(range_source or ""))
+                except TypeError:
+                    ex.set_date_range(want_from, want_to)
         reg.present(ex)
         return ex
-    dlg = cls(lib, win)
+    kw = {}
+    if want_from is not None or want_to is not None:
+        kw["date_from"], kw["date_to"] = want_from, want_to
+    if range_source is not None:
+        kw["range_source"] = range_source
+    dlg = cls(lib, win, **kw) if kw else cls(lib, win)
     if not isinstance(dlg, QWidget):
         res = dlg.exec()
         if on_closed:

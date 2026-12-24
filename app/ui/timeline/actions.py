@@ -151,10 +151,48 @@ class ActionsMixin:
         from ..export_dialog import ExportDialog
         ExportDialog(self.lib, self.win).exec()
 
+    def _dups_scope_dates(self):
+        """P1-9: 时间线当前范围 → (date_from, date_to), 都 None=全库。
+
+        只复用现有两项能力(不新增日期范围控件/筛选能力):
+        · 时间树点选年/月/日节点(_chips_key) → 该节点起止日期;
+        · 有生效筛选/鸟种胶囊 → 当前可见照片(_visible_ids)的最早~最晚拍摄日;
+        · 两者都有取交集; 没有节点也没有筛选 → 全库 (None, None)。"""
+        node = None
+        fn = getattr(self, "_sel_date_range", None)
+        if callable(fn):
+            try:
+                node = fn()
+            except Exception:
+                node = None
+        vis = None
+        sp = getattr(self, "_tl_sp", None)
+        af = getattr(self, "_active_filters", None)
+        try:
+            filtered = bool(sp) or bool(af() if callable(af) else False)
+        except Exception:
+            filtered = bool(sp)
+        if filtered:
+            ids = getattr(self, "_visible_ids", None) or set()
+            iso = getattr(self, "_iso_dates", None) or {}
+            dates = [d for pid, d in iso.items() if pid in ids and d]
+            if dates:
+                vis = (min(dates), max(dates))
+        ranges = [r for r in (node, vis) if r and r[0] and r[1]]
+        if not ranges:
+            return None, None
+        d1 = max(r[0] for r in ranges)
+        d2 = min(r[1] for r in ranges)
+        if d1 > d2:                 # 异常态(两范围无交集): 以可见集为准
+            d1, d2 = (vis or node)
+        return d1, d2
+
     def _open_dups(self):
         """查重取舍(WP-DUPCULL, 2026-12-15 重做): 画面相近的照片一组一组  # i18n:ok
         并排比较并快速取舍——标「不要」= 选片里的拒绝(立即写库可撤销,  # i18n:ok
-        原始文件绝不动); 关闭后整页强刷。"""  # i18n:ok
+        原始文件绝不动); 关闭后整页强刷。  # i18n:ok
+        P1-9(阶段3): 继承时间线当前范围(树节点日期 / 生效筛选的可见集日期),  # i18n:ok
+        传给查重窗口; 窗口已开时由 open_dup_dialog 更新其范围并重扫。"""  # i18n:ok
         from ..dup_dialog import open_dup_dialog
 
         def _after(r=0):
@@ -163,7 +201,10 @@ class ActionsMixin:
                     self.refresh(force=True)
             except RuntimeError:
                 pass
-        open_dup_dialog(self.lib, self.win, owner=self.win, on_closed=_after)
+        date_from, date_to = self._dups_scope_dates()
+        open_dup_dialog(self.lib, self.win, owner=self.win, on_closed=_after,
+                        date_from=date_from, date_to=date_to,
+                        range_source="timeline")
 
     def _open_birdreport(self):
         """观鸟记录中心导出(1.0冲刺④): CSV上报行+最美照归集。"""  # i18n:ok

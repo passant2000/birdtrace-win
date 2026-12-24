@@ -568,11 +568,16 @@ class HomePage(QWidget):
             "SELECT id, created_at FROM batches ORDER BY id DESC LIMIT 1").fetchone()
         if not row:
             return
-        phs = self.lib.conn.execute(
+        # P1-7: 先取整批(显示顺序=最新在前、id 降序)再截前 8 张做缩略图,
+        # 点开/「查看全部」都带完整批次, 不再用循环里逐张 append 的半截 ids
+        # (旧实现第一张点开只有 1/1、后面的回看不了更新的照片)。
+        batch_rows = self.lib.conn.execute(
             "SELECT p.id, p.path FROM photos p WHERE p.batch_id=? "
-            "ORDER BY p.id DESC LIMIT 8", (row["id"],)).fetchall()
-        if not phs:
+            "ORDER BY p.id DESC", (row["id"],)).fetchall()
+        if not batch_rows:
             return
+        phs = batch_rows[:8]
+        batch_ids = [ph["id"] for ph in batch_rows]
         card = QFrame()
         card.setObjectName("Card")
         v = QVBoxLayout(card)
@@ -583,9 +588,7 @@ class HomePage(QWidget):
         hl.setObjectName("CardTitle")
         head.addWidget(hl)
         head.addStretch(1)
-        cnt = self.lib.conn.execute(
-            "SELECT COUNT(*) c FROM photos WHERE batch_id=?",
-            (row["id"],)).fetchone()["c"]
+        cnt = len(batch_ids)
         when = (row["created_at"] or "")[:16]
         info = QLabel(t(f"{cnt} 张 · {when}", f"{cnt} photos · {when}"))
         info.setObjectName("Hint")
@@ -593,12 +596,15 @@ class HomePage(QWidget):
         seeall = QPushButton(t("查看全部 ›", "See all ›"))
         seeall.setObjectName("Link")     # 与别处的"查看 ›"同款(原是灰色实心钮)
         seeall.setCursor(Qt.CursorShape.PointingHandCursor)
-        seeall.clicked.connect(lambda: self.win.switch_to("timeline"))
+        # P1-7: 「查看全部」用整批 ID 打开查看器(从最新一张起), 不再只跳
+        # 时间线丢掉批次上下文(时间线无批次筛选能力, 查看器可直接翻完整批)。
+        seeall.clicked.connect(
+            lambda _=False, p_id=batch_ids[0], i2=list(batch_ids):
+            self._open(p_id, i2))
         head.addWidget(seeall)
         v.addLayout(head)
         # 缩略图行可换行(窄窗口下 8 张排不下时折到第二行, 不再撑出横向滚动条)
         thumbs = FlowLayout(spacing=8, compact_hint=True)
-        ids = []
         for ph in phs:
             # 整图可见+圆角(与照片网格同规则); 原来硬裁 4:3 直角
             box = RoundedThumb(QSize(96, 72), cover=False, radius=8)
@@ -613,8 +619,7 @@ class HomePage(QWidget):
                     pm = QPixmap(str(tp))
                     if not pm.isNull():
                         box.set_pixmap(pm)
-            ids.append(ph["id"])
-            box.mousePressEvent = lambda e, p_id=ph["id"], i2=list(ids): \
+            box.mousePressEvent = lambda e, p_id=ph["id"], i2=list(batch_ids): \
                 self._open(p_id, i2)
             thumbs.addWidget(box)
         thumbs.invalidate()

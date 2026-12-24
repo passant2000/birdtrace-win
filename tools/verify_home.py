@@ -40,20 +40,28 @@ def main():
     import app.media as media
     lib = Library(D)
     lib.fill_species()
+    # P1-7: 最近导入卡只显示前 8 张缩略图, 但批次共 10 张——点开/「查看全部」
+    # 必须带整批 10 张(旧实现循环里逐张 append 导致只能看部分照片)。
+    N_BATCH = 10
     lib.conn.execute(
         "INSERT INTO batches(mode, dest, region_id, count) "
-        "VALUES('copy',?,'CN',3)", (str(D / "src"),))
+        "VALUES('copy',?,'CN',?)", (str(D / "src"), N_BATCH))
     row = lib.conn.execute("SELECT id FROM batches LIMIT 1").fetchone()
-    IMGS = ["Alcedo_atthis.jpg", "Anas_platyrhynchos.jpg", "Ardea_cinerea.jpg"]
-    for i, img in enumerate(IMGS):
+    IMGS = ["Alcedo_atthis.jpg", "Anas_platyrhynchos.jpg", "Ardea_cinerea.jpg",
+            "Cyanistes_caeruleus.jpg", "Passer_montanus.jpg", "Upupa_epops.jpg"]
+    batch_pids = []
+    for i in range(N_BATCH):
+        img = IMGS[i % len(IMGS)]
         p = D / f"b{i}.jpg"
         shutil.copy(PROJ / "data/test_images" / img, p)
         pid = lib.add_photo(str(p), media.file_hash(p), p.stat().st_size,
                             p.stat().st_mtime, 0, 0, row["id"])
         lib.conn.execute(
             "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)",
-            (pid, f"2026-05-20 0{i + 8}:00:00"))
+            (pid, f"2026-05-20 {8 + i:02d}:00:00"))
+        batch_pids.append(pid)
     lib.conn.commit()
+    expect_ids = sorted(batch_pids, reverse=True)     # 显示顺序=id 降序
 
     from app.ui.main_window import MainWindow
     win = MainWindow(lib, PROJ / "assets")
@@ -122,7 +130,85 @@ def main():
     labels = page.content.findChildren(QLabel)
     t_all = " ".join(w.text() for w in labels)
     check("最近导入" in t_all, "最近导入卡渲染")
-    check("3 张" in t_all, f"批量计数显示 ({t_all[:100]})")
+    check(f"{N_BATCH} 张" in t_all, f"批量计数显示 ({t_all[:100]})")
+
+    print("[5b] P1-7 最近导入查看器: 整批上下文 + 完整翻页")
+    from PySide6.QtTest import QTest
+    from app.theme.widgets import RoundedThumb
+    from app.ui.window_registry import get_window_registry
+    reg = get_window_registry()
+
+    def recent_thumbs():
+        # 只有前 8 张缩略图(96x72; 每日一鸟卡是 84x84, 按尺寸区分)
+        return [w for w in page.content.findChildren(RoundedThumb)
+                if w.width() == 96 and w.height() == 72]
+
+    def wait_refresh():
+        # 查看器关闭触发首页 refresh 重建卡片(旧缩略图控件随 deleteLater 销毁)
+        for _ in range(8):
+            app.processEvents()
+        QTest.qWait(30)
+        app.processEvents()
+
+    thumbs = recent_thumbs()
+    check(len(thumbs) == 8, f"最近导入卡只显示前 8 张缩略图 (得 {len(thumbs)})")
+    if len(thumbs) == 8:
+        # 点第一张(最新): 旧实现 ids=[newest] → 1/1; 修后=整批 10 张
+        QTest.mouseClick(thumbs[0], Qt.LeftButton)
+        for _ in range(3):
+            app.processEvents()
+        v = reg.get("photo_viewer")
+        check(v is not None, "点首页缩略图打开查看器")
+        if v is not None:
+            check(list(v.ids) == expect_ids,
+                  f"首张点开列表=整批 {N_BATCH} 张 (得 {len(v.ids)})")
+            check(v.index == 0 and v.page_lab.text() == f"第 1 / {N_BATCH}",
+                  f"首张页码=第 1 / {N_BATCH} (得 {v.page_lab.text()})")
+            for _ in range(N_BATCH - 1):
+                v._next()
+            app.processEvents()
+            check(v.index == N_BATCH - 1
+                  and v.page_lab.text() == f"第 {N_BATCH} / {N_BATCH}",
+                  f"能向后翻完整批到第 {N_BATCH} 张 (得 {v.page_lab.text()})")
+            for _ in range(N_BATCH - 1):
+                v._prev()
+            app.processEvents()
+            check(v.index == 0 and v.page_lab.text() == f"第 1 / {N_BATCH}",
+                  f"能向前翻回第 1 张 (得 {v.page_lab.text()})")
+            v.close()
+            wait_refresh()
+        # 点第 5 张缩略图: 旧实现只能看前 4 张(ids 半截), 修后整批且定位正确
+        thumbs = recent_thumbs()
+        if len(thumbs) == 8:
+            QTest.mouseClick(thumbs[4], Qt.LeftButton)
+            for _ in range(3):
+                app.processEvents()
+            v = reg.get("photo_viewer")
+            check(v is not None, "点第 5 张缩略图打开查看器")
+            if v is not None:
+                check(list(v.ids) == expect_ids and v.index == 4
+                      and v.page_lab.text() == f"第 5 / {N_BATCH}",
+                      f"第 5 张点开定位第 5 / {N_BATCH} 且列表=整批 "
+                      f"(得 idx={v.index}, {v.page_lab.text()}, N={len(v.ids)})")
+                v.close()
+                wait_refresh()
+        # 「查看全部 ›」: 也用整批 ID 打开查看器(不是空/错批次)
+        seeall = [b for b in page.content.findChildren(QPushButton)
+                  if b.text().startswith("查看全部")]
+        check(bool(seeall), "「查看全部 ›」按钮存在")
+        if seeall:
+            seeall[0].click()
+            for _ in range(3):
+                app.processEvents()
+            v = reg.get("photo_viewer")
+            check(v is not None, "「查看全部」打开查看器")
+            if v is not None:
+                check(list(v.ids) == expect_ids and v.index == 0
+                      and v.page_lab.text() == f"第 1 / {N_BATCH}",
+                      f"「查看全部」带整批 {N_BATCH} 张 (得 N={len(v.ids)}, "
+                      f"idx={v.index}, {v.page_lab.text()})")
+                v.close()
+                wait_refresh()
 
     print("[6] 快速入口+档案速览")
     btn_all = " ".join(w.text() for w in page.content.findChildren(QPushButton))
