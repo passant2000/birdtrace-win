@@ -294,6 +294,19 @@ Lightroom「顶部筛选条 + `≥N★` + Shift 一次性前进 + 固定过片�
 - 点缩略图开查看器，翻页列表长度 = **24**（`SELECT id FROM photos ORDER BY id`，`select_bar.py:422-424`）。
 - 结论：**P0-1 确属 P0**——不仅是「导航上下文」问题，用户会在「★4+ 或某鸟种」筛选下 `→` 翻到筛选外照片并继续打星/标记，有把操作施加到错误照片的实质风险；且与过片（正确用 `_visible_order`）行为不一致。
 
+**正式证据文件（随本轮提交，`docs/p0_evidence/`）**：
+- `repro_p0_evidence.py`：完整复现脚本（建库 24 张 2 日 → 按日聚焦全选 → 星级≥4★ 筛选翻页）。
+- `repro_p0_evidence_output.txt`：可复核运行输出（rc=0，含全部关键数字）。
+- `p0_2_day_focus_select_all.png`、`p0_1_rating_filter.png`：真实窗口截图（浅色 100%）。
+
+**BT-SELECT-001 逐条验收（修复 P0-2 不得破坏，逐条对应现有代码）**：
+| 规则 | 现有代码证据 | 修复后必须保持 |
+|---|---|---|
+| ①当前可见集全选 | `select_bar.py:294-311` `_select_all` 在 `_view_narrowed` 时选 `_visible_ids` | 修复把「日聚焦」纳入可见集定义后，全选=当天可见集 |
+| ②跨筛选隐藏选区保留 | `select_bar.py` `_prune_selected`（只清不存在 ID，保留被筛选隐藏的已选） | 不因修日聚焦而误清被隐藏选区 |
+| ③隐藏项数量提示 | `select_bar.py` `_hidden_selected_count`（「隐藏项 N 张」） | 日聚焦场景同样显示隐藏项提示 |
+| ④批量操作对象透明 | `select_bar.py` 批量按钮/计数 `已选 N 张` + 完成提示张数 | 日聚焦下批量作用域=当天，计数与提示一致 |
+
 ---
 
 ## 附：参考产品可追溯来源（完整 URL + 版本 + 查阅日期）
