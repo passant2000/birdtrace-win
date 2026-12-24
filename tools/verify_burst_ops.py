@@ -91,7 +91,25 @@ lib.conn.execute(          # pids[1]干净: 先给个错种记录
     "INSERT INTO records(photo_id,species_code,rank,confidence,source) "
     "VALUES(?,?,1,0.6,'detect')", (pids[1], code2))
 lib.conn.commit()
-change_group_species(lib, None, None, pids[1], code=code)
+
+
+class _ConfirmMB:
+    """替身 QMessageBox（仅 confirm.ask_yes_no 用）：question 一律回 Yes。"""
+    Yes = 1
+    No = 0
+
+    @staticmethod
+    def question(*a, **k):
+        return _ConfirmMB.Yes
+
+
+import app.ui.confirm as confirm_mod
+_real_confirm_mb = confirm_mod.QMessageBox
+confirm_mod.QMessageBox = _ConfirmMB
+try:
+    change_group_species(lib, None, None, pids[1], code=code)
+finally:
+    confirm_mod.QMessageBox = _real_confirm_mb
 rows2 = lib.conn.execute(
     "SELECT confirmed_code, reviewed FROM records WHERE photo_id=? "
     "AND confirmed_code IS NOT NULL", (pids[1],)).fetchall()

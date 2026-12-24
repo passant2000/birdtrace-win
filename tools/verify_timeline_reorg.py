@@ -140,10 +140,15 @@ def run(app, holder):
     import app.media as media
     from app.db import Library
 
+    import app.ui.confirm as confirm_mod
     real_mb = sb_mod.QMessageBox
     sb_mod.QMessageBox = _FakeBox
     real_amb = act_mod.QMessageBox
     act_mod.QMessageBox = _FakeBox
+    # P0-1/P0-2: 写回/视频等入口经 confirm.ask_yes_no 弹框，该模块有自己的
+    # QMessageBox 引用，需一并桩化，否则弹真实模态框阻塞测试。
+    real_cmb = confirm_mod.QMessageBox
+    confirm_mod.QMessageBox = _FakeBox
 
     class _Win(QWidget):
         worker = None
@@ -390,6 +395,12 @@ def run(app, holder):
     _FakeBox.boxes = []
     page._batch_writeback_ratings()
     app.processEvents()
+    _confirm = _FakeBox.boxes[0] if _FakeBox.boxes else None
+    check(len(_FakeBox.boxes) == 2 and _confirm is not None
+          and _confirm.title_val == "把星级写回照片"
+          and "写进照片文件" in _confirm.text_val,
+          "选区写回: 先弹确认框再写回 "
+          f"(得{[b.title_val for b in _FakeBox.boxes]})")
     done = _FakeBox.boxes[-1] if _FakeBox.boxes else None
     check(done is not None and done.text_val.startswith("成功 1"),
           f"选区写回: 只写有星级的1张 (得「{done.text_val if done else '无'}」)")
@@ -539,6 +550,7 @@ def run(app, holder):
     print("[11] 静态检查")
     sb_mod.QMessageBox = real_mb
     act_mod.QMessageBox = real_amb
+    confirm_mod.QMessageBox = real_cmb
     import subprocess
     for script in ("tools/check_i18n_static.py", "tools/check_undef_names.py",
                    "tools/check_dead_code.py"):
