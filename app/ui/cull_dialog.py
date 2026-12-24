@@ -72,10 +72,6 @@ class CullDialog(QDialog):
         self._cur_photo: dict | None = None
         self._pick_ops: dict[int, list] = {}    # 会话内依次打上的标记
         self._rating_ops: dict[int, list] = {}  # 会话内依次打上的星级
-        # 本次打开期间每个范围出现过的照片 id(7.11 场景 10): 范围 1/2/3 的
-        # 队列只装「未完成」, 做完后重进队列必空——队列空但出现过成员时
-        # 应显示「都已完成」占位页而不是「没有照片」的空占位
-        self._scope_seen: dict[int, set[int]] = {}
         self._build_ui()
         self._install_keys()
         self._rebuild_scope()
@@ -398,8 +394,10 @@ class CullDialog(QDialog):
         return w
 
     def _build_done_page(self) -> QWidget:
-        """「都已完成」占位页(7.12 大图占位第二行): 有照片但当前范围全部
-        完成、且「跳过已完成」勾着时替换大图; 下面给「继续处理 X (N)」。"""
+        """占位页(7.12 大图占位第二行): 没有当前照片时替换大图。目标轴
+        对打开列表里所有照片真正完成 → 完成页; 本轴暂时为空但未全部完成
+        (如待定照片被 U 清除回未决定)→ 空态。两态共用此控件与下方
+        「继续处理 X (N)」按钮, 文案由 _set_placeholder_texts 切换。"""
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(48, 32, 48, 32)
@@ -410,6 +408,11 @@ class CullDialog(QDialog):
             desc=t("取消勾选「跳过已完成」可以逐张再看",
                    "Uncheck “Skip completed” to review them one by one"),
             card=False)
+        # make_empty_state 里标题标签在前、说明标签在后; 保存引用以便
+        # 完成页/空态切换文案(无说明时空态会隐藏说明行)
+        lay = self.done_empty.layout()
+        self._ph_title = lay.itemAt(0).widget() if lay.count() > 0 else None
+        self._ph_desc = lay.itemAt(1).widget() if lay.count() > 1 else None
         v.addWidget(self.done_empty, 0, Qt.AlignmentFlag.AlignHCenter)
         self.done_cont_row = QHBoxLayout()
         self.done_cont_row.setSpacing(10)
@@ -520,7 +523,6 @@ class CullDialog(QDialog):
         self._refresh_snapshot()
         cur = self._cur_id()
         self._scope_ids = [pid for pid in self._ids if self._in_scope(pid)]
-        self._note_scope_members()
         if anchor and cur is not None and cur in self._scope_ids:
             self._idx = self._scope_ids.index(cur)
         else:
@@ -528,16 +530,13 @@ class CullDialog(QDialog):
         self._reload()
         self._sync_scope_counts()
 
-    def _note_scope_members(self):
-        """记录当前范围本次出现过的成员(7.11 场景 10): 队列 1/2/3 只装
-        「未完成」, 做完后重进队列必空——有没有出现过决定占位页给
-        「都已完成」还是「没有照片」。"""
-        self._scope_seen.setdefault(self._scope, set()).update(
-            self._scope_ids)
-
-    def _has_scope_history(self) -> bool:
-        """当前范围在本次打开期间是否出现过照片(队列空时区分两种占位)。"""
-        return bool(self._scope_seen.get(self._scope))
+    def _scope_complete(self) -> bool:
+        """占位页完成判定(P0-3): 当前范围的目标轴是否对打开列表里所有
+        照片都已真正完成——不是「队列空 + 本次见过成员」。例如「待定」
+        范围按 U 清除后 pick="" 仍未决定, 不能算完成。"""
+        if not self._ids:
+            return False
+        return all(self._done_in(pid, self._scope) for pid in self._ids)
 
     def _reload(self):
         """刷新当前照片: 大图/占位、顶部行、按钮态、进度、计数、tooltip。
@@ -546,22 +545,20 @@ class CullDialog(QDialog):
         pid = self._cur_id()
         n = len(self._scope_ids)
         if pid is None:
-            # 没有当前照片的页面(空范围占位 / 都已完成占位): 位置留空,
-            # 隐藏动作行, 提示行换成与小结页相同的撤销/关闭
+            # 没有当前照片的页面(空态 / 都已完成占位): 位置留空, 隐藏
+            # 动作行, 提示行换成与小结页相同的撤销/关闭
             self.pos_lab.setText("")
             self.sp_lab.setText("")
             self.conf_lab.setText("")
             self._cur_photo = None
-            if n == 0 and not self._has_scope_history():
-                # 从来没有照片的空范围(7.12 第一行): 按范围给占位文案
-                # (_sync_progress 对 n==0 会把进度留空)
-                self.stack.setCurrentIndex(0)
-                self.view.set_image("")
-                self.view.set_placeholder(self._empty_text())
-            else:
-                # 有照片但都已完成 / 队列空但本次出现过成员 → 完成页
-                self.view.set_placeholder(None)
+            self.view.set_image("")
+            self.view.set_placeholder(None)
+            # 完成页只在目标轴对打开列表里所有照片真正完成时才显示;
+            # 否则(如待定照片按 U 清除回未决定)是空态, 不能误报「都已完成」
+            if self._scope_complete():
                 self._show_done_page()
+            else:
+                self._show_empty_page()
             self.act_row_w.setVisible(False)
             self.hint_lab.setText(self._hint_ended)
             self._sync_mark_ui()
@@ -653,16 +650,12 @@ class CullDialog(QDialog):
         self._sync_scope_tooltips()
 
     def _empty_text(self) -> str:
-        zh, en = SCOPE_NAMES[self._scope]
-        if self._scope == 0:
+        """空态文案(P1-2): 只说当前没有可处理的照片, 不把「本轴暂时为空」
+        说成「整批已完成」。"""
+        if not self._ids:
             return t("没有可过片的照片", "Nothing to cull")
-        if self._scope == 1:
-            return t("这批照片都已评星",
-                     "Everything in this batch is already rated")
-        if self._scope == 2:
-            return t("这批照片都已做出保留决定",
-                     "Every photo in this batch already has a keep decision")
-        return t("没有待定的照片", "No pending photos")
+        return t("当前没有待处理的照片",
+                 "No photos to process right now")
 
     def _scope_remaining(self, scope: int) -> int:
         """scope 范围里还有多少没完成(按打开列表与快照; 「继续处理」用)。"""
@@ -702,9 +695,33 @@ class CullDialog(QDialog):
             row.addWidget(b)
             holder.append(b)
 
+    def _set_placeholder_texts(self, title: str, desc: str = ""):
+        """完成页/空态共用占位页: 更新标题与说明; 无说明时隐藏说明行。"""
+        if self._ph_title is not None:
+            self._ph_title.setText(title)
+        if self._ph_desc is not None:
+            self._ph_desc.setText(desc)
+            self._ph_desc.setVisible(bool(desc))
+
     def _show_done_page(self):
+        """目标轴对打开列表里所有照片真正完成: 完成页 + 继续处理入口。"""
+        self._set_placeholder_texts(
+            t("这个范围里的照片都已完成", "All done in this scope"),
+            t("取消勾选「跳过已完成」可以逐张再看",
+              "Uncheck “Skip completed” to review them one by one"))
         self._fill_cont_row(self.done_cont_row, self.done_cont_btns,
                             self._make_cont_buttons())
+        self.stack.setCurrentIndex(2)
+
+    def _show_empty_page(self):
+        """本轴暂时为空、但目标轴尚未对全部照片完成(如待定按 U 清除回
+        未决定): 显示空态占位, 并给出与完成页一致的「继续处理 X (N)」
+        入口(P0-3/P1-2)。"""
+        btns = self._make_cont_buttons()
+        desc = (t("可以从下面的入口继续处理其他范围",
+                  "Continue with another scope below") if btns else "")
+        self._set_placeholder_texts(self._empty_text(), desc)
+        self._fill_cont_row(self.done_cont_row, self.done_cont_btns, btns)
         self.stack.setCurrentIndex(2)
 
     def _sync_scope_tooltips(self):
@@ -975,7 +992,7 @@ class CullDialog(QDialog):
 
     def _step(self, delta: int):
         """←/→/空格/回车: 手动前进或后退一张(不改库、永不跳过); 退到头
-        不动, 走过末尾=结束。没有当前照片(空范围/都已完成占位页)时直接
+        不动, 走过末尾=结束。没有当前照片(空态/都已完成占位页)时直接
         返回——用户在占位页上按键想逐张看, 不该把窗口关掉(→ 之前会经
         _finish→reject 直接关窗)。"""
         if self._ended or self._cur_id() is None:
@@ -1006,10 +1023,11 @@ class CullDialog(QDialog):
         大图**: 用户放大看图切去时间线再切回来, 缩放不该被归 1, 大图也
         不该重新解码。
 
-        占位页(空范围/都已完成)时按新快照重新定位: 范围里已有未完成的
+        占位页(完成页/空态)时按新快照重新定位: 范围里已有未完成的
         照片 → 离开占位页落到第一张未完成(7.5「重新激活 → 否则进入定位
-        规则」); 仍全部完成 → 留在占位页, 「继续处理 X (N)」张数按最新
-        数据重建。小结页(_ended)不抢页面, 只刷进度与张数。
+        规则」); 仍无当前张 → 按目标轴是否真正完成留在完成页/空态,
+        「继续处理 X (N)」张数按最新数据重建。小结页(_ended)不抢页面,
+        只刷进度与张数。
 
         成员重算规则(7.11 场景 11③④/P23②③): 新进范围的按打开顺序并入;
         原成员「不因做完而移出」仍保留——外部只可能把照片做完, 若把做完
@@ -1023,7 +1041,6 @@ class CullDialog(QDialog):
             cur = self._cur_id()
             self._scope_ids = [pid for pid in self._ids
                                if pid in prev or self._in_scope(pid)]
-            self._note_scope_members()
             if cur is not None and cur in self._scope_ids:
                 self._idx = self._scope_ids.index(cur)
                 self._refresh_current()
@@ -1071,7 +1088,6 @@ class CullDialog(QDialog):
         prev_members = list(self._scope_ids)
         cur = self._cur_id()
         self._scope_ids = [pid for pid in self._ids if self._in_scope(pid)]
-        self._note_scope_members()
         if cur is not None and cur in self._scope_ids \
                 and set(prev_members) == set(self._scope_ids):
             self._idx = self._scope_ids.index(cur)
@@ -1265,7 +1281,7 @@ class CullDialog(QDialog):
 
     def _skip_toggled(self, on: bool):
         self._skip_done = bool(on)
-        # 不立即跳转, 只影响之后的自动前进; 但当前处于「都已完成」占位
+        # 不立即跳转, 只影响之后的自动前进; 但当前处于占位页(有照片)
         # 时, 取消勾选后回到第 1 张(7.3 表)
         if not self._ended and self._scope_ids and self._cur_id() is None:
             self._idx = self._start_index()
@@ -1277,8 +1293,8 @@ class CullDialog(QDialog):
         · 小结页上换范围 = 换一批接着看: 回到浏览态(_ended=False、stack
           回 0、动作行/浏览提示恢复, 本次计数延续)再重建;
         · 浏览中重选当前范围(activated 的同选择)→ 不重建;
-        · 小结页/占位页上重选同一个范围 → 也回浏览态重建(配合占位页
-          记忆, 会落在该范围的「都已完成」页上)。"""
+        · 小结页/占位页上重选同一个范围 → 也回浏览态重建(按数据落在
+          该范围的完成页或空态, 并给出继续处理入口)。"""
         data = int(self.scope_combo.itemData(idx) or 0)
         if self._ended:
             self._scope = data
@@ -1327,7 +1343,6 @@ class CullDialog(QDialog):
         self._ids = [int(i) for i in (photo_ids or [])]
         self._scope_ids = []
         self._st = {}
-        self._scope_seen = {}       # 新一批照片: 占位页「出现过成员」记忆清零
         self._idx = 0
         self._scope = 0
         self._ended = False

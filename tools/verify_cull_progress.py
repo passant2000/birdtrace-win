@@ -159,7 +159,13 @@ def run(app):
 
     def placeholder_text(d):
         ov = getattr(d.view, "_overlay", None)
-        return ov.text() if ov is not None and ov.isVisible() else ""
+        if ov is not None and ov.isVisible():
+            return ov.text()
+        # 占位页(栈页 2): 完成页/空态的标题标签
+        title = getattr(d, "_ph_title", None)
+        if title is not None and d.stack.currentIndex() == 2:
+            return title.text()
+        return ""
 
     # ---------- P01–P06: 四项下拉/进度/前进规则/小结与跳过行 ----------
     print("[P01-P06] 下拉四项; 全部范围: 打星不前进、K 前进不漏 B、"
@@ -428,13 +434,17 @@ def run(app):
           f"pos={d.pos_lab.text()!r})")
     close_dlg(d)
 
-    # ---------- P17: 各范围空队列占位 ----------
-    print("[P17] 空队列占位: 全部/未评星/未决定/待定 四种文案; 无照片页动作行隐藏")
+    # ---------- P17: 各范围空队列占位与继续入口(P1-2) ----------
+    print("[P17] 空队列占位: 无照片空态/已完成范围完成页+继续入口/"
+          "无待定空态+继续入口; 不把「本轴为空」说成整批已完成")
     reset_states()
     d = open_dlg([])
     app.processEvents()
-    check(placeholder_text(d) == "没有可过片的照片",
-          f"P17 全部空: 没有可过片的照片 (got {placeholder_text(d)!r})")
+    check(d.stack.currentIndex() == 2 and not d.done_cont_btns
+          and placeholder_text(d) == "没有可过片的照片",
+          f"P17 全部空: 空态=没有可过片的照片, 无继续按钮 (got stack="
+          f"{d.stack.currentIndex()}, text={placeholder_text(d)!r}, "
+          f"btns={len(d.done_cont_btns)})")
     # 验收修正: 空范围占位页位置/进度留空、动作行隐藏、提示行换撤销/关闭
     check(d.pos_lab.text() == "" and d.progress_lab.text() == ""
           and not d.act_row_w.isVisible()
@@ -443,29 +453,112 @@ def run(app):
           f"pos={d.pos_lab.text()!r}, prog={d.progress_lab.text()!r}, "
           f"act={d.act_row_w.isVisible()}, hint={d.hint_lab.text()!r})")
     close_dlg(d)
+    # 打开前已全部评星: 首次进入未评星为空 → 目标轴真正完成 → 完成页+继续入口
     reset_states()
     lib.conn.execute("UPDATE photos SET rating=3")
     lib.conn.commit()
     d = open_dlg()
     d.scope_combo.setCurrentIndex(1)
     app.processEvents()
-    check(placeholder_text(d) == "这批照片都已评星",
-          f"P17 全部评星后选未评星: 这批照片都已评星 (got "
-          f"{placeholder_text(d)!r})")
+    cont = {getattr(b, "_cont_scope", None): b.text()
+            for b in d.done_cont_btns}
+    check(d.stack.currentIndex() == 2
+          and placeholder_text(d) == "这个范围里的照片都已完成"
+          and cont.get(2) == "继续处理未决定 (2)"
+          and cont.get(3) == "继续处理待定 (1)",
+          f"P17 全部评星后选未评星(首次进入空): 完成页+继续入口 (got "
+          f"stack={d.stack.currentIndex()}, text={placeholder_text(d)!r}, "
+          f"cont={cont})")
     close_dlg(d)
+    # 打开前全部有决定: 首次进入未决定为空 → 完成页+继续入口(未评星)
     reset_states()
     lib.conn.execute("UPDATE photos SET pick='keep'")
     lib.conn.commit()
     d = open_dlg()
     d.scope_combo.setCurrentIndex(2)
     app.processEvents()
-    check(placeholder_text(d) == "这批照片都已做出保留决定",
-          f"P17 全部有决定后选未决定: 这批照片都已做出保留决定 (got "
-          f"{placeholder_text(d)!r})")
+    cont = {getattr(b, "_cont_scope", None): b.text()
+            for b in d.done_cont_btns}
+    check(d.stack.currentIndex() == 2
+          and placeholder_text(d) == "这个范围里的照片都已完成"
+          and cont.get(1) == "继续处理未评星 (2)" and 3 not in cont,
+          f"P17 全部有决定后选未决定(首次进入空): 完成页+继续入口 (got "
+          f"stack={d.stack.currentIndex()}, text={placeholder_text(d)!r}, "
+          f"cont={cont})")
+    close_dlg(d)
+    # 无待定但仍有未决定: 首次进入待定为空 → 空态(非都已完成)+继续入口
+    reset_states()
+    lib.conn.execute("UPDATE photos SET pick='' WHERE id=?", (PID["D"],))
+    lib.conn.commit()
+    d = open_dlg()
     d.scope_combo.setCurrentIndex(3)
     app.processEvents()
-    check(placeholder_text(d) == "没有待定的照片",
-          f"P17 无待定时选待定: 没有待定的照片 (got {placeholder_text(d)!r})")
+    cont = {getattr(b, "_cont_scope", None): b.text()
+            for b in d.done_cont_btns}
+    labels = [lb.text() for lb in d.done_empty.findChildren(QLabel)]
+    check(d.stack.currentIndex() == 2 and d._scope_ids == []
+          and d._cur_id() is None
+          and placeholder_text(d) == "当前没有待处理的照片"
+          and "这个范围里的照片都已完成" not in labels
+          and cont.get(1) == "继续处理未评星 (2)"
+          and cont.get(2) == "继续处理未决定 (3)",
+          f"P17 无待定+有未决定选待定(首次进入空): 空态+继续入口, 不报都已完成 "
+          f"(got stack={d.stack.currentIndex()}, text={placeholder_text(d)!r}, "
+          f"cont={cont}, labels={labels})")
+    close_dlg(d)
+
+    # ---------- P17b: 待定范围按 U 清除不得误报「都已完成」(P0-3) ----------
+    print("[P17b] 待定范围 D 按 U 清除(仍 pick='') → 重建后空态, "
+          "不显示都已完成, 有「继续处理未决定 (3)」")
+    reset_states()
+    d = open_dlg()
+    d.scope_combo.setCurrentIndex(3)
+    app.processEvents()
+    check(d._scope == 3 and d._scope_ids == [PID["D"]]
+          and d._cur_id() == PID["D"],
+          f"P17b 前置: 待定队列=[D], 当前=D (got {d._scope_ids}, "
+          f"{d._cur_id()})")
+    QTest.keyClick(d, Qt.Key_U)
+    app.processEvents()
+    check(state_of("D") == (5, "") and d._cur_id() == PID["D"],
+          f"P17b D 按 U: pick='' 且仍在当前张 (got {state_of('D')}, "
+          f"{d._cur_id()})")
+    # 切走再切回待定 → 重建队列(此时待定队列已空)
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    d.scope_combo.setCurrentIndex(3)
+    app.processEvents()
+    cont = {getattr(b, "_cont_scope", None): b.text()
+            for b in d.done_cont_btns}
+    labels = [lb.text() for lb in d.done_empty.findChildren(QLabel)]
+    check(d._scope == 3 and d._scope_ids == [] and d._cur_id() is None
+          and d.stack.currentIndex() == 2,
+          f"P17b 重建后: 待定队列空, 进入占位页 (got scope={d._scope}, "
+          f"ids={d._scope_ids}, cur={d._cur_id()}, "
+          f"stack={d.stack.currentIndex()})")
+    check(placeholder_text(d) == "当前没有待处理的照片"
+          and "这个范围里的照片都已完成" not in labels,
+          f"P17b 不得误报都已完成 (got title={placeholder_text(d)!r}, "
+          f"labels={labels})")
+    check(cont.get(2) == "继续处理未决定 (3)"
+          and "继续处理未决定 (3)" in cont.values(),
+          f"P17b 空态出现「继续处理未决定 (3)」 (got {cont})")
+    # 重新激活窗口仍留在空态, 不因队列空跑到完成页
+    d._on_reactivate()
+    app.processEvents()
+    check(d.stack.currentIndex() == 2 and d._cur_id() is None
+          and placeholder_text(d) == "当前没有待处理的照片",
+          f"P17b 重新激活: 仍是空态 (got stack={d.stack.currentIndex()}, "
+          f"text={placeholder_text(d)!r})")
+    # 空态「继续处理未决定」入口可用: 切到未决定队列=[A,B,D], 当前=A
+    b2 = next(b for b in d.done_cont_btns
+              if getattr(b, "_cont_scope", None) == 2)
+    b2.click()
+    app.processEvents()
+    check(d._scope == 2 and d._scope_ids == [PID["A"], PID["B"], PID["D"]]
+          and d._cur_id() == PID["A"],
+          f"P17b 点继续处理未决定 → scope=2, 队列=[A,B,D], 当前=A (got "
+          f"{d._scope}, {d._scope_ids}, {d._cur_id()})")
     close_dlg(d)
 
     # ---------- P18: 开关文案与随范围的 tooltip ----------
