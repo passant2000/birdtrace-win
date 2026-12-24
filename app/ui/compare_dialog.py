@@ -466,7 +466,7 @@ class CompareDialog(QDialog):
                                f"Suggested keep: {name} ({rule})"))
         else:
             lines.append(t(
-                "没有可建议保留的照片（组内其余已标「不要」），请人工决定",
+                "没有可建议保留的照片（组内其余已标「不要」=拒绝），请人工决定",
                 "No photo can be suggested as keep (others are marked drop) "
                 "— decide manually"))
         man = str(self._ctx.get("manual_text") or "")

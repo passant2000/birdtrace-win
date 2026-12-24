@@ -257,8 +257,8 @@ class ActionsMixin:
                 parts.append(t(f"待定 {ap['pending']}",
                                f"pending {ap['pending']}"))
             if ap.get("reject"):
-                parts.append(t(f"不要 {ap['reject']}",
-                               f"drop {ap['reject']}"))
+                parts.append(t(f"拒绝 {ap['reject']}",
+                               f"reject {ap['reject']}"))
             summary = t(" · ", " · ").join(parts)
             prot = plan.get("protected_note") or ""
             tail = (f" · {prot}") if prot else ""
