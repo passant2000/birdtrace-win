@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QCalendarWidget, QComboBox, QDialog,
 
 from . import theme
 from ..i18n import t
+from ..core.auto_rating import is_adoptable_suggestion
 
 
 class ToggleSwitch(QWidget):
@@ -514,7 +515,7 @@ class PhotoGridItem(QWidget):
     def __init__(self, pixmap: QPixmap | None, label: str = "",
                  corner: str | None = None, parent=None, stack: int = 0,
                  tile: int = 120, stars: int = 0, pick: str = "",
-                 tooltip: str = ""):
+                 auto_rating=None, tooltip: str = ""):
         super().__init__(parent)
         self.tile = max(48, int(tile))
         self.selected = False
@@ -524,6 +525,7 @@ class PhotoGridItem(QWidget):
         self.stack = stack          # 连拍封面: 组内张数(≥2才画 ×N 角标)
         self.stars = stars          # 人工评分1~5(1.0冲刺①): 左上★
         self.pick = pick            # 选片三态(1.0冲刺⑨): keep/pending/reject
+        self.auto_rating = auto_rating  # AI 建议星1~3(None=无/未评估)
         self._hover = False
         self._lh = max(18, round(self.tile / 6))    # 标签带高
         self.setFixedSize(self.tile, self.tile + self._lh)
@@ -682,6 +684,23 @@ class PhotoGridItem(QWidget):
             p.drawPath(pr)
             p.setPen(QColor("#FFD60A"))
             p.drawText(QRectF(6, 6, tw, bh), Qt.AlignCenter, txt)
+        if is_adoptable_suggestion(self.auto_rating, self.stars):
+            # AI 建议星角标(左上, 人工星正下方): 空心灰星, 可采纳(1~3星且
+            # 未人工评级)才显示; 采纳后 rating>0 自动隐藏
+            txt = "☆" * int(self.auto_rating)
+            f = QFont(self.font())
+            f.setPointSize(max(7, s // 22))
+            f.setBold(True)
+            p.setFont(f)
+            tw = p.fontMetrics().horizontalAdvance(txt) + 14
+            y = 6 + bh + 4 if (self.stars and self.stars > 0) else 6
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 150))
+            pr = QPainterPath()
+            pr.addRoundedRect(QRectF(6, y, tw, bh), bh / 2, bh / 2)
+            p.drawPath(pr)
+            p.setPen(QColor("#C7C7CC"))
+            p.drawText(QRectF(6, y, tw, bh), Qt.AlignCenter, txt)
         if self.pick in ("keep", "pending", "reject"):
             # 选片三态(1.0冲刺⑨): 左下色点(保留绿/待定橙/拒绝红)+拒绝红框
             dot = {"keep": "#34C759", "pending": "#FF9F0A",

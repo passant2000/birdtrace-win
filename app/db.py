@@ -2898,7 +2898,8 @@ class Library:
             "  v0.eff_code AS main_code, sc.cn AS sp_cn, sc.en AS sp_en, "
             "  v0.confidence AS main_conf, "
             "  st.name AS spot_name, st.short_name AS spot_short, "
-            "  p.rating, p.pick, IFNULL(p.is_video,0) AS is_video, "
+            "  p.rating, p.pick, p.auto_rating, "
+            "  IFNULL(p.is_video,0) AS is_video, "
             "  p.duration "
             "FROM photos p LEFT JOIN exif e ON e.photo_id=p.id "
             "  LEFT JOIN (SELECT photo_id, eff_code, confidence FROM v_records "
@@ -2920,7 +2921,8 @@ class Library:
                  "rating": int(r["rating"] or 0),
                  "is_video": int(r["is_video"] or 0),
                  "duration": r["duration"],
-                 "pick": r["pick"] or ""})
+                 "pick": r["pick"] or "",
+                 "auto_rating": r["auto_rating"]})
         return out
 
     # ---------- 鸟种库 / 成就 ----------

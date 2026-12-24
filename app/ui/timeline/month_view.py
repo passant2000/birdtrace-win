@@ -238,6 +238,7 @@ class MonthViewMixin:
                              stack=ph.get("group_n", 0), tile=self._tile,
                              stars=ph.get("rating", 0),
                              pick=ph.get("pick", ""),
+                             auto_rating=ph.get("auto_rating"),
                              tooltip=self._grid_tooltip(ph))
         item.setCursor(Qt.PointingHandCursor)
         item.set_selected(ph["id"] in self._selected)
