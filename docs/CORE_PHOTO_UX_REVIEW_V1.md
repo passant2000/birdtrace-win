@@ -287,7 +287,7 @@ Lightroom「顶部筛选条 + `≥N★` + Shift 一次性前进 + 固定过片�
 - `_view_narrowed = False`（日聚焦**不**被算作筛选，`__init__.py:471`）。
 - 进入选择模式点「全选」→ 实际选中 **24** 张（=全库），而非可见的 12 张。
 - **执行前后数据状态**：全选本身只改内存选区、未写库；风险在于随后「标记/移除/批量」会作用到 24 张而非用户看到的 12 张——有批量误伤（例如误把另一天的照片标拒绝）。
-- **修复不得破坏 BT-SELECT-001**：跨筛选隐藏选区保留、隐藏项提示、批量作用域规则需回归（`select_bar.py` 的 `_hidden_selected_count/_prune_selected`）。
+- **修复必须保留 BT-SELECT-001（不得因修按日聚焦而破坏既有隐藏选区规则）**，逐条回归：①有任一筛选生效时「全选」只选当前可见集（`_view_narrowed` 口径）；②跨筛选被隐藏的已选照片仍保留（`_prune_selected`/`_hidden_selected_count`）；③「隐藏项 N 张」提示仍在；④批量操作对象透明（按钮写明「为 N 张…」）。修复方案 = 把「日聚焦」纳入可见集定义（或单独记 `day_visible_ids`），与上述规则同一份口径，不另立分支。
 
 **P0-1（查看器翻页丢筛选上下文）复现**（同库，设星级 ≥4★ 筛选）：
 - 筛选后可见 **8** 张（`_visible_order` 正确）。
@@ -296,15 +296,15 @@ Lightroom「顶部筛选条 + `≥N★` + Shift 一次性前进 + 固定过片�
 
 ---
 
-## 附：参考产品可追溯来源（关键来源摘要，完整 URL 见研究子代理报告）
+## 附：参考产品可追溯来源（完整 URL + 版本 + 查阅日期）
 
-| 产品 | 版本/查阅日期 | 关键来源（官方优先） | 吸收的交互原则 |
+| 产品 | 版本 / 查阅日期 | 关键来源（完整 URL） | 吸收的交互原则 |
 |---|---|---|---|
-| Apple Photos | macOS/iOS 27，2026-12-24 | Apple Support「Browse library / collections / albums / Smart Albums / keyboard shortcuts」（support.apple.com/guide/photos/…） | 总库+多视图+固定区；两轴网格；胶片条+100%；★4+ 作收藏等价；信息面板可反向跳转 |
-| Windows Photos | Win11 新 Gallery/Viewer，2026-12-24 | Microsoft Learn「Photos release notes」+ Microsoft Support「Browse / View photos」 | 显式选择模式+勾选框；悬停单高频动作；查看器信息面板；网格两轴布局 |
-| Lightroom Classic | 当前版 + 2018 官方参考 PDF，2026-12-24 | Adobe Help「Flag, label, rate / Find photos / Keyboard shortcuts」+ Julieanne Kost 官方教程（jkost.com） | 单键 1–5/P/X/U + Shift 前进；顶部筛选条+计数；缩略图统一叠层；Compare 联动缩放 |
-| digiKam | 9.3.0 官方手册，2026-12-24 | docs.digikam.org（Labels/Filters/Search/Light Table/Albums/Shortcuts） | 来源文件夹+虚拟视图；批量作用域；状态栏反馈；保存搜索 |
-| ChatGPT | 官方 Release Notes，2026-12-24 | OpenAI Release Notes + UI Guidelines | 侧栏限量收纳；一屏一主按钮；卡片一目的；间距/字重建立层级 |
+| Apple Photos | macOS/iOS 27，2026-12-24 | https://support.apple.com/guide/photos/browse-your-photo-library-pht53854a251/mac ；https://support.apple.com/guide/photos/create-smart-albums-pht6d60ca71/mac ；https://support.apple.com/guide/photos/keyboard-shortcuts-and-gestures-pht9b4411b24/mac | 总库+多视图+固定区；两轴网格；胶片条+100%；★4+ 人工收藏作收藏等价；信息面板可反向跳转 |
+| Windows Photos | Win11 新 Gallery/Viewer，2026-12-24 | https://learn.microsoft.com/en-us/windows-insider/release-notes/apps/photos ；https://support.microsoft.com/en-us/windows/apps/photos/view-photos-with-photo-viewer | 显式选择模式+勾选框；悬停单高频动作；查看器信息面板；网格两轴布局 |
+| Lightroom Classic | 当前版 + 2018 官方参考 PDF，2026-12-24 | https://helpx.adobe.com/lightroom-classic/desktop/introduction-to-lightroom-classic/keyboard-shortcuts.html ；https://helpx.adobe.com/lightroom-classic/desktop/organize-photos-in-lightroom-classic/flag-label-rate-photos.html ；https://jkost.com/blog/2024/06/applying-flags-stars-and-color-labels-in-lightroom-classic.html | 单键 1–5/P/X/U + Shift 前进；顶部筛选条+计数；缩略图统一叠层；Compare 联动缩放 |
+| digiKam | 9.3.0 官方手册，2026-12-24 | https://docs.digikam.org/en/left_sidebar/labels_view.html ；https://docs.digikam.org/en/right_sidebar/filters_view.html ；https://docs.digikam.org/en/light_table/lighttable_operation.html | 来源文件夹+虚拟视图；批量作用域；状态栏反馈；保存搜索 |
+| ChatGPT | 官方 Release Notes，2026-12-24 | https://help.openai.com/en/articles/6825453-chatgpt-release-notes ；https://developers.openai.com/plugins/concepts/ui-guidelines | 侧栏限量收纳；一屏一主按钮；卡片一目的；间距/字重建立层级 |
 
 > 每条吸收都已在第 4 章写明「解决什么问题 / 适不适合 BirdTrace / 值得吸收 / 不照搬」；不照搬的（色标、隐藏模式、BQM、9+9 视图、LLM 搜索、第四套收藏、方形默认等）在第 4 章与第 15 章明确列出。
 
@@ -314,9 +314,9 @@ Lightroom「顶部筛选条 + `≥N★` + Shift 一次性前进 + 固定过片�
 
 | 类别 | 定义 | 本轮建议 | 条目 |
 |---|---|---|---|
-| **A 修复已有功能缺陷** | 现有功能行为错误/偏离基线 | 全部本轮实施 | P0-1、P0-2、P1-1（恢复基线）、P1-2、P1-4、P1-5、P1-7、P1-9、P1-10（状态不保留）、P2-2（假入口）、P2-7、P2-9（auto_reason 翻译）、P2-10（术语）、P2-12（导出丢保留集）、P2-13（作品集 12 上限）、P2-17（写回取消反馈） |
+| **A 修复已有功能缺陷** | 现有功能行为错误/偏离基线 | 全部本轮实施 | P0-1、P0-2、P1-1（恢复基线）、P1-2、P1-4、P1-5、P1-7、P1-9、P2-2（假入口）、P2-7、P2-9（auto_reason 翻译）、P2-10（术语）、P2-12（导出丢保留集）、P2-13（作品集 12 上限）、P2-17（写回取消反馈）、P2-3 的「鸟种墙作用域可回全库」子项 |
 | **B 重新组织已有入口/交互** | 现有能力重排，无新数据/新算法 | 全部本轮实施 | P1-3（查看器判断区置顶）、P1-6（正名照片库）、P2-1（首页聚焦）、P2-4（网格 hover/键盘）、P2-5（分类返回统一）、P2-6（侧栏收敛）、P2-8（查看器可发现性）、P2-11（快捷键提示）、P2-15（收藏语义/徽章改名）、P2-16（自动预选入口外露） |
-| **C 在现有数据/能力上补齐体验** | 复用现有接口，不加模型/表 | 有条件本轮实施（P1-8、P1-10、P2-14 建议本轮；其余待定） | P1-8（批量采纳建议星，复用 `adopt_auto_rating`）、P1-10（状态持久化）、P2-14（排序，视图顺序）、P2-3 部分（搜索/日期范围，复用结构化字段） |
-| **D 真正新增能力** | 需新数据结构/新模型/新系统 | **本轮延后/待定**，不默认实施 | 保存智能筛选、智能作品集（规则视图）、侧栏固定区（Pin 持久化）、日期范围选择器、批量撤销（部分已有） |
+| **C 在现有数据/能力上补齐体验** | 复用现有接口，不加模型/表 | 本轮建议做 | P1-8（批量采纳建议星，复用 `adopt_auto_rating`）、P1-10（状态持久化）、P2-14（视图排序） |
+| **D 真正新增能力** | 需新数据结构/新模型/新系统 | **本轮延期，不实施** | 智能作品集/保存智能筛选（规则视图）、侧栏固定区（Pin 持久化）、搜索（时间线文本搜索框）、日期范围选择器、右键单张撤销扩展 |
 
 > 延后项逐条理由（收益 vs 复杂度 vs 技术依赖）见整改规格第 4 章。
