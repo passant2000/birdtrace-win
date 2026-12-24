@@ -15,6 +15,7 @@ from ..db import Library
 from ..i18n import t
 from ..paths import proj_root
 from .. import theme
+from ..theme import icons
 from . import life_page, map_page, species_page
 from .timeline import TimelinePage
 from .home_page import HomePage
@@ -52,7 +53,8 @@ def _nav() -> list[tuple[str, str, str]]:
 
 
 def _nav_tooltip(key: str) -> str:
-    """R9(8.9 C-33): 年度回顾/年度年鉴两个导航项的悬停说明(随语言求值)。"""
+    """R9(8.9 C-33): 年度回顾/年度年鉴两个导航项的悬停说明(随语言求值)。
+    P2-6: 动作项(查重取舍/帮助)也给出说明, 与页面项区分。"""
     return {
         "yearreview": t(
             "这一年的数据与图表：新种、足迹、年度十八图",
@@ -61,7 +63,22 @@ def _nav_tooltip(key: str) -> str:
         "yearbook": t(
             "把这一年的照片排成 A4 年鉴，导出 PDF",
             "Turn this year's photos into an A4 yearbook PDF"),
+        "dupcull": t(
+            "动作：打开查重取舍窗口（不切换页面）",
+            "Action: opens the Dedup & cull dialog (does not switch pages)"),
+        "help": t("动作：打开使用指南（F1）",
+                  "Action: opens the guide (F1)"),
     }.get(key, "")
+
+
+# P2-6: 侧栏动作项(不是页面): 加图标/悬停说明与页面项区分; 结构/顺序/名称不动
+NAV_ACTION_KEYS = frozenset({"dupcull", "help"})
+
+# P2-7: 启动只恢复内容页; 设置/关于/导入/临时识别等回落到首页
+STARTUP_CONTENT_PAGES = frozenset({
+    "timeline", "species", "collections", "review", "life", "map",
+    "yearreview", "yearbook",
+})
 
 
 def _nav_group_label(group: str) -> str:
@@ -130,8 +147,9 @@ class MainWindow(QMainWindow):
                     and not self.isMaximized():
                 self.setWindowState(self.windowState() | Qt.WindowMaximized)
         last = self.lib.get_setting("last_page", "")
-        top_keys = {k for k, _l, _g in _nav()} - {"help", "sample", "dupcull"}
-        self.switch_to(last if last in top_keys else "home")
+        if last == "stats":            # 旧键=观鸟生涯(内容页), 仍按内容页恢复
+            last = "life"
+        self.switch_to(last if last in STARTUP_CONTENT_PAGES else "home")
         # 老库美学分回填: 延后到启动稳定后安静跑(导入/识别进行中会自动让路)
         QTimer.singleShot(8000, self.start_aesthetic_backfill)
         from PySide6.QtGui import QGuiApplication
@@ -444,6 +462,10 @@ class MainWindow(QMainWindow):
             for key, label in members:
                 b = QPushButton(label)
                 b.setObjectName("NavItem")
+                if key in NAV_ACTION_KEYS:      # P2-6: 动作项带图标区分
+                    b.setProperty("navAction", True)
+                    icons.set_icon(b, "layers" if key == "dupcull" else "help",
+                                   theme.LABEL_2, 15)
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
                 # 最小高 30 保留(不许被布局压到比一行文字还矮); 不设固定高,
@@ -761,6 +783,27 @@ class MainWindow(QMainWindow):
         fn = getattr(tl, "set_filters", None)
         if callable(fn):
             fn(**kw)
+
+    def open_timeline_for_collection(self, cid: int, enter_select: bool = True):
+        """P2-13 公开接口: 作品集详情「添加照片」→ 切到时间线、进入选择模式,
+        并把目标作品集上下文记在 `tl._collection_add_target`(页面据此提示
+        用户随后点「加入作品集…」加入本集)。"""
+        self.switch_to("timeline")
+        tl = self.pages.get("timeline")
+        if tl is None:
+            return
+        if enter_select and not getattr(tl, "_select_mode", False):
+            enter = getattr(tl, "_enter_select", None)
+            if callable(enter):
+                enter()
+            else:
+                toggle = getattr(tl, "_toggle_select", None)
+                if callable(toggle):
+                    toggle()
+        try:
+            tl._collection_add_target = cid
+        except Exception:
+            pass
 
     # ---- 拖拽转发(WP-Q5): 整窗接受图片/视频/文件夹, 转给导入页 ----
     # 后缀与导入页口径一致(import_page._pick_files + importer视频四种)

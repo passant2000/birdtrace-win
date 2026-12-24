@@ -490,7 +490,8 @@ def run(app):
         labs = c.findChildren(QLabel)          # 建卡顺序: 数字在上名称在下
         nums.append(labs[0].text() if labs else "")
         names.append(labs[1].text() if len(labs) > 1 else "")
-    check(names == ["保留", "★4+", "待定"], f"卡片顺序 保留/★4+/待定 (得 {names})")
+    check(names == ["保留", "★4+ 精选（收藏）", "待定"],
+          f"P2-15: 卡片顺序 保留/★4+ 精选（收藏）/待定 (得 {names})")
     n_keep = one("SELECT COUNT(*) c FROM photos WHERE pick='keep'")["c"]
     n_star = one("SELECT COUNT(*) c FROM photos WHERE "
                  "IFNULL(rating,0)>=4")["c"]

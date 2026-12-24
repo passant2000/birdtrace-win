@@ -633,6 +633,15 @@ class SpotDetailDialog(QDialog):
         b_edit.setCursor(Qt.PointingHandCursor)
         b_edit.clicked.connect(self._edit)
         ops.addWidget(b_edit)
+        # P2-5: 带上下文返回时间线(只看本鸟点; 复用时间线筛选条)
+        b_tl = QPushButton(t("在时间线查看", "View in timeline"))
+        b_tl.setCursor(Qt.PointingHandCursor)
+        b_tl.setToolTip(t(
+            "在时间线里只看这一鸟点的照片（之后可继续筛选、过片或批量整理）",
+            "View this spot's photos on the timeline (then filter, cull or "
+            "batch-organize from there)"))
+        b_tl.clicked.connect(self._view_in_timeline)
+        ops.addWidget(b_tl)
         b_del = QPushButton(t("删除鸟点", "Delete spot"))
         b_del.setObjectName("Danger")          # 危险动作: 淡红底红字
         b_del.setCursor(Qt.PointingHandCursor)
@@ -653,6 +662,32 @@ class SpotDetailDialog(QDialog):
         from ..theme.widgets import grid_tile_of
         self._tile = grid_tile_of(self.lib)
         self._refresh_view()
+
+    def _view_in_timeline(self):
+        """P2-5: 带上下文返回时间线——只看本鸟点(复用时间线筛选条)."""
+        sp = self.lib.spot_info(self.spot_id)
+        if not sp:
+            return
+        name = sp["name"]
+        win = self.win
+        done = False
+        fn = getattr(win, "show_timeline_filtered", None)
+        if callable(fn):
+            try:
+                fn(spot=name)
+                done = True
+            except TypeError:
+                done = False
+        if not done:
+            sw = getattr(win, "switch_to", None)
+            if callable(sw):
+                sw("timeline")
+            pages = getattr(win, "pages", None)
+            tl = pages.get("timeline") if hasattr(pages, "get") else None
+            sf = getattr(tl, "set_filters", None)
+            if callable(sf):
+                sf(spot=name)
+        self.accept()
 
     # ---- 视图(鸟种筛选 × 时间树) ----
     def _filtered(self):

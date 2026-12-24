@@ -4,7 +4,7 @@
 保留」规则(core/dup_rules.py, 阈值 8), 只动重复照片, 不再做百分比配额
 (见 core/auto_cull.py)。
 
-· 候选(第 11 项): 非视频、原图在本机、且未被人工标「不要」的照片都参与
+· 候选(第 11 项): 非视频、原图在本机、且未被人工标「拒绝」的照片都参与
   自动预选(含已评星与人工 keep/pending 标记); 原人工星级不改、人工 pick
   不覆盖(只写 pick=='' 的候选)、已 reject 不重新进入候选; 自动建议只写
   pick, 绝不触发删除/发布等不可逆操作;
@@ -14,15 +14,15 @@
   回调再 wait(带超时), 不留会碰已销毁控件的回调; 候选 <2 张直接给空
   结果不跑线程;
 · 主界面(第 9 项): 直接逐组展示缩略图(完全相同组/画面相似组/识别不到
-  鸟组), 色框+角标标「建议保留」(绿) vs「建议不要」(红), 未建议/未识别
+  鸟组), 色框+角标标「建议保留」(绿) vs「建议拒绝」(红), 未建议/未识别
   灰色/橙色; 点击缩略图复用照片查看器看大图; 每张下方下拉框可在应用前
-  人工改为保留/不要/待定/不处理(人工取舍最高优先, 作废该张自动建议并
+  人工改为保留/拒绝/待定/不处理(人工取舍最高优先, 作废该张自动建议并
   在应用时优先写入); 人工已标记/已 reject 的照片锁定不可改;
 · 分区预览(数字准确, 数量为 0 的行隐藏): 重复组 X 组 / 完全相同组的
-  其余照片(默认勾选才写「不要」, 可在缩略图下逐张修改) / 画面相似组
+  其余照片(默认勾选才写「拒绝」, 可在缩略图下逐张修改) / 画面相似组
   其余照片不处理 / 识别不到鸟(三选一默认不处理, 可逐张修改, 未能识别
   不等于没有价值) / 请手动选择 / 不在组里的单张;
-· 「应用」: 保留 + 勾选的「不要」+ 识别不到鸟的用户选择 + 人工修改, 一次
+· 「应用」: 保留 + 勾选的「拒绝」+ 识别不到鸟的用户选择 + 人工修改, 一次
   写入(set_pick_groups_atomic + MarkUndo.push_pick 整批一步撤销, Ctrl+Z
   一次全部还原); 写之前逐张复核此刻仍是可写候选(rating 任意但 pick=='',
   非视频/在本机), 不满足的跳过; 失败整体回滚并丢弃撤销步; 批量 reject
@@ -79,7 +79,7 @@ def _live_discard(w) -> None:
 def _effective_plan_sets(plan: dict, dup_checked: bool, unrec_mode: str,
                          overrides: dict | None) -> tuple[dict, dict, dict]:
     """按界面当前状态计算最终要写入的 keep/reject/pending 集合:
-    自动建议 + 「建议不要」勾选 + 识别不到鸟默认选择 + 人工逐张修改
+    自动建议 + 「建议拒绝」勾选 + 识别不到鸟默认选择 + 人工逐张修改
     (人工修改最高优先: 先移除该张自动建议, 再按其选择写入)。"""
     keep = dict(plan.get("keep") or {})
     rej = dict(plan.get("reject") or {}) if dup_checked else {}
@@ -305,7 +305,7 @@ class _AutoCullTile(QFrame):
             self.decision_combo.setFixedWidth(168)
             self.decision_combo.addItem("", None)
             for key, label in (("keep", t("保留", "Keep")),
-                               ("reject", t("不要", "Reject")),
+                               ("reject", t("拒绝", "Reject")),
                                ("pending", t("待定", "Pending")),
                                ("none", t("不处理", "Leave"))):
                 self.decision_combo.addItem(label, key)
@@ -469,8 +469,8 @@ class AutoCullDialog(QDialog):
         self.hint_lab = QLabel(t(
             "与查重取舍共用同一套分组与建议（完全相同＝内容指纹一样的"
             "文件；画面相似＝同一个月里画面接近，按「标准」档）。主界面"
-            "逐组显示缩略图：绿框「建议保留」、红框「建议不要」；点击"
-            "缩略图看大图；应用前可在每张下方改为保留/不要/待定/不处理"
+            "逐组显示缩略图：绿框「建议保留」、红框「建议拒绝」；点击"
+            "缩略图看大图；应用前可在每张下方改为保留/拒绝/待定/不处理"
             "（人工取舍优先；原星级与人工标记不会被覆盖）。",
             "Same grouping and suggestions as Compare & cull (identical "
             "= same content hash; similar = same month and close in look, "
@@ -538,7 +538,7 @@ class AutoCullDialog(QDialog):
         root.addWidget(self.grp_lab)
 
         self.dup_chk = QCheckBox("")
-        self.dup_chk.setChecked(True)   # 默认采用完全相同组的「不要」建议
+        self.dup_chk.setChecked(True)   # 默认采用完全相同组的「拒绝」建议
         self.dup_chk.toggled.connect(self._refresh)
         root.addWidget(self.dup_chk)
 
@@ -559,7 +559,7 @@ class AutoCullDialog(QDialog):
         self.unrec_combo = QComboBox()
         for key, txt in (("none", t("不处理", "No action")),
                          ("pending", t("标「待定」", "Mark pending")),
-                         ("reject", t("标「不要」", "Mark reject"))):
+                         ("reject", t("标「拒绝」", "Mark reject"))):
             self.unrec_combo.addItem(txt, key)
         self.unrec_combo.currentIndexChanged.connect(self._refresh)
         ur.addWidget(self.unrec_combo)
@@ -586,7 +586,7 @@ class AutoCullDialog(QDialog):
         self.note_lab.setVisible(False)
         root.addWidget(self.note_lab)
         self.empty_lab = QLabel(t(
-            "还没有可应用的选择（可在缩略图下选择保留/不要/待定）。",
+            "还没有可应用的选择（可在缩略图下选择保留/拒绝/待定）。",
             "Nothing to apply yet (choose keep/reject/pending below a "
             "thumbnail)."))
         self.empty_lab.setWordWrap(True)
@@ -761,7 +761,7 @@ class AutoCullDialog(QDialog):
         lab.setVisible(bool(text))
 
     def _load_rows(self):
-        """候选(第 11 项): 本次范围里非视频/原图在本机/未标「不要」的照片
+        """候选(第 11 项): 本次范围里非视频/原图在本机/未标「拒绝」的照片
         (含已评星与人工 keep/pending 标记); 原星级与人工 pick 不覆盖。
         启用日期范围时: 操作范围 = 过片范围 ∩ 日期范围(两端均含; 无拍摄
         时间不纳入并计数); 范围外的过片照片仍可能作为判断上下文出现在组
@@ -823,7 +823,7 @@ class AutoCullDialog(QDialog):
         self.desc_lab.setText(t(
             f"本次过片范围 {total} 张：可参与自动预选 {n} 张（其中已评星 "
             f"{self._n_rated} 张、人工已标记 {self._n_marked} 张；星级与"
-            f"人工标记不修改），已标「不要」/视频/原图不在本机 {excluded} "
+            f"人工标记不修改），已标「拒绝」/视频/原图不在本机 {excluded} "
             "张不动",
             f"{total} photos in this culling range: {n} can take part in "
             f"auto preselect ({self._n_rated} rated, {self._n_marked} "
@@ -1020,7 +1020,7 @@ class AutoCullDialog(QDialog):
         if man is not None:
             why = man.get("why")
             if why == WHY_KEEP_REJECTED:
-                reason = t("请手动选择：建议保留的那张已被标「不要」",
+                reason = t("请手动选择：建议保留的那张已被标「拒绝」",
                            "Needs your call: the suggested keep is rejected")
             elif why == WHY_KEEP_UNRECOGNIZED:
                 reason = t("请手动选择：建议保留的那张识别不到鸟",
@@ -1043,7 +1043,7 @@ class AutoCullDialog(QDialog):
             if n_keep:
                 parts.append(t(f"建议保留 {n_keep} 张", f"keep {n_keep}"))
             if n_rej:
-                parts.append(t(f"建议不要 {n_rej} 张", f"reject {n_rej}"))
+                parts.append(t(f"建议拒绝 {n_rej} 张", f"reject {n_rej}"))
             if not parts:
                 parts.append(t("人工标记不覆盖", "manual marks kept"))
             return base + t(" · ", " · ") + t(" / ", " / ").join(parts)
@@ -1247,9 +1247,9 @@ class AutoCullDialog(QDialog):
                         "日期/过片操作范围外（仅作比较参考，不修改）",
                         "Outside the operation scope (context only)"))
             elif pick == "reject":
-                state.update(badge=t("已标不要", "Rejected"),
+                state.update(badge=t("已标拒绝", "Rejected"),
                              color=theme.RED, locked_text=t(
-                                 "已标「不要」（不参与自动预选）",
+                                 "已标「拒绝」（不参与自动预选）",
                                  "Marked reject (excluded)"))
             elif int(meta.get("is_video") or 0):
                 state.update(badge=t("视频", "Video"),
@@ -1288,7 +1288,7 @@ class AutoCullDialog(QDialog):
                              color=theme.GREEN, badge_bg=theme.GREEN,
                              badge_fg=theme.ON_ACCENT, border_w=3)
             elif override == "reject":
-                state.update(badge=t("人工不要", "Manual reject"),
+                state.update(badge=t("人工拒绝", "Manual reject"),
                              color=theme.RED, badge_bg=theme.RED,
                              badge_fg=theme.ON_ACCENT, border_w=3)
             elif override == "pending":
@@ -1305,14 +1305,14 @@ class AutoCullDialog(QDialog):
                          color=theme.GREEN, badge_bg=theme.GREEN,
                          badge_fg=theme.ON_ACCENT, border_w=3)
         elif suggestion == "reject":
-            state.update(badge=t("建议不要", "Reject suggested"),
+            state.update(badge=t("建议拒绝", "Reject suggested"),
                          color=theme.RED, badge_bg=theme.RED,
                          badge_fg=theme.ON_ACCENT, border_w=3)
         elif suggestion == "unrecognized":
             if decision == "pending":
                 txt = t("未识别 · 待定", "Unrecognized · pending")
             elif decision == "reject":
-                txt = t("未识别 · 不要", "Unrecognized · reject")
+                txt = t("未识别 · 拒绝", "Unrecognized · reject")
             else:
                 txt = t("未识别 · 不处理", "Unrecognized · leave")
             state.update(badge=txt, color=theme.ORANGE,
@@ -1329,8 +1329,8 @@ class AutoCullDialog(QDialog):
             return t("按建议：保留", "By suggestion: keep")
         if suggestion == "reject":
             if self.dup_chk.isChecked():
-                return t("按建议：不要", "By suggestion: reject")
-            return t("按建议：不要（未应用）",
+                return t("按建议：拒绝", "By suggestion: reject")
+            return t("按建议：拒绝（未应用）",
                      "By suggestion: reject (not applied)")
         if suggestion == "unrecognized":
             lbl = self.unrec_combo.currentText()
@@ -1353,7 +1353,7 @@ class AutoCullDialog(QDialog):
     def _stats(p: dict) -> dict:
         """分区数字: x=重复组总数 a/b=完全相同/画面相似组数 c=建议保留
         张数 d/e=其中完全相同/画面相似 f=完全相同组其余照片 g=识别不到
-        鸟 h/k/m=请手动选择(其中已被标不要/缺评分) s=单张。"""
+        鸟 h/k/m=请手动选择(其中已被标拒绝/缺评分) s=单张。"""
         keeps = p.get("keep") or {}
         ge = int((p.get("groups") or {}).get("exact") or 0)
         gs = int((p.get("groups") or {}).get("similar") or 0)
@@ -1376,7 +1376,7 @@ class AutoCullDialog(QDialog):
         }
 
     def _bottom_counts(self) -> tuple[int, int, int]:
-        """④底部按钮的 X/Y/Z: 保留 + 不要 + 待定(按当前勾选/下拉/人工修改
+        """④底部按钮的 X/Y/Z: 保留 + 拒绝 + 待定(按当前勾选/下拉/人工修改
         计算, 与 _apply 同一口径)。"""
         p = self._plan
         if p is None:
@@ -1402,7 +1402,7 @@ class AutoCullDialog(QDialog):
         self.dup_chk.setVisible(ready and st["f"] > 0)
         if st["f"] > 0:
             self.dup_chk.setText(t(
-                f"完全相同组的其余照片 {st['f']} 张 → 建议标「不要」"
+                f"完全相同组的其余照片 {st['f']} 张 → 建议标「拒绝」"
                 f"（可在下方逐张修改）",
                 f"{st['f']} photos in identical groups → suggest "
                 "\"reject\" (or change photo by photo below)"))
@@ -1425,7 +1425,7 @@ class AutoCullDialog(QDialog):
             parts = []
             if st["k"]:
                 parts.append(t(
-                    f"建议保留的那张已被标「不要」{st['k']} 组",
+                    f"建议保留的那张已被标「拒绝」{st['k']} 组",
                     f"{st['k']} with the suggested keep already rejected"))
             if st["ku"]:
                 parts.append(t(
@@ -1461,7 +1461,7 @@ class AutoCullDialog(QDialog):
         if x:
             seg.append(t(f"保留 {x} 张", f"keep {x}"))
         if y:
-            seg.append(t(f"不要 {y} 张", f"reject {y}"))
+            seg.append(t(f"拒绝 {y} 张", f"reject {y}"))
         if z:
             seg.append(t(f"待定 {z} 张", f"pending {z}"))
         if seg:
@@ -1499,7 +1499,7 @@ class AutoCullDialog(QDialog):
             if man is not None:
                 if man["why"] == WHY_KEEP_REJECTED:
                     lines.append(t(
-                        f"{head}｜请手动选择：建议保留的那张已被标「不要」",
+                        f"{head}｜请手动选择：建议保留的那张已被标「拒绝」",
                         f"{head} | Needs your call: the suggested keep "
                         "is already rejected"))
                 elif man["why"] == WHY_KEEP_UNRECOGNIZED:
@@ -1537,7 +1537,7 @@ class AutoCullDialog(QDialog):
             rej = [p for p in (self._plan["reject"] or {}) if p in id_set]
             if rej:
                 names = t("、", ", ").join(nm(p) for p in rej)
-                lines.append(t(f"　　建议不要：{names}",
+                lines.append(t(f"　　建议拒绝：{names}",
                                f"    Reject: {names}"))
             ur = sorted(unrec & id_set)
             if ur:

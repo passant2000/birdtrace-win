@@ -143,7 +143,8 @@ class _ExportWorker(QThread):
 class ExportDialog(QDialog):
     PREVIEW_MAX = 300          # 预览树最多行数(防卡)
 
-    def __init__(self, lib, win, preset_collection: int | None = None):
+    def __init__(self, lib, win, preset_collection: int | None = None,
+                 preset_photo_ids: list[int] | None = None):
         super().__init__(win)
         self.lib = lib
         self.win = win
@@ -155,6 +156,17 @@ class ExportDialog(QDialog):
         self._last_plan: dict | None = None
         self._last_export_summary: dict | None = None
         self._last_export_result: dict | None = None
+        # P2-12: 过片小结「导出…」传入的保留照片集合——打开即限定为该批,
+        # 不再默认全库; None=不限定(常规入口保持原行为)。
+        self._preset_ids: set[int] | None = None
+        if preset_photo_ids is not None:
+            ids: set[int] = set()
+            for raw in (preset_photo_ids or []):
+                try:
+                    ids.add(int(raw))
+                except (TypeError, ValueError):
+                    continue
+            self._preset_ids = ids
         self.setWindowTitle(t("导出照片", "Export photos"))
         self.setModal(True)
         self.resize(860, 760)
@@ -164,6 +176,13 @@ class ExportDialog(QDialog):
             idx = self.col_combo.findData(preset_collection)
             if idx >= 0:
                 self.col_combo.setCurrentIndex(idx)
+        if self._preset_ids is not None:
+            n = len(self._preset_ids)
+            self.preset_lab.setText(t(
+                f"已限定为本次过片保留的 {n} 张照片（仅此批）",
+                f"Limited to the {n} kept photo(s) from this culling "
+                "session (this batch only)"))
+            self.preset_lab.setVisible(True)
         self._update_preview()
 
     # ---------- UI ----------
@@ -256,6 +275,11 @@ class ExportDialog(QDialog):
         self.range_hint = QLabel()
         self.range_hint.setObjectName("Hint")
         rc.addWidget(self.range_hint)
+        self.preset_lab = QLabel("")
+        self.preset_lab.setObjectName("Hint")
+        self.preset_lab.setWordWrap(True)
+        self.preset_lab.setVisible(False)
+        rc.addWidget(self.preset_lab)
         lay.addWidget(range_card)
 
         # 模式
@@ -438,11 +462,16 @@ class ExportDialog(QDialog):
             else self.from_date.date().toString("yyyy-MM-dd")
         d2 = self.to_date.date().toString("yyyy-MM-dd")
         spot_id = self._spot_id()
-        return exporter.select_range(
+        rows = exporter.select_range(
             self.lib, d1, d2, self._species_code, spot_id,
             rated_only=self.rated_toggle.isChecked(),
             pick_filter=self.pick_combo.currentData(),
             collection_id=self.col_combo.currentData())
+        if self._preset_ids is not None:
+            # P2-12: 只保留过片小结本次保留的那批照片(与其它筛选叠加)
+            rows = [r for r in rows
+                    if int(r.get("photo_id") or 0) in self._preset_ids]
+        return rows
 
     def _template(self):
         # 下拉组合 → 段列表(跳过无); 全空=None(原文件名)

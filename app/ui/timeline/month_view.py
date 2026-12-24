@@ -2,6 +2,8 @@
 """时间线月视图(c8): 月块渲染+时间树(整树重建加固)+自适应重排+缩略图。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import (QObject, QPoint, QSize, QRunnable, Qt,
                             QTimer, Signal)
 from PySide6.QtGui import QPixmap
@@ -235,18 +237,111 @@ class MonthViewMixin:
                              corner=corner,
                              stack=ph.get("group_n", 0), tile=self._tile,
                              stars=ph.get("rating", 0),
-                             pick=ph.get("pick", ""))
+                             pick=ph.get("pick", ""),
+                             tooltip=self._grid_tooltip(ph))
         item.setCursor(Qt.PointingHandCursor)
         item.set_selected(ph["id"] in self._selected)
         def _click(_e, _pid=ph["id"], _it=item,
                    _gids=ph.get("group_ids")):
             # 防御: 网格重建后残留的僵尸控件点击直接忽略
             try:
+                _it.setFocus(Qt.FocusReason.MouseFocusReason)
                 self._on_item_click(_pid, _it, _gids, _e)
             except RuntimeError:
                 pass
         item.mousePressEvent = _click
+        # P2-4: 方向键移动相邻格, Enter 打开(与点击同一路径: 浏览开查看器/
+        # 选择模式翻转选中)
+        item.activated.connect(
+            lambda _pid=ph["id"], _it=item, _gids=ph.get("group_ids"):
+            self._activate_grid_item(_pid, _it, _gids))
+        item.move_requested.connect(
+            lambda dx, dy, _pid=ph["id"]:
+            self._nav_grid_item(_pid, dx, dy))
         return item
+
+    # ---------- P2-4: 网格 tooltip / 键盘导航 ----------
+
+    def _grid_tooltip(self, ph: dict) -> str:
+        """缩略图悬停提示: 文件名 / 拍摄时间 / 完整鸟种 / 鸟点。"""
+        lines = []
+        fn = Path(str(ph.get("path") or "")).name
+        if fn:
+            lines.append(fn)
+        at = str(ph.get("taken_at") or "").strip()
+        if at:
+            if len(at) >= 10 and at[4] in ":-":
+                at = at[:10].replace(":", "-") + at[10:]
+            at = at[:16]
+            lines.append(t("拍摄时间：{v}", "Taken at: {v}").format(v=at))
+        sp = sname(ph.get("sp_cn") or "", ph.get("sp_en") or "")
+        if sp:
+            lines.append(t("鸟种：{v}", "Species: {v}").format(v=sp))
+        spot = ph.get("spot_name") or ph.get("spot_short") or ""
+        if spot:
+            lines.append(t("鸟点：{v}", "Spot: {v}").format(v=spot))
+        return "\n".join(lines)
+
+    def _activate_grid_item(self, pid: int, item=None, group_ids=None):
+        """Enter 打开: 与左键点击同一条路径。"""
+        try:
+            self._on_item_click(pid, item, group_ids, None)
+        except RuntimeError:
+            pass
+
+    def _focus_grid_item(self, pid: int) -> bool:
+        it = getattr(self, "_grid_items", {}).get(pid)
+        if it is None:
+            return False
+        try:
+            it.setFocus(Qt.FocusReason.TabFocusReason)
+            self.scroll.ensureWidgetVisible(it, 40, 40)
+        except RuntimeError:
+            return False
+        return True
+
+    def _scroll_to_photo(self, pid: int):
+        """虚拟网格里目标格还没物化时: 按块+行号把滚动条移到它附近。"""
+        cols = getattr(self, "_cur_cols", 0) or self._wanted_cols()
+        for blk in getattr(self, "_blocks", []) or []:
+            photos = getattr(blk, "_photos", []) or []
+            for i, ph in enumerate(photos):
+                if ph.get("id") != pid:
+                    continue
+                try:
+                    y = blk.mapTo(self.content, QPoint(0, 0)).y() \
+                        + (i // cols) * getattr(blk, "row_h", 0)
+                except RuntimeError:
+                    return
+                bar = self.scroll.verticalScrollBar()
+                vp = self.scroll.viewport().height() or 600
+                val = int(y - vp / 3)
+                bar.setValue(max(0, min(val, bar.maximum())))
+                return
+
+    def _nav_grid_item(self, pid: int, dx: int, dy: int):
+        """方向键: 按当前显示顺序移动到相邻格(←→±1, ↑↓±列数)。"""
+        order = getattr(self, "_order_ids", []) or []
+        if pid not in order:
+            return
+        cols = getattr(self, "_cur_cols", 0) or self._wanted_cols()
+        try:
+            i = order.index(pid)
+        except ValueError:
+            return
+        j = i + int(dx) + int(dy) * max(1, int(cols))
+        if j == i or j < 0 or j >= len(order):
+            return
+        target = order[j]
+        if self._focus_grid_item(target):
+            return
+        # 目标行还没物化(虚拟网格只建视口±缓冲): 先滚过去再物化/聚焦
+        self._scroll_to_photo(target)
+        try:
+            self._update_visible_blocks()
+        except RuntimeError:
+            return
+        self._focus_grid_item(target)
 
     def _render_month_block(self, ym: str, photos: list, counts: dict,
                             lifer_ids: set, year_ids: set,
@@ -369,6 +464,20 @@ class MonthViewMixin:
         self.tree_nav.show()
         import datetime
         today = datetime.date.today()
+        # P2-3: 时间树最上方「全部照片」根节点(重置点) —— 点过某月/年后
+        # 仍能一键回到全库范围, 鸟种胶囊墙作用域随之恢复全库。空库不建
+        # 节点(verify_timeline_select 约定全删后树顶层数=0)。
+        if data:
+            n_all = sum(len(v) for v in data.values())
+            all_item = QTreeWidgetItem([tn(
+                f"全部照片 · {n_all} 张",
+                f"All photos · {n_all} photo",
+                f"All photos · {n_all} photos", n_all)])
+            all_item.setData(0, Qt.UserRole, "__all__")
+            f = all_item.font(0)
+            f.setBold(True)
+            all_item.setFont(0, f)
+            self.tree_nav.addTopLevelItem(all_item)
         cur_year = None
         for ym, photos in data.items():
             parts = ym.split("-")
@@ -408,7 +517,7 @@ class MonthViewMixin:
                                             f"{int(d):02d} · {days[d]}")])
                 d_item.setData(0, Qt.UserRole, f"{ym}|{d}")
                 m_item.addChild(d_item)
-        if keep_key:
+        if keep_key is not None:     # 含根节点"__all__"(空串/0不作真值)
             for it in self._tree_all_items():
                 if it.data(0, Qt.UserRole) == keep_key:
                     self.tree_nav.setCurrentItem(it)
@@ -424,18 +533,31 @@ class MonthViewMixin:
         """点击树节点→滚动到对应月份标题/当日首图。
 
         点具体日期=内容区改按**日**分组(各日小标题, 2026-11-04用户);
-        点年/月=按月分组(默认)。级别变化时重建内容区。"""
-        key = item.data(0, Qt.UserRole)
+        点年/月=按月分组(默认)。级别变化时重建内容区。
+        P2-3: 点根节点「全部照片」= 复位到全库范围(_chips_key=None 且
+        _chips_all=True), 鸟种胶囊墙作用域恢复全库。"""
+        raw_key = item.data(0, Qt.UserRole)
+        is_all = (raw_key == "__all__")
+        key = None if is_all else raw_key
         prev_key = getattr(self, "_chips_key", None)
+        prev_all = bool(getattr(self, "_chips_all", False))
         self._chips_key = key      # 鸟种胶囊范围跟树点击(0.8.6)
+        self._chips_all = is_all   # 根节点: 胶囊墙范围=全库(非"未点树")
         # 鸟种墙(1.0): 范围变了→鸟种墙回折叠态, 且重刷一次——胶囊计数按
         # 新范围重算, 生效中的鸟种筛选跟着换范围(×N与所见照片同口径)
-        rescope = key != prev_key
+        rescope = (key != prev_key) or (is_all != prev_all)
         if rescope:
             self._chips_open = False
         target = None
         level_chg = False
-        if key and "|" in key:
+        if is_all:
+            # 根节点: 退出日聚焦, 回到按月分组显示全部照片
+            if getattr(self, "_group_level", "month") != "month" \
+                    or getattr(self, "_group_day", None) is not None:
+                self._group_level = "month"
+                self._group_day = None
+                level_chg = True
+        elif key and "|" in key:
             # key="YYYY-MM|DD"——_group_day必须存完整ISO日期"YYYY-MM-DD":
             # refresh的day模式按 iso==focus 与 ym==focus[:7] 过滤,
             # 此前只存日号"26"→全月被continue跳过→内容区空白(test3实测)
@@ -453,6 +575,10 @@ class MonthViewMixin:
                 level_chg = True
         if level_chg or rescope:
             self.refresh(force=True)
+        if is_all:
+            # 根节点跳回顶部(全库起点)
+            self.scroll.verticalScrollBar().setValue(0)
+            return
         if level_chg:
             self._retarget_tree_item(key)
         offset = 0
@@ -538,6 +664,13 @@ class MonthViewMixin:
                     b.setVisible(not narrow)
                 except RuntimeError:
                     pass
+        # P2-11: 选片工具条快捷键提示也随窗宽显隐(窄窗让位不挤行)
+        fn = getattr(self, "_sync_sel_hint", None)
+        if callable(fn):
+            try:
+                fn()
+            except RuntimeError:
+                pass
 
     def showEvent(self, e):
         super().showEvent(e)

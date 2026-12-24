@@ -135,10 +135,16 @@ def main():
     check(page._mode == "list" and page.content_lay.count() >= 2,
           "list模式渲染出卡片(无空态)")
     check(all(not getattr(page, b).isVisible() for b in
-              ("back_btn", "view_btn", "export_btn", "sel_btn")),
+              ("back_btn", "view_btn", "add_btn", "export_btn", "sel_btn")),
           "list模式detail按钮全部隐藏")
     # R8(批次4): 列表副标题 / 智能视图 tooltip 与数字颜色
     from PySide6.QtWidgets import QFrame, QLabel
+    from app.i18n import t as _t
+    smart_names = [w.text() for w in page.content.findChildren(QLabel)
+                   if "★4+" in w.text()]
+    check(any(_t("★4+ 精选（收藏）", "★4+ favourites") == x
+              for x in smart_names),
+          f"P2-15: 智能视图「★4+」改名★4+ 精选（收藏） ({smart_names})")
     sub = page.title.subtitle_label
     check(sub is not None and "作品集是你按主题自选的相册" in sub.text()
           and "「保留」是长期去留决定" in sub.text(),
@@ -172,6 +178,8 @@ def main():
         app.processEvents()
     check(page._mode == "detail", "卡片点击进detail")
     check(page.title.title_label.text() == "猛禽精选", "detail标题=集名")
+    check(page.add_btn.isVisible() and "添加照片" in page.add_btn.text(),
+          "P2-13: detail 有「添加照片」按钮")
     sub2 = page.title.subtitle_label
     check(sub2 is not None and "3 张" in sub2.text() and "1 种" in sub2.text()
           and "2026-05 ~ 2026-05" in sub2.text()
@@ -186,13 +194,23 @@ def main():
     check(_its and all(it.tile == grid_tile_of(lib) for it in _its),
           f"B6: 详情缩略图档位=时间线同档位 ({grid_tile_of(lib)}px)")
 
-    # 选择 → 移出1张
+    # 选择 → 全选 → 移出1张
     page._toggle_sel()
     for _ in range(3):
         app.processEvents()
     check(page._sel_mode and page.sel_bar.isVisible(), "选择模式+工具条")
     from app.theme.widgets import PhotoGridItem
     items = page.content.findChildren(PhotoGridItem)
+    page._select_all()
+    for _ in range(2):
+        app.processEvents()
+    check(page._sel == set(pids[:3])
+          and all(it.selected for it in page.content.findChildren(PhotoGridItem)),
+          f"P2-13: 全选选中本集3张 ({page._sel})")
+    check(page.all_btn.text() == _t("全不选", "Deselect all"),
+          f"P2-13: 全选后按钮翻为全不选 ({page.all_btn.text()})")
+    page._select_all()
+    check(page._sel == set(), "P2-13: 再点→全不选")
     page._sel_click(pids[0], items[0])
     check(page._sel == {pids[0]}, "点选1张")
     page._remove_selected()
@@ -217,6 +235,22 @@ def main():
     for _ in range(5):
         app.processEvents()
     check(len(tl._order_ids) == 4, "还原全部后网格恢复4张")
+
+    # P2-13: 详情「添加照片」→ 时间线选择模式 + 目标集上下文
+    page._add_photos()
+    for _ in range(5):
+        app.processEvents()
+    check(win.stack.currentWidget() is tl, "P2-13: 添加照片→切到时间线")
+    check(getattr(tl, "_select_mode", False),
+          "P2-13: 添加照片→进入时间线选择模式")
+    check(getattr(tl, "_collection_add_target", None) == cid_row,
+          f"P2-13: 带走目标集上下文 ({getattr(tl, '_collection_add_target', None)}"
+          f" vs {cid_row})")
+    win.switch_to("collections")
+    for _ in range(5):
+        app.processEvents()
+    check(not getattr(tl, "_select_mode", True),
+          "P2-13: 离开时间线后退出选择模式")
 
     # 删除作品集: 只解关联
     n_rec = lib.conn.execute("SELECT COUNT(*) c FROM records").fetchone()["c"]

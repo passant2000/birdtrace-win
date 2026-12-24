@@ -455,13 +455,25 @@ def test_ui_text():
     v._sync_auto_ui()
     txt_v = v.auto_star_lab.text()
     check("待确认物种" in txt_v and "暂未评分" in txt_v
-          and "淘汰" not in txt_v,
+          and "仅参考" in txt_v and "淘汰" not in txt_v,
           f"查看器低置信文案 (got {txt_v!r})")
     v.photo = {"auto_rating": 0, "auto_reason": "low_sharpness", "rating": 0}
     v._sync_auto_ui()
-    check("淘汰" in v.auto_star_lab.text(),
-          f"auto_rating=0 仍显示淘汰(未改评分语义) "
+    check("不推荐" in v.auto_star_lab.text()
+          and "仅参考" in v.auto_star_lab.text()
+          and "淘汰" not in v.auto_star_lab.text(),
+          f"auto_rating=0 显示「不推荐（仅参考）」不再叫淘汰 "
           f"(got {v.auto_star_lab.text()!r})")
+    # P2-9: auto_rating=NULL 的其它未评分原因也有中文说明, tooltip 不露机器键
+    v.photo = {"auto_rating": None, "auto_reason": "incomplete_metrics",
+               "rating": 0}
+    v._sync_auto_ui()
+    check("指标不完整" in v.auto_star_lab.text()
+          and "incomplete_metrics" not in v.auto_star_lab.text()
+          and "指标不完整" in v.auto_star_lab.toolTip()
+          and "incomplete_metrics" not in v.auto_star_lab.toolTip(),
+          f"NULL 未评分原因中文映射 (text={v.auto_star_lab.text()!r}, "
+          f"tip={v.auto_star_lab.toolTip()!r})")
 
     c = CullDialog.__new__(CullDialog)
     c._cur_photo = {"auto_rating": None, "auto_reason": "low_confidence",
@@ -472,8 +484,15 @@ def test_ui_text():
     c._sync_auto_ui()
     txt_c = c.auto_star_lab.text()
     check("待确认物种" in txt_c and "暂未评分" in txt_c
-          and "淘汰" not in txt_c,
+          and "仅参考" in txt_c and "淘汰" not in txt_c,
           f"过片窗口低置信文案 (got {txt_c!r})")
+    c._cur_photo = {"auto_rating": 0, "auto_reason": "low_sharpness",
+                    "rating": 0}
+    c._sync_auto_ui()
+    check("不推荐" in c.auto_star_lab.text()
+          and "仅参考" in c.auto_star_lab.text()
+          and "淘汰" not in c.auto_star_lab.text(),
+          f"过片 auto_rating=0 文案 (got {c.auto_star_lab.text()!r})")
     app.processEvents()
 
 

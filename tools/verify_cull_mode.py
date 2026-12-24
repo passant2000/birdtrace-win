@@ -113,10 +113,13 @@ class ShareStub:
 
 
 class ExportStub:
-    """ExportDialog替身: 记下被打开, 不弹模态。"""
+    """ExportDialog替身: 记下被打开与预设保留集, 不弹模态。"""
     instances = []
 
-    def __init__(self, lib, win, preset_collection=None):
+    def __init__(self, lib, win, preset_collection=None,
+                 preset_photo_ids=None):
+        self.preset_photo_ids = (list(preset_photo_ids)
+                                 if preset_photo_ids is not None else None)
         ExportStub.instances.append(self)
 
     def exec(self):
@@ -407,8 +410,10 @@ def run(app):
     check(dlg2.isVisible(), "打开分享卡后过片对话框不关闭")
     dlg2.sum_exp_btn.click()
     app.processEvents()
-    check(len(ExportStub.instances) == 1,
-          "无 handler: 导出…走独立路径(向导不支持选片预设, 只打开)")
+    check(len(ExportStub.instances) == 1
+          and ExportStub.instances[0].preset_photo_ids == [ids2[3]],
+          f"无 handler: 导出…带本次保留集打开向导 "
+          f"(got {ExportStub.instances[0].preset_photo_ids if ExportStub.instances else None})")
     # 撤销的是会话内最近一步, 库里其余改动都在
     check(rating_of(ids2[0]) == 4 and pick_of(ids2[1]) == "pending"
           and pick_of(ids2[3]) == "keep" and pick_of(ids2[4]) == "reject"

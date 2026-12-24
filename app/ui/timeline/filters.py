@@ -400,6 +400,74 @@ class FiltersMixin:
             raw = {ym: v for ym, v in raw.items() if v}
         return raw
 
+    # ---------- P2-14: 时间线排序(只改视图顺序, 不改数据) ----------
+    _SORT_MODES = ("time_desc", "time_asc", "rating_desc",
+                   "import_desc", "keep")
+
+    def _sort_mode(self) -> str:
+        cmb = getattr(self, "sort_combo", None)
+        try:
+            mode = cmb.currentData() if cmb is not None else None
+        except RuntimeError:
+            mode = None
+        return mode if mode in self._SORT_MODES else "time_desc"
+
+    @staticmethod
+    def _sort_ts(ph: dict) -> str:
+        """排序用拍摄时间(EXIF冒号→ISO前缀, 字典序=时间序)。"""
+        s = str(ph.get("taken_at") or "")
+        if len(s) >= 10 and s[4] in ":-":
+            return s[:10].replace(":", "-") + s[10:]
+        return s
+
+    def _apply_sort(self, raw: dict) -> dict:
+        """P2-14: 按排序下拉调整视图顺序(只返回新 dict, 不碰库/不改筛选)。
+
+        月块仍按拍摄月分组: 拍摄时间正序把月块翻成旧→新并按时间升序;
+        导入顺序按月内最近导入 id 排月块、月内按 id 降序; 星级/保留状态
+        保留月块顺序, 月内按星级降序/保留→待定→拒绝→未标(同档仍按
+        拍摄时间新→旧)。默认拍摄时间倒序原样返回——保持旧版顺序, 不因
+        同秒/缺时间照片被重排。"""
+        mode = self._sort_mode()
+        if mode == "time_desc" or not raw:
+            return raw
+        known = [k for k in raw if len(k) >= 7 and k[4] == "-"]
+        kset = set(known)
+        unknown = [k for k in raw if k not in kset]
+        if mode == "time_asc":
+            keys = sorted(known) + unknown
+        elif mode == "import_desc":
+            keys = sorted(
+                known,
+                key=lambda k: max((int(p.get("id") or 0) for p in raw[k]),
+                                  default=0),
+                reverse=True) + unknown
+        else:
+            keys = list(raw.keys())
+        out: dict = {}
+        for ym in keys:
+            rows = list(raw.get(ym) or [])
+            if not rows:
+                continue
+            if mode == "time_asc":
+                rows.sort(key=lambda p: (
+                    self._sort_ts(p) == "", self._sort_ts(p),
+                    int(p.get("id") or 0)))
+            elif mode == "import_desc":
+                rows.sort(key=lambda p: int(p.get("id") or 0), reverse=True)
+            else:
+                # 先铺底: 拍摄时间新→旧(稳定排序), 再按主排序键稳定排
+                rows.sort(key=lambda p: (
+                    self._sort_ts(p), int(p.get("id") or 0)), reverse=True)
+                if mode == "rating_desc":
+                    rows.sort(key=lambda p: int(p.get("rating") or 0),
+                              reverse=True)
+                elif mode == "keep":
+                    prio = {"keep": 0, "pending": 1, "reject": 2, "": 3}
+                    rows.sort(key=lambda p: prio.get(p.get("pick") or "", 3))
+            out[ym] = rows
+        return out
+
     def _build_fbar(self):
         """筛选条(c8自_build_ui切出; TL5 2026-12-13收成一行):
         高频三筛(星级/选片/鸟点)直接排首行, 低频三筛(标签/作品集/识别把握)
@@ -439,6 +507,28 @@ class FiltersMixin:
         self.spot_filter.currentIndexChanged.connect(
             lambda _: self.refresh(force=True))
         fbar.addWidget(self.spot_filter)
+        # P2-14: 排序下拉(只改视图顺序, 不改数据; 默认=拍摄时间倒序与旧版
+        # 一致; 放在筛选条里但不算"生效筛选"胶囊, 也不入 tl_filters 记忆).
+        self.sort_combo = QComboBox()
+        for label_zh, label_en, mode in (
+                ("排序: 拍摄时间 新→旧", "Sort: time, newest first",
+                 "time_desc"),
+                ("排序: 拍摄时间 旧→新", "Sort: time, oldest first",
+                 "time_asc"),
+                ("排序: 星级 高→低", "Sort: rating, high to low",
+                 "rating_desc"),
+                ("排序: 导入顺序（新→旧）", "Sort: import order (newest first)",
+                 "import_desc"),
+                ("排序: 保留状态", "Sort: keep state", "keep")):
+            self.sort_combo.addItem(t(label_zh, label_en), mode)
+        self.sort_combo.setCursor(Qt.PointingHandCursor)
+        self.sort_combo.setToolTip(t(
+            "只改变时间线里的显示顺序，不修改照片数据",
+            "Changes only the display order on the timeline; photo data is "
+            "not modified"))
+        self.sort_combo.currentIndexChanged.connect(
+            lambda _: self.refresh(force=True))
+        fbar.addWidget(self.sort_combo)
         self.tag_filter = QComboBox()
         self.tag_filter.addItem(t("标签: 全部", "Tags: all"), None)
         self.tag_filter.setCursor(Qt.PointingHandCursor)
@@ -647,12 +737,15 @@ class FiltersMixin:
                     c.blockSignals(False)
 
     def set_filters(self, rating=None, rating_min=None, pick=None, tag=None,
-                    collection=None, spot=None, conf=None, suggest=None):
+                    collection=None, spot=None, conf=None, suggest=None,
+                    species=None):
         """程序化设置筛选(WP-Q2 show_timeline_filtered 等调用): 传None=该项不动。
         rating: 1~5=★N+ / "none"=未评星; rating_min: int(★N+);
         pick: "keep"/"pending"/"reject"/"none"(未标);
         conf: "low"/"ge50"/"ge80"/"none"(无识别);
         tag/collection: id; spot: 鸟点名;
+        species: 鸟种 code(P2-5 鸟种/鸟点详情「在时间线查看」; 同时把时间树
+        范围复位到全库, 让该鸟种/鸟点的照片全部可见);
         suggest: True="有建议星未采纳", False=清除该项。
         设置后刷新一次并存 tl_filters。"""
         plan = []
@@ -666,6 +759,21 @@ class FiltersMixin:
             plan.append((self.conf_filter, self._conf_index(conf)))
         if suggest is not None:
             plan.append((self.suggest_filter, 1 if suggest else 0))
+        # P2-5: 鸟种筛选走鸟种胶囊(_tl_sp); 从详情页带上下文回来时把树
+        # 范围/日聚焦复位到全库(P2-3 的全库范围), 胶囊墙显示全库统计。
+        if species is not None:
+            self._tl_sp = species or None
+            self._chips_key = None
+            self._group_level = "month"
+            self._group_day = None
+            self._chips_all = bool(self._tl_sp)
+        elif spot is not None:
+            # 从鸟点详情回来: 同样复位日期树范围, 否则上次日聚焦会吃掉
+            # 该鸟点在其他日期的照片
+            self._chips_key = None
+            self._group_level = "month"
+            self._group_day = None
+            self._chips_all = bool(getattr(self, "_tl_sp", None))
 
         def _set_data(combo, val, refresh_fn):
             """按itemData选中; 值还没进下拉(新作品集等)就重填一次再找。"""

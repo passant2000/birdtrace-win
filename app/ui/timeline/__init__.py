@@ -37,6 +37,9 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         self._group_day = None        # day级别下聚焦的日期(YYYY-MM-DD)
         self._tl_sp = None            # 鸟种筛选code(None=全部, 0.8.6胶囊)
         self._chips_key = None        # 鸟种胶囊范围=最近树点击(年/月/日)
+        # P2-3: 点过树根「全部照片」→ _chips_key=None 且 _chips_all=True,
+        # 胶囊墙按全库统计/显示(区别于"从未点树"的 _chips_all=False 隐藏态)
+        self._chips_all = False
         # 鸟种墙折叠(1.0用户: 年/月级下鸟种墙把日期树挤出视野): 年/月级
         # 且胶囊超过3行→折叠为前3行+「展开全部」切换钮, 展开时胶囊进
         # QScrollArea(上限=页高45%, 树+照片流至少留~55%); 点树/启动都
@@ -479,6 +482,8 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                         if self._iso_date(p.get("taken_at")) == focus]
                    for ym, v in raw.items() if ym.startswith(focus[:7])}
             raw = {ym: v for ym, v in raw.items() if v}
+        # P2-14: 排序下拉只改视图顺序(不改数据/不改按月分组; 默认倒序原样)
+        raw = self._apply_sort(raw)
         self._view_narrowed = bool(self._tl_sp) or bool(
             ri or pi or ti or ci_col or si or ci or sug) or bool(self._group_day)
         self._visible_ids = {p["id"] for v in raw.values() for p in v}

@@ -3,7 +3,7 @@
 · 夹具库(自建自删): 3 个完全相同组(各 3 张: E1 含 2★ 已评星成员 ex3;
   E2 保护场景用; E3 含人工 keep ek1 / 人工 pending ek2) + 2 个画面相似组
   (各 3 张: S1 含人工 pending s1c; S2 含 4★ 已评星 s2a) + 2 张识别不到鸟
-  (unrec1/unrec2) + 2 张单张(solo1/solo2) + 1 张已有「不要」标记(marked)
+  (unrec1/unrec2) + 2 张单张(solo1/solo2) + 1 张已有「拒绝」标记(marked)
   ——共 20 张, 候选 19 张(含已评星 2、人工标记 3), 已 reject 1 张不在候选;
 · 第 11 项: 已评星/人工标记照片参与预选; 应用后原星级(ex3=2★/s2a=4★)与
   人工 pick(s1c pending/ek1 keep/ek2 pending/marked reject) 原样, 已 reject
@@ -11,8 +11,8 @@
   正确; 一步撤销整批还原;
 · 第 9 项主界面: 逐组缩略图卡片(完全相同/画面相似/识别不到鸟三场景);
   等待缩略图加载后可检查 QPixmap 非空; 绿框/角标「建议保留」vs 红框/
-  角标「建议不要」; 点击缩略图复用 open_photo_viewer 看大图(组内导航);
-  应用前每张下拉框人工改为保留/不要/待定/不处理(人工取舍最高优先),
+  角标「建议拒绝」; 点击缩略图复用 open_photo_viewer 看大图(组内导航);
+  应用前每张下拉框人工改为保留/拒绝/待定/不处理(人工取舍最高优先),
   人工修改后角标/边框/应用按钮计数即时更新; 三场景分别验证并应用;
 · V3 端到端一致性: 同一夹具库上 DupDialog(app/ui/dup_dialog.py) 的
   _groups 与自动预选的 load_duplicate_groups 结果逐组 (kind, ids, keep)
@@ -177,7 +177,7 @@ def build_fixture():
                         "2026-12-06 08:02:00", phash="aaaaaaaaaaaaaaaa")
     pids["solo2"] = add(save(scene(30, (200, 120, 30))),
                         "2026-12-06 08:03:00", phash="3333333333333333")
-    # 已有「不要」标记(不是候选, 应用前后必须原样)
+    # 已有「拒绝」标记(不是候选, 应用前后必须原样)
     pids["marked"] = add(save(scene(50, (160, 60, 160))),
                          "2026-12-06 08:04:00", phash="9999999999999999")
     # 第 11 项预置人工星级/标记
@@ -392,7 +392,7 @@ def run(app, win):
     check(dlg.dup_chk.isVisible() and dlg.dup_chk.isChecked()
           and "完全相同组的其余照片 5 张" in dlg.dup_chk.text()
           and "可在下方逐张修改" in dlg.dup_chk.text(),
-          f"③不要复选框默认勾选 ({dlg.dup_chk.text()})")
+          f"③拒绝复选框默认勾选 ({dlg.dup_chk.text()})")
     check(dlg.sim_lab.isVisible() and "留给你决定" in dlg.sim_lab.text()
           and "逐张修改" in dlg.sim_lab.text(),
           "③画面相似组其余照片=留给你决定(可逐张修改)")
@@ -406,7 +406,7 @@ def run(app, win):
     check(not dlg.manual_lab.isVisible(), "③请手动选择行隐藏(h=0)")
     check(dlg.singles_lab.isVisible() and "单张照片 2 张" in
           dlg.singles_lab.text(), f"③单张行 ({dlg.singles_lab.text()})")
-    check(dlg.apply_btn.text() == "应用：保留 4 张、不要 5 张"
+    check(dlg.apply_btn.text() == "应用：保留 4 张、拒绝 5 张"
           and dlg.apply_btn.isEnabled() and not dlg.empty_lab.isVisible(),
           f"④应用按钮 ({dlg.apply_btn.text()})")
     check(dlg.width() >= 900 and 520 <= dlg.height() <= 720,
@@ -426,7 +426,7 @@ def run(app, win):
     # 建议角标/色框: 完全相同组
     c_ex = find_card(dlg, "exact", E1)
     check(c_ex is not None and "建议保留 1 张" in c_ex.header
-          and "建议不要 2 张" in c_ex.header,
+          and "建议拒绝 2 张" in c_ex.header,
           f"重复组卡片标题含建议计数 ({c_ex and c_ex.header})")
     t_ex1, t_ex2, t_ex3 = (dlg._tiles[p] for p in E1)
     check(t_ex1.state["badge"] == "建议保留"
@@ -434,12 +434,12 @@ def run(app, win):
           and t_ex1.state["suggestion"] == "keep"
           and t_ex1.state["decision"] == "keep",
           f"重复组建议保留: 绿框/角标 ({t_ex1.state['badge']})")
-    check(t_ex2.state["badge"] == "建议不要"
+    check(t_ex2.state["badge"] == "建议拒绝"
           and t_ex2.state["color"] == theme.RED
           and t_ex2.state["suggestion"] == "reject"
           and t_ex2.state["decision"] == "reject",
-          f"重复组建议不要: 红框/角标 ({t_ex2.state['badge']})")
-    check(t_ex3.state["badge"] == "建议不要"
+          f"重复组建议拒绝: 红框/角标 ({t_ex2.state['badge']})")
+    check(t_ex3.state["badge"] == "建议拒绝"
           and t_ex3.state["color"] == theme.RED
           and "★★" in t_ex3.info_lab.text(),
           f"已评星成员参与重复组建议且显示星级 ({t_ex3.info_lab.text()})")
@@ -455,7 +455,7 @@ def run(app, win):
           "人工待定锁定不可改")
     check(t_ek3.state["suggestion"] == "reject"
           and t_ek3.state["decision"] == "reject",
-          "E3 其余可写候选建议不要")
+          "E3 其余可写候选建议拒绝")
     # 建议角标/色框: 画面相似组
     c_s1 = find_card(dlg, "similar", S1)
     check(c_s1 is not None and "建议保留 1 张" in c_s1.header,
@@ -574,17 +574,17 @@ def run(app, win):
     app.processEvents()
 
     # ---------- [9a] 重复组场景: 人工修改 + 应用 ----------
-    print("[9a] 重复组场景: 人工改保留/不要/不处理(人工取舍最高优先) + 应用")
+    print("[9a] 重复组场景: 人工改保留/拒绝/不处理(人工取舍最高优先) + 应用")
     dlg = AutoCullDialog(lib, win, ALL_IDS, win)
     dlg.show()
     check(wait_plan(app, dlg) and wait_thumbs(app, dlg),
           "重复组场景: 等待扫描与缩略图")
-    set_decision(app, dlg, pids["ex1"], "reject")   # 建议保留 → 人工不要
-    set_decision(app, dlg, pids["ex2"], "keep")     # 建议不要 → 人工保留
-    set_decision(app, dlg, pids["ex3"], "none")     # 建议不要 → 人工不处理
+    set_decision(app, dlg, pids["ex1"], "reject")   # 建议保留 → 人工拒绝
+    set_decision(app, dlg, pids["ex2"], "keep")     # 建议拒绝 → 人工保留
+    set_decision(app, dlg, pids["ex3"], "none")     # 建议拒绝 → 人工不处理
     t_ex1, t_ex2, t_ex3 = (dlg._tiles[p] for p in E1)
     check(t_ex1.state["override"] == "reject"
-          and t_ex1.state["badge"] == "人工不要"
+          and t_ex1.state["badge"] == "人工拒绝"
           and t_ex1.state["color"] == theme.RED
           and t_ex2.state["override"] == "keep"
           and t_ex2.state["badge"] == "人工保留"
@@ -593,7 +593,7 @@ def run(app, win):
           and t_ex3.state["badge"] == "人工不处理",
           "人工修改即时更新角标/色框(人工优先)")
     check(dlg._bottom_counts() == (4, 4, 0)
-          and dlg.apply_btn.text() == "应用：保留 4 张、不要 4 张",
+          and dlg.apply_btn.text() == "应用：保留 4 张、拒绝 4 张",
           f"人工修改后按钮计数更新 ({dlg._bottom_counts()}/"
           f"{dlg.apply_btn.text()})")
     dlg.apply_btn.click()
@@ -639,18 +639,18 @@ def run(app, win):
           "撤销后应用批次还原, 预置人工标记保持原样")
 
     # ---------- [9b] 画面相似组场景: 人工修改 + 应用 ----------
-    print("[9b] 画面相似组场景: 人工改保留/不要/待定 + 应用")
+    print("[9b] 画面相似组场景: 人工改保留/拒绝/待定 + 应用")
     dlg = AutoCullDialog(lib, win, ALL_IDS, win)
     dlg.show()
     check(wait_plan(app, dlg) and wait_thumbs(app, dlg),
           "画面相似组场景: 等待扫描与缩略图")
-    set_decision(app, dlg, pids["s1a"], "reject")   # 其余照片 → 人工不要
+    set_decision(app, dlg, pids["s1a"], "reject")   # 其余照片 → 人工拒绝
     set_decision(app, dlg, pids["s1b"], "none")     # 建议保留 → 人工不处理
     set_decision(app, dlg, pids["s2a"], "pending")  # 建议保留 → 人工待定
     set_decision(app, dlg, pids["s2b"], "keep")     # 其余照片 → 人工保留
     t_s1a, t_s1b = dlg._tiles[pids["s1a"]], dlg._tiles[pids["s1b"]]
     t_s2a, t_s2b = dlg._tiles[pids["s2a"]], dlg._tiles[pids["s2b"]]
-    check(t_s1a.state["badge"] == "人工不要"
+    check(t_s1a.state["badge"] == "人工拒绝"
           and t_s1a.state["color"] == theme.RED
           and t_s1b.state["badge"] == "人工不处理"
           and t_s2a.state["badge"] == "人工待定"
@@ -659,7 +659,7 @@ def run(app, win):
           and t_s2b.state["color"] == theme.GREEN,
           "相似组人工修改角标/色框正确")
     check(dlg._bottom_counts() == (3, 6, 1)
-          and dlg.apply_btn.text() == "应用：保留 3 张、不要 6 张、待定 1 张",
+          and dlg.apply_btn.text() == "应用：保留 3 张、拒绝 6 张、待定 1 张",
           f"相似组人工修改后按钮计数 ({dlg._bottom_counts()}/"
           f"{dlg.apply_btn.text()})")
     dlg.apply_btn.click()
@@ -698,7 +698,7 @@ def run(app, win):
           "撤销后恢复, 人工标记保持")
 
     # ---------- [9c] 未识别组场景: 逐张人工选择 + 应用 ----------
-    print("[9c] 未识别组场景: 逐张人工选择待定/不要(覆盖默认/批量) + 应用")
+    print("[9c] 未识别组场景: 逐张人工选择待定/拒绝(覆盖默认/批量) + 应用")
     dlg = AutoCullDialog(lib, win, ALL_IDS, win)
     dlg.show()
     check(wait_plan(app, dlg) and wait_thumbs(app, dlg),
@@ -708,7 +708,7 @@ def run(app, win):
     t_u1, t_u2 = dlg._tiles[pids["unrec1"]], dlg._tiles[pids["unrec2"]]
     check(t_u1.state["badge"] == "人工待定"
           and t_u1.state["color"] == theme.ORANGE
-          and t_u2.state["badge"] == "人工不要"
+          and t_u2.state["badge"] == "人工拒绝"
           and t_u2.state["color"] == theme.RED,
           "未识别组逐张人工选择角标/色框正确")
     check(dlg._bottom_counts() == (4, 6, 1),
@@ -748,7 +748,7 @@ def run(app, win):
           "批量选待定即时反映到未识别缩略图角标")
     set_decision(app, dlg, pids["unrec1"], "reject")   # 单张覆盖批量
     check(dlg._bottom_counts() == (4, 6, 1)
-          and dlg.apply_btn.text() == "应用：保留 4 张、不要 6 张、待定 1 张",
+          and dlg.apply_btn.text() == "应用：保留 4 张、拒绝 6 张、待定 1 张",
           f"单张人工选择优先于批量下拉 ({dlg._bottom_counts()}/"
           f"{dlg.apply_btn.text()})")
     dlg.apply_btn.click()
@@ -758,7 +758,7 @@ def run(app, win):
           f"批量+单张覆盖 applied={ap}")
     check(pick_val(lib, pids["unrec1"]) == "reject"
           and pick_val(lib, pids["unrec2"]) == "pending",
-          "单张人工不要覆盖批量, 另一张按批量待定")
+          "单张人工拒绝覆盖批量, 另一张按批量待定")
     check((dlg.plan or {}).get("pending", {}).get(pids["unrec2"])
           == "unrecognized"
           and (dlg.plan or {}).get("reject", {}).get(pids["unrec1"])
@@ -769,8 +769,8 @@ def run(app, win):
           and pick_val(lib, pids["unrec2"]) == "",
           "批量+覆盖撤销还原")
 
-    # ---------- [2] 不勾「建议不要」→ 只写 keep 不写 reject ----------
-    print("[2] 不勾「建议不要」应用 → 只写 keep")
+    # ---------- [2] 不勾「建议拒绝」→ 只写 keep 不写 reject ----------
+    print("[2] 不勾「建议拒绝」应用 → 只写 keep")
     dlg = AutoCullDialog(lib, win, ALL_IDS, win)
     dlg.show()
     check(wait_plan(app, dlg) and wait_thumbs(app, dlg),
@@ -844,7 +844,7 @@ def run(app, win):
           and pick_val(lib, pids["ek2"]) == "pending",
           "撤销后人工预置标记保持")
 
-    # ---------- [4] 识别不到鸟: 批量标「待定」/ 标「不要」 ----------
+    # ---------- [4] 识别不到鸟: 批量标「待定」/ 标「拒绝」 ----------
     print("[4] 识别不到鸟选「待定」→ pick=pending")
     dlg = AutoCullDialog(lib, win, ALL_IDS, win)
     dlg.show()
@@ -854,7 +854,7 @@ def run(app, win):
     dlg.unrec_combo.setCurrentIndex(idx)
     app.processEvents()
     check(dlg.apply_btn.text() ==
-          "应用：保留 4 张、不要 5 张、待定 2 张",
+          "应用：保留 4 张、拒绝 5 张、待定 2 张",
           f"待定计入应用文案 ({dlg.apply_btn.text()})")
     dlg.apply_btn.click()
     app.processEvents()
@@ -870,7 +870,7 @@ def run(app, win):
     check(ent.get("ok"), "撤销")
     check(all(picks_all()[p] == "" for p in KEEPS + REJECTS + UNREC),
           "还原干净")
-    print("[4b] 识别不到鸟选「不要」→ pick=reject")
+    print("[4b] 识别不到鸟选「拒绝」→ pick=reject")
     dlg = AutoCullDialog(lib, win, ALL_IDS, win)
     dlg.show()
     check(wait_plan(app, dlg) and wait_thumbs(app, dlg), "等扫描结束")
@@ -878,8 +878,8 @@ def run(app, win):
                if dlg.unrec_combo.itemData(i) == "reject")
     dlg.unrec_combo.setCurrentIndex(idx)
     app.processEvents()
-    check(dlg.apply_btn.text() == "应用：保留 4 张、不要 7 张",
-          f"不要计入应用文案 ({dlg.apply_btn.text()})")
+    check(dlg.apply_btn.text() == "应用：保留 4 张、拒绝 7 张",
+          f"拒绝计入应用文案 ({dlg.apply_btn.text()})")
     dlg.apply_btn.click()
     app.processEvents()
     check(pick_val(lib, pids["unrec1"]) == "reject"
@@ -940,20 +940,20 @@ def run(app, win):
         cull._auto_preselect()
         app.processEvents()
         check(cull.status_lab.text() ==
-              "自动预选已应用：保留 4 · 不要 4（可 Ctrl+Z 撤销）",
-              f"状态行=保留/不要 ({cull.status_lab.text()!r})")
+              "自动预选已应用：保留 4 · 拒绝 4（可 Ctrl+Z 撤销）",
+              f"状态行=保留/拒绝 ({cull.status_lab.text()!r})")
         applied_holder["applied"] = {"keep": 4, "pending": 1, "reject": 4}
         cull._auto_preselect()
         app.processEvents()
         check(cull.status_lab.text() ==
-              "自动预选已应用：保留 4 · 待定 1 · 不要 4（可 Ctrl+Z 撤销）",
+              "自动预选已应用：保留 4 · 待定 1 · 拒绝 4（可 Ctrl+Z 撤销）",
               f"状态行含待定 ({cull.status_lab.text()!r})")
         applied_holder["applied"] = {"keep": 4, "pending": 0, "reject": 3}
         applied_holder["protected_note"] = "1 张被保护照片已跳过，需手动确认"
         cull._auto_preselect()
         app.processEvents()
         check(cull.status_lab.text() ==
-              "自动预选已应用：保留 4 · 不要 3（可 Ctrl+Z 撤销）"
+              "自动预选已应用：保留 4 · 拒绝 3（可 Ctrl+Z 撤销）"
               " · 1 张被保护照片已跳过，需手动确认",
               f"状态行含保护跳过汇总 ({cull.status_lab.text()!r})")
     finally:

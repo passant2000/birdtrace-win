@@ -11,10 +11,10 @@
 不用会话字典——
 · 一组算已处理 ⇔ 组内任意一张的 pick ∈ keep/pending/reject
   (keep/pending/reject 任一非空即算; 全部未标记才算未处理;
-  「全部不要」也属已处理);
-· 照片块状态直接按库 pick 显示: reject=「不要」(变暗+红框+✕),
+  「全部拒绝」也属已处理);
+· 照片块状态直接按库 pick 显示: reject=「拒绝」(变暗+红框+✕),
   keep/pending 在信息条上带小标; 单击/←→ 只选中(蓝色焦点框),
-  空格/数字键/底部按钮切换「不要」↔ 恢复到
+  空格/数字键/底部按钮切换「拒绝」↔ 恢复到
   本次会话开始前的值(上次会话留下的 reject 恢复成 '');
   双击只打开查看器(R4, 2026-12-19 用户拍板);
 · 回车 = 本组还没标记的照片全部写成 pick='keep'(MarkUndo.push_pick +
@@ -22,14 +22,14 @@
   个未取舍组(按最新状态查找, 尾部没有则从列表头部重新定位);
   仅 PgUp/PgDn/点列表切组不写任何标记;
 · 择优对比(≥2 张可用, C 键): 左「当前最优」右「挑战者」两两比,
-  →/K 挑战者更好、X 挑战者不要、空格跳过、←回退、回车=冠军成
+  →/K 挑战者更好、X 挑战者拒绝、空格跳过、←回退、回车=冠军成
   建议保留(戴皇冠)+未标记全写 keep+下一组、Esc 退出; 两边 ZoomableView
   同步缩放(同缩放系数、同相对位置), 原图后台解码。
 
 其余:
 · 建议保留提示(不自动动手): 打过星→星级最高; 并列/没星→AI美学最高;
   再并列→拍摄最早; 完全相同组=最早导入(added_at 最小), 其余虚线
-  「建议不要」; 皇冠/组头只是参考;
+  「建议拒绝」; 皇冠/组头只是参考;
 · 大组(S2): 1~4 张一行; 5~8 张两行(5,6→上3+底2/3, 7,8→上4+底3/4);
   ≥9 张每页 8 张两行四列+翻页条(‹ ›/照片区滚轮), 数字键作用于当前页,
   其他页的取舍汇总在翻页条上; 左侧列表 «/» 或 Tab 收起(记 prefs),
@@ -160,7 +160,7 @@ def _dlg_pick(dlg, pid) -> str:
 
 
 def _dlg_raw_keep(dlg, g, pick_of=None) -> int:
-    """忽略 reject 的原始建议保留(用于识别「建议保留被标不要」)。"""
+    """忽略 reject 的原始建议保留(用于识别「建议保留被标拒绝」)。"""
     if pick_of is None:
         pick_of = lambda p: _dlg_pick(dlg, p)   # noqa: E731
     ids = [int(p) for p in (g.get("ids") or [])]
@@ -220,11 +220,11 @@ def _classify_exact_group(dlg, g, pick_of=None) -> dict:
 
     category:
     · 'decided' 已有明确人工决定 → 保留现有决定, 不重复处理;
-    · 'alt'     建议保留被标「不要」→ 排除后改选替代候选(仅未标记照片);
-    · 'auto'    可安全自动采用(建议保留在范围内, 只有未标记照片待标不要);
-    · 'manual'  需人工比较(建议保留在范围外 / 全部已标不要);
+    · 'alt'     建议保留被标「拒绝」→ 排除后改选替代候选(仅未标记照片);
+    · 'auto'    可安全自动采用(建议保留在范围内, 只有未标记照片待标拒绝);
+    · 'manual'  需人工比较(建议保留在范围外 / 全部已标拒绝);
     · 'empty'   空组/无成员。
-    返回 dict: category, ids(待标不要的未标记照片), group_ids, keep, why。"""
+    返回 dict: category, ids(待标拒绝的未标记照片), group_ids, keep, why。"""
     if pick_of is None:
         pick_of = lambda p: _dlg_pick(dlg, p)   # noqa: E731
     ids = [int(p) for p in (g.get("ids") or [])]
@@ -256,7 +256,7 @@ def _classify_exact_group(dlg, g, pick_of=None) -> dict:
         return {"category": "manual", "ids": ids, "group_ids": ids,
                 "keep": live, "why": WHY_KEEP_REJECTED}
     if has_rej:
-        # 已有明确人工决定(非建议保留被标不要) → 保留, 不重复处理
+        # 已有明确人工决定(非建议保留被标拒绝) → 保留, 不重复处理
         return {"category": "decided", "ids": ids, "group_ids": ids,
                 "keep": raw, "why": "manual_decision"}
     live, st = _dlg_resolve_keep(dlg, g, pick_of, scope)
@@ -322,7 +322,7 @@ def _dlg_manual_summary(dlg, plan) -> str:
             sub.append(t(f"建议保留在范围外 {whys[WHY_KEEP_OUT_OF_SCOPE]} 组",
                          f"{whys[WHY_KEEP_OUT_OF_SCOPE]} keep out of scope"))
         if whys.get(WHY_KEEP_REJECTED):
-            sub.append(t(f"建议保留被标不要且无可替代 {whys[WHY_KEEP_REJECTED]} 组",
+            sub.append(t(f"建议保留被标拒绝且无可替代 {whys[WHY_KEEP_REJECTED]} 组",
                          f"{whys[WHY_KEEP_REJECTED]} keep rejected, no alternative"))
         rest = sum(v for k, v in whys.items()
                    if k not in (WHY_KEEP_OUT_OF_SCOPE, WHY_KEEP_REJECTED))
@@ -342,8 +342,8 @@ def _manual_reason_text(why: str) -> str:
                  "Suggested keep is outside the date range (operation "
                  "range); cannot be handled automatically")
     if why == WHY_KEEP_REJECTED:
-        return t("建议保留已被标「不要」且没有可替代候选",
-                 "Suggested keep is marked drop and no alternative remains")
+        return t("建议保留已被标「拒绝」且没有可替代候选",
+                 "Suggested keep is marked rejected and no alternative remains")
     if why == WHY_KEEP_UNRECOGNIZED:
         return t("建议保留那张识别不到鸟", "Suggested keep is unrecognized")
     if why == WHY_NO_SCORES:
@@ -390,14 +390,14 @@ def _adopt_reason_text(dlg, g) -> str:
     why = info.get("why") or ""
     if cat == "decided":
         if why == "already_done":
-            return t("当前组没有需要标为「不要」的未标记照片。",
-                     "No unmarked photos are left to mark drop in this "
+            return t("当前组没有需要标为「拒绝」的未标记照片。",
+                     "No unmarked photos are left to mark reject in this "
                      "group.")
         return t(
-            "当前组已有明确人工决定（保留/待定/不要）：采用建议会保留现有"
+            "当前组已有明确人工决定（保留/待定/拒绝）：采用建议会保留现有"
             "决定，不重复处理。",
             "This group already has explicit manual decisions (keep/pending/"
-            "drop): apply-suggestion keeps them and will not reprocess.")
+            "reject): apply-suggestion keeps them and will not reprocess.")
     if cat == "manual":
         return t(
             "当前组需人工比较：「" + _manual_reason_text(why) + "」——请点击"
@@ -406,17 +406,17 @@ def _adopt_reason_text(dlg, g) -> str:
             + " — click Apply (group) or press D to open the compare view.")
     if cat == "alt":
         return t(
-            "当前组建议保留已被标「不要」：采用建议将改选替代候选（按建议"
-            "排序次位），其余未标记照片标为「不要」。",
-            "The suggested keep here is marked drop: apply-suggestion will "
+            "当前组建议保留已被标「拒绝」：采用建议将改选替代候选（按建议"
+            "排序次位），其余未标记照片标为「拒绝」。",
+            "The suggested keep here is marked rejected: apply-suggestion will "
             "switch to the next alternative candidate and mark the other "
-            "unmarked photos drop.")
+            "unmarked photos rejected.")
     if cat == "auto":
         return t(
-            "采用建议：保留建议照片，其余未标记照片标为「不要」（仅当前"
+            "采用建议：保留建议照片，其余未标记照片标为「拒绝」（仅当前"
             "完全相同组；不覆盖任何人工决定）。",
             "Apply suggestion: keep the suggested photo and mark other "
-            "unmarked photos drop (current identical group only; never "
+            "unmarked photos rejected (current identical group only; never "
             "overwrites manual decisions).")
     return ""
 
@@ -569,7 +569,7 @@ class SyncView(ZoomableView):
 
 class PhotoTile(QWidget):
     """并排对比的照片块: 整幅可见不裁切 + 叠层信息(序号/时间/建议/信息条)
-    + 状态(不要=变暗+红框+✕; 焦点=蓝框; 网格布局由对话框统一摆放)。"""
+    + 状态(拒绝=变暗+红框+✕; 焦点=蓝框; 网格布局由对话框统一摆放)。"""
 
     def __init__(self, dlg, pid: int, parent=None):
         super().__init__(parent)
@@ -682,7 +682,7 @@ class PhotoTile(QWidget):
             p.setFont(_font(self, 11))
             p.drawText(pill, Qt.AlignCenter, tstr)
 
-        # 顶部中间: 建议保留(金冠) / 完全相同组的「建议不要」(红标)
+        # 顶部中间: 建议保留(金冠) / 完全相同组的「建议拒绝」(红标)
         if self.sugg_keep:
             txt = t("建议保留", "Suggested")
             f = _font(self, 11, True)
@@ -704,7 +704,7 @@ class PhotoTile(QWidget):
             p.drawText(QRectF(pill.x() + 17, pill.y(), tw - 17, pill.height()),
                        Qt.AlignVCenter, txt)
         elif self.sugg_drop:
-            txt = t("建议不要", "Duplicate")
+            txt = t("建议拒绝", "Duplicate")
             f = _font(self, 11, True)
             fm = QFontMetrics(f)
             tw = fm.horizontalAdvance(txt) + 12
@@ -774,7 +774,7 @@ class PhotoTile(QWidget):
             p.drawText(QRectF(x, h - bh, w - x - 8, bh),
                        Qt.AlignVCenter | Qt.AlignRight, el)
 
-        # 状态: 不要 = 整体变暗约45% + 红框 + 居中大红✕
+        # 状态: 拒绝 = 整体变暗约45% + 红框 + 居中大红✕
         if self.is_drop:
             p.fillRect(rect, QColor(0, 0, 0, 115))
             pen = QPen(QColor(theme.RED))
@@ -788,7 +788,7 @@ class PhotoTile(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
         elif self.sugg_drop:
-            # 完全相同组里「建议不要」: 虚线红框提示(不代劳)
+            # 完全相同组里「建议拒绝」: 虚线红框提示(不代劳)
             p.setPen(QPen(QColor(theme.RED), 2, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
@@ -999,10 +999,10 @@ class GroupView(QWidget):
         # R7(规格 5.7/8.7 C-31): 组标题行下方、照片区上方常驻图例; 无组空态
         # 由 main_stack 的 _EmptyState 接管(本 GroupView 不可见), 不显示图例
         self.legend_lab = QLabel(t(
-            "图例：🟡 金标 = 建议保留 · 红色虚线框 = 建议标「不要」（还没"
-            "执行）· 红色实线框 = 已标「不要」· 蓝框 = 键盘焦点",
+            "图例：🟡 金标 = 建议保留 · 红色虚线框 = 建议标「拒绝」（还没"
+            "执行）· 红色实线框 = 已标「拒绝」· 蓝框 = 键盘焦点",
             "Legend: gold badge = suggested keep · red dashed frame = "
-            "suggested Drop (not applied) · red solid frame = marked Drop · "
+            "suggested reject (not applied) · red solid frame = marked rejected · "
             "blue frame = keyboard focus"))
         self.legend_lab.setObjectName("Hint")
         self.legend_lab.setWordWrap(True)
@@ -1088,9 +1088,9 @@ class GroupView(QWidget):
         self.cmp_exit_btn.clicked.connect(dlg._cmp_exit)
         ctl.addWidget(self.cmp_exit_btn)
         self.cmp_keys = QLabel(t(
-            "→/K 挑战者更好 · X 挑战者不要 · 空格 跳过 · ← 回退 · "
+            "→/K 挑战者更好 · X 挑战者拒绝 · 空格 跳过 · ← 回退 · "
             "回车 完成 · Esc 退出",
-            "→/K challenger wins · X drop challenger · Space skip · "
+            "→/K challenger wins · X reject challenger · Space skip · "
             "← undo step · Enter finish · Esc exit"))
         self.cmp_keys.setObjectName("Hint")
         ctl.addWidget(self.cmp_keys, 1)
@@ -1503,10 +1503,10 @@ class DupDialog(QDialog):
         self.seg_stage = SegmentedControl(
             [t("未取舍", "Open"), t("已处理", "Processed")], current=0, stretch=True)
         self.seg_stage.setToolTip(t(
-            "已处理 = 组内任意一张照片有选片标记(保留/待定/不要)；"
+            "已处理 = 组内任意一张照片有选片标记(保留/待定/拒绝)；"
             "已处理的组随时可以回头二次取舍",
             "Processed = any photo in the group carries a culling mark "
-            "(keep/pending/drop); processed groups can be revisited"))
+            "(keep/pending/reject); processed groups can be revisited"))
         self.seg_stage.changed.connect(self._stage_changed)
         lb.addWidget(self.seg_stage)
         self.list_scroll = QScrollArea()
@@ -1564,7 +1564,7 @@ class DupDialog(QDialog):
         btns.setSpacing(8)
         self.adopt_btn = QPushButton(t("采用建议(本组)", "Apply (group)"))
         self.adopt_btn.setToolTip(t(
-            "只对完全相同组可用：把建议不要的标为拒绝",
+            "只对完全相同组可用：把建议拒绝的标为拒绝",
             "Identical groups only: mark the suggested duplicates as "
             "rejected"))
         self.adopt_btn.clicked.connect(self._adopt_group)
@@ -1579,7 +1579,7 @@ class DupDialog(QDialog):
         self.adopt_all_btn.clicked.connect(self._adopt_all)
         btns.addWidget(self.adopt_all_btn)
         # R5: 明确的鼠标淘汰入口——作用于焦点照片(与空格键同一 _toggle 语义)
-        self.drop_btn = QPushButton(t("标为不要", "Mark drop"))
+        self.drop_btn = QPushButton(t("标为拒绝", "Mark reject"))
         self.drop_btn.setToolTip(t("作用于选中的照片（等同空格键）",
                                    "Acts on the selected photo (same as "
                                    "Space)"))
@@ -1591,19 +1591,19 @@ class DupDialog(QDialog):
             "Compare two at a time and keep the best (2+ photos, key C)"))
         self.cmp_btn.clicked.connect(self._key_c)
         btns.addWidget(self.cmp_btn)
-        self.quar_btn = QPushButton(t("把本次「不要」移入隔离区…",
-                                      "Quarantine drops from this session…"))
+        self.quar_btn = QPushButton(t("把本次「拒绝」移入隔离区…",
+                                      "Quarantine rejects from this session…"))
         self.quar_btn.setToolTip(t(
-            "只处理本次查重里标「不要」的照片；以前标的「不要」不受影响",
-            "Only photos marked drop in this session; earlier rejects are "
+            "只处理本次查重里标「拒绝」的照片；以前标的「拒绝」不受影响",
+            "Only photos marked rejected in this session; earlier rejects are "
             "not affected"))
         self.quar_btn.clicked.connect(self._quarantine)
         btns.addWidget(self.quar_btn)
-        self.rm_btn = QPushButton(t("从库中移除本次「不要」的记录…",
-                                    "Remove this session's dropped records…"))
+        self.rm_btn = QPushButton(t("从库中移除本次「拒绝」的记录…",
+                                    "Remove this session's rejected records…"))
         self.rm_btn.setToolTip(t(
-            "只移除本次查重里标「不要」的照片的鸟迹记录；原始文件绝不动",
-            "Only deletes the BirdTrace records of photos marked drop in "
+            "只移除本次查重里标「拒绝」的照片的鸟迹记录；原始文件绝不动",
+            "Only deletes the BirdTrace records of photos marked rejected in "
             "this session; original files are never touched"))
         self.rm_btn.clicked.connect(self._remove_dropped)
         btns.addWidget(self.rm_btn)
@@ -1620,11 +1620,11 @@ class DupDialog(QDialog):
         root.addLayout(btns)
         # 快捷键提示行(B13: 拆两行——常用 / 进阶)
         self.keys_lab = QLabel(t(
-            "点击/←→ 选中 · 空格/数字键/按钮 标「不要」 · 双击/V 查看 · "
-            "K 撤回本组「不要」 · Ctrl+Z 撤销 · Esc 关闭\n"
+            "点击/←→ 选中 · 空格/数字键/按钮 标「拒绝」 · 双击/V 查看 · "
+            "K 撤回本组「拒绝」 · Ctrl+Z 撤销 · Esc 关闭\n"
             "C 择优对比 · D 只留建议 · 回车 全保留并下一组 · "
             "PgUp/PgDn 换组 · Tab 收起列表",
-            "Click/←→ select · Space/1-8/button toggle drop · "
+            "Click/←→ select · Space/1-8/button toggle reject · "
             "Double-click/V viewer · K restore this group · Ctrl+Z undo · "
             "Esc close\n"
             "C pairwise · D keep suggested · Enter keep-all & next · "
@@ -2134,7 +2134,7 @@ class DupDialog(QDialog):
 
     def _is_decided(self, g) -> bool:
         """已处理 ⇔ 组内任意一张的 pick ∈ keep/pending/reject;
-        全无标记才算未处理; 「全部不要」仍属已处理。"""
+        全无标记才算未处理; 「全部拒绝」仍属已处理。"""
         return any(self._pick_now(p) in PICKS_MARKED for p in g["ids"])
 
     def _pick_counts(self, g) -> dict:
@@ -2146,7 +2146,7 @@ class DupDialog(QDialog):
         return out
 
     def _restore_target(self, pid) -> str:
-        """取消「不要」的落点: 会话开始前的值; 上次会话留下的 reject
+        """取消「拒绝」的落点: 会话开始前的值; 上次会话留下的 reject
         恢复成 ''(S5)。"""
         o = self._orig.get(pid, "")
         return "" if o == "reject" else o
@@ -2161,12 +2161,12 @@ class DupDialog(QDialog):
 
     def _session_drop_ids(self) -> list:
         """本次会话新写成 reject 的照片(R2: 移入隔离区/移除记录只认这些,
-        以前会话标的「不要」不在范围内)。"""
+        以前会话标的「拒绝」不在范围内)。"""
         return sorted(p for p in self._changed_ids()
                       if self._pick_now(p) == "reject")
 
     def _pre_existing_rejects_all(self) -> int:
-        """所有组里以前标的「不要」张数(R9: 两个动作的范围是本次会话、
+        """所有组里以前标的「拒绝」张数(R9: 两个动作的范围是本次会话、
         跨全部组, 所以提示也按全部组算)。"""
         return sum(1 for g in self._groups for p in g["ids"]
                    if self._pick_now(p) == "reject"
@@ -2198,7 +2198,7 @@ class DupDialog(QDialog):
         if c["pending"]:
             parts.append(t(f"待定 {c['pending']}", f"Pending {c['pending']}"))
         if c["reject"]:
-            parts.append(t(f"不要 {c['reject']}", f"Drop {c['reject']}"))
+            parts.append(t(f"拒绝 {c['reject']}", f"Reject {c['reject']}"))
         status = " · ".join(parts) if parts else t("未标记", "Unmarked")
         n = len(g["ids"])
         return {"title": title, "date": (g["ts"] or "")[:10],
@@ -2457,13 +2457,13 @@ class DupDialog(QDialog):
             seg = g["ids"][pi * PAGE:(pi + 1) * PAGE]
             nd = sum(1 for p in seg if self._pick_now(p) == "reject")
             if nd:
-                parts.append(t(f"第{pi + 1}页 · 本页不要 {nd}",
-                               f"P{pi + 1} · {nd} dropped"))
+                parts.append(t(f"第{pi + 1}页 · 本页拒绝 {nd}",
+                               f"P{pi + 1} · {nd} rejected"))
         self.gv.page_sum.setText("   ".join(parts))
 
     def tile_clicked(self, tile: PhotoTile):
         """R4(2026-12-19 用户拍板): 单击只选中(移动蓝色焦点框), 不写任何
-        标记; 淘汰走 空格/数字键/底部「标为不要」按钮, 双击只开查看器。"""
+        标记; 淘汰走 空格/数字键/底部「标为拒绝」按钮, 双击只开查看器。"""
         self._focus = tile.idx
         self._sync_tiles()
 
@@ -2483,9 +2483,9 @@ class DupDialog(QDialog):
         keep = self._eff_keep(g)
         keep_ok = self._pick_now(keep) != "reject"
         keep_in_scope = self._can_modify(keep)
-        tile.sugg_keep = pid == keep and not tile.is_drop   # R5: 标了不要不戴冠
-        # 建议保留那张已被标「不要」或落在日期范围外(无法安全独立处置)
-        # 时不再提示其余为「建议不要」(转人工)
+        tile.sugg_keep = pid == keep and not tile.is_drop   # R5: 标了拒绝不戴冠
+        # 建议保留那张已被标「拒绝」或落在日期范围外(无法安全独立处置)
+        # 时不再提示其余为「建议拒绝」(转人工)
         tile.sugg_drop = g["kind"] == "exact" and keep_ok and keep_in_scope \
             and pid != keep and not tile.is_drop and not tile.is_out_scope
         tile._video = bool(r["is_video"])
@@ -2508,10 +2508,10 @@ class DupDialog(QDialog):
         pos = g["ids"].index(pid) + 1
         tip = t(
             f"#{pos} {fname}\n{r['path']}\n{r['taken_at']}\n"
-            "点击=选中 · 双击=查看器打开 · 空格=切换「不要」",
+            "点击=选中 · 双击=查看器打开 · 空格=切换「拒绝」",
             f"#{pos} {fname}\n{r['path']}\n{r['taken_at']}\n"
             "Click=select · Double-click=open in viewer · "
-            "Space=toggle drop")
+            "Space=toggle reject")
         if tile.is_out_scope:
             tip += "\n" + t("日期范围外：仅作比较/推荐参考，不会被本次修改",
                             "Out of date range: context only, not modified")
@@ -2525,9 +2525,9 @@ class DupDialog(QDialog):
                 "groups keep the highest-rated). Just a suggestion.")
         elif tile.sugg_drop:
             tip += "\n" + t(
-                "建议不要（红色虚线框）：与建议保留那张重复。按 空格 或 "
+                "建议拒绝（红色虚线框）：与建议保留那张重复。按 空格 或 "
                 "回车 采纳；也可以不动。",
-                "Suggested Drop (red dashed frame): duplicate of the "
+                "Suggested reject (red dashed frame): duplicate of the "
                 "suggested keep. Press Space or Enter to accept; or leave it.")
         if tile.is_focus:
             tip += "\n" + t(
@@ -2552,7 +2552,7 @@ class DupDialog(QDialog):
         return self._tiles[0]
 
     def _drop_btn_clicked(self):
-        """R5: 底部按钮标/撤「不要」——与空格键完全相同的 _toggle 语义。"""
+        """R5: 底部按钮标/撤「拒绝」——与空格键完全相同的 _toggle 语义。"""
         if self._cmp_on:
             return
         tl = self._focus_tile()
@@ -2561,7 +2561,7 @@ class DupDialog(QDialog):
         self._toggle(tl.pid)
 
     def _sync_drop_btn(self):
-        """R5: 文字随焦点照片状态切换(标为不要/撤回不要); 当前页没有
+        """R5: 文字随焦点照片状态切换(标为拒绝/撤回拒绝); 当前页没有
         照片块或对比模式下禁用。"""
         if self._cmp_on or not self._tiles or self._cur_group() is None:
             self.drop_btn.setEnabled(False)
@@ -2575,8 +2575,8 @@ class DupDialog(QDialog):
             return
         self.drop_btn.setEnabled(True)
         dropped = self._pick_now(tl.pid) == "reject"
-        self.drop_btn.setText(t("撤回不要", "Undo drop") if dropped
-                              else t("标为不要", "Mark drop"))
+        self.drop_btn.setText(t("撤回拒绝", "Undo reject") if dropped
+                              else t("标为拒绝", "Mark reject"))
         self.drop_btn.setToolTip(t("作用于选中的照片（等同空格键）",
                                    "Acts on the selected photo (same as "
                                    "Space)"))
@@ -3044,7 +3044,7 @@ class DupDialog(QDialog):
 
     def _adopt_group(self):
         """RC4: 完全相同组按建议标记; 建议保留被 reject 时改选替代候选;
-        范围外/全部不要转人工比较; 已有明确人工决定保留不重复处理;
+        范围外/全部拒绝转人工比较; 已有明确人工决定保留不重复处理;
         执行前事务内复核 DB 最新人工决定(不覆盖人工决定)。"""
         g = self._cur_group()
         if g is None:
@@ -3185,10 +3185,10 @@ class DupDialog(QDialog):
             return
         body = t(
             f"对当前查重结果中的全部完全相同组按建议标记？\n\n将把 {n} 张"
-            "照片标为「不要」（=拒绝，可撤销；原始文件绝不动）；只处理未"
+            "照片标为「拒绝」（=拒绝，可撤销；原始文件绝不动）；只处理未"
             "标记的照片，绝不覆盖人工决定。",
             f"Apply suggestions to all identical groups in this duplicate "
-            f"scan?\n\n{n} photo(s) will be marked drop (= reject, undoable; "
+            f"scan?\n\n{n} photo(s) will be marked rejected (= reject, undoable; "
             "original files are never touched); only unmarked photos are "
             "touched and manual decisions are never overwritten.")
         body += "\n\n" + _adopt_all_scope_text(self)
@@ -3270,8 +3270,8 @@ class DupDialog(QDialog):
                         g["rows"][pid]["pick"] = "reject"
             self._ever_dirty = True
             self._after_change(rebuild=True, prefer_undecided=True)
-            msg = t(f"已应用建议：标记 {len(applied_ids)} 张为不要",
-                    f"Applied suggestions: {len(applied_ids)} marked drop")
+            msg = t(f"已应用建议：标记 {len(applied_ids)} 张为拒绝",
+                    f"Applied suggestions: {len(applied_ids)} marked rejected")
             if decided:
                 msg += " · " + t(f"保留已有决定 {len(decided)} 组",
                                  f"{len(decided)} decided group(s) kept")
@@ -3335,14 +3335,14 @@ class DupDialog(QDialog):
         n = len(ids)
         m = self._pre_existing_rejects_all()
         body = t(
-            f"本次标记 {n} 张「不要」。\n\n移除这些记录？\n\n"
+            f"本次标记 {n} 张「拒绝」。\n\n移除这些记录？\n\n"
             "只删鸟迹记录与缩略图缓存，原始文件绝不会被移动或删除。",
-            f"{n} photo(s) marked drop in this session.\n\nRemove these "
+            f"{n} photo(s) marked rejected in this session.\n\nRemove these "
             "records?\n\nOnly the BirdTrace record and thumbnail cache are "
             "deleted; original files are never touched.")
         if m:
             body += "\n\n" + t(
-                f"这些组里另有 {m} 张以前标的「不要」不在本次范围内。",
+                f"这些组里另有 {m} 张以前标的「拒绝」不在本次范围内。",
                 f"{m} photo(s) in these groups were rejected earlier and "
                 "are not in this session's scope.")
         scope_note = _dlg_scope_brief(self)
@@ -3426,8 +3426,8 @@ class DupDialog(QDialog):
                 b.setMinimumWidth(b.sizeHint().width())
         nd = len(self._changed_ids() & set(self._drop_ids()))
         self.stat_lab.setText(t(
-            f"未取舍 {n_open} 组 · 已处理 {n_dec} 组 · 本次标记不要 {nd} 张",
-            f"{n_open} open · {n_dec} processed · {nd} dropped this session"))
+            f"未取舍 {n_open} 组 · 已处理 {n_dec} 组 · 本次标记拒绝 {nd} 张",
+            f"{n_open} open · {n_dec} processed · {nd} rejected this session"))
 
     def _sync_status(self):
         g = self._cur_group()
@@ -3437,11 +3437,11 @@ class DupDialog(QDialog):
             c = self._pick_counts(g)
             self.group_lab.setText(t(
                 f"本组：保留 {c['keep']} · 待定 {c['pending']} · "
-                f"不要 {c['reject']}",
+                f"拒绝 {c['reject']}",
                 f"This group: keep {c['keep']} · pending {c['pending']} · "
-                f"drop {c['reject']}"))
+                f"reject {c['reject']}"))
         self.undo_all_btn.setVisible(bool(self._changed_ids()))
-        # R2: 隔离/移除只针对本次会话标的「不要」
+        # R2: 隔离/移除只针对本次会话标的「拒绝」
         has_session_drop = bool(self._session_drop_ids())
         self.quar_btn.setEnabled(has_session_drop)
         self.rm_btn.setEnabled(has_session_drop)
@@ -3538,8 +3538,8 @@ class DupDialog(QDialog):
             _dlg_open_manual(self, g, why=why, keep=keep)
             return
         if st == "all_rejected" or st == "empty" or keep is None:
-            self.set_status(t("本组已全部标「不要」",
-                              "Every photo here is already marked drop"))
+            self.set_status(t("本组已全部标「拒绝」",
+                              "Every photo here is already marked rejected"))
             _dlg_open_manual(self, g, why=WHY_KEEP_REJECTED, keep=None)
             return
         raw = self._raw_keep(g)
@@ -3607,7 +3607,7 @@ class DupDialog(QDialog):
             return
         cands = [p for p in g["ids"] if self._pick_now(p) != "reject"]
         if len(cands) < 2:
-            self.set_status(t("可对比的照片不足（其余已标「不要」）",
+            self.set_status(t("可对比的照片不足（其余已标「拒绝」）",
                               "Not enough photos left to compare"))
             return
         best = self._eff_keep(g)
@@ -3623,7 +3623,7 @@ class DupDialog(QDialog):
         self._cmp_on = True
         self.gv.stack.setCurrentIndex(1)
         self._cmp_load()
-        self._sync_drop_btn()      # R5: 对比模式下「标为不要」按钮禁用
+        self._sync_drop_btn()      # R5: 对比模式下「标为拒绝」按钮禁用
 
     def _cmp_exit(self):
         """退出对比并清空全部对比状态(R1b): 不留对旧组照片的引用, 两个
@@ -3884,8 +3884,8 @@ class DupDialog(QDialog):
         self._user_keep[g["key"]] = self._cmp_best
         self._cmp_exit()
         self._commit_group()
-        self.set_status(t("按 D 只留最优，其余标「不要」",
-                          "Press D to drop everything but the best"))
+        self.set_status(t("按 D 只留最优，其余标「拒绝」",
+                          "Press D to reject everything but the best"))
 
     # ---------- 收尾 ----------
     def done(self, r):

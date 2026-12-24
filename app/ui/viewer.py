@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import (QEvent, QPointF, QRectF, QRect, Qt,
-                            Signal, QUrl)
+                            QTimer, Signal, QUrl)
 from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QComboBox, QDialog, QFrame,
@@ -17,12 +17,112 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFrame,
                                QVBoxLayout, QWidget)
 
 from ..core import prefs, rating_sync, regions
+from ..core.mark_undo import MarkUndo
 from ..i18n import t, sname
 from .. import theme
 from ..theme.widgets import badge, make_star_bar, pick_button_style
 
 # 三态选片按钮 -> 主题模块色名(与过片 PICK_ON 同口径; K1)
 PICK_ON = {"keep": "GREEN", "pending": "ORANGE", "reject": "RED"}
+
+# P2-9: auto_reason 机器键 → 用户可读短句(只用于展示, 不改库内存储)。
+# 每个值都是 (中文, English) 成对常量, 走 t(*pair) 取当前语言。
+AUTO_REASON_TEXT = {
+    "low_sharpness": ("清晰度不足（锐度偏低）", "Low sharpness"),
+    "top_quota": ("同组排名靠后（高星名额已满）",
+                  "Ranked below the high-star quota"),
+    "floor_capped": ("同组排名靠后（最低星级名额已满）",
+                     "Ranked below the floor-capped quota"),
+    "mid_quota": ("同组排名靠后（中星名额已满）",
+                  "Ranked below the mid-star quota"),
+    "rest_quota": ("同组排名靠后（剩余名额已满）",
+                   "Ranked below the remaining quota"),
+    "eye_capped": ("眼部清晰度偏低", "Low eye visibility"),
+    "burst_capped": ("连拍组内名额已满", "Burst group quota reached"),
+    "low_aesthetics": ("构图/美学评分偏低", "Low aesthetic score"),
+    "angle_poor": ("拍摄角度欠佳（眼/喙不清晰）",
+                   "Poor angle (eye or beak unclear)"),
+    "low_confidence": ("物种识别置信度低，待确认物种",
+                       "Low species confidence; pending confirmation"),
+    "no_bird": ("未检测到鸟", "No bird detected"),
+    "detection_failed": ("关键点检测失败，暂未评分",
+                         "Keypoint detection failed; not scored"),
+    "incomplete_metrics": ("评分指标不完整，暂未评分",
+                           "Incomplete metrics; not scored"),
+    "batch_incomplete": ("批次尚未处理完，暂未评分",
+                         "Batch incomplete; not scored yet"),
+    "not_recognized": ("尚未识别，暂未评分",
+                       "Not recognized yet; not scored"),
+    "recognition_failed": ("识别失败，可重试",
+                           "Recognition failed; retryable"),
+    "result_incomplete": ("识别结果不完整，可重试",
+                          "Result incomplete; retryable"),
+    "low_visibility": ("关键点可见度低", "Low keypoint visibility"),
+}
+
+
+def auto_reason_text(reason: str) -> str:
+    """P2-9: auto_reason 机器键 → 当前语言短句; 空/未知返回空/其他原因。"""
+    key = str(reason or "").strip()
+    if not key:
+        return ""
+    pair = AUTO_REASON_TEXT.get(key)
+    if pair is not None:
+        return t(*pair)
+    return t("其他原因", "Other reason")
+
+
+def auto_suggestion_text(ar, reason: str) -> str:
+    """P2-9/P2-10: 建议星一行的统一展示文案。
+
+    · 1–3★ → 「AI 建议：★★★」
+    · 0    → 「AI 建议：不推荐（仅参考）」(不再叫「淘汰」, 避免与人工拒绝混淆)
+    · -1   → 「AI 建议：无鸟（仅参考）」
+    · NULL → 未评分并带中文原因(不足/未完成/失败/低置信等), 不再空白。
+    """
+    reason = str(reason or "")
+    n_ar = None
+    if ar is not None and not isinstance(ar, bool):
+        try:
+            n_ar = int(ar)
+        except (TypeError, ValueError):
+            n_ar = None
+    if n_ar is not None and 1 <= n_ar <= 3:
+        return t("AI 建议：", "AI suggestion: ") + "★" * n_ar
+    if n_ar == 0:
+        return t("AI 建议：不推荐（仅参考）",
+                 "AI suggestion: not recommended (reference only)")
+    if n_ar == -1:
+        return t("AI 建议：无鸟（仅参考）",
+                 "AI suggestion: no bird (reference only)")
+    if n_ar is not None:
+        return t(f"AI 建议：{n_ar}★（仅参考）",
+                 f"AI suggestion: {n_ar}★ (reference only)")
+    if reason == "low_confidence":
+        # P1-1 冻结基线: 低置信 = 未评估(待确认物种), 不是淘汰
+        return t("AI 建议：待确认物种 · 暂未评分（仅参考）",
+                 "AI suggestion: pending species confirmation · "
+                 "not scored yet (reference only)")
+    rtxt = auto_reason_text(reason)
+    if rtxt:
+        return t(f"AI 建议：未评分 · {rtxt}",
+                 f"AI suggestion: not scored · {rtxt}")
+    # 既无建议星也无原因(旧数据/从未评估): 不占位置, 保持原空白口径
+    return ""
+
+
+def auto_suggestion_tooltip(reason: str) -> str:
+    """P2-9: 建议星 tooltip = 固定 AI 参考说明 + 中文原因(不显示机器键)。"""
+    tip = t(
+        "AI 按技术表现给的参考（清晰度、美学），不代表你的喜好；"
+        "仅参考，不会自动改星级/保留决定。",
+        "An AI reference based on technical quality (sharpness, "
+        "aesthetics). Not your taste; reference only — it never changes "
+        "your stars or keep/reject decision.")
+    rtxt = auto_reason_text(reason)
+    if rtxt:
+        tip += "\n" + t(f"原因：{rtxt}", f"Reason: {rtxt}")
+    return tip
 
 
 def media_problem_text(path: str) -> str:
@@ -72,6 +172,7 @@ class ZoomableView(QGraphicsView):
     画框模式(begin_draw): 按住拖拽框出一个矩形, 松手回调; 供画框识别
     工具使用, 平时(查看器)不启用。
     """
+    zoomChanged = Signal(float)     # P2-8: 实际显示缩放(1.0 = 100%)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -87,6 +188,7 @@ class ZoomableView(QGraphicsView):
         self.setBackgroundBrush(QColor(theme.VIEWER_BG))
         self.setFrameShape(QGraphicsView.NoFrame)
         self._zoom = 1.0
+        self._fit_scale = 1.0        # P2-8: 最近一次适应窗口时的实际比例
         self._need_fit = False
         self._user_zoomed = False
         self._draw_cb = None         # 重画模式回调(QRectF)
@@ -124,6 +226,7 @@ class ZoomableView(QGraphicsView):
             self._need_fit = True
             self._user_zoomed = False
             self._fit_if_ready()
+        self._emit_zoom()
         return ok
 
     def set_placeholder(self, text: str | None):
@@ -167,14 +270,52 @@ class ZoomableView(QGraphicsView):
             self.fit()
             self._need_fit = False
 
+    def current_zoom(self) -> float:
+        """P2-8: 当前实际显示比例(1.0 = 图片原始像素 100%)。"""
+        try:
+            return float(self.transform().m11())
+        except RuntimeError:
+            return 1.0
+
+    def _emit_zoom(self):
+        """P2-8: 通知外部刷新缩放百分比(构造期/销毁期忽略异常)。"""
+        try:
+            self.zoomChanged.emit(self.current_zoom())
+        except RuntimeError:
+            pass
+
     def fit(self):
         self.resetTransform()
         self.fitInView(self._item, Qt.KeepAspectRatio)
         self._zoom = 1.0
+        try:
+            self._fit_scale = float(self.transform().m11()) or 1.0
+        except RuntimeError:
+            self._fit_scale = 1.0
+        self._emit_zoom()
+
+    def fit_from_button(self):
+        """P2-8: 「适应窗口」按钮——回到自动适配态(窗口变化继续跟随)。"""
+        self._user_zoomed = False
+        self._need_fit = False
+        self.fit()
+
+    def zoom_100(self):
+        """P2-8: 「100%」按钮——按原始像素 1:1 显示(居中)。"""
+        if self._item.pixmap().isNull() or self._scene.sceneRect().isEmpty():
+            return
+        self.resetTransform()
+        self._need_fit = False
+        self._user_zoomed = True
+        fs = self._fit_scale if self._fit_scale > 0 else 1.0
+        self._zoom = max(0.15, min(12.0, 1.0 / fs))
+        self.centerOn(self._item)
+        self._emit_zoom()
 
     def showEvent(self, e):
         super().showEvent(e)
         self._fit_if_ready()
+        self._emit_zoom()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -183,6 +324,8 @@ class ZoomableView(QGraphicsView):
         if self.isVisible() and not self._user_zoomed:
             self._need_fit = False
             self.fit()
+        else:
+            self._emit_zoom()
 
     def wheelEvent(self, e):
         delta = e.angleDelta().y()
@@ -195,6 +338,7 @@ class ZoomableView(QGraphicsView):
         self._zoom *= factor
         self._user_zoomed = True
         self.scale(factor, factor)
+        self._emit_zoom()
 
     def mouseDoubleClickEvent(self, e):
         self._user_zoomed = False
@@ -265,11 +409,15 @@ class PhotoViewer(QDialog):
         self._normal_w, self._normal_h = self.width(), self.height()
         self._dirty = False   # P1-4: 打开期间的改动延迟到关闭时一次刷新主窗口
         self._build_ui()
+        self._status_timer = QTimer(self)
+        self._status_timer.setSingleShot(True)
+        self._status_timer.timeout.connect(self._clear_status)
         QShortcut(QKeySequence(Qt.Key_Left), self,
                   self._single_key(self._prev))
         QShortcut(QKeySequence(Qt.Key_Right), self,
                   self._single_key(self._next))
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.reject)
+        QShortcut(QKeySequence("Ctrl+Z"), self, self._single_key(self._undo))
         self.rejected.connect(self._video_stop)   # ⑬关闭即停播
         QShortcut(QKeySequence("+"), self,
                   self._single_key(lambda: self.view._zoom_by(1.25)))
@@ -359,6 +507,41 @@ class PhotoViewer(QDialog):
         self.page_lab.setObjectName("Hint")
         self.page_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left_lay.addWidget(self.page_lab)
+        # P2-8: 缩放工具栏——适应窗口 / 100% + 当前缩放百分比
+        zoom_row = QHBoxLayout()
+        zoom_row.setSpacing(6)
+        zoom_row.addStretch(1)
+        self.zoom_pct_lab = QLabel("—")
+        self.zoom_pct_lab.setObjectName("Hint")
+        self.zoom_pct_lab.setMinimumWidth(44)
+        self.zoom_pct_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_pct_lab.setToolTip(t(
+            "当前显示缩放比例（100% = 原始像素 1:1）",
+            "Current zoom (100% = original pixels 1:1)"))
+        zoom_row.addWidget(self.zoom_pct_lab)
+        self.fit_btn = QPushButton(t("适应窗口", "Fit window"))
+        self.fit_btn.setCursor(Qt.PointingHandCursor)
+        self.fit_btn.setToolTip(t(
+            "让整张图片适配窗口（也可双击图片复位）",
+            "Fit the whole photo in the window (also double-click the "
+            "photo)"))
+        self.fit_btn.clicked.connect(self.view.fit_from_button)
+        zoom_row.addWidget(self.fit_btn)
+        self.zoom_100_btn = QPushButton("100%")
+        self.zoom_100_btn.setCursor(Qt.PointingHandCursor)
+        self.zoom_100_btn.setToolTip(t(
+            "按原始像素 1:1 显示（100%）",
+            "Show at original pixels 1:1 (100%)"))
+        self.zoom_100_btn.clicked.connect(self.view.zoom_100)
+        zoom_row.addWidget(self.zoom_100_btn)
+        zoom_row.addStretch(1)
+        left_lay.addLayout(zoom_row)
+        self.status_lab = QLabel("")
+        self.status_lab.setObjectName("Hint")
+        self.status_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_lab.setVisible(False)
+        left_lay.addWidget(self.status_lab)
+        self.view.zoomChanged.connect(self._on_zoom_changed)
         split.addWidget(left)
 
         # 右: 信息面板(宽随内容自适应: 340下英文2×2动作钮两端裁切
@@ -475,9 +658,16 @@ class PhotoViewer(QDialog):
 
         self.navi = QLabel("")
         self.navi.setObjectName("Hint")
-        self.navi.setText(t("1 / 1  ·  ← → 切换\n滚轮缩放 · 拖动平移 · 双击复位",
-                            "1 / 1  ·  ← → to switch\nWheel zoom · drag to pan · "
-                            "double-click to reset"))
+        self.navi.setWordWrap(True)
+        self.navi.setText(t(
+            "1 / 1  ·  ← → 切换\n"
+            "1~5 打星 · 0 清星 · K 保留 · P 待定 · X 拒绝 · U 清除 · "
+            "Ctrl+Z 撤销\n"
+            "滚轮缩放 · 拖动平移 · 双击适应窗口 · +/− 缩放",
+            "1 / 1  ·  ← → to switch\n"
+            "1–5 rate · 0 clear · K keep · P pending · X reject · "
+            "U clear · Ctrl+Z undo\n"
+            "Wheel zoom · drag to pan · double-click to fit · +/− zoom"))
         pl.addWidget(self.navi)
 
         pl.addWidget(QLabel(t("识别结果", "Identification results")))
@@ -645,6 +835,15 @@ class PhotoViewer(QDialog):
                       panel_width_of(info_host, 320, 460, pad=16),
                       panel_width_of(self.actions_box, 320, 460, pad=16))
         panel.setFixedWidth(panel_w)
+        # P2-8: 所有按钮不抢回车/空格(不成为默认按钮, 也不拿键盘焦点)
+        self._polish_buttons()
+
+    def _polish_buttons(self):
+        """P2-8: 查看器内按钮统一 setAutoDefault(False)+NoFocus,
+        避免回车/空格被按钮吃掉(选片快捷键始终由窗口级 QShortcut 接管)。"""
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     @staticmethod
     def _group_title(text: str) -> QLabel:
@@ -961,22 +1160,91 @@ class PhotoViewer(QDialog):
         """P1-2: 同步页码「第 i / N」、navi 提示与两侧翻页按钮可用状态。"""
         n = len(self.ids)
         i = self.index + 1 if n else 0
-        self.navi.setText(
-            t(f"{i} / {n}  ·  ← → 切换\n"
-              "滚轮缩放 · 拖动平移 · 双击复位",
-              f"{i} / {n}  ·  ← → to switch\n"
-              "Wheel zoom · drag to pan · double-click to reset"))
+        self.navi.setText(t(
+            f"{i} / {n}  ·  ← → 切换\n"
+            "1~5 打星 · 0 清星 · K 保留 · P 待定 · X 拒绝 · U 清除 · "
+            "Ctrl+Z 撤销\n"
+            "滚轮缩放 · 拖动平移 · 双击适应窗口 · +/− 缩放",
+            f"{i} / {n}  ·  ← → to switch\n"
+            "1–5 rate · 0 clear · K keep · P pending · X reject · "
+            "U clear · Ctrl+Z undo\n"
+            "Wheel zoom · drag to pan · double-click to fit · +/− zoom"))
         self.page_lab.setText(t(f"第 {i} / {n}", f"{i} / {n}"))
         self.prev_btn.setEnabled(self.index > 0)
         self.next_btn.setEnabled(self.index < n - 1)
+
+    # ---------- P2-8: 缩放百分比 / 撤销 / 瞬时状态 ----------
+    def _on_zoom_changed(self, scale: float):
+        lab = getattr(self, "zoom_pct_lab", None)
+        if lab is None:
+            return
+        try:
+            pct = max(1, int(round(float(scale) * 100)))
+        except (TypeError, ValueError):
+            pct = 100
+        lab.setText(f"{pct}%")
+
+    def _show_status(self, text: str, ms: int = 2500):
+        lab = getattr(self, "status_lab", None)
+        if lab is None:
+            return
+        lab.setText(text)
+        lab.setVisible(bool(text))
+        timer = getattr(self, "_status_timer", None)
+        if text and timer is not None:
+            timer.start(ms)
+
+    def _clear_status(self):
+        lab = getattr(self, "status_lab", None)
+        if lab is not None:
+            lab.setText("")
+            lab.setVisible(False)
+
+    def _undo(self):
+        """P2-8: Ctrl+Z 撤销最近一步(与时间线/过片共用 MarkUndo 栈)。"""
+        if not self.photo or not self.ids:
+            return
+        try:
+            ent = MarkUndo.get(self.lib).undo()
+        except Exception:
+            ent = None
+        if not ent:
+            self._show_status(t("没有可撤销的操作", "Nothing to undo"))
+            return
+        if ent.get("ok") is False:
+            self._show_status(t("撤销失败：未修改任何记录",
+                                "Undo failed: nothing changed"))
+            return
+        ids = [int(i) for i in (ent.get("ids") or [])]
+        cur_pid = self.ids[self.index]
+        if cur_pid in ids:
+            try:
+                row = self.lib.conn.execute(
+                    "SELECT rating, pick, pick_note FROM photos WHERE id=?",
+                    (cur_pid,)).fetchone()
+            except Exception:
+                row = None
+            if row is not None:
+                self.photo["rating"] = int(row["rating"] or 0)
+                self.photo["pick"] = row["pick"] or ""
+                self.photo["pick_note"] = row["pick_note"] or ""
+                self._note_pid = None
+            self._sync_pick_ui()
+            self._refresh_writeback_status()
+        self._mark_dirty()
+        label = ent.get("label") or ""
+        self._show_status(t(
+            f"已撤销：{label}（{ent.get('n', 0)} 张）",
+            f"Undone: {label} ({ent.get('n', 0)})"))
 
     # ---------- 选片(1.0冲刺①+⑨) ----------
     def _rate(self, n: int):
         if not self.photo:
             return
         pid = self.ids[self.index]
-        # WP-R: 经 rating_sync 统一入口——开关打开时顺带把星级写进
-        # JPEG 的 XMP(rating_writeback, 默认关, 关闭时行为与从前一致)
+        # P2-8: 先入撤销栈(与时间线/过片共用); WP-R 经 rating_sync 统一入口
+        #——开关打开时顺带把星级写进 JPEG 的 XMP
+        MarkUndo.get(self.lib).push_rating([pid], n)
         rating_sync.set_rating(self.lib, [pid], n)
         self.photo["rating"] = n
         self._sync_pick_ui()
@@ -997,24 +1265,27 @@ class PhotoViewer(QDialog):
             ok, confirmed = confirm_last_usable(self, self.lib, [pid])
             if not ok:
                 return
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick([pid], pick, new_note=note)
         if pick == "reject":
             try:
                 res = self.lib.set_pick_checked(
                     [pid], pick, confirmed_risks=confirmed, note=note)
             except Exception as exc:
-                try:
-                    from .notify_popup import NotifyPopup
-                    NotifyPopup.show(self, t(
-                        f"标记失败：{exc}（未修改任何记录）",
-                        f"Mark failed: {exc} (nothing changed)"), ms=5000)
-                except Exception:
-                    pass
+                mu.discard_last(kind="pick", ids=[pid])
+                self._notify_mark_failed(exc)
                 return
             if not res.get("ok"):
+                mu.discard_last(kind="pick", ids=[pid])
                 show_blocked(self, res.get("blocked") or [])
                 return
         else:
-            self.lib.set_pick([pid], pick, note)
+            try:
+                self.lib.set_pick([pid], pick, note)
+            except Exception as exc:
+                mu.discard_last(kind="pick", ids=[pid])
+                self._notify_mark_failed(exc)
+                return
         self.photo["pick"] = pick
         self.photo["pick_note"] = note
         self._note_pid = None
@@ -1026,6 +1297,15 @@ class PhotoViewer(QDialog):
         # 用户真正敲字才记录目标照片; 程序化setText(textChanged)不触发,
         # 切图时不会把上一张的备注误写进下一张
         self._note_pid = self.ids[self.index]
+
+    def _notify_mark_failed(self, exc):
+        try:
+            from .notify_popup import NotifyPopup
+            NotifyPopup.show(self, t(
+                f"标记失败：{exc}（未修改任何记录）",
+                f"Mark failed: {exc} (nothing changed)"), ms=5000)
+        except Exception:
+            pass
 
     def _commit_pending_note(self) -> bool:
         """P1-5: 提交备注框里尚未回车的编辑(仅当前照片)。
@@ -1047,13 +1327,30 @@ class PhotoViewer(QDialog):
             ok, confirmed = confirm_last_usable(self, self.lib, [pid])
             if not ok:
                 return False
-            res = self.lib.set_pick_checked(
-                [pid], pick, confirmed_risks=confirmed, note=note)
+        else:
+            confirmed = set()
+        mu = MarkUndo.get(self.lib)
+        mu.push_pick([pid], pick, new_note=note,
+                     label=t("备注", "Note"))
+        if pick == "reject":
+            try:
+                res = self.lib.set_pick_checked(
+                    [pid], pick, confirmed_risks=confirmed, note=note)
+            except Exception as exc:
+                mu.discard_last(kind="pick", ids=[pid])
+                self._notify_mark_failed(exc)
+                return False
             if not res.get("ok"):
+                mu.discard_last(kind="pick", ids=[pid])
                 show_blocked(self, res.get("blocked") or [])
                 return False
         else:
-            self.lib.set_pick([pid], pick, note)
+            try:
+                self.lib.set_pick([pid], pick, note)
+            except Exception as exc:
+                mu.discard_last(kind="pick", ids=[pid])
+                self._notify_mark_failed(exc)
+                return False
         self.photo["pick_note"] = note
         self._note_pid = None
         self._mark_dirty()
@@ -1119,46 +1416,22 @@ class PhotoViewer(QDialog):
         self._refresh_writeback_status()
 
     def _sync_auto_ui(self):
-        """建议星(auto_rating)灰色显示在星级旁; 可采纳时显示「采纳建议」。"""
+        """建议星(auto_rating)灰色显示在星级旁; 可采纳时显示「采纳建议」。
+        P2-9/P2-10: 文案统一走 auto_suggestion_text / tooltip(中文原因)。"""
         lab = getattr(self, "auto_star_lab", None)
         btn = getattr(self, "adopt_btn", None)
         if lab is None:
             return
         photo = self.photo or {}
-        ar = photo.get("auto_rating")
-        reason = str(photo.get("auto_reason") or "")
-        text = ""
-        n_ar = None
-        if ar is not None:
-            try:
-                n_ar = int(ar)
-            except (TypeError, ValueError):
-                n_ar = None
-        if n_ar is not None and 1 <= n_ar <= 3:
-            text = t("建议星 ", "Suggested stars ") + "★" * n_ar
-        elif n_ar == 0:
-            text = t("建议星：淘汰", "Suggested stars: reject")
-        elif n_ar == -1:
-            text = t("建议星：无鸟", "Suggested stars: no bird")
-        elif ar is None and reason == "low_confidence":
-            # P1-1 冻结基线: 低置信 = 未评估(待确认物种), 不是淘汰
-            text = t("建议星：待确认物种 · 暂未评分",
-                     "Suggested stars: pending species confirmation · "
-                     "not scored yet")
-        elif ar is None and reason == "detection_failed":
-            text = t("建议星：未评分", "Suggested stars: unscored")
+        ar = photo.get("auto_rating") if photo else None
+        reason = str(photo.get("auto_reason") or "") if photo else ""
+        text = auto_suggestion_text(ar, reason) if photo else ""
         lab.setText(text)
         lab.setVisible(bool(text))
-        # C-22: 建议星 tooltip = 固定 AI 说明 + 原始 auto_reason
-        tip_head = t(
-            "AI 按技术表现给的参考（清晰度、美学），不代表你的喜好，"
-            "也不会自动变成星级。",
-            "An AI reference based on technical quality (sharpness, "
-            "aesthetics). Not your taste, and it never becomes a star "
-            "rating by itself.")
-        lab.setToolTip(f"{tip_head}\n{reason}" if reason else tip_head)
+        lab.setToolTip(auto_suggestion_tooltip(reason))
         from ..core.auto_rating import is_adoptable_suggestion
-        show_adopt = is_adoptable_suggestion(ar, photo.get("rating"))
+        show_adopt = bool(photo) and is_adoptable_suggestion(
+            ar, photo.get("rating"))
         if btn is not None:
             btn.setVisible(show_adopt)
         self._sync_adopt_slot()
@@ -1401,6 +1674,8 @@ class PhotoViewer(QDialog):
             add.setCursor(Qt.PointingHandCursor)
             add.clicked.connect(self._add_species)
             self.records_box.addWidget(add)
+        # 动态创建的记录按钮同样不抢回车/空格(P2-8)
+        self._polish_buttons()
 
     def _delete_record(self, record_id: int):
         from PySide6.QtWidgets import QMessageBox

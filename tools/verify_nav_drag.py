@@ -200,6 +200,20 @@ def main():
         app.processEvents()
     check(group_order(win2, "gallery") == live,
           f"重启后组序恢复({group_order(win2, 'gallery')}), 旧nav_order被丢弃")
+
+    print("\n[5] P2-6 侧栏动作项视觉区分(不改结构)")
+    from app.ui.main_window import _nav
+    from app.theme import icons
+    for k in ("dupcull", "help"):
+        b = win2._nav_buttons[k]
+        check(bool(b.property("navAction")), f"{k} 标记为动作项")
+        check((not icons.available()) or not b.icon().isNull(),
+              f"{k} 动作项带图标")
+    for k in ("timeline", "settings", "about"):
+        b = win2._nav_buttons[k]
+        check(not bool(b.property("navAction")), f"{k} 页面项无动作标记")
+    check(len(win2._nav_buttons) == 15 and len(_nav()) == 15,
+          "P2-6: 侧栏结构/数量未改(15 项)")
     win2.close()
 
     print("\n" + ("FAIL" if FAILED["v"] else "ALL PASS"))

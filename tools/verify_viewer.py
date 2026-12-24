@@ -511,6 +511,155 @@ def main():
             lib.conn.execute("DELETE FROM settings WHERE key='dlg:viewer'")
             lib.conn.commit()
 
+    # ---------- [13] P2-8/P2-9/P2-11 查看器可发现性/建议星语义/撤销 ----------
+    print("[13] P2-8/P2-9/P2-11 查看器提示行/缩放按钮/建议星中文/撤销")
+    from app.ui.viewer import (PhotoViewer as _PV, auto_suggestion_text,
+                               auto_suggestion_tooltip)
+    from app.core.mark_undo import MarkUndo
+    from PySide6.QtWidgets import QPushButton as _QPB
+
+    snap13 = {pid: tuple(lib.conn.execute(
+        "SELECT rating, pick, pick_note FROM photos WHERE id=?",
+        (pid,)).fetchone()) for pid in ids[:3]}
+    try:
+        MarkUndo.get(lib).clear()
+        dv = _PV(lib, None, ids[0], ids[:3])
+        dv.show()
+        wait(450)
+        hint = dv.navi.text()
+        check(all(x in hint for x in ("1~5 打星", "0 清星", "K 保留",
+                                      "P 待定", "X 拒绝", "U 清除",
+                                      "Ctrl+Z 撤销", "← → 切换")),
+              f"P2-8/P2-11 常驻提示行含选片快捷键 ({hint!r})")
+        btns = dv.findChildren(_QPB)
+        bad_focus = [b.text() for b in btns
+                     if b.autoDefault() or b.focusPolicy()
+                     != Qt.FocusPolicy.NoFocus]
+        check(not bad_focus,
+              f"P2-8 按钮统一 autoDefault(False)+NoFocus (got {bad_focus})")
+        check(dv.fit_btn.text() == _t("适应窗口", "Fit window")
+              and dv.zoom_100_btn.text() == "100%"
+              and dv.zoom_pct_lab.text().endswith("%"),
+              f"P2-8 适应窗口/100%/缩放百分比存在 "
+              f"({dv.fit_btn.text()!r}, {dv.zoom_100_btn.text()!r}, "
+              f"{dv.zoom_pct_lab.text()!r})")
+        dv.zoom_100_btn.click()
+        wait(250)
+        check(abs(dv.view.current_zoom() - 1.0) < 1e-6
+              and dv.zoom_pct_lab.text() == "100%"
+              and dv.view._user_zoomed,
+              f"P2-8 100% 按钮=原始像素 1:1 "
+              f"(m11={dv.view.current_zoom():.4f}, "
+              f"pct={dv.zoom_pct_lab.text()!r})")
+        dv.fit_btn.click()
+        wait(300)
+        rw, rh, _, _ = fill_ratio(dv.view)
+        check(not dv.view._user_zoomed and max(rw, rh) > 0.95
+              and dv.zoom_pct_lab.text().endswith("%"),
+              f"P2-8 适应窗口恢复自动适配 "
+              f"(user_zoomed={dv.view._user_zoomed}, fill={max(rw, rh):.2f}, "
+              f"pct={dv.zoom_pct_lab.text()!r})")
+
+        # P2-9: auto_reason 机器键 → 中文短句(展示层, 不改库)
+        fragment_map = {
+            "low_sharpness": "清晰度不足",
+            "top_quota": "高星名额",
+            "eye_capped": "眼部",
+            "burst_capped": "连拍",
+            "low_aesthetics": "美学",
+            "angle_poor": "角度",
+            "no_bird": "未检测到鸟",
+            "low_confidence": "待确认物种",
+            "incomplete_metrics": "指标不完整",
+            "batch_incomplete": "批次",
+            "not_recognized": "尚未识别",
+            "recognition_failed": "识别失败",
+            "result_incomplete": "不完整",
+            "detection_failed": "检测失败",
+        }
+        bad_reason = []
+        for key, frag in fragment_map.items():
+            txt = auto_suggestion_text(None, key)
+            if frag not in txt or key in txt or "未评分" not in txt:
+                bad_reason.append((key, txt))
+        check(not bad_reason,
+              f"P2-9 auto_rating=NULL 各未评分原因均中文显示 "
+              f"(got {bad_reason})")
+        old_photo = dict(dv.photo)
+        dv.photo.update({"auto_rating": 0, "auto_reason": "low_sharpness",
+                         "rating": 0})
+        dv._sync_auto_ui()
+        check("不推荐" in dv.auto_star_lab.text()
+              and "仅参考" in dv.auto_star_lab.text()
+              and "淘汰" not in dv.auto_star_lab.text(),
+              f"P2-10 auto_rating=0 显示「不推荐（仅参考）」 "
+              f"(got {dv.auto_star_lab.text()!r})")
+        dv.photo.update({"auto_rating": None,
+                         "auto_reason": "incomplete_metrics"})
+        dv._sync_auto_ui()
+        tip = dv.auto_star_lab.toolTip()
+        check("指标不完整" in dv.auto_star_lab.text()
+              and "未评分" in dv.auto_star_lab.text()
+              and "仅参考" in tip
+              and "不会自动改星级/保留决定" in tip
+              and "incomplete_metrics" not in tip
+              and "incomplete_metrics" not in dv.auto_star_lab.text(),
+              f"P2-9 未评分原因中文+仅参考说明, tooltip 不露机器键 "
+              f"(text={dv.auto_star_lab.text()!r}, tip={tip!r})")
+        check("仅参考" in auto_suggestion_tooltip("low_sharpness"),
+              "P2-9 tooltip 固定含仅参考说明")
+        dv.photo.clear()
+        dv.photo.update(old_photo)
+        dv._sync_auto_ui()
+
+        # P2-8: Ctrl+Z 撤销(打星 / 选片)
+        dv.open_photo(ids[0], ids[:3])
+        wait(300)
+        MarkUndo.get(lib).clear()
+        dv._rate(4)
+        wait(120)
+        r_after = lib.conn.execute(
+            "SELECT rating FROM photos WHERE id=?", (ids[0],)).fetchone()["rating"]
+        check(r_after == 4, f"P2-8 前置: 打星已写库 (rating={r_after})")
+        dv.view.setFocus()
+        wait(80)
+        QTest.keyClick(dv, Qt.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        wait(350)
+        r_undo = lib.conn.execute(
+            "SELECT rating FROM photos WHERE id=?", (ids[0],)).fetchone()["rating"]
+        check(r_undo == snap13[ids[0]][0]
+              and dv.photo["rating"] == snap13[ids[0]][0]
+              and "已撤销" in dv.status_lab.text()
+              and "（1 张）" in dv.status_lab.text(),
+              f"P2-8 Ctrl+Z 撤销打星 (db={r_undo}, "
+              f"photo={dv.photo['rating']}, status={dv.status_lab.text()!r})")
+        dv._pick("keep")
+        wait(120)
+        p_after = lib.conn.execute(
+            "SELECT pick FROM photos WHERE id=?", (ids[0],)).fetchone()["pick"]
+        check(p_after == "keep", f"P2-8 前置: 选片已写库 (pick={p_after!r})")
+        dv.view.setFocus()
+        wait(80)
+        QTest.keyClick(dv, Qt.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        wait(350)
+        p_undo = lib.conn.execute(
+            "SELECT pick FROM photos WHERE id=?", (ids[0],)).fetchone()["pick"]
+        check((p_undo or "") == (snap13[ids[0]][1] or "")
+              and dv.photo.get("pick") == (snap13[ids[0]][1] or "")
+              and "已撤销" in dv.status_lab.text(),
+              f"P2-8 Ctrl+Z 撤销选片 (db={p_undo!r}, "
+              f"photo={dv.photo.get('pick')!r}, "
+              f"status={dv.status_lab.text()!r})")
+        dv.close()
+        wait(250)
+    finally:
+        MarkUndo.get(lib).clear()
+        for pid, (rt, pk, nt) in snap13.items():
+            lib.conn.execute(
+                "UPDATE photos SET rating=?, pick=?, pick_note=? WHERE id=?",
+                (rt, pk, nt, pid))
+        lib.conn.commit()
+
     print()
     print("FAILED" if FAILED["v"] else "ALL PASS")
     app.quit()

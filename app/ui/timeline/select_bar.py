@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox,
                                QDialog, QDialogButtonBox,
                                QFileDialog, QFormLayout,
                                QFrame, QHBoxLayout,
-                               QLabel, QMessageBox,
+                               QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMessageBox,
                                QPushButton,
                                QVBoxLayout, QWidget)
 
@@ -22,6 +23,117 @@ from ...core import prefs, rating_sync
 from ...media import ensure_thumbnail
 from ...theme.widgets import (PhotoGridItem, grid_tile_of, ThemedDateEdit,
                               FlowLayout, make_menu, mark_menu_button)
+
+
+class _CollectionPickPopup(QDialog):
+    """P2-13: 「加入作品集」弹出选择器——带搜索 + 可滚动完整列表。
+
+    旧实现是菜单里只列前 12 个作品集(cols[:12]), 超过 12 个的只能手打
+    名字新建。这里复用 tag_pick_dialog 的完整列表思路: 列出全部作品集,
+    搜索框按名称过滤, QListWidget 自带滚动; 选中即返回 id, 「新建作品集…」
+    仍走原 _apply_collection(None, ids)。
+    """
+
+    def __init__(self, parent, cols: list[dict], n_photos: int):
+        super().__init__(parent, Qt.Popup)
+        self.setObjectName("CollectionPickPopup")
+        self.chosen_id = None
+        self.wants_new = False
+        self._cols = list(cols)
+        self.setFixedWidth(320)
+        self.setStyleSheet(
+            f"QDialog#CollectionPickPopup{{background:{theme.CARD};"
+            f"border:1px solid {theme.CARD_BORDER};border-radius:12px;}}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(8)
+        title = QLabel(t(
+            f"加入 {n_photos} 张到作品集",
+            f"Add {n_photos} photo(s) to a collection"))
+        title.setStyleSheet(
+            f"font-size:13px;font-weight:700;color:{theme.LABEL};"
+            "background:transparent;")
+        lay.addWidget(title)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(t("搜索作品集…", "Search collections…"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._apply_filter)
+        self.search.returnPressed.connect(self._choose_current)
+        lay.addWidget(self.search)
+        self.listw = QListWidget()
+        self.listw.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.listw.setMinimumHeight(min(64, max(48, len(self._cols) * 32)))
+        self.listw.setFixedHeight(min(260, max(48, len(self._cols) * 34 + 6)))
+        for c in self._cols:
+            it = QListWidgetItem(f"{c['name']} ({c['n']})")
+            it.setData(Qt.UserRole, c["id"])
+            self.listw.addItem(it)
+        self.listw.itemClicked.connect(self._choose)
+        self.listw.itemActivated.connect(self._choose)
+        lay.addWidget(self.listw)
+        self.empty_lab = QLabel()
+        self.empty_lab.setObjectName("Hint")
+        self.empty_lab.setWordWrap(True)
+        lay.addWidget(self.empty_lab)
+        self.new_btn = QPushButton(t("新建作品集…", "New collection…"))
+        self.new_btn.setCursor(Qt.PointingHandCursor)
+        self.new_btn.clicked.connect(self._choose_new)
+        lay.addWidget(self.new_btn)
+        self._apply_filter("")
+        if self._cols:
+            self.search.setFocus()
+        else:
+            self.new_btn.setFocus()
+
+    def _apply_filter(self, text: str):
+        q = (text or "").strip().lower()
+        shown = 0
+        for i in range(self.listw.count()):
+            it = self.listw.item(i)
+            ok = (not q) or (q in (it.text() or "").lower())
+            it.setHidden(not ok)
+            if ok:
+                shown += 1
+        if shown:
+            for i in range(self.listw.count()):
+                if not self.listw.item(i).isHidden():
+                    self.listw.setCurrentRow(i)
+                    break
+        if q and not shown:
+            self.empty_lab.setText(t("没有匹配的作品集",
+                                     "No matching collections"))
+        else:
+            self.empty_lab.setText(t("还没有作品集，点下方新建。",
+                                     "No collections yet — create one below."))
+        self.empty_lab.setVisible(bool(self._cols) and shown == 0
+                                  or not self._cols)
+
+    def _choose_current(self):
+        it = self.listw.currentItem()
+        if it is not None and not it.isHidden():
+            self._choose(it)
+
+    def _choose(self, item: QListWidgetItem):
+        self.chosen_id = item.data(Qt.UserRole)
+        self.accept()
+
+    def _choose_new(self):
+        self.wants_new = True
+        self.accept()
+
+
+def _writeback_counts_text(ok: int, skipped: int, unprocessed: int,
+                           failed: int = 0) -> str:
+    """P2-17: 写回完成/未完成统一计数文案: 成功 X / 跳过 Y / 未处理 Z
+    (有失败时在末尾补「失败 F」; 取消后未轮到的照片计入未处理)。"""
+    parts = [
+        t(f"成功 {ok}", f"Succeeded {ok}"),
+        t(f"跳过 {skipped}", f"Skipped {skipped}"),
+        t(f"未处理 {unprocessed}", f"Unprocessed {unprocessed}"),
+    ]
+    if failed:
+        parts.append(t(f"失败 {failed}", f"Failed {failed}"))
+    return " / ".join(parts)
 
 
 class SelectBarMixin:
@@ -75,22 +187,35 @@ class SelectBarMixin:
         self._add_to_collection_ids(self._require_selection_ids(), self.col_btn)
 
     def _add_to_collection_ids(self, ids, anchor):
-        """按ids弹出「加入作品集」菜单(TL4拆出的内核; 原槽读选区后调它,
-        右键菜单也走这里)。anchor=菜单锚定控件。"""
+        """按ids弹出「加入作品集」选择器(TL4拆出的内核; 原槽读选区后调它,
+        右键菜单也走这里)。anchor=弹出锚定控件。
+        P2-13: 由旧菜单只列前 12 个改为可搜索/可滚动的完整列表。"""
         ids = self._existing_ids(ids)
         if not ids:
             return
-        from PySide6.QtWidgets import QInputDialog
-        m = make_menu(anchor)
         cols = self.lib.collections_list()
-        for c in cols[:12]:
-            m.addAction(f"{c['name']} ({c['n']})",
-                        lambda _c=c: self._apply_collection(_c["id"], ids))
-        if cols:
-            m.addSeparator()
-        m.addAction(t("新建作品集…", "New collection…"),
-                    lambda: self._apply_collection(None, ids))
-        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        anchor_w = anchor if isinstance(anchor, QWidget) else self
+        popup = _CollectionPickPopup(anchor_w, cols, len(ids))
+        try:
+            pos = anchor_w.mapToGlobal(anchor_w.rect().bottomLeft())
+        except RuntimeError:
+            from PySide6.QtGui import QCursor
+            pos = QCursor.pos()
+        scr = QApplication.screenAt(pos)
+        if scr is not None:
+            ag = scr.availableGeometry()
+            if pos.y() + popup.height() > ag.bottom():
+                pos.setY(max(ag.top(),
+                             anchor_w.mapToGlobal(anchor_w.rect().topLeft()).y()
+                             - popup.height()))
+            if pos.x() + popup.width() > ag.right():
+                pos.setX(max(ag.left(), ag.right() - popup.width()))
+        popup.move(pos)
+        popup.exec()
+        if popup.wants_new:
+            self._apply_collection(None, ids)
+        elif popup.chosen_id is not None:
+            self._apply_collection(popup.chosen_id, ids)
 
     def _apply_collection(self, col_id, ids):
         ids = self._existing_ids(ids)
@@ -345,6 +470,7 @@ class SelectBarMixin:
         selecting = bool(self._select_mode)
         # 工具条: 选择中或已完成选择(选区保留)都可见; 取消/普通浏览隐藏
         self.sel_bar.setVisible(bool(selecting or has_sel))
+        self._sync_sel_hint()
         # R6/C-26: 选择中「已选 N 张」; 已完成选择(选区保留)「已选 N 张 · 选区已保留」
         if selecting or not has_sel:
             self.sel_count.setText(t(f"已选 {n} 张", f"{n} selected"))
@@ -431,6 +557,15 @@ class SelectBarMixin:
                 "actions below; “Cancel selection” clears them"))
         if hasattr(self, "cancel_sel_btn"):
             self.cancel_sel_btn.setEnabled(bool(selecting or has_sel))
+
+    def _sync_sel_hint(self):
+        """P2-11: 第 1 行快捷键提示在窄窗口下让位(约 860 宽时第 1 行已
+        刚好排满, 再加提示会把退出按钮组挤到第二行)。宽窗口显示。"""
+        hint = getattr(self, "sel_hint", None)
+        if hint is None:
+            return
+        inner_w = self.width() - 56 - 32   # 页面左右28 + 卡左右16
+        hint.setVisible(bool(self.sel_bar.isVisible()) and inner_w >= 730)
 
     def _on_item_click(self, pid: int, item=None, group_ids=None, ev=None):
         # TL4(2026-12-13): 连拍封面右键=组级菜单在最前, 分隔线后追加同一套
@@ -1200,6 +1335,9 @@ class SelectBarMixin:
                 reasons[rs] = reasons.get(rs, 0) + 1
             prog.setValue(i + 1)
         prog.close()
+        unprocessed = max(0, len(ids) - (ok + skip + fail))
+        if unprocessed:
+            canceled = True
         # 批量操作成功(未被取消且无失败) → 清空选区恢复浏览; 取消/失败保留
         cleared = (not canceled and ok > 0 and fail == 0)
         if cleared:
@@ -1214,23 +1352,21 @@ class SelectBarMixin:
             detail = "\n" + t("跳过/失败原因：", "Skipped/failed reasons: ") + \
                 " · ".join(f"{reason_names.get(k, k)} {v}"
                            for k, v in sorted(reasons.items()))
-        xmsg = t(
-            f"成功 {ok} · 跳过(非JPEG等) {skip} · 失败 {fail}",
-            f"Written {ok} · skipped (non-JPEG etc) {skip} · failed {fail}") \
-            + detail
+        # P2-17: 明确区分 成功/跳过/未处理(取消后剩余); 有失败也列出
+        xmsg = _writeback_counts_text(ok, skip, unprocessed, fail) + detail
         if cleared:
             xmsg += t("（选区已清除）", " (selection cleared)")
-        # B17: 成功/仅跳过走 5 秒提示条; 有失败(需看失败详情)仍用模态框
-        if fail > 0:
-            QMessageBox.information(
-                self.win, t("XMP 写回完成", "XMP write-back done"), xmsg)
+        x_title = (t("XMP 写回未完成", "XMP write-back incomplete")
+                   if canceled else t("XMP 写回完成", "XMP write-back done"))
+        # B17: 成功/仅跳过走 5 秒提示条; 有失败/取消/未处理完(需看清单)用模态框
+        if fail > 0 or canceled:
+            QMessageBox.information(self.win, x_title, xmsg)
         else:
             try:
                 from ..notify_popup import NotifyPopup
                 NotifyPopup.show(self.win, xmsg, ms=5000)
             except Exception:
-                QMessageBox.information(
-                    self.win, t("XMP 写回完成", "XMP write-back done"), xmsg)
+                QMessageBox.information(self.win, x_title, xmsg)
 
     def _batch_set_spot(self):
         self._batch_set_spot_ids(self._require_selection_ids())
@@ -1251,8 +1387,14 @@ class SelectBarMixin:
     # ---------- 鸟种胶囊(0.8.6: 范围=树点击节点, 点击筛选) ----------
 
     def _scope_rows(self) -> list:
-        """当前树点击范围内的照片行(年/月/日); 未点过返回[]。"""
+        """当前树点击范围内的照片行(年/月/日); 未点过返回[]。
+        P2-3: 点过根节点「全部照片」(_chips_key=None 且 _chips_all=True)
+        时返回全库行, 胶囊墙作用域恢复全库。"""
         key = self._chips_key
+        if key is None:
+            if getattr(self, "_chips_all", False):
+                return [p for v in self._raw.values() for p in v]
+            return []
         if not key:
             return []
         if "|" in key:                 # 日 "YYYY-MM|DD"
@@ -1572,6 +1714,15 @@ class SelectBarMixin:
             "manual ratings and keep/reject flags are never changed)"))
         self.auto_rerate_btn.clicked.connect(self._batch_rerate_auto_rating)
         self.sel_row1_lay.addWidget(self.auto_rerate_btn)
+        # P2-11: 多选快捷键轻量提示(只提示, 不改变快捷键行为)
+        self.sel_hint = QLabel(t("1~5 打星 · K/P/X/U 选片",
+                                 "1~5 rate · K/P/X/U pick"))
+        self.sel_hint.setObjectName("Hint")
+        self.sel_hint.setToolTip(t(
+            "1~5 给所选照片打星、0 清星；K 保留 / P 待定 / X 拒绝 / U 清除标记",
+            "1~5 rate the selected photos, 0 clears; K keep / P pending / "
+            "X reject / U clear mark"))
+        self.sel_row1_lay.addWidget(self.sel_hint)
         # 占满本行剩余宽度的透明占位: 把退出按钮推到最右; 放不下时宽 0,
         # 退出按钮组整体折到下一行
         self.sel_fill = self.sel_row1_lay.add_fill_remainder("SelBarFill")
@@ -1943,12 +2094,20 @@ class SelectBarMixin:
             self.lib, targets,
             progress_cb=lambda done, _total: prog.setValue(done),
             cancelled_cb=prog.wasCanceled)
+        canceled = bool(prog.wasCanceled())
         prog.close()
+        ok = int(res.get("ok") or 0)
+        failed = int(res.get("failed") or 0)
+        skipped = int(res.get("skipped") or 0)
+        unprocessed = max(0, len(targets) - (ok + failed + skipped))
+        incomplete = canceled or unprocessed > 0
+        # P2-17: 取消/有未处理照片时标题不再报「完成」; 正文区分
+        # 成功 / 跳过 / 未处理(有失败补失败数)
         QMessageBox.information(
-            self.win, t("星级写回完成", "Rating write-back done"),
-            t(f"成功 {res['ok']} · 失败 {res['failed']} · 跳过 {res['skipped']}",
-              f"Written {res['ok']} · failed {res['failed']} · "
-              f"skipped {res['skipped']}"))
+            self.win,
+            t("星级写回未完成", "Rating write-back incomplete")
+            if incomplete else t("星级写回完成", "Rating write-back done"),
+            _writeback_counts_text(ok, skipped, unprocessed, failed))
 
     # ---------- 右键菜单(TL4) ----------
 

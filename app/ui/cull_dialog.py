@@ -43,8 +43,10 @@ from .. import theme
 from ..core import prefs, rating_sync
 from ..core.mark_undo import MarkUndo
 from ..i18n import sname, t
-from ..theme.widgets import make_empty_state, make_star_bar, pick_button_style
-from .viewer import ZoomableView
+from ..theme.widgets import (ElideLabel, make_empty_state, make_star_bar,
+                             pick_button_style)
+from .viewer import (ZoomableView, auto_suggestion_text,
+                     auto_suggestion_tooltip)
 
 PICK_ON = {"keep": "GREEN", "pending": "ORANGE", "reject": "RED"}
 
@@ -221,11 +223,11 @@ class CullDialog(QDialog):
         self.btn_auto.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_auto.setToolTip(t(
             "自动预选只给建议、等你确认：完全相同的文件建议保留最早导入的一张、"
-            "其余标「不要」；画面相似的一组只建议保留一张（星级 → AI 美学 → "
+            "其余标「拒绝」；画面相似的一组只建议保留一张（星级 → AI 美学 → "
             "拍摄时间），其余留给你决定。只改选片状态，不动星级；应用后可 "
             "Ctrl+Z 一次还原",
             "Auto preselect only suggests — you confirm: identical files keep "
-            "the earliest imported one and mark the rest “Drop”; a "
+            "the earliest imported one and mark the rest “Reject”; a "
             "similar-looking group suggests one keeper (stars → AI "
             "aesthetic → time) and leaves the rest to you. Only pick "
             "marks change, never your stars; Ctrl+Z undoes the whole batch"))
@@ -271,7 +273,9 @@ class CullDialog(QDialog):
             self, self._set_rating)
         star_bar = self.star_bar
         # 建议星(SuperPicky V2, D8): 星级旁灰色, 不写 rating; 采纳只写 1–3★
-        self.auto_star_lab = QLabel("")
+        # P2-9: ElideLabel——中文原因文案变长时末尾省略, 不挤瘪动作行按钮
+        # (完整文字在悬停提示里)
+        self.auto_star_lab = ElideLabel("")
         self.auto_star_lab.setStyleSheet(
             f"font-size:12px;color:{theme.LABEL_2};"
             "background:transparent;")
@@ -376,6 +380,8 @@ class CullDialog(QDialog):
         text = self.counter_lab.text()
         need = (self.counter_lab.fontMetrics().horizontalAdvance(text) + 8
                 if text else 0)
+        # 计数最小宽=单行所需: 与建议星列共享伸展宽度时也不会被挤到折行
+        self.counter_lab.setMinimumWidth(need)
         row_w = 0
         for wgt in self._act_row_items:
             wgt.ensurePolished()   # QSS 内边距影响 sizeHint, 先打磨再量
@@ -866,43 +872,26 @@ class CullDialog(QDialog):
 
     def _sync_auto_ui(self):
         """建议星(auto_rating)灰色显示在星级旁; 可采纳时在固定占位里
-        显示「采纳建议」。tooltip 第一句固定说明 AI 参考的性质(C-22)。"""
+        显示「采纳建议」。P2-9/P2-10: 文案统一走 auto_suggestion_text /
+        auto_suggestion_tooltip(中文原因 + 仅参考说明, 不改库内 auto_reason)。"""
         lab = getattr(self, "auto_star_lab", None)
         btn = getattr(self, "adopt_btn", None)
         if lab is None:
             return
         photo = self._cur_photo or {}
-        ar = photo.get("auto_rating")
-        reason = str(photo.get("auto_reason") or "")
-        text = ""
-        n_ar = None
-        if ar is not None:
-            try:
-                n_ar = int(ar)
-            except (TypeError, ValueError):
-                n_ar = None
-        if n_ar is not None and 1 <= n_ar <= 3:
-            text = t("建议星 ", "Suggested stars ") + "★" * n_ar
-        elif n_ar == 0:
-            text = t("建议星：淘汰", "Suggested stars: reject")
-        elif n_ar == -1:
-            text = t("建议星：无鸟", "Suggested stars: no bird")
-        elif ar is None and reason == "low_confidence":
-            # P1-1 冻结基线: 低置信 = 未评估(待确认物种), 不是淘汰
-            text = t("建议星：待确认物种 · 暂未评分",
-                     "Suggested stars: pending species confirmation · "
-                     "not scored yet")
-        elif ar is None and reason == "detection_failed":
-            text = t("建议星：未评分", "Suggested stars: unscored")
+        ar = photo.get("auto_rating") if photo else None
+        reason = str(photo.get("auto_reason") or "") if photo else ""
+        text = auto_suggestion_text(ar, reason) if photo else ""
         lab.setText(text)
-        lab.setToolTip(t(
-            "AI 按技术表现给的参考（清晰度、美学），不代表你的喜好，"
-            "也不会自动变成星级。\n",
-            "An AI reference based on technical quality (sharpness, "
-            "aesthetics). Not your taste, and it never becomes a star "
-            "rating by itself.\n") + reason)
+        lab.setToolTip(auto_suggestion_tooltip(reason))
+        # P2-9: 有建议星文案时给建议星列伸展宽(ElideLabel 放不下省略);
+        # 无文案时恢复 0, 不把空白列撑开、不改变动作行原布局
+        grid = getattr(self, "_act_grid", None)
+        if grid is not None:
+            grid.setColumnStretch(2, 2 if text else 0)
         from ..core.auto_rating import is_adoptable_suggestion
-        show_adopt = is_adoptable_suggestion(ar, photo.get("rating"))
+        show_adopt = bool(photo) and is_adoptable_suggestion(
+            ar, photo.get("rating"))
         if btn is not None:
             btn.setVisible(show_adopt)
         # 建议星文字/采纳建议显隐都会改第 0 行有效占宽, 换行重判一次
@@ -1245,6 +1234,11 @@ class CullDialog(QDialog):
         self.sum_share_btn.setEnabled(bool(ids))
         self.sum_share_btn.setToolTip("" if ids else t(
             "本次没有保留或 ★4+ 的照片", "No kept or 4★+ photos this session"))
+        # P2-12: 「导出…」带本次保留的照片(没有则禁用)
+        kept = self._kept_ids()
+        self.sum_exp_btn.setEnabled(bool(kept))
+        self.sum_exp_btn.setToolTip("" if kept else t(
+            "本次没有保留的照片", "No kept photos this session"))
         # 「加入作品集…」没有独立路径: 没传 handler 就隐藏按钮
         self.sum_col_btn.setVisible("collection" in self._handlers)
         self._ended = True
@@ -1293,12 +1287,14 @@ class CullDialog(QDialog):
         h(self._kept_ids())
 
     def _export_from_summary(self):
+        kept = self._kept_ids()          # 本次保留照片(与「仅保留」同一批)
         h = self._handlers.get("export")
         if h is not None:
-            h(self._kept_ids())     # 交给调用方(与「仅保留」同一批照片)
+            h(kept)                      # 交给调用方
             return
         from .export_dialog import ExportDialog
-        ExportDialog(self.lib, self.win).exec()   # 向导不支持选片预设: 只打开
+        ExportDialog(self.lib, self.win,
+                     preset_photo_ids=kept).exec()
 
     # ---------- 控件回调 ----------
     def _auto_preselect(self):
@@ -1319,8 +1315,8 @@ class CullDialog(QDialog):
                 parts.append(t(f"待定 {ap['pending']}",
                                f"pending {ap['pending']}"))
             if ap.get("reject"):
-                parts.append(t(f"不要 {ap['reject']}",
-                               f"drop {ap['reject']}"))
+                parts.append(t(f"拒绝 {ap['reject']}",
+                               f"reject {ap['reject']}"))
             summary = t(" · ", " · ").join(parts)
             prot_note = plan.get("protected_note") or ""
             if not prot_note and plan.get("protected_skipped"):

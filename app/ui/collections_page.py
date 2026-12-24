@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import theme
-from ..i18n import t
+from ..i18n import t, tn
 from ..media import cached_thumbnail, ensure_thumbnail
 
 
@@ -29,6 +29,10 @@ class CollectionsPage(QWidget):
         self._sel_mode = False
         self._sel: set[int] = set()
         self._detail_cols_used = None
+        self._detail_items: dict[int, object] = {}
+        self.sel_bar = None
+        self.sel_count = None
+        self.all_btn = None
         # R10: 详情网格随窗口宽度重排(防抖, 与鸟种详情同款)
         self._relayout_timer = QTimer(self)
         self._relayout_timer.setSingleShot(True)
@@ -62,7 +66,7 @@ class CollectionsPage(QWidget):
         head = QHBoxLayout()
         # R8(5.8): 副标题独占标题/动作行下方一整行(可换行), 完整显示关系说明
         self.title = PageHeader(t("作品集", "Collections"),
-                                subtitle=self._keep_note(),
+                                subtitle=self._list_note(),
                                 subtitle_below=True)
         head.addWidget(self.title, 1)
         # 持久按钮组(实测反馈3修复): 只建一次按模式显隐——原实现每次
@@ -103,6 +107,15 @@ class CollectionsPage(QWidget):
         self.view_btn.setCursor(Qt.PointingHandCursor)
         self.view_btn.clicked.connect(self._view_in_timeline)
         self.title.add_action(self.view_btn)
+        # P2-13: 详情「添加照片」→ 时间线选择模式(带目标集上下文)
+        self.add_btn = QPushButton(t("添加照片", "Add photos"))
+        self.add_btn.setToolTip(t(
+            "跳到时间线并进入选择模式：选中照片后点「加入作品集…」加入本集",
+            "Jump to the timeline in select mode: select photos, then use "
+            "\"Add to collection…\" to add them to this collection"))
+        self.add_btn.setCursor(Qt.PointingHandCursor)
+        self.add_btn.clicked.connect(self._add_photos)
+        self.title.add_action(self.add_btn)
         self.export_btn = QPushButton(t("导出…", "Export…"))
         self.export_btn.setToolTip(t(
             "导出画册 PDF（A4 排版，可直接分享/打印）或按本集范围导出原图",
@@ -170,9 +183,14 @@ class CollectionsPage(QWidget):
             "collection with everything marked Keep, but it does not follow "
             "along afterwards.")
 
+    def _list_note(self) -> str:
+        """P2-1: 作品集总数(原首页档案统计) + 与「保留」的关系说明。"""
+        n = len(self.lib.collections_list())
+        return tn(f"{n} 个作品集 · ", f"{n} collection · ",
+                  f"{n} collections · ", n) + self._keep_note()
+
     def _detail_summary(self, name: str, st: dict) -> str:
         """R8: 详情页标题下摘要行(数据来自 collection_stats)。"""
-        from ..i18n import tn
         n = int(st.get("n") or 0)
         m = int(st.get("species") or 0)
         parts = [tn(f"{n} 张", f"{n} photo", f"{n} photos", n),
@@ -190,11 +208,11 @@ class CollectionsPage(QWidget):
     def _show_list(self):
         self._clear_content()
         self.title.set_title(t("作品集", "Collections"))
-        self.title.set_subtitle(self._keep_note())
+        self.title.set_subtitle(self._list_note())
         self.new_btn.setVisible(True)
         self.import_btn.setVisible(True)
         self.sync_btn.setVisible(True)
-        for b in ("back_btn", "view_btn", "export_btn", "sel_btn"):
+        for b in ("back_btn", "view_btn", "add_btn", "export_btn", "sel_btn"):
             getattr(self, b).setVisible(False)
         # 智能视图(收口与长远 WP-M M3): 保留/★4+/待定 三张实时计数卡,
         # 点击跳时间线并套用对应筛选(接口由主窗口 show_timeline_filtered 提供)
@@ -285,7 +303,6 @@ class CollectionsPage(QWidget):
                 span = f" · {a}~{b[5:]}"
             else:
                 span = f" · {a[:7]}~{b[:7]}"
-        from ..i18n import tn
         meta = QLabel(
             tn(f"{st['n']} 张 · {st['species']} 种",
                f"{st['n']} photo · {st['species']} species",
@@ -339,14 +356,18 @@ class CollectionsPage(QWidget):
         n_pend = self.lib.conn.execute(
             "SELECT COUNT(*) c FROM photos WHERE pick='pending'"
         ).fetchone()["c"]
-        # 名称/跳转参数与时间线筛选条一一对应; ★4+ 无中文不入翻译
+        # 名称/跳转参数与时间线筛选条一一对应; P2-15: ★4+ 是人工收藏
+        # 语义(不改 rating/pick), 名称与提示写清楚避免与「保留」混淆
         for name, n, kw, tip in (
                 (t("保留", "Keep"), n_keep, {"pick": "keep"},
                  t("在时间线查看所有标了「保留」的照片（实时计数，不是作品集）",
                    "View all photos marked Keep in the timeline (live count, "
                    "not a collection)")),
-                ("★4+", n_star, {"rating_min": 4},               # i18n:ok
-                 t("★4 及以上的照片", "Photos rated ★4 or higher")),
+                (t("★4+ 精选（收藏）", "★4+ favourites"), n_star,
+                 {"rating_min": 4},
+                 t("★4 及以上的照片：你的人工收藏（与「保留」去留决定独立）",
+                   "Photos rated ★4 or higher — your favourites (independent "
+                   "of Keep decisions)")),
                 (t("待定", "Pending"), n_pend, {"pick": "pending"},
                  t("所有标了「待定」的照片",
                    "All photos marked Pending"))):
@@ -412,6 +433,10 @@ class CollectionsPage(QWidget):
             self._mode = "list"
             return self._show_list()
         self._clear_content()
+        self._detail_items = {}
+        self.sel_bar = None
+        self.sel_count = None
+        self.all_btn = None
         row = self.lib.conn.execute(
             "SELECT name FROM collections WHERE id=?", (cid,)).fetchone()
         name = row["name"] if row else "?"
@@ -424,15 +449,16 @@ class CollectionsPage(QWidget):
         self.new_btn.setVisible(False)
         self.import_btn.setVisible(False)
         self.sync_btn.setVisible(False)
-        for b in ("back_btn", "view_btn", "export_btn", "sel_btn"):
+        for b in ("back_btn", "view_btn", "add_btn", "export_btn", "sel_btn"):
             getattr(self, b).setVisible(True)
 
         pids = self.lib.collection_photos_of(cid)
         if not pids:
-            empty = QLabel(t("这个作品集还是空的——去时间线选中照片后"
-                             "「加入作品集…」",
-                             "This collection is empty — select photos on "
-                             "the timeline and \"Add to collection…\""))
+            empty = QLabel(t("这个作品集还是空的——点上方「添加照片」，或在"
+                             "时间线选中照片后「加入作品集…」",
+                             "This collection is empty — click \"Add photos\" "
+                             "above, or select photos on the timeline and "
+                             "\"Add to collection…\""))
             empty.setObjectName("Hint")
             self.content_lay.addWidget(empty)
             self.content_lay.addStretch(1)
@@ -451,6 +477,11 @@ class CollectionsPage(QWidget):
             "background:transparent;")
         sb.addWidget(self.sel_count)
         sb.addStretch(1)
+        # P2-13: 全选/全不选(只作用于本集)
+        self.all_btn = QPushButton(t("全选", "Select all"))
+        self.all_btn.setCursor(Qt.PointingHandCursor)
+        self.all_btn.clicked.connect(self._select_all)
+        sb.addWidget(self.all_btn)
         self.rm_btn = QPushButton(t("移出本集", "Remove from collection"))
         self.rm_btn.setCursor(Qt.PointingHandCursor)
         self.rm_btn.clicked.connect(self._remove_selected)
@@ -485,6 +516,7 @@ class CollectionsPage(QWidget):
                     pm = QPixmap(str(tp))
             item = PhotoGridItem(pm, tile=tile)
             item.setCursor(Qt.PointingHandCursor)
+            self._detail_items[pid] = item
             if self._sel_mode:
                 item.set_selected(pid in self._sel)
                 item.mousePressEvent = lambda e, p=pid, it=item: \
@@ -514,6 +546,25 @@ class CollectionsPage(QWidget):
         item.set_selected(pid in self._sel)
         self._sync_sel_ui()
 
+    def _select_all(self):
+        """P2-13: 全选/全不选本集照片(就地更新选中态, 不重建网格)。"""
+        if self._cur_cid is None:
+            return
+        pids = set(self._detail_items) or set(
+            self.lib.collection_photos_of(self._cur_cid))
+        if not pids:
+            return
+        if self._sel >= pids:
+            self._sel = set()
+        else:
+            self._sel = set(pids)
+        for pid, it in self._detail_items.items():
+            try:
+                it.set_selected(pid in self._sel)
+            except RuntimeError:
+                pass
+        self._sync_sel_ui()
+
     def _sync_sel_ui(self):
         bar = getattr(self, "sel_bar", None)
         if bar is not None:
@@ -522,6 +573,13 @@ class CollectionsPage(QWidget):
         if cnt is not None:
             cnt.setText(t(f"已选 {len(self._sel)} 张",
                           f"{len(self._sel)} selected"))
+        all_btn = getattr(self, "all_btn", None)
+        if all_btn is not None:
+            pids = set(self._detail_items)
+            all_btn.setText(t("全不选", "Deselect all")
+                            if pids and self._sel >= pids
+                            else t("全选", "Select all"))
+            all_btn.setEnabled(self._sel_mode)
         btn = getattr(self, "sel_btn", None)
         if btn is not None:
             btn.setChecked(self._sel_mode)
@@ -550,6 +608,45 @@ class CollectionsPage(QWidget):
         tl = self.win.pages.get("timeline")
         if tl is not None and hasattr(tl, "apply_collection_filter"):
             tl.apply_collection_filter(self._cur_cid)
+
+    def _add_photos(self):
+        """P2-13: 跳时间线并进入选择模式, 带目标作品集上下文。"""
+        if self._cur_cid is None:
+            return
+        row = self.lib.conn.execute(
+            "SELECT name FROM collections WHERE id=?",
+            (self._cur_cid,)).fetchone()
+        name = row["name"] if row else ""
+        fn = getattr(self.win, "open_timeline_for_collection", None)
+        if callable(fn):
+            fn(self._cur_cid)
+        else:
+            self.win.switch_to("timeline")
+            pages = getattr(self.win, "pages", None)
+            tl = pages.get("timeline") if hasattr(pages, "get") else None
+            if tl is not None:
+                if not getattr(tl, "_select_mode", False):
+                    enter = getattr(tl, "_enter_select", None)
+                    if callable(enter):
+                        enter()
+                    else:
+                        toggle = getattr(tl, "_toggle_select", None)
+                        if callable(toggle):
+                            toggle()
+                try:
+                    tl._collection_add_target = self._cur_cid
+                except Exception:
+                    pass
+        if name:
+            try:
+                from .notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, t(
+                    f"为「{name}」添加照片：选中照片后点「加入作品集…」选择本集",
+                    f"Adding photos to \"{name}\": select photos, then click "
+                    f"\"Add to collection…\" and pick this collection"),
+                    ms=6000)
+            except Exception:
+                pass
 
     def _export_this(self):
         if self._cur_cid is None:

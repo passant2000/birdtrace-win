@@ -678,6 +678,25 @@ class SpeciesPage(QWidget):
         card.mousePressEvent = lambda e, code=sp["code"]: self._open_detail(code)
         return card
 
+    def _view_in_timeline(self, code: str):
+        """P2-5: 带上下文返回时间线——只看本鸟种(复用时间线筛选条)."""
+        win = self.win
+        fn = getattr(win, "show_timeline_filtered", None)
+        if callable(fn):
+            try:
+                fn(species=code)
+                return
+            except TypeError:
+                pass
+        sw = getattr(win, "switch_to", None)
+        if callable(sw):
+            sw("timeline")
+        pages = getattr(win, "pages", None)
+        tl = pages.get("timeline") if hasattr(pages, "get") else None
+        sf = getattr(tl, "set_filters", None)
+        if callable(sf):
+            sf(species=code)
+
     def _open_detail(self, code: str):
         if self._mode == "list":
             # 正在列表: 记住位置(时间线/地图跳转进来时列表不在前台, 不覆盖)
@@ -851,6 +870,18 @@ class SpeciesPage(QWidget):
         # 原来是不换行的QHBoxLayout, 「选择」被挤到单独一行孤零零挂在右边
         self._tab_tools = FlowLayout(spacing=8, compact_hint=True)
         tab_row.addLayout(self._tab_tools)
+        # P2-5: 带上下文返回时间线(只看本鸟种; 复用时间线筛选条)
+        self.tl_btn = QPushButton(t("在时间线查看", "View in timeline"))
+        self.tl_btn.setCursor(Qt.PointingHandCursor)
+        self.tl_btn.setToolTip(t(
+            "在时间线里只看这一鸟种（之后可继续筛选、过片或批量整理）",
+            "View this species on the timeline (then filter, cull or "
+            "batch-organize from there)"))
+        self.tl_btn.clicked.connect(
+            lambda _=False, _c=code: self._view_in_timeline(_c))
+        # 放在 tab_row 内(页签旁常显), 不进 _tab_tools——后者按 R10 在
+        # 「图鉴/文化」页签应为空, 否则破坏「图鉴/文化右侧无筛选」约束
+        tab_row.insertWidget(1, self.tl_btn)
         # 评分/选片筛选(1.0冲刺①+⑨): 每次现场重建(页面清理循环会
         # deleteLater宿主, 持久持有QComboBox=已删C++对象崩溃), 状态存
         # int 跨鸟种保持

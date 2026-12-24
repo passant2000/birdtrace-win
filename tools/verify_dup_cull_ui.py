@@ -3,14 +3,14 @@
 
 夹具库(临时目录自建自删, 不碰真实图库): 标准阈值下恰好 3 组画面相似、
 0 组完全相同——s 族 4 张(shift 0/6/12/18)、m 族 2 张(0/4)、l 族 3 张
-(1.0/1.25/1.5); s 族预置最后一张 pick=reject(「不要」态)。
+(1.0/1.25/1.5); s 族预置最后一张 pick=reject(「拒绝」态)。
 D1=A 口径(组内任意一张有 pick 即已处理): 含预置 reject 的 s 组属「已处理」,
 默认「未取舍」视图只剩未标记的 m/l 两组; 截 s 组需切到「已处理」视图。
 
 截图(浅色/深色 × 100%/150%, 每组合 4 张 PNG):
   grid_{theme}_{scale}.png            s 组(已处理视图)网格: 一块蓝色焦点框
-                                      (选中态)、一块变暗红✕(不要态), 底部
-                                      可见「标为不要」按钮与快捷键提示行;
+                                      (选中态)、一块变暗红✕(拒绝态), 底部
+                                      可见「标为拒绝」按钮与快捷键提示行;
   cmp2_{theme}_{scale}.png            2 张组的择优对比视图(左最优右挑战者);
   cmp4_{theme}_{scale}.png            4 张组的择优对比视图;
   grid_after_pgdn_{theme}_{scale}.png 对比中按 PgDn 换组后的网格
@@ -105,7 +105,7 @@ def build_fixture(root: Path):
             "INSERT INTO exif(photo_id, dt_original) VALUES(?,?)", (pid, ts))
         lib.add_records(pid, [{"species_code": code, "confidence": 0.9}])
         pids[name] = pid
-    lib.set_pick([pids["s3"]], "reject")   # 预置「不要」态(网格截图用)
+    lib.set_pick([pids["s3"]], "reject")   # 预置「拒绝」态(网格截图用)
     lib.conn.commit()
     return lib, pids, src
 
@@ -231,7 +231,7 @@ def one(theme: str, scale: str, out_dir: Path) -> int:
                          dlg._tiles[0].rect().center())
         QTest.qWait(60)
         ok1 = grab("grid", "网格(已处理视图): 第1块蓝色焦点框(选中), "
-                          "第4块变暗红✕(不要), 底部「标为不要」按钮与快捷键提示行")
+                          "第4块变暗红✕(拒绝), 底部「标为拒绝」按钮与快捷键提示行")
         # ---- ② 2 张组对比视图(切回默认「未取舍」视图) ----
         set_stage(0)
         g_m = find_group("m0")
@@ -276,7 +276,7 @@ def one(theme: str, scale: str, out_dir: Path) -> int:
             print("FAIL: 4 张组对比视图未加载", flush=True)
             return 1
         ok3 = grab("cmp4", "4 张组对比: 左最优=第1张 右挑战者=第2张 "
-                           "(预置「不要」的第4张不参与)")
+                           "(预置「拒绝」的第4张不参与)")
         QTest.keyClick(dlg, Qt.Key_Escape)       # Esc 退出对比
         QTest.qWait(60)
         QTest.keyClick(dlg, Qt.Key_Escape)       # 关闭(无改动也安全)

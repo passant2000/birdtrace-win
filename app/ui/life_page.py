@@ -1423,7 +1423,7 @@ class LifePage(QWidget):
         groups = [
             (t("生涯鸟种", "Life list"), _badge_row(SPECIES_MILESTONES, ach['species'],
                                                     ach['species_unlock'])),
-            (t("照片收藏", "Photo collection"), _badge_row(PHOTO_MILESTONES, ach['photos'],
+            (t("照片里程碑", "Photo milestones"), _badge_row(PHOTO_MILESTONES, ach['photos'],
                                                            ach['photos_unlock'])),
             (t("鸟点足迹", "Hotspot trail"), _badge_row(SPOT_MILESTONES, ach['spots'],
                                                         ach['spots_unlock'])),
@@ -1613,7 +1613,7 @@ class LifePage(QWidget):
                                f"{sname(li['cn'], li['en'])} · "
                                f"{(li['first_at'] or '')[:7]}"}
                      for li in self.lib.lifers()[:max(cur, target)]]
-        elif gname == t("照片收藏", "Photo collection"):
+        elif gname == t("照片里程碑", "Photo milestones"):
             items = photo_items()
         elif gname == t("鸟点足迹", "Hotspot trail"):
             items = spot_items()

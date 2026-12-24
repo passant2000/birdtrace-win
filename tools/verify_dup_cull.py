@@ -6,17 +6,17 @@
   无关照片; 距离全部按生产口径(96px 缩略图 dHash)标定。
 · 断言: 摘要与组数/排序(S6 未取舍在前) · 相似度三档重扫(精确 2 组/
   标准 2 组(成员变多)/宽松 3 组(+L 对), 符合夹具设计) · 数字键切换
-  「不要」并恢复原值(S5: 上会话的 reject 恢复成 '') · D/K/V ·
+  「拒绝」并恢复原值(S5: 上会话的 reject 恢复成 '') · D/K/V ·
   完全相同组 D+回车后只剩最早导入那张未拒 · 回车=未标记全写 keep 并跳
   下一个未取舍组 · PgDn 只切组不写库 · 择优对比(→/X/←/K/空格/回车,
-  冠军戴皇冠, 已标不要的跳过) · 同步缩放(两边 m11 相等, 误差 1e-6;
+  冠军戴皇冠, 已标拒绝的跳过) · 同步缩放(两边 m11 相等, 误差 1e-6;
   关掉不同步) · ≥9 张组每页 8 张+翻页条+数字键作用于当前页+滚轮翻页
   (S2/S4) · 撤销本次全部 · 跨会话(S8): 关掉重开, 组落「已处理」,
   已处理视图取消一张仍已处理、全清后回到未取舍, 新相似照片并入后组头
-  「新加入」提示(S7) · 移入隔离区/移除记录只删会话里标了不要的且原文件
+  「新加入」提示(S7) · 移入隔离区/移除记录只删会话里标了拒绝的且原文件
   仍在磁盘 · 关闭有改动时 library_changed 发出(S1) · 英文界面无中文残留。
   2026-12-19 整改(P1/P2/P3): [9b] 单击只选中/双击只查看(R4) · 底部
-  「标为不要」按钮(R5) · 每个标记一步的撤销栈 · [9c] 两张组可对比(R3) ·
+  「标为拒绝」按钮(R5) · 每个标记一步的撤销栈 · [9c] 两张组可对比(R3) ·
   [9d] 对比中换组即退出且状态清空(R1) · 换组后 X/回车/D 只作用当前组
   (R2) · 换组后 X/回车/D/V/C 整串无异常(残留态回归保护)。
   2026-12-20 GPT终审整改(5.1/5.2): [5]/[8]/[9d]/[10] 状态变化后列表重建、
@@ -342,11 +342,11 @@ def run(app, win, emitted):
     check(_decided_of({1: "keep", 2: ""}) is True,
           "口径: 一张保留 + 一张未标 → 已处理")
     check(_decided_of({1: "", 2: "reject"}) is True,
-          "口径: 一张不要 + 一张未标 → 已处理")
+          "口径: 一张拒绝 + 一张未标 → 已处理")
     check(_decided_of({1: "keep", 2: "reject", 3: ""}) is True,
-          "口径: 混合(保留/不要/未标) → 已处理")
+          "口径: 混合(保留/拒绝/未标) → 已处理")
     check(_decided_of({1: "reject", 2: "reject"}) is True,
-          "口径: 全不要 → 已处理")
+          "口径: 全拒绝 → 已处理")
     check(_decided_of({1: "", 2: ""}) is False,
           "口径: 全未标记 → 未处理")
     check(_decided_of({1: "pending", 2: ""}) is True,
@@ -376,7 +376,7 @@ def run(app, win, emitted):
           "完全相同组建议保留=最早导入(added_at 并列取小 id)")
     check(dlg._tiles[0].sugg_keep and dlg._tiles[1].sugg_drop
           and not dlg._tiles[1].is_drop,
-          "另一块带「建议不要」虚线提示(不代劳)")
+          "另一块带「建议拒绝」虚线提示(不代劳)")
     # R7(批次4): 组标题下方常驻图例 + 三类徽章/框 tooltip
     legend = dlg.gv.legend_lab
     check(legend.isVisibleTo(dlg) and "图例：" in legend.text()
@@ -384,7 +384,7 @@ def run(app, win, emitted):
           f"R7: 组标题下有常驻图例 ({legend.text()[:28]}…)")
     check("建议保留：系统建议保留这一张" in dlg._tiles[0].toolTip()
           and "按 空格 或 回车 采纳" in dlg._tiles[1].toolTip(),
-          "R7: 建议保留/建议不要 tooltip 写明下一步")
+          "R7: 建议保留/建议拒绝 tooltip 写明下一步")
     check("蓝框 = 键盘焦点" in dlg._tiles[0].toolTip(),
           "R7: 焦点块 tooltip 沿用帮助里的蓝框说法")
     check("未取舍 4 组 · 已处理 0 组" in dlg.stat_lab.text(),
@@ -431,7 +431,7 @@ def run(app, win, emitted):
     check(dlg.adopt_btn.isVisibleTo(dlg) and not dlg.adopt_btn.isEnabled(),
           "R3: 相似组时「采用建议(本组)」不可点(不再弹提示框)")
 
-    # ---------- [3] 数字键切换「不要」/再按恢复原值 ----------
+    # ---------- [3] 数字键切换「拒绝」/再按恢复原值 ----------
     print("[3] 数字键切换与恢复")
     select_group(dlg, g_s)
     app.processEvents()
@@ -441,8 +441,8 @@ def run(app, win, emitted):
     QTest.keyClick(dlg, Qt.Key_2)
     app.processEvents()
     check(pick_of(lib, S2) == "reject", "数字键 2 → 库里 pick=reject")
-    check(dlg._tiles[1].is_drop and "本次标记不要 1 张" in dlg.stat_lab.text(),
-          "块变暗红框, 页脚「本次标记不要 1 张」")
+    check(dlg._tiles[1].is_drop and "本次标记拒绝 1 张" in dlg.stat_lab.text(),
+          "块变暗红框, 页脚「本次标记拒绝 1 张」")
     QTest.keyClick(dlg, Qt.Key_2)
     app.processEvents()
     check(pick_of(lib, S2) == "", "再按一次 → 恢复会话前的原值('')")
@@ -453,11 +453,11 @@ def run(app, win, emitted):
     app.processEvents()
     check(pick_of(lib, S2) == "reject" and pick_of(lib, S3) == "reject"
           and pick_of(lib, S4) == "reject" and pick_of(lib, S1) == "",
-          "D: 除建议保留(打了星的 s1)外全部标「不要」")
+          "D: 除建议保留(打了星的 s1)外全部标「拒绝」")
     QTest.keyClick(dlg, Qt.Key_K)
     app.processEvents()
     check(all(pick_of(lib, p) == "" for p in (S2, S3, S4)),
-          "K: 本组恢复(取消全部「不要」)")
+          "K: 本组恢复(取消全部「拒绝」)")
     check(dlg._tiles[1].meta.get("aesthetic") == 8.1,
           "s2 的信息条带 AI 美学分(8.1)")
 
@@ -478,16 +478,16 @@ def run(app, win, emitted):
     check(VStub.last is not None and VStub.last[0] == S1
           and set(VStub.last[1]) == S_SET,
           "V: 查看器收到焦点照片与整组 id 列表")
-    # R5: 建议保留那张被标「不要」→ 不再戴冠; D 改选排序次一位
+    # R5: 建议保留那张被标「拒绝」→ 不再戴冠; D 改选排序次一位
     QTest.keyClick(dlg, Qt.Key_1)
     app.processEvents()
     check(dlg._tiles[0].is_drop and not dlg._tiles[0].sugg_keep,
-          "R5: 建议保留那张被标「不要」后不再戴冠")
+          "R5: 建议保留那张被标「拒绝」后不再戴冠")
     QTest.keyClick(dlg, Qt.Key_D)
     app.processEvents()
     check(dlg._eff_keep(g_s) == S2 and pick_of(lib, S3) == "reject"
           and pick_of(lib, S4) == "reject",
-          "R5: D 改选排序次一位(s2)只留它, 其余标「不要」")
+          "R5: D 改选排序次一位(s2)只留它, 其余标「拒绝」")
     QTest.keyClick(dlg, Qt.Key_K)
     app.processEvents()
     dlg._user_keep.clear()      # 冠军建议复位, 不影响后续小节
@@ -502,7 +502,7 @@ def run(app, win, emitted):
     QTest.keyClick(dlg, Qt.Key_D)
     app.processEvents()
     check(pick_of(lib, U2) == "reject" and pick_of(lib, U) == "",
-          "采用建议: 最早导入那张不动, 其余标「不要」")
+          "采用建议: 最早导入那张不动, 其余标「拒绝」")
     QTest.keyClick(dlg, Qt.Key_Return)
     app.processEvents()
     check(pick_of(lib, U) == "keep" and pick_of(lib, U2) == "reject",
@@ -550,8 +550,8 @@ def run(app, win, emitted):
     app.processEvents()
     row_uu = next(r for r in dlg._rows if U in r.g["ids"])
     check(len(dlg._rows) == 2 and row_uu._decided
-          and "保留 1 · 不要 1" in row_uu._status,
-          "已取舍视图: exact 组行变淡打勾, 状态=保留 1 · 不要 1")
+          and "保留 1 · 拒绝 1" in row_uu._status,
+          "已取舍视图: exact 组行变淡打勾, 状态=保留 1 · 拒绝 1")
     dlg.seg_stage.buttons[0].click()
     app.processEvents()
     check(all(not r._decided for r in dlg._rows),
@@ -601,10 +601,10 @@ def run(app, win, emitted):
     check(dlg._cmp_on and dlg.gv.stack.currentIndex() == 1,
           "C 进入择优对比(大组主力路径)")
     check(dlg._cmp_best == MS[0] and dlg._cmp_challenger() == MS[1],
-          "进入时: 最优=建议保留(m0), 挑战者=时间序下一张未标不要的(m2)")
+          "进入时: 最优=建议保留(m0), 挑战者=时间序下一张未标拒绝的(m2)")
     check("对比进度 0 / 7" in dlg.gv.cmp_prog.text()
           and "当前最优：第 1 张" in dlg.gv.cmp_prog.text(),
-          f"进度行, 已标不要的(m16)被跳过 ({dlg.gv.cmp_prog.text()})")
+          f"进度行, 已标拒绝的(m16)被跳过 ({dlg.gv.cmp_prog.text()})")
     check(wait_cmp_loaded(app, dlg), "两边原图后台解码完成")
     QTest.keyClick(dlg, Qt.Key_Right)
     app.processEvents()
@@ -613,12 +613,12 @@ def run(app, win, emitted):
     QTest.keyClick(dlg, Qt.Key_X)
     app.processEvents()
     check(pick_of(lib, MS[2]) == "reject" and dlg._cmp_challenger() == MS[3],
-          "X: 挑战者标「不要」并看下一张")
+          "X: 挑战者标「拒绝」并看下一张")
     QTest.keyClick(dlg, Qt.Key_Left)
     app.processEvents()
     check(dlg._cmp_best == MS[1] and dlg._cmp_challenger() == MS[2]
           and pick_of(lib, MS[2]) == "",
-          "←: 回退一步, 恢复最优与挑战者, X 的「不要」也撤销")
+          "←: 回退一步, 恢复最优与挑战者, X 的「拒绝」也撤销")
     # 同步缩放: 左边滚轮放大 2 倍 → 右边同样缩放、停在同一相对位置
     dlg.gv.view_l._zoom_by(2.0)
     # 缩放后滚动条出现→视口 resize→另一边回同步是一串排队的异步事件:
@@ -668,7 +668,7 @@ def run(app, win, emitted):
           "冠军 m4 成为本组建议保留(戴皇冠)")
     check(all(pick_of(lib, p) == "keep" for p in MS[:8])
           and pick_of(lib, MS[8]) == "reject" and pick_of(lib, M48) == "",
-          "回车=本组未标记全写 keep(冠军也在内), 已标不要的(m16)保持 reject")
+          "回车=本组未标记全写 keep(冠军也在内), 已标拒绝的(m16)保持 reject")
     m_ids = set(MS)
     check(m_ids not in [set(g["ids"]) for g in dlg._visible],
           "5.1: 对比回车提交后 m 组移出未取舍列表")
@@ -688,7 +688,7 @@ def run(app, win, emitted):
     dlg.seg_stage.buttons[0].click()
     app.processEvents()
     check("按 D 只留最优" in dlg.status_lab.text(),
-          "结束提示: 按 D 只留最优, 其余标「不要」")
+          "结束提示: 按 D 只留最优, 其余标「拒绝」")
 
     # ---------- [9] 撤销本次全部 ----------
     print("[9] 撤销本次全部")
@@ -702,7 +702,7 @@ def run(app, win, emitted):
           "统计复位, 按钮隐藏")
 
     # ---------- [9b] R4/R5: 单击只选中 · 双击只查看 · drop_btn · 撤销栈 ----------
-    print("[9b] R4/R5: 单击选中/双击查看/按钮标不要/撤销栈")
+    print("[9b] R4/R5: 单击选中/双击查看/按钮标拒绝/撤销栈")
     from app.core.mark_undo import MarkUndo
     select_group(dlg, group_with(dlg, S1))   # s 组([9] 撤销后全部未标记)
     app.processEvents()
@@ -712,8 +712,8 @@ def run(app, win, emitted):
     mu = MarkUndo.get(lib)
     snap0 = tuple(mu._steps)     # 撤销栈快照(deque 上限 20, 会话过半已满员)
     n0 = len(snap0)
-    check(dlg.drop_btn.isEnabled() and dlg.drop_btn.text() == "标为不要",
-          f"R5: drop_btn 可用且初始为「标为不要」 ({dlg.drop_btn.text()})")
+    check(dlg.drop_btn.isEnabled() and dlg.drop_btn.text() == "标为拒绝",
+          f"R5: drop_btn 可用且初始为「标为拒绝」 ({dlg.drop_btn.text()})")
     check("点击/←→ 选中" in dlg.keys_lab.text()
           and "点击或数字键" not in dlg.keys_lab.text(),
           f"R6: 提示行改为「点击/←→ 选中」新口径 ({dlg.keys_lab.text()[:26]}…)")
@@ -723,7 +723,7 @@ def run(app, win, emitted):
     tile3 = dlg._tiles[2]
     check(tile3.pid == S3 and "点击=选中" in tile3.toolTip()
           and "点击=切换" not in tile3.toolTip(),
-          "R6: 块 tooltip=「点击=选中 · 双击=查看器打开 · 空格=切换不要」")
+          "R6: 块 tooltip=「点击=选中 · 双击=查看器打开 · 空格=切换拒绝」")
     QTest.mouseClick(tile3, Qt.LeftButton, Qt.NoModifier,
                      tile3.rect().center())
     app.processEvents()
@@ -736,9 +736,9 @@ def run(app, win, emitted):
           and len(mu._steps) == min(20, n0 + 1)
           and mu._steps[-1]["ids"] == [S3]
           and mu._steps[-1]["new_pick"] == "reject",
-          "空格: 焦点块标「不要」, 撤销栈恰好 +1 步(reject)")
-    check(dlg.drop_btn.text() == "撤回不要",
-          f"R5: 焦点已 reject → 按钮文字「撤回不要」 ({dlg.drop_btn.text()})")
+          "空格: 焦点块标「拒绝」, 撤销栈恰好 +1 步(reject)")
+    check(dlg.drop_btn.text() == "撤回拒绝",
+          f"R5: 焦点已 reject → 按钮文字「撤回拒绝」 ({dlg.drop_btn.text()})")
     QTest.keyClick(dlg, Qt.Key_Space)
     app.processEvents()
     check(pick_of(lib, S3) == "" and len(mu._steps) == min(20, n0 + 2)
@@ -761,12 +761,12 @@ def run(app, win, emitted):
     check(pick_of(lib, S1) == "reject" and len(mu._steps) == min(20, n0 + 3)
           and mu._steps[-1]["ids"] == [S1]
           and mu._steps[-1]["new_pick"] == "reject",
-          "R5: 点按钮 → 焦点照片(s1)标「不要」, +1 步")
+          "R5: 点按钮 → 焦点照片(s1)标「拒绝」, +1 步")
     dlg.drop_btn.click()
     app.processEvents()
-    check(pick_of(lib, S1) == "" and dlg.drop_btn.text() == "标为不要"
+    check(pick_of(lib, S1) == "" and dlg.drop_btn.text() == "标为拒绝"
           and len(mu._steps) == min(20, n0 + 4),
-          "R5: 再点按钮 → 恢复; 文字切回「标为不要」; +1 步")
+          "R5: 再点按钮 → 恢复; 文字切回「标为拒绝」; +1 步")
     for _ in range(4):
         QTest.keyClick(dlg, Qt.Key_Z, Qt.ControlModifier)
         app.processEvents()
@@ -804,7 +804,7 @@ def run(app, win, emitted):
     app.processEvents()
     check(pick_of(lib, U2) == "reject" and dlg._cmp_queue == []
           and ov_r.isVisible() and "没有更多挑战者" in ov_r.text(),
-          "X: 挑战者标「不要」后右侧显示「没有更多挑战者」占位")
+          "X: 挑战者标「拒绝」后右侧显示「没有更多挑战者」占位")
     # 2026-12-19 验收修正: 队列看完后 X/→/K/空格 是静默无操作(旧行为),
     # 留在对比里等回车收尾, 不再被踢回网格。
     n_seen = dlg._cmp_seen
@@ -889,7 +889,7 @@ def run(app, win, emitted):
     app.processEvents()
     snap_d = tuple(mu._steps)
     # ⑦ 整串 X/回车/D/V/C: 旧代码残留态会 KeyError(_cmp_load 的
-    # g["rows"][pid])或把上一组照片误标「不要」。m 是 visible 最后一组,
+    # g["rows"][pid])或把上一组照片误标「拒绝」。m 是 visible 最后一组,
     # 回车提交后列表重建并回绕到头部未取舍组(U 对); 后续 D/V/C 作用于
     # 新的当前组, 上一组(s, 对比发生地)必须完全不变。
     errs = []
@@ -986,14 +986,14 @@ def run(app, win, emitted):
     check(vis3 == [S_SET, set(MS)],
           "已取舍视图列出 s/m 两组(原顺序), 可二次取舍")
     check(dlg2._rows[0]._status.count("保留 1") == 1
-          and dlg2._rows[0]._status.count("不要 3") == 1,
-          f"已处理行状态=保留 a · 不要 b ({dlg2._rows[0]._status})")
+          and dlg2._rows[0]._status.count("拒绝 3") == 1,
+          f"已处理行状态=保留 a · 拒绝 b ({dlg2._rows[0]._status})")
 
     # ---------- [11] 已处理二次取舍: 取消一张仍已处理; 全清后回到未取舍 ----------
     print("[11] 已处理二次取舍 → 任意一张有标记仍已处理; 全清后回到未取舍")
     dlg2._select(0)
     app.processEvents()
-    QTest.keyClick(dlg2, Qt.Key_2)     # s2 取消「不要」→ 恢复成 ''
+    QTest.keyClick(dlg2, Qt.Key_2)     # s2 取消「拒绝」→ 恢复成 ''
     app.processEvents()
     check(pick_of(lib, S2) == "" and pick_of(lib, S1) == "keep",
           "S5: 上次会话留下的 reject, 恢复成 ''(另一张的 keep 不动)")
@@ -1073,7 +1073,7 @@ def run(app, win, emitted):
     dlg_p.close()
     app.processEvents()
 
-    # ---------- [13] 隔离区入口 + 移除记录(只删会话标不要的, 原文件仍在) ----------
+    # ---------- [13] 隔离区入口 + 移除记录(只删会话标拒绝的, 原文件仍在) ----------
     print("[13] 隔离区/移除记录")
 
     class QuarStub:
@@ -1099,11 +1099,11 @@ def run(app, win, emitted):
     app.processEvents()
     drops = [MS[0], MS[1]]
     check(dlg2._session_drop_ids() == drops,
-          f"本次会话标的 = 刚标「不要」的 2 张 ({dlg2._session_drop_ids()})")
+          f"本次会话标的 = 刚标「拒绝」的 2 张 ({dlg2._session_drop_ids()})")
     dlg2._quarantine()
     app.processEvents()
     check(QuarStub.last == drops,
-          f"「把本次不要的移入隔离区」selected 恰好是本次 2 张 (got {QuarStub.last})")
+          f"「把本次拒绝的移入隔离区」selected 恰好是本次 2 张 (got {QuarStub.last})")
     orig_q = QMessageBox.question
     QMessageBox.question = lambda *a, **k: QMessageBox.Yes
     try:
@@ -1119,11 +1119,11 @@ def run(app, win, emitted):
     check(all(Path(p).is_file() for p in paths),
           "原始文件仍在磁盘上(一个都没动)")
     check(dlg2._session_drop_ids() == [],
-          "会话里被移除的 pid 已清出「不要」清单")
+          "会话里被移除的 pid 已清出「拒绝」清单")
     check(emitted["n"] == 2,
           f"移除流程即时发出 library_changed (得 {emitted['n']})")
     check(MS[2] not in drops and pick_of(lib, MS[2]) == "keep",
-          "范围只含标「不要」的记录(其余 keep 不受影响)")
+          "范围只含标「拒绝」的记录(其余 keep 不受影响)")
 
     # ---------- [14] 再关闭: 有改动 → library_changed(S1) ----------
     print("[14] 关闭时发 library_changed")

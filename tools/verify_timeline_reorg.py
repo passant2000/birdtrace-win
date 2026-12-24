@@ -236,7 +236,8 @@ def run(app, holder):
     def extras():
         """fbar里胶囊段(排除四个常驻控件)。"""
         fixed = {id(page.rating_filter), id(page.pick_filter),
-                 id(page.spot_filter), id(page.more_filter_btn)}
+                 id(page.spot_filter), id(page.more_filter_btn),
+                 id(page.sort_combo)}
         out = []
         for i in range(page.fbar.count()):
             w = page.fbar.itemAt(i).widget()
@@ -315,14 +316,16 @@ def run(app, holder):
 
     r1_ws = [w for w in _flow_widgets(r1) if w is not page.sel_fill]
     want_r1 = [page.sel_count, page.all_btn, page.date_btn,
-               page.auto_rerate_btn, page.sel_exit_group]
+               page.auto_rerate_btn, page.sel_hint, page.sel_exit_group]
     check(r1_ws == want_r1,
-          f"第 1 行成员=计数·全选·按日期·重新自动评星·退出组 "
+          f"第 1 行成员=计数·全选·按日期·重新自动评星·快捷键提示·退出组 "
           f"(得{[getattr(w, 'text', lambda: type(w).__name__)() for w in r1_ws]})")
     r1_all = [r1.itemAt(i).widget() for i in range(r1.count())
               if r1.itemAt(i).widget() is not None]
     check(page.sel_hidden_lbl in r1_all,
           "第 1 行包含隐藏项提示(无隐藏项时隐藏)")
+    check(page.sel_hint.text() == "1~5 打星 · K/P/X/U 选片",
+          f"第 1 行快捷键提示 (得{page.sel_hint.text()!r})")
     r1_btns = [page.all_btn, page.date_btn, page.auto_rerate_btn,
                page.cancel_sel_btn, page.done_btn]
     check(_flat_buttons(r1) == r1_btns,

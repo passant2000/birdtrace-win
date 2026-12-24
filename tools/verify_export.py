@@ -358,6 +358,31 @@ def main():
           f"段落空回退原名单后缀 "
           f"({[Path(o['dst']).name for o in planT3['ops']][:2]})")
 
+    print("\n[7] P2-12 导出预设保留集(preset_photo_ids)")
+    a1_id = lib.conn.execute(
+        "SELECT id FROM photos WHERE path LIKE '%a1.jpg'").fetchone()["id"]
+    b1_id = lib.conn.execute(
+        "SELECT id FROM photos WHERE path LIKE '%b1.jpg'").fetchone()["id"]
+    dlg_p = ExportDialog(lib, None, preset_photo_ids=[a1_id, b1_id])
+    dlg_p.show()
+    app.processEvents()
+    planned = {o["photo_id"] for o in dlg_p._plan["ops"] if o.get("photo_id")}
+    check(planned == {a1_id, b1_id} and len(dlg_p._plan["ops"]) == 2,
+          f"预设保留集打开即限定为该批 (planned={planned}, "
+          f"ops={len(dlg_p._plan['ops'])})")
+    check(dlg_p.preset_lab.isVisibleTo(dlg_p)
+          and "2" in dlg_p.preset_lab.text()
+          and "2 张" in dlg_p.range_hint.text(),
+          f"预设范围说明可见 (preset={dlg_p.preset_lab.text()!r}, "
+          f"hint={dlg_p.range_hint.text()!r})")
+    dlg_p.close()
+    dlg_e = ExportDialog(lib, None, preset_photo_ids=[])
+    dlg_e.show()
+    app.processEvents()
+    check(dlg_e._plan["ops"] == [] and not dlg_e.go_btn.isEnabled(),
+          "空预设=0 张且禁用执行")
+    dlg_e.close()
+
     print()
     if FAILED["v"]:
         print("FAILED")

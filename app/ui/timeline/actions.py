@@ -206,6 +206,71 @@ class ActionsMixin:
                         date_from=date_from, date_to=date_to,
                         range_source="timeline")
 
+    def _auto_cull_scope_ids(self) -> list[int]:
+        """P2-16: 自动预选范围=当前选区(有则优先)或当前可见照片(显示顺序)。"""
+        order = list(getattr(self, "_visible_order", [])
+                     or getattr(self, "_order_ids", []) or [])
+        sel = set(getattr(self, "_selected", set()) or set())
+        if sel:
+            ids = [pid for pid in order if pid in sel]
+            ids += sorted(sel - set(ids))
+            fn = getattr(self, "_existing_ids", None)
+            if callable(fn):
+                ids = fn(ids)
+            return ids
+        return list(order)
+
+    def _open_auto_cull(self):
+        """P2-16: 工具菜单「自动预选…」入口(过片窗口内原入口保留)。
+
+        以当前选区(优先)或当前可见照片为范围打开 AutoCullDialog; 应用后
+        强制刷新时间线并广播 library_changed(选片状态变化)。"""
+        ids = self._auto_cull_scope_ids()
+        if not ids:
+            QMessageBox.information(
+                self, t("自动预选", "Auto preselect"),
+                t("当前没有可见照片——先在时间线筛选出要自动预选的范围。",
+                  "No visible photos — filter the timeline to the range you "
+                  "want to auto-preselect."))
+            return
+        from ..auto_cull_dialog import AutoCullDialog
+        dlg = AutoCullDialog(self.lib, self.win, ids, self)
+        if not dlg.exec():
+            return
+        try:
+            self.refresh(force=True)
+        except RuntimeError:
+            pass
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            try:
+                self.win.library_changed.emit()
+            except Exception:
+                pass
+        plan = getattr(dlg, "plan", None) or {}
+        ap = plan.get("applied") or {}
+        if ap:
+            parts = []
+            if ap.get("keep"):
+                parts.append(t(f"保留 {ap['keep']}",
+                               f"keep {ap['keep']}"))
+            if ap.get("pending"):
+                parts.append(t(f"待定 {ap['pending']}",
+                               f"pending {ap['pending']}"))
+            if ap.get("reject"):
+                parts.append(t(f"不要 {ap['reject']}",
+                               f"drop {ap['reject']}"))
+            summary = t(" · ", " · ").join(parts)
+            prot = plan.get("protected_note") or ""
+            tail = (f" · {prot}") if prot else ""
+            txt = t(
+                f"自动预选已应用：{summary}（可 Ctrl+Z 撤销）{tail}",
+                f"Auto preselect applied: {summary} (Ctrl+Z to undo){tail}")
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, txt, ms=5000)
+            except Exception:
+                pass
+
     def _open_birdreport(self):
         """观鸟记录中心导出(1.0冲刺④): CSV上报行+最美照归集。"""  # i18n:ok
         from ..birdreport_dialog import BirdReportDialog
@@ -468,6 +533,14 @@ class ActionsMixin:
             "Compare similar photos side by side, group by group, and cull "
             "them; marking \u201cdrop\u201d = Reject in culling, files are "
             "never touched"))
+        # P2-16: 自动预选入口外露(以当前选区/可见照片为范围; 过片里原入口保留)
+        a_auto = m.addAction(t("自动预选…", "Auto preselect…"))
+        a_auto.setToolTip(t(
+            "以当前选区（没有选区则当前可见照片）为范围自动预选："
+            "只给建议，确认后才写入选片状态，不动星级，可 Ctrl+Z 撤销",
+            "Auto-preselect the current selection (or visible photos if "
+            "nothing is selected): suggestions only, applied after you "
+            "confirm; stars are never changed, Ctrl+Z undoes the batch"))
         a_rate = m.addAction(t("从照片文件读取星级…",
                                "Read star ratings from files…"))
         a_rate.setToolTip(t(
@@ -480,6 +553,7 @@ class ActionsMixin:
             "untouched, and files are never modified"))
         a_exp.triggered.connect(self._export_wizard)
         a_dup.triggered.connect(self._open_dups)
+        a_auto.triggered.connect(self._open_auto_cull)
         a_rep.triggered.connect(self._open_birdreport)
         a_site.triggered.connect(self._open_site)
         a_day.triggered.connect(self._open_day_card)

@@ -8,7 +8,8 @@
        改验功能入口可见可点 + 预览区不被页头遮挡 + 布局协调，P2-6）;
      · 侧栏滚动区 verticalScrollBar() 存在、允许滚动、当前选中项完整可见，
        且首项「首页」不被视口上缘裁成半截（P2-1）;
-     · 首页「快速开始」5 个胶囊文案完整不省略、带完整 tooltip（P2-2）;
+     · 首页「照片+下一步」主按钮文案完整不省略、带完整 tooltip（P2-1），
+       不再有与侧栏/工具重复的「快速开始」胶囊墙;
    另查 R10/V05/B1: 鸟种详情 860×540 档位「特大」无横向滚动条、页签行
    仅在概览页签有筛选/档位、文化空页签头部卡高度与概览一致; 作品集详情
    随宽度重排、860 无横向滚动条。
@@ -240,41 +241,42 @@ def _yearbook_checks(win, scale_s):
 
 
 def _home_quick_checks(win, scale_s, app):
-    """P2-2: 首页「快速开始」5 个胶囊文案完整不省略、tooltip 完整。"""
-    from PySide6.QtWidgets import QLabel, QPushButton
+    """P2-1: 首页聚焦「照片 + 下一步」——有照片时主按钮=打开时间线,
+    按钮文案完整不省略、tooltip 完整; 不再有重复的「快速开始」胶囊墙。"""
+    from PySide6.QtWidgets import QFrame, QLabel, QPushButton
     from app.i18n import t
     win.switch_to("home")
     pump(app, 500)
     hp = win.pages["home"]
-    card = None
-    for lab in hp.content.findChildren(QLabel):
-        if lab.text() == t("快速开始", "Quick start"):
-            card = lab.parentWidget()
-            break
-    if card is None:
-        check(False, f"[{scale_s}] 首页快速开始卡未找到")
-        return
-    chips = [b for b in card.findChildren(QPushButton)
+    cards = [w for w in hp.content.findChildren(QFrame)
+             if w.property("homeSection") == "next"]
+    check(len(cards) == 1,
+          f"[{scale_s}] 首页「下一步」卡存在 (实际 {len(cards)})")
+    if cards:
+        btns = cards[0].findChildren(QPushButton)
+        prim = [b for b in btns if b.objectName() == "Primary"]
+        check(len(prim) == 1
+              and prim[0].text() == t("打开时间线", "Open timeline"),
+              f"[{scale_s}] 有照片时主按钮=打开时间线 "
+              f"({[b.text() for b in btns]})")
+        bad = []
+        for b in btns:
+            tw = b.fontMetrics().horizontalAdvance(b.text())
+            need = tw + (19 if not b.icon().isNull() else 0)  # 图标15 + 间距4
+            pad = 52 if b.objectName() == "Primary" else 36  # QSS 左右 padding
+            avail = b.width() - pad
+            if avail < need or b.toolTip() != b.text():
+                bad.append((b.text(), b.width(), tw, avail, need,
+                            b.toolTip() == b.text()))
+        check(not bad,
+              f"[{scale_s}] 下一步按钮不省略 (可用宽≥文本+图标, "
+              f"tooltip=全文; 坏项={bad})")
+    labels = " ".join(w.text() for w in hp.content.findChildren(QLabel))
+    chips = [b for b in hp.content.findChildren(QPushButton)
              if b.objectName() == "Chip" and b.isVisible()]
-    check(len(chips) == 5,
-          f"[{scale_s}] 首页快速开始 5 个次级按钮 (实际 {len(chips)})")
-    wanted = (t("时间线", "Timeline"), t("查重取舍…", "Dedup && cull…"),
-              t("导出…", "Export…"), t("记录中心…", "Bird report…"),
-              t("静态站…", "Static site…"))
-    got = [b.text() for b in chips]
-    check(all(w in got for w in wanted),
-          f"[{scale_s}] 首页快速开始按钮文案完整 ({got})")
-    bad = []
-    for b in chips:
-        tw = b.fontMetrics().horizontalAdvance(b.text())
-        need = tw + (19 if not b.icon().isNull() else 0)  # 图标15 + 间距4
-        avail = b.width() - 24                           # QSS 左右 padding 12
-        if avail < need or b.toolTip() != b.text():
-            bad.append((b.text(), b.width(), tw, avail, need,
-                        b.toolTip() == b.text()))
-    check(not bad,
-          f"[{scale_s}] 首页快速开始按钮不省略 (可用宽≥文本+图标, "
-          f"tooltip=全文; 坏项={bad})")
+    check(t("快速开始", "Quick start") not in labels and not chips,
+          f"[{scale_s}] P2-1: 已删「快速开始」重复胶囊墙 "
+          f"(可见胶囊={len(chips)})")
 
 
 def _wcag_lum(hex_color):
@@ -497,8 +499,8 @@ def child_main(scale_s: str) -> int:
             win.status_chip.setText(old_status)
             pump(app, 250)
 
-            # ---- P2-2: 首页快速开始 5 个胶囊文案完整 ----
-            print(f"[{scale_s}] P2-2 首页快速开始按钮")
+            # ---- P2-1: 首页「照片+下一步」主按钮 ----
+            print(f"[{scale_s}] P2-1 首页下一步按钮")
             _home_quick_checks(win, scale_s, app)
 
             # ---- R10 / V05 / B1 鸟种详情专项 ----

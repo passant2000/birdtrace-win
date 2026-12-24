@@ -502,11 +502,19 @@ def badge(text: str, color: str | None = None) -> QLabel:
 
 class PhotoGridItem(QWidget):
     """缩略图网格项: 图片 + 角标(已导入/lifer) + 选中框。
-    tile=缩略图边长(0.8.5档位, 默认120=历史尺寸; 标签/角标随tile缩放)。"""
+    tile=缩略图边长(0.8.5档位, 默认120=历史尺寸; 标签/角标随tile缩放)。
+
+    P2-4: 支持 tooltip、hover 高亮、键盘焦点(StrongFocus); 方向键 emit
+    move_requested(dx,dy)(时间线网格接住做相邻格移动), Enter emit activated
+    (时间线网格打开照片); 缩略图未生成时画占位图标而不是空白。"""
+
+    activated = Signal()
+    move_requested = Signal(int, int)   # dx, dy: -1/0/+1 (网格方向)
 
     def __init__(self, pixmap: QPixmap | None, label: str = "",
                  corner: str | None = None, parent=None, stack: int = 0,
-                 tile: int = 120, stars: int = 0, pick: str = ""):
+                 tile: int = 120, stars: int = 0, pick: str = "",
+                 tooltip: str = ""):
         super().__init__(parent)
         self.tile = max(48, int(tile))
         self.selected = False
@@ -516,8 +524,12 @@ class PhotoGridItem(QWidget):
         self.stack = stack          # 连拍封面: 组内张数(≥2才画 ×N 角标)
         self.stars = stars          # 人工评分1~5(1.0冲刺①): 左上★
         self.pick = pick            # 选片三态(1.0冲刺⑨): keep/pending/reject
+        self._hover = False
         self._lh = max(18, round(self.tile / 6))    # 标签带高
         self.setFixedSize(self.tile, self.tile + self._lh)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        if tooltip:
+            self.setToolTip(tooltip)
         self._disp = self._scaled_disp()
 
     def _scaled_disp(self):
@@ -540,6 +552,67 @@ class PhotoGridItem(QWidget):
         self._disp = self._scaled_disp()
         self.update()
 
+    # ---------- P2-4: hover / 键盘焦点 / 方向键 / Enter ----------
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.update()
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.activated.emit()
+            event.accept()
+            return
+        moves = {
+            Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+            Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1),
+        }
+        if key in moves:
+            dx, dy = moves[key]
+            self.move_requested.emit(dx, dy)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _paint_placeholder(self, p: QPainter, s: int):
+        """缩略图还没生成/读不出时画一个淡色图片占位图标(不空白)。"""
+        c = QColor(theme.LABEL_3)
+        c.setAlpha(165)
+        pen = QPen(c, max(1.5, s / 54))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        w = s * 0.42
+        h = s * 0.30
+        x = (s - w) / 2
+        y = (s - h) / 2
+        p.drawRoundedRect(QRectF(x, y, w, h), max(3.0, s * 0.05),
+                          max(3.0, s * 0.05))
+        r = max(2.0, s * 0.045)
+        p.drawEllipse(QPointF(x + w * 0.72, y + h * 0.30), r, r)
+        mp = QPainterPath()
+        mp.moveTo(x + w * 0.10, y + h * 0.82)
+        mp.lineTo(x + w * 0.36, y + h * 0.48)
+        mp.lineTo(x + w * 0.54, y + h * 0.68)
+        mp.lineTo(x + w * 0.70, y + h * 0.54)
+        mp.lineTo(x + w * 0.90, y + h * 0.82)
+        p.drawPath(mp)
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -556,6 +629,8 @@ class PhotoGridItem(QWidget):
         if self._disp:
             p.drawPixmap(QPointF((s - self._disp.width()) / 2,
                                  (s - self._disp.height()) / 2), self._disp)
+        else:
+            self._paint_placeholder(p, s)
         p.setClipping(False)
         bh = max(20, s // 8)         # 角标胶囊高(随档位)
         if self.corner:
@@ -609,7 +684,6 @@ class PhotoGridItem(QWidget):
             p.drawText(QRectF(6, 6, tw, bh), Qt.AlignCenter, txt)
         if self.pick in ("keep", "pending", "reject"):
             # 选片三态(1.0冲刺⑨): 左下色点(保留绿/待定橙/拒绝红)+拒绝红框
-            from PySide6.QtGui import QPen
             dot = {"keep": "#34C759", "pending": "#FF9F0A",
                    "reject": "#FF453A"}[self.pick]
             p.setPen(Qt.NoPen)
@@ -629,11 +703,24 @@ class PhotoGridItem(QWidget):
                        p.fontMetrics().elidedText(self.label, Qt.ElideMiddle,
                                                   s - 2))
         if self.selected:
-            from PySide6.QtGui import QPen
             pen = QPen(QColor(theme.BLUE), 2.5)
             p.setPen(pen)
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(QRectF(1, 1, s - 2, s - 2), 12, 12)
+        elif self.hasFocus():
+            # 键盘焦点: 蓝色描边(比选中框略细, 与 hover 更亮) — 方向键移动
+            # 后用户能看清当前落点
+            pen = QPen(QColor(theme.BLUE), 2.0)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(1.5, 1.5, s - 3, s - 3), 11, 11)
+        elif self._hover:
+            hc = QColor(theme.BLUE)
+            hc.setAlpha(135)
+            pen = QPen(hc, 2.0)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(1.5, 1.5, s - 3, s - 3), 11, 11)
         p.end()
 
 
