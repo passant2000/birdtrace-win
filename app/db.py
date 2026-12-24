@@ -38,6 +38,19 @@ AUTO_RATING_COLUMNS = (
 # 按 photos 行计数/筛选天然按 photo 去重, 多鸟记录不重复计数。
 ADOPTABLE_AUTO_RATING_SQL = "auto_rating IN (1,2,3) AND IFNULL(rating,0)=0"
 
+# P1-1: 低置信(物种未确认)已明确未评估且四项技术指标齐全有效的照片:
+# auto_rating=NULL + auto_reason='low_confidence' 是冻结基线的终局状态,
+# 不再算「待补算/待评」候选(待复核确认物种后由重评触发分配)。
+# SQL 口径与 core.auto_rating.metrics_complete 一致; 表别名固定 p(photos)、
+# v(rank=1 生效记录)。
+LOW_CONFIDENCE_SETTLED_SQL = (
+    "(IFNULL(p.auto_reason,'')='low_confidence' AND v.confirmed_code IS NULL "
+    "AND p.eye_vis IS NOT NULL AND p.eye_vis>=0 AND p.eye_vis<=1 "
+    "AND p.beak_vis IS NOT NULL AND p.beak_vis>=0 AND p.beak_vis<=1 "
+    "AND p.head_sharpness IS NOT NULL AND p.head_sharpness>=0 "
+    "AND p.crop_aesthetic IS NOT NULL "
+    "AND p.crop_aesthetic>=1 AND p.crop_aesthetic<=10)")
+
 # 鸟种资产版本: species_catalog/overrides/labels/iucn 变更时递增,
 # 启动时发现不一致就重刷 species 表(旧库也能吃到中文名等修正)。
 SPECIES_DATA_VERSION = "2026-11-04a"
@@ -491,6 +504,79 @@ class Library:
                 "ALTER TABLE photos ADD COLUMN %s %s" % (col, typ))
         self.conn.commit()
 
+    def _migrate_low_confidence_unevaluated(self):
+        """P1-1: 旧数据 low_confidence 0★(淘汰) → NULL(未评估)。
+
+        `confidence<0.5` 的冻结基线是未评估(auto_rating=NULL + 保留
+        auto_reason='low_confidence'), 不是 0 淘汰。对库里仍残留
+        auto_rating=0 AND auto_reason='low_confidence' 的照片:
+        · 先整库备份(_backup_before_migration, quick_check 通过);
+        · 只更新匹配行的 auto_rating 0→NULL; auto_reason/指标/rating/pick/
+          其它列一律不动;
+        · 迁移后逐行核对匹配行其余字段未变、匹配已清零, 异常回滚并报错;
+        · 幂等: 无匹配行时不备份、不修改。
+        返回 {"changed": n, "backup": path}。
+        """
+        import time as _t
+        reason = "low_confidence"
+        rows = self.conn.execute(
+            "SELECT id, rating, pick, auto_rating, auto_reason, eye_vis, "
+            "       beak_vis, head_sharpness, crop_aesthetic "
+            "FROM photos WHERE auto_rating=0 AND auto_reason=? ORDER BY id",
+            (reason,)).fetchall()
+        if not rows:
+            return {"changed": 0, "backup": ""}
+        before = {int(r["id"]): dict(r) for r in rows}
+        self._backup_before_migration()
+        now = _t.strftime("%Y%m%d-%H%M%S")
+        backup = str(getattr(self, "_pre_migration_backup_path", "") or "")
+        try:
+            cur = self.conn.execute(
+                "UPDATE photos SET auto_rating=NULL "
+                "WHERE auto_rating=0 AND auto_reason=?", (reason,))
+            changed = int(cur.rowcount or 0)
+            if changed != len(before):
+                raise RuntimeError(
+                    "low_confidence migration row count mismatch: %d != %d"
+                    % (changed, len(before)))
+            after = {
+                int(r["id"]): dict(r) for r in self.conn.execute(
+                    "SELECT id, rating, pick, auto_rating, auto_reason, "
+                    "       eye_vis, beak_vis, head_sharpness, crop_aesthetic "
+                    "FROM photos WHERE id IN (" +
+                    ",".join("?" * len(before)) + ") ORDER BY id",
+                    list(before)).fetchall()}
+            if set(after) != set(before):
+                raise RuntimeError("low_confidence migration row set changed")
+            for pid, pre in before.items():
+                post = after.get(pid) or {}
+                if post.get("auto_rating") is not None:
+                    raise RuntimeError(
+                        "low_confidence migration did not clear auto_rating: %r"
+                        % (pid,))
+                for col in ("rating", "pick", "auto_reason", "eye_vis",
+                            "beak_vis", "head_sharpness", "crop_aesthetic"):
+                    if post.get(col) != pre.get(col):
+                        raise RuntimeError(
+                            "low_confidence migration changed %s for photo %r"
+                            % (col, pid))
+            left = self.conn.execute(
+                "SELECT COUNT(*) FROM photos "
+                "WHERE auto_rating=0 AND auto_reason=?", (reason,)).fetchone()[0]
+            if left:
+                raise RuntimeError(
+                    "low_confidence migration left %d row(s)" % left)
+            self.conn.commit()
+        except Exception:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            raise
+        self.low_confidence_migration = {
+            "changed": changed, "backup": backup, "at": now}
+        return {"changed": changed, "backup": backup}
+
     def _migrate(self):
         """旧库升级: photos.spot_id (鸟点挂载, B3); photos.aesthetic (美学评分);
         photos.cand_json (未识别候选Top3, 2026-11-02一键采纳);
@@ -624,6 +710,9 @@ class Library:
             if _col not in _qcols:
                 self.conn.execute(
                     "ALTER TABLE quarantine ADD COLUMN %s TEXT" % _col)
+        # P1-1: 遗留 low_confidence=0(淘汰) → NULL(未评估); 放在全部旧列
+        # 补齐之后(需 pick 等列在场), 先备份可回滚; 幂等。
+        self._migrate_low_confidence_unevaluated()
         # 自定义标签/作品集(1.0冲刺⑭⑮, 外部总纲吸收项): 照片↔标签/
         # 照片↔作品集双多对多; 标签扁平无层级无颜色(拍板), 作品集名
         # 避开星级"收藏"撞名(拍板)
@@ -4438,21 +4527,10 @@ class Library:
         return out
 
     # ---------- 自动评星(D8 新增字段: auto_rating/eye_vis/beak_vis/head_sharpness/crop_aesthetic/auto_reason) ----------
-    def _pending_auto_rating_rows(self, batch_id: int | None = None,
-                                  with_batch_exists: bool = False
-                                  ) -> list[dict]:
-        """待自动评星候选照片(内部共用): auto_rating IS NULL 且非视频。
-
-        带 rank=1 主鸟记录(record_id 最小)的生效鸟种/置信度/框、ISO、连拍组,
-        以及四项指标与人工评分/标记列(补算统计只读不写)。
-        with_batch_exists=True 时附带 batch_exists(1=batches 表存在该批,
-        0=batch_id 为空或批次记录已缺失), 供补算分片时识别无法恢复的批次。
-        """
-        where = ["p.auto_rating IS NULL", "IFNULL(p.is_video,0)=0"]
-        args: list = []
-        if batch_id is not None:
-            where.insert(0, "p.batch_id=?")
-            args.append(int(batch_id))
+    def _auto_rating_rows_query(self, where: list[str], args: list,
+                                with_batch_exists: bool = False
+                                ) -> list[dict]:
+        """自动评星行查询共用(SELECT/FROM/JOIN/WHERE/ORDER)."""
         extra_join = ""
         extra_col = ""
         if with_batch_exists:
@@ -4471,7 +4549,8 @@ class Library:
             "       COALESCE(e.dt_original, p.added_at) AS taken_at, "
             + extra_col +
             "       v.eff_code AS species_code, v.confidence AS confidence, "
-            "       v.box_json AS box_json "
+            "       v.box_json AS box_json, "
+            "       v.confirmed_code AS confirmed_code "
             "FROM photos p "
             "LEFT JOIN exif e ON e.photo_id=p.id "
             + extra_join +
@@ -4482,18 +4561,51 @@ class Library:
             "ORDER BY p.id", args).fetchall()
         return [dict(r) for r in rows]
 
+    def _pending_auto_rating_rows(self, batch_id: int | None = None,
+                                  with_batch_exists: bool = False
+                                  ) -> list[dict]:
+        """待自动评星候选照片(内部共用): auto_rating IS NULL 且非视频。
+
+        带 rank=1 主鸟记录(record_id 最小)的生效鸟种/置信度/框、ISO、连拍组,
+        以及四项指标与人工评分/标记列(补算统计只读不写)。
+        with_batch_exists=True 时附带 batch_exists(1=batches 表存在该批,
+        0=batch_id 为空或批次记录已缺失), 供补算分片时识别无法恢复的批次。
+        P1-1: 已明确未评估的低置信照片(指标齐全、物种未确认)不再列入待评候选。
+        """
+        where = ["p.auto_rating IS NULL", "IFNULL(p.is_video,0)=0",
+                 "NOT " + LOW_CONFIDENCE_SETTLED_SQL]
+        args: list = []
+        if batch_id is not None:
+            where.insert(0, "p.batch_id=?")
+            args.append(int(batch_id))
+        return self._auto_rating_rows_query(
+            where, args, with_batch_exists=with_batch_exists)
+
+    def auto_rating_rows_by_ids(self, photo_ids) -> list[dict]:
+        """按 id 取自动评星所需行字段(不限 auto_rating 状态; 按 500 分批)。"""
+        ids = sorted({int(x) for x in (photo_ids or [])})
+        out: list[dict] = []
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            out.extend(self._auto_rating_rows_query(
+                [f"p.id IN ({q})"], list(chunk)))
+        return out
+
     def pending_auto_rating(self, batch_id: int) -> list[dict]:
         """导入批内待自动评星的照片(worker 用): auto_rating IS NULL 的行。
 
         包括新导入尚未评分, 以及此前 detection_failed 的未评分照片(可重试);
         已有 auto_rating 的旧照片不会重算——导入批内定星后快照冻结。
+        P1-1: 已明确未评估(low_confidence)且指标齐全、物种未确认的照片不算待评。
         带 rank=1 主鸟记录(record_id 最小)的生效鸟种/置信度/框、ISO、连拍组。
         视频不参与自动评星(与识别/评星口径一致)。
         """
         return self._pending_auto_rating_rows(batch_id=int(batch_id))
 
     def pending_auto_rating_all(self) -> list[dict]:
-        """全库历史照片待自动评星候选: auto_rating IS NULL 且非视频。
+        """全库历史照片待自动评星候选: auto_rating IS NULL 且非视频
+        (排除已未评估、指标齐全且未确认物种的低置信照片)。
 
         补算按原有导入批次分片: 每行带 batch_id 与 batch_exists(0=原批次
         缺失/无法恢复, 由调用方单独统计、不擅自归批)。只读查询。
@@ -4505,7 +4617,8 @@ class Library:
         """历史建议星补算规模摘要(只读, 入口确认/待办计数共用)。
 
         返回:
-          total          全部待补算候选(auto_rating IS NULL 且非视频)
+          total          全部待补算候选(auto_rating IS NULL 且非视频;
+                         已未评估的低置信除外——指标齐全时不再重复补算)
           restorable     有有效导入批次、可按原批分片补算的数量
           batch_missing  原批次缺失/为空/批次记录不存在, 无法归批补算的数量
           batches        可补算批次个数(distinct batch_id)
@@ -4514,20 +4627,14 @@ class Library:
           manual_rated   候选中有现存人工评分的数量(补算绝不覆盖)
         """
         from .core.auto_rating import metrics_complete
-        rows = self.conn.execute(
-            "SELECT p.id, p.batch_id, p.rating, p.eye_vis, p.beak_vis, "
-            "       p.head_sharpness, p.crop_aesthetic, "
-            "       CASE WHEN b.id IS NULL THEN 0 ELSE 1 END AS batch_exists "
-            "FROM photos p LEFT JOIN batches b ON b.id=p.batch_id "
-            "WHERE p.auto_rating IS NULL AND IFNULL(p.is_video,0)=0"
-        ).fetchall()
+        rows = self._pending_auto_rating_rows(with_batch_exists=True)
         total = len(rows)
         batch_missing = 0
         batches: set[int] = set()
         ready = 0
         manual = 0
         for r in rows:
-            if not r["batch_exists"] or r["batch_id"] is None:
+            if not r.get("batch_exists") or r.get("batch_id") is None:
                 batch_missing += 1
                 continue
             batches.add(int(r["batch_id"]))
@@ -4551,10 +4658,13 @@ class Library:
         """首页待办用: 可补算(有有效原导入批次)的历史照片数。"""
         r = self.conn.execute(
             "SELECT COUNT(*) AS c FROM photos p "
+            "LEFT JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
+            "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
+            "                   WHERE v2.photo_id=p.id AND v2.rank=1) "
             "WHERE p.auto_rating IS NULL AND IFNULL(p.is_video,0)=0 "
             "  AND p.batch_id IS NOT NULL "
-            "  AND EXISTS (SELECT 1 FROM batches b WHERE b.id=p.batch_id)"
-        ).fetchone()
+            "  AND EXISTS (SELECT 1 FROM batches b WHERE b.id=p.batch_id) "
+            "  AND NOT " + LOW_CONFIDENCE_SETTLED_SQL).fetchone()
         return int(r["c"] or 0) if r else 0
 
     # 补算进度/断点(仅 settings 键值, 不新增表/字段)。记录仅辅助恢复与展示;
@@ -4697,6 +4807,8 @@ class Library:
         只用 photos 已存的 head_sharpness/crop_aesthetic/eye_vis/beak_vis/
         group_id 与 rank=1 生效鸟种/置信度调用 assign_ratings 全池重算,
         只写 auto_rating/auto_reason(绝不写 rating/pick, 也不改指标列)。
+        · 已人工确认物种(confirmed_code 非空)的低置信不再因置信度判未评估,
+          与同池照片一起参与分配; 未确认低置信保持 NULL/low_confidence;
         · 无可靠物种(无 rank=1 eff_code): 不参与配额星级分配, 保持原状/NULL;
         · 缺指标(上述任一指标为空/非法): 保持原状/NULL, 不硬造;
         · 视频不参与(与导入自动评星口径一致)。
@@ -4730,7 +4842,8 @@ class Library:
                 "SELECT p.id, p.path, p.group_id, p.is_video, "
                 "  p.eye_vis, p.beak_vis, p.head_sharpness, p.crop_aesthetic, "
                 "  p.auto_rating, p.auto_reason, "
-                "  v.eff_code AS species_code, v.confidence AS confidence "
+                "  v.eff_code AS species_code, v.confidence AS confidence, "
+                "  v.confirmed_code AS confirmed_code "
                 "FROM photos p "
                 "LEFT JOIN v_records v ON v.photo_id=p.id AND v.rank=1 "
                 "  AND v.record_id=(SELECT MIN(v2.record_id) FROM v_records v2 "
@@ -4774,7 +4887,8 @@ class Library:
                 detected=True, confidence=conf_f,
                 norm_sharpness=hs, topiq=ca, best_eye=ev, beak_vis=bv,
                 burst_id=(r.get("group_id") or None), species=sp,
-                detection_ok=True, keypoint_state=STATE_VISIBLE))
+                detection_ok=True, keypoint_state=STATE_VISIBLE,
+                species_confirmed=bool(r.get("confirmed_code"))))
             row_map[pid] = r
         assignment = assign_ratings(metrics_list) if metrics_list else {}
         out["processed"] = len(assignment)

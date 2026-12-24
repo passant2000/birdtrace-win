@@ -240,19 +240,22 @@ class ImportSummaryDialog(QDialog):
 
     # ---------- 自动评星(建议星 / 一键采纳 / 批次状态) ----------
     def _batch_rating_counts(self) -> tuple[int, int]:
-        """本批非视频照片总数 / 已写入 auto_rating 的张数(DB 兜底口径)。"""
+        """本批非视频照片总数 / 已写入建议星或明确未评估(低置信)的张数
+        (DB 兜底口径; P1-1: 低置信 auto_rating=NULL 属完成态, 不算未完成)。"""
         try:
             if self.batch_id:
                 row = self.lib.conn.execute(
                     "SELECT COUNT(*) AS total, "
-                    "SUM(CASE WHEN auto_rating IS NOT NULL THEN 1 ELSE 0 END) "
+                    "SUM(CASE WHEN auto_rating IS NOT NULL "
+                    "OR auto_reason='low_confidence' THEN 1 ELSE 0 END) "
                     "AS rated FROM photos WHERE batch_id=? "
                     "AND IFNULL(is_video,0)=0", (self.batch_id,)).fetchone()
             elif self.new_ids:
                 marks = ",".join("?" * len(self.new_ids))
                 row = self.lib.conn.execute(
                     "SELECT COUNT(*) AS total, "
-                    "SUM(CASE WHEN auto_rating IS NOT NULL THEN 1 ELSE 0 END) "
+                    "SUM(CASE WHEN auto_rating IS NOT NULL "
+                    "OR auto_reason='low_confidence' THEN 1 ELSE 0 END) "
                     f"AS rated FROM photos WHERE id IN ({marks}) "
                     "AND IFNULL(is_video,0)=0", list(self.new_ids)).fetchone()
             else:

@@ -834,6 +834,11 @@ class CullDialog(QDialog):
             text = t("建议星：淘汰", "Suggested stars: reject")
         elif n_ar == -1:
             text = t("建议星：无鸟", "Suggested stars: no bird")
+        elif ar is None and reason == "low_confidence":
+            # P1-1 冻结基线: 低置信 = 未评估(待确认物种), 不是淘汰
+            text = t("建议星：待确认物种 · 暂未评分",
+                     "Suggested stars: pending species confirmation · "
+                     "not scored yet")
         elif ar is None and reason == "detection_failed":
             text = t("建议星：未评分", "Suggested stars: unscored")
         lab.setText(text)

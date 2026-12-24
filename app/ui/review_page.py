@@ -362,6 +362,19 @@ class ReviewPage(QWidget):
         self._apply_current()
         self._skip_next_refresh = True
 
+    def _rerate_after_confirm(self, photo_id: int):
+        """P1-1: 确认物种后按「物种池 + 连拍组」完整闭包重算建议星。
+
+        复用已落库指标(不重跑图像分析), 仅指标缺失时补算; 只写
+        auto_rating/auto_reason, 不碰人工 rating/pick。失败不影响确认本身。"""
+        try:
+            from ..core.auto_rating_worker import rerate_after_confirmation
+            from ..paths import assets_dir
+            assets = getattr(self.win, "assets", None) or assets_dir()
+            return rerate_after_confirmation(self.lib, photo_id, assets)
+        except Exception:
+            return None
+
     def _confirm(self, item: dict, combo: QComboBox):
         code = combo.currentData()
         if code:
@@ -373,8 +386,11 @@ class ReviewPage(QWidget):
                 i = ids.index(item["record_id"])
                 self._relocate = (ids[i + 1],) if i + 1 < len(ids) else (None,)
             self.lib.set_confirmed(item["record_id"], code)
+            # P1-1 冻结基线: 物种确认后触发完整上下文建议星重算
+            self._rerate_after_confirm(item["photo_id"])
             self._drop_row(item["record_id"])
-            self.win.library_changed.emit()
+            if self.win is not None:
+                self.win.library_changed.emit()
 
     def _not_bird(self, item: dict):
         from PySide6.QtWidgets import QMessageBox

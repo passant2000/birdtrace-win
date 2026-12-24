@@ -163,11 +163,15 @@ def test_pure_logic():
     check(gate_photo(M("nb", detected=False)).rating == -1
           and gate_photo(M("nb", detected=False)).reason_key == REASON_NO_BIRD,
           "无鸟→-1 (no_bird)")
-    check(gate_photo(M("lc", confidence=0.49)).rating == 0
+    check(gate_photo(M("lc", confidence=0.49)).rating is None
           and gate_photo(M("lc", confidence=0.49)).reason_key ==
-          REASON_LOW_CONFIDENCE, "低置信 0.49→0 (low_confidence)")
+          REASON_LOW_CONFIDENCE,
+          "低置信 0.49→NULL 未评估 (low_confidence, 不是 0 淘汰)")
     check(gate_photo(M("lc2", confidence=0.50)) is None,
           "置信 0.50 边界通过")
+    check(gate_photo(M("lcc", confidence=0.30,
+                       species_confirmed=True)) is None,
+          "已确认物种的低置信通过置信门(按指标评分)")
     r = gate_photo(M("ap", best_eye=0.29, beak_vis=0.29, norm_sharpness=10,
                      topiq=1.0))
     check(r.rating == 1 and r.reason_key == REASON_ANGLE_POOR,
@@ -230,9 +234,10 @@ def test_pure_logic():
              M("g3", topiq=1.0)]
     res2 = assign_ratings(valid3 + gated)
     check(sorted(res2[f"v{i}"].rating for i in range(3)) == [1, 2, 3]
-          and res2["g1"].rating == 0 and res2["g2"].rating == 0
-          and res2["g3"].rating == 0,
-          "硬门槛淘汰者不入池(有效3张仍1/2/3星, 淘汰者终局0)")
+          and res2["g1"].rating is None
+          and res2["g1"].reason_key == REASON_LOW_CONFIDENCE
+          and res2["g2"].rating == 0 and res2["g3"].rating == 0,
+          "硬门槛淘汰者不入池(有效3张仍1/2/3星, 低置信未评估NULL, 淘汰者0)")
 
     print("[2] Q 公式/百分位/并列/配额/小样本/兜底/封顶/连拍")
     pool3 = [M(f"q{i}", norm_sharpness=v, topiq=4.0 + i,
@@ -566,8 +571,12 @@ def test_e2e():
           f"明确无鸟(rec_fail=3)→-1/no_bird "
           f"(got {r_no['auto_rating']}/{r_no['auto_reason']})")
     r_lc = photo_auto(lib, p_lowconf)
-    check(r_lc["auto_rating"] == 0 and r_lc["auto_reason"] == "low_confidence",
-          "低置信→0/low_confidence")
+    check(r_lc["auto_rating"] is None
+          and r_lc["auto_reason"] == "low_confidence"
+          and r_lc["eye_vis"] is not None and r_lc["beak_vis"] is not None
+          and r_lc["head_sharpness"] is not None
+          and r_lc["crop_aesthetic"] is not None,
+          f"低置信→未评估(NULL)/low_confidence 且技术指标照算落库 (got {r_lc})")
     r_ang = photo_auto(lib, p_angle)
     check(r_ang["auto_rating"] == 1 and r_ang["auto_reason"] == "angle_poor"
           and r_ang["eye_vis"] is not None
@@ -1611,12 +1620,12 @@ def test_backfill():
           f"补算按原批处理 7 张、孤立批单独统计 1 张 (got {res['status']}, "
           f"{res['total']}/{res['batch_missing']})")
     check(res["stats"] == {"processed": 7, "metrics_ok": 6,
-                           "metrics_missing": 1, "rating_changed": 6,
+                           "metrics_missing": 1, "rating_changed": 5,
                            "manual_preserved": 2},
           f"五类统计精确 (got {res['stats']})")
-    check(res["extra"]["metrics_computed"] == 4
+    check(res["extra"]["metrics_computed"] == 5
           and res["extra"]["metrics_reused"] == 0
-          and res["extra"]["terminal_no_metrics"] == 2,
+          and res["extra"]["terminal_no_metrics"] == 1,
           f"统计细分 computed/reused/terminal (got {res['extra']})")
     check(all(photo_auto(lib, pid)["auto_rating"] in (1, 2, 3)
               for pid in ok_ids),
@@ -1635,9 +1644,15 @@ def test_backfill():
           "推理失败保持 NULL/detection_failed; 人工 3★/reject 保留")
     check(photo_auto(lib, nobird_id)["auto_rating"] == -1,
           "明确无鸟终局写 -1")
-    check(photo_auto(lib, low_id)["auto_rating"] == 0
-          and photo_auto(lib, low_id)["auto_reason"] == "low_confidence",
-          "低置信终局写 0/low_confidence")
+    r_low_id = photo_auto(lib, low_id)
+    check(r_low_id["auto_rating"] is None
+          and r_low_id["auto_reason"] == "low_confidence"
+          and r_low_id["eye_vis"] is not None
+          and r_low_id["beak_vis"] is not None
+          and r_low_id["head_sharpness"] is not None
+          and r_low_id["crop_aesthetic"] is not None,
+          f"低置信终局未评估 NULL/low_confidence 且补算技术指标 "
+          f"(got {r_low_id})")
     r_orph = photo_auto(lib, orphan_id)
     o_bid = lib.conn.execute("SELECT batch_id FROM photos WHERE id=?",
                              (orphan_id,)).fetchone()[0]

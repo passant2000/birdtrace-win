@@ -12,7 +12,8 @@ from pathlib import Path
 PROJ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJ))
 
-from PySide6.QtCore import Qt, QTimer, QEventLoop
+from PySide6.QtCore import (QEventLoop, QObject, QPoint, Qt, QTimer, Signal)
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 SHOTS = PROJ / "data" / "ui_shots"
@@ -168,6 +169,249 @@ def main():
         check(f"<td style='color:{theme.LABEL_2}'>" in row.group(0)
               and " / 10</td>" in row.group(0),
               "美学分数值带弱化色 style 且在图标span之外(图标保持橙色)")
+
+    from app.i18n import t as _t
+    n = len(ids)
+
+    print("[8] P1-2 鼠标翻页入口(大图两侧 ‹ › + 第 i / N)")
+    check(dlg.prev_btn is not None and dlg.next_btn is not None,
+          "大图两侧存在「‹ ›」翻页按钮")
+    check(not dlg.info_scroll.isAncestorOf(dlg.prev_btn)
+          and not dlg.info_scroll.isAncestorOf(dlg.next_btn),
+          "翻页按钮位于大图两侧(不在右栏滚动区)")
+    dlg.open_photo(ids[0], ids)
+    wait(300)
+    check(dlg.page_lab.text() == _t(f"第 1 / {n}", f"1 / {n}"),
+          f"页码显示 第 1 / {n} (实际 {dlg.page_lab.text()!r})")
+    check(f"1 / {n}" in dlg.navi.text(), "navi 提示与页码数字一致")
+    check(not dlg.prev_btn.isEnabled(), "首张时「‹」禁用")
+    check(dlg.next_btn.isEnabled(), "首张时「›」可用")
+    dlg.next_btn.click()
+    wait(300)
+    check(dlg.index == 1
+          and dlg.page_lab.text() == _t(f"第 2 / {n}", f"2 / {n}"),
+          f"点击「›」翻到下一张 (index={dlg.index}, "
+          f"page={dlg.page_lab.text()!r})")
+    check(dlg.prev_btn.isEnabled(), "非首张时「‹」可用")
+    dlg.prev_btn.click()
+    wait(300)
+    check(dlg.index == 0, f"点击「‹」翻回上一张 (index={dlg.index})")
+    dlg.open_photo(ids[-1], ids)
+    wait(300)
+    check(dlg.page_lab.text() == _t(f"第 {n} / {n}", f"{n} / {n}")
+          and not dlg.next_btn.isEnabled() and dlg.prev_btn.isEnabled(),
+          f"末张显示 第 {n} / {n} 且「›」禁用")
+    dlg.prev_btn.click()
+    wait(300)
+    check(dlg.index == n - 2, f"末张点击「‹」可翻回 (index={dlg.index})")
+
+    print("[9] P1-3 判断区置顶固定 + 信息区滚动 + 底部动作固定")
+    judge_widgets = [("星级条", dlg._star_bar_w),
+                     ("建议星", dlg.auto_star_lab),
+                     ("采纳建议", dlg.adopt_btn),
+                     ("保留(K)", dlg.pick_btns["keep"]),
+                     ("待定(P)", dlg.pick_btns["pending"]),
+                     ("拒绝(X)", dlg.pick_btns["reject"]),
+                     ("清除(U)", dlg.pick_btns[""]),
+                     ("备注输入框", dlg.pick_note_edit)]
+    check(all(dlg.judgment_box.isAncestorOf(w) for _, w in judge_widgets)
+          and all(not dlg.info_scroll.isAncestorOf(w)
+                  for _, w in judge_widgets),
+          "星级/建议星/采纳/保留/备注全部在判断区且不在滚动区")
+    info_ok = (dlg.info_scroll.isAncestorOf(dlg.info)
+               and dlg.info_scroll.isAncestorOf(dlg.tags_lab)
+               and dlg.info_scroll.isAncestorOf(dlg.cp_lab)
+               and dlg.info_scroll.isAncestorOf(dlg.group_bar))
+    if dlg.records_box.count():
+        info_ok = info_ok and dlg.info_scroll.isAncestorOf(
+            dlg.records_box.itemAt(0).widget())
+    check(info_ok, "识别结果/元数据/标签/版权/连拍操作留在滚动区")
+
+    def _y_top(w):
+        return w.mapTo(dlg, QPoint(0, 0)).y()
+
+    def _y_bottom(w):
+        return w.mapTo(dlg, QPoint(0, w.height())).y()
+
+    dlg.resize(1024, 600)
+    wait(500)
+    scroll_top = _y_top(dlg.info_scroll)
+    check(_y_bottom(dlg.judgment_box) <= scroll_top + 1,
+          f"判断区位于滚动区上方 "
+          f"(judge_bottom={_y_bottom(dlg.judgment_box)}, "
+          f"scroll_top={scroll_top})")
+    check(dlg.star_btns[0].isVisible() and dlg.pick_btns["keep"].isVisible()
+          and dlg.pick_note_edit.isVisible(),
+          "1024×600 下星级/保留/备注首屏可见")
+    check(dlg.pick_note_edit.visibleRegion().boundingRect().height() > 0,
+          "备注输入框未被裁出可见区")
+    check(dlg.share_btn.isVisible()
+          and _y_bottom(dlg.actions_box) <= dlg.height(),
+          f"底部动作区完整可见 "
+          f"(actions_bottom={_y_bottom(dlg.actions_box)}, "
+          f"h={dlg.height()})")
+    dlg.close()
+    wait(200)
+
+    print("[10] P1-4 打开期间不逐次刷新主窗口 + 关闭时一次刷新")
+    snap10 = {pid: tuple(lib.conn.execute(
+        "SELECT rating, pick, pick_note FROM photos WHERE id=?",
+        (pid,)).fetchone()) for pid in ids[:3]}
+
+    try:
+        for pid in ids[:3]:
+            lib.conn.execute(
+                "UPDATE photos SET rating=0, pick='', pick_note='' "
+                "WHERE id=?", (pid,))
+        lib.conn.commit()
+
+        class _Win(QObject):
+            library_changed = Signal()
+
+        win_c = _Win()
+        hits = []
+        win_c.library_changed.connect(lambda: hits.append(1))
+        dv = PhotoViewer(lib, None, ids[0], ids[:3])
+        dv.win = win_c
+        dv.show()
+        wait(300)
+        dv._rate(4)
+        dv._pick("keep")
+        dv._pick("pending")
+        row0 = lib.conn.execute(
+            "SELECT rating, pick FROM photos WHERE id=?", (ids[0],)).fetchone()
+        check(row0["rating"] == 4 and row0["pick"] == "pending",
+              f"打星/保留已写库 (rating={row0['rating']}, "
+              f"pick={row0['pick']!r})")
+        check(len(hits) == 0,
+              f"查看器打开期间不逐次刷新主窗口 (library_changed={len(hits)})")
+        dv.close()
+        wait(200)
+        check(len(hits) == 1,
+              f"关闭查看器时一次刷新主窗口 (library_changed={len(hits)})")
+
+        hits2 = []
+        win_c2 = _Win()
+        win_c2.library_changed.connect(lambda: hits2.append(1))
+        dv2 = PhotoViewer(lib, None, ids[1], ids[:3])
+        dv2.win = win_c2
+        dv2.show()
+        wait(250)
+        dv2._rate(2)
+        check(len(hits2) == 0, "新会话打星同样延迟刷新")
+        dv2.reject()
+        wait(200)
+        check(len(hits2) == 1,
+              f"reject/Esc 关闭路径也恰好刷新一次 (library_changed={len(hits2)})")
+    finally:
+        for pid, (rt, pk, nt) in snap10.items():
+            lib.conn.execute(
+                "UPDATE photos SET rating=?, pick=?, pick_note=? WHERE id=?",
+                (rt, pk, nt, pid))
+        lib.conn.commit()
+
+    print("[11] P1-5 备注不串图 / 输入框聚焦快捷键让位 / 清除保留留备注")
+    snap11 = {pid: tuple(lib.conn.execute(
+        "SELECT rating, pick, pick_note FROM photos WHERE id=?",
+        (pid,)).fetchone()) for pid in ids[:3]}
+    try:
+        for pid in ids[:3]:
+            lib.conn.execute(
+                "UPDATE photos SET rating=0, pick='', pick_note='' "
+                "WHERE id=?", (pid,))
+        lib.conn.commit()
+
+        hits3 = []
+        win_n = _Win()
+        win_n.library_changed.connect(lambda: hits3.append(1))
+        dn = PhotoViewer(lib, None, ids[0], ids[:3])
+        dn.win = win_n
+        dn.resize(1024, 600)
+        dn.show()
+        wait(300)
+
+        dn.pick_note_edit.setFocus()
+        wait(80)
+        dn.pick_note_edit.clear()
+        QTest.keyClicks(dn.pick_note_edit, "12345kpxu0")
+        wait(150)
+        row = lib.conn.execute(
+            "SELECT rating, pick FROM photos WHERE id=?",
+            (ids[0],)).fetchone()
+        check(dn.pick_note_edit.text() == "12345kpxu0"
+              and row["rating"] == 0 and row["pick"] == ""
+              and dn.index == 0,
+              f"备注输入框聚焦时单键 1~5/K/P/X/U/0 让位 "
+              f"(text={dn.pick_note_edit.text()!r}, rating={row['rating']}, "
+              f"pick={row['pick']!r})")
+
+        dn.pick_note_edit.clear()
+        QTest.keyClicks(dn.pick_note_edit, "noteA")
+        wait(80)
+        dn.next_btn.click()             # 未回车就切图(触发提交+重置)
+        wait(350)
+        r0 = lib.conn.execute(
+            "SELECT pick_note FROM photos WHERE id=?", (ids[0],)).fetchone()
+        r1 = lib.conn.execute(
+            "SELECT pick, pick_note FROM photos WHERE id=?",
+            (ids[1],)).fetchone()
+        check(dn.index == 1 and r0["pick_note"] == "noteA",
+              f"未回车就切图: 备注先提交到原照片 (note={r0['pick_note']!r})")
+        check(dn.pick_note_edit.text() == "" and r1["pick_note"] == "",
+              f"切图后输入框重置为下一张备注(空), 旧备注不串图 "
+              f"(edit={dn.pick_note_edit.text()!r}, note={r1['pick_note']!r})")
+        check(len(hits3) == 0, "切图提交备注同样延迟到关闭刷新")
+
+        dn._pick("keep")
+        r1 = lib.conn.execute(
+            "SELECT pick, pick_note FROM photos WHERE id=?",
+            (ids[1],)).fetchone()
+        check(r1["pick"] == "keep" and r1["pick_note"] == "",
+              f"下一张按 K 不带上上一张备注 "
+              f"(pick={r1['pick']!r}, note={r1['pick_note']!r})")
+
+        dn.pick_note_edit.clear()
+        QTest.keyClicks(dn.pick_note_edit, "keepNote")
+        wait(80)
+        dn._pick("")
+        r1 = lib.conn.execute(
+            "SELECT pick, pick_note FROM photos WHERE id=?",
+            (ids[1],)).fetchone()
+        check(r1["pick"] == "" and r1["pick_note"] == "keepNote",
+              f"清除保留(U)保留备注不清空 "
+              f"(pick={r1['pick']!r}, note={r1['pick_note']!r})")
+
+        dn.pick_note_edit.clear()
+        QTest.keyClicks(dn.pick_note_edit, "second")
+        wait(80)
+        dn.open_photo(ids[2], ids[:3])
+        wait(300)
+        r1 = lib.conn.execute(
+            "SELECT pick_note FROM photos WHERE id=?", (ids[1],)).fetchone()
+        check(r1["pick_note"] == "second"
+              and dn.index == 2 and dn.pick_note_edit.text() == "",
+              f"open_photo 切图前提交备注并重置输入框 "
+              f"(note={r1['pick_note']!r}, edit={dn.pick_note_edit.text()!r})")
+
+        dn.pick_note_edit.clear()
+        QTest.keyClicks(dn.pick_note_edit, "enterNote")
+        QTest.keyClick(dn.pick_note_edit, Qt.Key_Return)
+        wait(180)
+        r2 = lib.conn.execute(
+            "SELECT pick_note FROM photos WHERE id=?", (ids[2],)).fetchone()
+        check(r2["pick_note"] == "enterNote",
+              f"回车保存备注仍生效 (note={r2['pick_note']!r})")
+        check(len(hits3) == 0, "会话内所有改动均未提前刷新主窗口")
+        dn.close()
+        wait(200)
+        check(len(hits3) == 1,
+              f"关闭时统一刷新主窗口 (library_changed={len(hits3)})")
+    finally:
+        for pid, (rt, pk, nt) in snap11.items():
+            lib.conn.execute(
+                "UPDATE photos SET rating=?, pick=?, pick_note=? WHERE id=?",
+                (rt, pk, nt, pid))
+        lib.conn.commit()
 
     print()
     print("FAILED" if FAILED["v"] else "ALL PASS")

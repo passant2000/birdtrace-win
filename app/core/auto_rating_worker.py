@@ -13,8 +13,11 @@
   auto_rating 保持 NULL、auto_reason=incomplete_metrics, 指标补齐后可重算;
 · 批内定星: `assign_ratings` 纯函数; 正式评分须指标完整; 批次内只要有指标
   不完整的候选(或停止未处理完), 池内评分暂不冻结(auto_reason=batch_incomplete),
-  重试时按完整候选集合统一计算, 配额不因重试子集变化; 终局硬门槛(无鸟/低置信/
-  角度/锐度/美学淘汰)可独立写入; 已有 auto_rating 的旧照片不重算(快照不可变);
+  重试时按完整候选集合统一计算, 配额不因重试子集变化; 终局硬门槛(无鸟/
+  角度/锐度/美学淘汰)可独立写入; 低置信(物种未确认)不早退——照常计算并落库
+  技术指标, 结果标记为未评估(auto_rating=NULL, auto_reason=low_confidence),
+  不进入排序池/不占配额/不阻塞批次; 人工确认物种后按指标重评;
+  已有 auto_rating 的旧照片不重算(快照不可变);
 · 结果完整回传: status=complete/partial/incomplete/model_unavailable/failed/
   empty 与 missing_model/missing_aesthetic/model_error/aesthetic_error 等字段,
   供导入小结区分完整成功/部分成功/未完成/模型不可用/失败。
@@ -34,7 +37,8 @@ from PySide6.QtCore import QThread, Signal
 from ..db import Library
 from .auto_rating import (
     MIN_CONFIDENCE, PhotoMetricsV2, STATE_DETECTION_FAILED,
-    STATE_VISIBLE, REASON_NO_BIRD, REASON_DETECTION_FAILED,
+    STATE_VISIBLE, REASON_LOW_CONFIDENCE, REASON_NO_BIRD,
+    REASON_DETECTION_FAILED,
     REASON_INCOMPLETE_METRICS, REASON_BATCH_INCOMPLETE,
     REASON_NOT_RECOGNIZED, REASON_RECOGNITION_FAILED,
     REASON_RESULT_INCOMPLETE, assign_ratings, classify_keypoint_state,
@@ -290,14 +294,16 @@ def detect_keypoints(detector, crop_rgb, timeout_s: float = KEYPOINT_TIMEOUT_S,
 
 def _failed_row(pid: int, filename: str, species, conf: float,
                 crop_aesthetic=None, *, reason=None, state=None,
-                needs_metrics: bool = True, cancelled: bool = False) -> dict:
+                needs_metrics: bool = True, cancelled: bool = False,
+                species_confirmed: bool = False) -> dict:
     reason = reason or REASON_DETECTION_FAILED
     return {
         "photo_id": pid,
         "metrics": PhotoMetricsV2(
             key=pid, filename=filename, detected=True, confidence=conf,
             species=species, detection_ok=False, topiq=crop_aesthetic,
-            keypoint_state=STATE_DETECTION_FAILED),
+            keypoint_state=STATE_DETECTION_FAILED,
+            species_confirmed=species_confirmed),
         "eye_vis": None, "beak_vis": None, "head_sharpness": None,
         "crop_aesthetic": crop_aesthetic,
         "state": state or STATE_DETECTION_FAILED,
@@ -328,21 +334,31 @@ def _score_crop(scorer, crop):
 
 
 def _row_needs_image(row: dict) -> bool:
+    """是否需要（或应尽量）跑图像分析采集技术指标。
+
+    低置信不再跳过图像分析: 技术指标不依赖物种确认, 能算的先算并落库
+    (auto_rating 仍按低置信/已确认物种决定是否进入评分池)。confidence
+    缺失按低置信处理; 非数值/NaN/Inf 由 compute_row_metrics 判指标不完整,
+    不跑图像。"""
     if not row.get("species_code"):
         return False
     conf_raw = row.get("confidence")
+    if conf_raw is None:
+        return True
     try:
-        conf = float(conf_raw) if conf_raw is not None else 0.0
+        conf = float(conf_raw)
     except (TypeError, ValueError):
-        conf = 0.0
-    return conf >= MIN_CONFIDENCE
+        # compute_row_metrics 对非数值置信度按 0.0(低置信)继续采集指标
+        return True
+    return math.isfinite(conf)
 
 
 def _reuse_row_metrics(row: dict):
     """已有四项齐全有效指标时直接复用(不读图不跑模型), 返回与
     compute_row_metrics 同结构的输出; 不满足复用条件返回 None(走正常推理)。
 
-    复用条件: 有 rank=1 生效鸟种、置信度有效且≥硬门槛、四项指标齐全有效。
+    复用条件: 有 rank=1 生效鸟种、置信度有效、四项指标齐全有效。
+    低置信照片的指标同样复用(仍由 gate_photo 判为未评估, 除非物种已确认);
     复用与重算走同一套 gate_photo/assign_ratings 判定, 不加新评分逻辑。
     """
     species = row.get("species_code")
@@ -353,7 +369,7 @@ def _reuse_row_metrics(row: dict):
         conf = float(conf_raw) if conf_raw is not None else 0.0
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(conf) or conf < MIN_CONFIDENCE:
+    if not math.isfinite(conf):
         return None
     if not metrics_complete(row.get("eye_vis"), row.get("beak_vis"),
                             row.get("head_sharpness"),
@@ -371,7 +387,8 @@ def _reuse_row_metrics(row: dict):
         key=pid, filename=filename, detected=True, confidence=conf,
         norm_sharpness=hs, topiq=ca, best_eye=ev, beak_vis=bv,
         burst_id=(row.get("group_id") or None), species=species,
-        detection_ok=True, keypoint_state=state)
+        detection_ok=True, keypoint_state=state,
+        species_confirmed=bool(row.get("confirmed_code")))
     return {
         "photo_id": pid, "metrics": metrics,
         "eye_vis": ev, "beak_vis": bv, "head_sharpness": hs,
@@ -471,20 +488,9 @@ def compute_row_metrics(row: dict, detector, scorer,
             "incomplete": True, "cancelled": False,
         }
 
-    # 低置信度硬门槛不需要图像分析
-    if conf_raw is None or conf < MIN_CONFIDENCE:
-        metrics = PhotoMetricsV2(
-            key=pid, filename=filename, detected=True, confidence=conf,
-            species=species, detection_ok=True,
-            keypoint_state=STATE_VISIBLE)
-        return {
-            "photo_id": pid, "metrics": metrics,
-            "eye_vis": None, "beak_vis": None, "head_sharpness": None,
-            "crop_aesthetic": None, "state": STATE_VISIBLE,
-            "reason": "",
-            "needs_metrics": False, "incomplete": False,
-            "cancelled": False,
-        }
+    # 低置信不再早退: 技术指标不依赖物种确认, 照常跑图像分析并落库;
+    # 结果由 gate_photo/批收尾标为未评估(NULL/low_confidence), 不进入评分池。
+    species_confirmed = bool(row.get("confirmed_code"))
 
     def _cos():
         if stop_cb is None:
@@ -494,37 +500,37 @@ def compute_row_metrics(row: dict, detector, scorer,
         except Exception:
             return False
 
+    def _fail(reason=None, crop_aesthetic=None, cancelled=False):
+        return _failed_row(pid, filename, species, conf, crop_aesthetic,
+                           reason=reason, cancelled=cancelled,
+                           species_confirmed=species_confirmed)
+
     box = parse_box(row.get("box_json"))
     if box is None:
-        return _failed_row(pid, filename, species, conf)
+        return _fail()
     try:
         from ..exif import load_rgb
         img = load_rgb(path)
     except Exception:
-        return _failed_row(pid, filename, species, conf)
+        return _fail()
     try:
         crop = bird_crop(img, box)
     except Exception:
-        return _failed_row(pid, filename, species, conf)
+        return _fail()
 
     if _cos():
-        return _failed_row(pid, filename, species, conf,
-                           reason=REASON_BATCH_INCOMPLETE,
-                           cancelled=True)
+        return _fail(reason=REASON_BATCH_INCOMPLETE, cancelled=True)
 
     state, kp = detect_keypoints(detector, crop, timeout_s=timeout_s,
                                  stop_cb=stop_cb)
     if _cos():
-        return _failed_row(pid, filename, species, conf,
-                           reason=REASON_BATCH_INCOMPLETE,
-                           cancelled=True)
+        return _fail(reason=REASON_BATCH_INCOMPLETE, cancelled=True)
 
     # 鸟裁剪区 TOPIQ 独立于关键点三态(模型在就尽量算; 失败保持 NULL)
     crop_aest = _score_crop(scorer, crop)
 
     if state == STATE_DETECTION_FAILED or kp is None:
-        return _failed_row(pid, filename, species, conf,
-                           crop_aesthetic=crop_aest)
+        return _fail(crop_aesthetic=crop_aest)
 
     lv = float(kp["left_eye_vis"])
     rv = float(kp["right_eye_vis"])
@@ -537,17 +543,15 @@ def compute_row_metrics(row: dict, detector, scorer,
     except Exception:
         raw_hs = None
     if raw_hs is None:
-        return _failed_row(pid, filename, species, conf,
-                           crop_aesthetic=crop_aest,
-                           reason=REASON_INCOMPLETE_METRICS)
+        return _fail(crop_aesthetic=crop_aest,
+                     reason=REASON_INCOMPLETE_METRICS)
     try:
         raw_hs = float(raw_hs)
     except (TypeError, ValueError):
         raw_hs = float("nan")
     if not math.isfinite(raw_hs) or raw_hs < 0:
-        return _failed_row(pid, filename, species, conf,
-                           crop_aesthetic=crop_aest,
-                           reason=REASON_INCOMPLETE_METRICS)
+        return _fail(crop_aesthetic=crop_aest,
+                     reason=REASON_INCOMPLETE_METRICS)
     try:
         iso_factor = iso_sharpness_factor(row.get("iso"))
     except Exception:
@@ -564,7 +568,8 @@ def compute_row_metrics(row: dict, detector, scorer,
         key=pid, filename=filename, detected=True, confidence=conf,
         norm_sharpness=head_sharpness, topiq=crop_aest, best_eye=best_eye,
         beak_vis=bv, burst_id=burst_id, species=species,
-        detection_ok=True, keypoint_state=state)
+        detection_ok=True, keypoint_state=state,
+        species_confirmed=species_confirmed)
     if crop_aest is None:
         # 指标不完整: 保留已算出的部分指标, 但不写正式评分; 指标补齐可重算
         return {
@@ -633,6 +638,7 @@ def _make_scorer(assets_dir: Path):
 def _base_result(batch_id: int) -> dict:
     return {
         "batch_id": int(batch_id), "done": 0, "ok": 0, "failed": 0,
+        "unevaluated": 0,
         "detection_failed": 0, "incomplete_metrics": 0,
         "not_recognized": 0, "recognition_failed": 0,
         "result_incomplete": 0, "deferred": 0,
@@ -862,7 +868,8 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
     out["reused_metrics"] = sum(1 for o in outputs
                                 if o.get("reused_metrics"))
 
-    # ---- 逐行分类: pending(未完成) / terminal(独立硬门槛终局) / pool(待定星) ----
+    # ---- 逐行分类: pending(未完成) / unevaluated(低置信未评估) /
+    #      terminal(独立硬门槛终局) / pool(待定星) ----
     classified: list[tuple[dict, str, object]] = []
     for o in outputs:
         metrics = o.get("metrics")
@@ -870,6 +877,19 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
         if o.get("cancelled"):
             classified.append((o, "pending", REASON_BATCH_INCOMPLETE))
             continue
+        # 低置信(物种未确认) = 未评估终局: 不进入排序池/不占配额/不阻塞批次;
+        # 技术指标照常落库(_write_result 写 o 的指标), 原因保留 low_confidence.
+        if (metrics is not None and metrics.detected
+                and metrics.species
+                and not metrics.species_confirmed
+                and o.get("state") != "incomplete_metrics"):
+            try:
+                _conf = float(metrics.confidence)
+            except (TypeError, ValueError):
+                _conf = float("nan")
+            if math.isfinite(_conf) and _conf < MIN_CONFIDENCE:
+                classified.append((o, "unevaluated", None))
+                continue
         if o.get("incomplete") or reason in (
                 REASON_NOT_RECOGNIZED, REASON_RECOGNITION_FAILED,
                 REASON_RESULT_INCOMPLETE, REASON_INCOMPLETE_METRICS,
@@ -939,6 +959,12 @@ def run_auto_rating_batch(lib: Library, batch_id: int, assets_dir,
                 elif payload == REASON_RESULT_INCOMPLETE:
                     out["result_incomplete"] += 1
                 # batch_incomplete 等其它 pending 计入 failed 不细分
+            elif kind == "unevaluated":
+                # 低置信未评估: auto_rating 保持 NULL, 技术指标照常落库
+                _write_result(lib, o, None, REASON_LOW_CONFIDENCE,
+                              commit=commit_now)
+                out["ok"] += 1
+                out["unevaluated"] += 1
             elif kind == "terminal":
                 res = payload
                 _write_result(lib, o, int(res.rating), res.reason_key,
@@ -1043,6 +1069,123 @@ class AutoRatingWorker(QThread):
             pass
 
 
+# ---------------------------------------------------------------- 确认物种后补齐指标/重评
+def ensure_photo_metrics(lib: Library, photo_ids, assets_dir,
+                         *, detector=_UNSET, scorer=_UNSET,
+                         timeout_s: float = KEYPOINT_TIMEOUT_S) -> dict:
+    """为指定照片补齐缺失的自动评星技术指标(只写四项指标列)。
+
+    复用已落库的齐全有效指标(不读图不跑模型); 仅对缺失/失效指标的照片
+    跑图像分析, 结果合并写回指标列(不改 auto_rating/auto_reason/rating/
+    pick/group_id)。box 缺失/原图不可读的照片跳过(不加载模型)。
+    返回 {requested, reused, computed, updated, skipped, ids}。
+    """
+    ids: list[int] = []
+    for raw in photo_ids or []:
+        try:
+            pid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if pid not in ids:
+            ids.append(pid)
+    out = {"requested": len(ids), "reused": 0, "computed": 0,
+           "updated": 0, "skipped": 0, "ids": []}
+    if not ids:
+        return out
+    try:
+        rows = lib.auto_rating_rows_by_ids(ids)
+    except Exception:
+        rows = []
+    by_id = {int(r["id"]): r for r in rows}
+    work: list[dict] = []
+    for pid in ids:
+        r = by_id.get(pid)
+        if r is None or int(r.get("is_video") or 0) \
+                or not r.get("species_code"):
+            out["skipped"] += 1
+            continue
+        if metrics_complete(r.get("eye_vis"), r.get("beak_vis"),
+                            r.get("head_sharpness"),
+                            r.get("crop_aesthetic")):
+            out["reused"] += 1
+            continue
+        conf_raw = r.get("confidence")
+        if conf_raw is not None:
+            try:
+                if not math.isfinite(float(conf_raw)):
+                    out["skipped"] += 1
+                    continue
+            except (TypeError, ValueError):
+                out["skipped"] += 1
+                continue
+        if parse_box(r.get("box_json")) is None:
+            out["skipped"] += 1
+            continue
+        try:
+            if not Path(str(r.get("path") or "")).is_file():
+                out["skipped"] += 1
+                continue
+        except Exception:
+            out["skipped"] += 1
+            continue
+        work.append(r)
+    if not work:
+        return out
+
+    if detector is _UNSET:
+        detector, _det_info = _make_detector(Path(assets_dir))
+    if scorer is _UNSET:
+        scorer, _sc_info = _make_scorer(Path(assets_dir))
+    for r in work:
+        try:
+            o = compute_row_metrics(r, detector, scorer, timeout_s=timeout_s)
+        except Exception:
+            out["skipped"] += 1
+            continue
+        vals = {
+            "eye_vis": o.get("eye_vis"),
+            "beak_vis": o.get("beak_vis"),
+            "head_sharpness": o.get("head_sharpness"),
+            "crop_aesthetic": o.get("crop_aesthetic"),
+        }
+        if all(v is None for v in vals.values()):
+            out["skipped"] += 1
+            continue
+        # 保留此前已有、本次未算出的部分指标(不把已有值覆盖回 NULL)
+        for key in vals:
+            if vals[key] is None:
+                vals[key] = r.get(key)
+        try:
+            lib.set_auto_rating_metrics(
+                int(o["photo_id"]), eye_vis=vals["eye_vis"],
+                beak_vis=vals["beak_vis"],
+                head_sharpness=vals["head_sharpness"],
+                crop_aesthetic=vals["crop_aesthetic"])
+        except Exception:
+            out["skipped"] += 1
+            continue
+        out["computed"] += 1
+        out["updated"] += 1
+        out["ids"].append(int(o["photo_id"]))
+    return out
+
+
+def rerate_after_confirmation(lib: Library, photo_id: int, assets_dir=None,
+                              *, detector=_UNSET, scorer=_UNSET,
+                              timeout_s: float = KEYPOINT_TIMEOUT_S) -> dict:
+    """物种确认后: 补齐确认照片缺失指标(仅缺失时跑图像分析), 再按
+    「相关物种池 + 连拍组」完整闭包重算建议星(只写 auto_rating/auto_reason,
+    不碰人工 rating/pick)。返回 {"metrics": ..., "rerate": ...}。"""
+    if assets_dir is None:
+        from ..paths import assets_dir as _default_assets
+        assets_dir = _default_assets()
+    metrics_res = ensure_photo_metrics(
+        lib, [int(photo_id)], assets_dir, detector=detector, scorer=scorer,
+        timeout_s=timeout_s)
+    rerate_res = lib.rerate_auto_rating([int(photo_id)])
+    return {"metrics": metrics_res, "rerate": rerate_res}
+
+
 # ---------------------------------------------------------------- 历史建议星补算
 def _empty_backfill_result() -> dict:
     return {
@@ -1100,8 +1243,8 @@ def run_auto_rating_backfill(lib: Library, assets_dir, *,
     · 只写 auto_rating/auto_reason + 四项指标, 绝不写 rating/pick;
     · 五类统计只统计本次调用实际处理的照片, 不混入历史累计:
         processed       本次处理数(实际进入处理流程的照片数)
-        metrics_ok      指标补算成功数(处理后四项指标齐全有效; 明确无鸟/低置信
-                        等无需图像指标即完成终局的也计为完成)
+        metrics_ok      指标补算成功数(处理后四项指标齐全有效; 明确无鸟等
+                        无需图像指标即完成终局的也计为完成; 低置信照算指标)
         metrics_missing 缺失/失效指标数(因缺图/模型失败/识别未完成等未完成)
         rating_changed  自动星级变化数(最终建议星与原建议星不同)
         manual_preserved 人工评分保留数(已有 rating 且未被覆盖)
@@ -1299,7 +1442,7 @@ def run_auto_rating_backfill(lib: Library, assets_dir, *,
                 else:
                     extra["metrics_computed"] += 1
             elif post.get("auto_rating") is not None:
-                # 明确无鸟/低置信等终局结果无需图像指标即完成 → 计为成功
+                # 明确无鸟等终局结果无需图像指标即完成 → 计为成功
                 stats["metrics_ok"] += 1
                 extra["terminal_no_metrics"] += 1
             else:

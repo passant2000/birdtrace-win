@@ -229,14 +229,20 @@ class PhotoViewer(QDialog):
         self.setModal(False)
         self.setWindowModality(Qt.NonModal)
         self.resize(1200, 780)
+        self._dirty = False   # P1-4: 打开期间的改动延迟到关闭时一次刷新主窗口
         self._build_ui()
-        QShortcut(QKeySequence(Qt.Key_Left), self, self._prev)
-        QShortcut(QKeySequence(Qt.Key_Right), self, self._next)
+        QShortcut(QKeySequence(Qt.Key_Left), self,
+                  self._single_key(self._prev))
+        QShortcut(QKeySequence(Qt.Key_Right), self,
+                  self._single_key(self._next))
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.reject)
         self.rejected.connect(self._video_stop)   # ⑬关闭即停播
-        QShortcut(QKeySequence("+"), self, lambda: self.view._zoom_by(1.25))
-        QShortcut(QKeySequence("-"), self, lambda: self.view._zoom_by(1 / 1.25))
-        # 选片快捷键(1.0冲刺①+⑨): 模态对话框内, 与缩放+/-不冲突
+        QShortcut(QKeySequence("+"), self,
+                  self._single_key(lambda: self.view._zoom_by(1.25)))
+        QShortcut(QKeySequence("-"), self,
+                  self._single_key(lambda: self.view._zoom_by(1 / 1.25)))
+        # 选片快捷键(1.0冲刺①+⑨): 模态对话框内, 与缩放+/-不冲突;
+        # P1-5: 备注输入框获得焦点时让位给输入(数字/字母是文字不是命令)
         for k, fn in [("1", lambda: self._rate(1)), ("2", lambda: self._rate(2)),
                       ("3", lambda: self._rate(3)), ("4", lambda: self._rate(4)),
                       ("5", lambda: self._rate(5)), ("0", lambda: self._rate(0)),
@@ -244,11 +250,17 @@ class PhotoViewer(QDialog):
                       ("p", lambda: self._pick("pending")),
                       ("x", lambda: self._pick("reject")),
                       ("u", lambda: self._pick(""))]:
-            QShortcut(QKeySequence(k), self, fn)
+            QShortcut(QKeySequence(k), self, self._single_key(fn))
+        # 兜底: 任何走 accept()/done()/reject() 的关闭路径都冲刷一次改动
+        self.finished.connect(lambda _r=0: self._flush_changes())
         self._load()
 
     def open_photo(self, photo_id: int, ids: list[int]):
         """复用同一查看器实例切换当前照片/导航列表（独立非模态窗口）。"""
+        # P1-5: 切图前提交当前照片的未回车备注; 无论成败都清掉待提交标记,
+        # 旧备注绝不带到下一张
+        self._commit_pending_note()
+        self._note_pid = None
         self.ids = list(ids or [])
         self.index = self.ids.index(photo_id) if photo_id in self.ids else 0
         self._load()
@@ -266,74 +278,75 @@ class PhotoViewer(QDialog):
         # 左: 大图(可缩放) / 视频播放(⑬视频归档) 堆叠切换
         from PySide6.QtWidgets import QStackedLayout
         left = QWidget()
-        self._left_stack = QStackedLayout(left)
-        split.addWidget(left)
+        left_lay = QVBoxLayout(left)
+        left_lay.setContentsMargins(0, 0, 0, 0)
+        left_lay.setSpacing(6)
+        stage = QWidget()
+        stage_lay = QHBoxLayout(stage)
+        stage_lay.setContentsMargins(0, 0, 0, 0)
+        stage_lay.setSpacing(6)
         self.view = ZoomableView()
         # R11: 大图最小 400×240, 窗口可缩到 1024×600 逻辑尺寸
         self.view.setMinimumSize(400, 240)
-        self._left_stack.addWidget(self.view)
         self._video_box = self._build_video_player()
+        stack_host = QWidget()
+        self._left_stack = QStackedLayout(stack_host)
+        self._left_stack.addWidget(self.view)
         self._left_stack.addWidget(self._video_box)
+        # P1-2: 纯鼠标翻页入口——大图两侧「‹ ›」(复用 _prev/_next, 首/尾禁用)
+        self.prev_btn = QPushButton("‹")
+        self.next_btn = QPushButton("›")
+        for b, tip, fn in [
+            (self.prev_btn, t("上一张 (←)", "Previous (←)"), self._prev),
+            (self.next_btn, t("下一张 (→)", "Next (→)"), self._next),
+        ]:
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setFixedSize(34, 72)
+            b.setAutoDefault(False)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setStyleSheet(
+                f"QPushButton{{font-size:24px;font-weight:600;"
+                f"color:{theme.LABEL_2};background:{theme.CARD};"
+                f"border:1px solid {theme.SEP};border-radius:14px;padding:0;}}"
+                f"QPushButton:hover{{background:{theme.HOVER};}}"
+                f"QPushButton:pressed{{background:{theme.PRESSED};}}"
+                f"QPushButton:disabled{{color:{theme.DISABLED_TEXT};"
+                f"background:{theme.CARD};border-color:{theme.SEP};}}")
+            b.clicked.connect(fn)
+        stage_lay.addWidget(self.prev_btn, 0, Qt.AlignVCenter)
+        stage_lay.addWidget(stack_host, 1)
+        stage_lay.addWidget(self.next_btn, 0, Qt.AlignVCenter)
+        left_lay.addWidget(stage, 1)
+        # 「第 i / N」页码(与 navi 提示同口径; 鼠标/键盘翻页都同步更新)
+        self.page_lab = QLabel("")
+        self.page_lab.setObjectName("Hint")
+        self.page_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        left_lay.addWidget(self.page_lab)
+        split.addWidget(left)
 
         # 右: 信息面板(宽随内容自适应: 340下英文2×2动作钮两端裁切
         # "reate share car"/"nove from BirdTrac", 0.8.6英文适配实测;
         # 用按钮行sizeHint推导, 语言/DPI变了自动跟)
-        # R11: 右栏 = 上部可滚动信息区 + 底部固定动作区(两行动作始终可见)
+        # P1-3: 右栏三层 = 判断区(固定置顶) + 信息区(可滚动) + 底部固定动作区
+        # 小窗/多鸟时星级、建议星、保留、备注仍在首屏, 不被识别结果顶出
         panel = QWidget()
         panel_lay = QVBoxLayout(panel)
         panel_lay.setContentsMargins(4, 4, 4, 4)
         panel_lay.setSpacing(10)
-        self.info_scroll = QScrollArea()
-        self.info_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.info_scroll.setWidgetResizable(True)
-        self.info_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.info_scroll.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        # 键盘翻图(←→)由查看器 QShortcut 接管; 滚动区自身不抢焦点(备注框除外)
-        self.info_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.info_scroll.viewport().setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        info_host = QWidget()
-        info_host.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        pl = QVBoxLayout(info_host)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(10)
-        self.info_scroll.setWidget(info_host)
-        panel_lay.addWidget(self.info_scroll, 1)
-        self.info_host = info_host
 
-        self.navi = QLabel("")
-        self.navi.setObjectName("Hint")
-        self.navi.setText(t("1 / 1  ·  ← → 切换\n滚轮缩放 · 拖动平移 · 双击复位",
-                            "1 / 1  ·  ← → to switch\nWheel zoom · drag to pan · "
-                            "double-click to reset"))
-        pl.addWidget(self.navi)
-
-        self.info = QLabel("")
-        self.info.setWordWrap(True)
-        self.info.setTextFormat(Qt.RichText)
-        self.info.setStyleSheet(f"background:transparent;font-size:13px;color:{theme.LABEL_2};")
-        self.info.setOpenExternalLinks(False)
-        self.info.linkActivated.connect(self._path_clicked)
-        pl.addWidget(self.info)
-
-        # C6: 单张星级写回文件失败时的可见状态（库内星级已保存，不回滚）
-        self.wb_lab = QLabel("")
-        self.wb_lab.setWordWrap(True)
-        self.wb_lab.setVisible(False)
-        self.wb_lab.setStyleSheet(
-            f"background:transparent;font-size:12px;color:{theme.ORANGE};")
-        pl.addWidget(self.wb_lab)
-
-        pl.addWidget(QLabel(t("识别结果", "Identification results")))
-        self.records_box = QVBoxLayout()
-        self.records_box.setSpacing(8)
-        pl.addLayout(self.records_box)
+        # ---- 判断区(固定, 不在滚动区内) ----
+        judgment_box = QWidget()
+        judgment_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        jl = QVBoxLayout(judgment_box)
+        jl.setContentsMargins(0, 0, 0, 0)
+        jl.setSpacing(8)
+        self.judgment_box = judgment_box
 
         # 选片块(1.0冲刺①+⑨): 星级/三态/备注——人工值与AI美学互不干扰;
         # 快捷键 1~5打星 0清星 K保留 P待定 X拒绝 U清除
         # R4-f/C-19/K11: 分组标题 12px LABEL_2; 三条轴分开呈现
-        pl.addWidget(self._group_title(t("星级 · 你的喜好",
+        jl.addWidget(self._group_title(t("星级 · 你的喜好",
                                          "Stars · your taste")))
         star_row = QHBoxLayout()
         star_row.setSpacing(4)
@@ -342,7 +355,7 @@ class PhotoViewer(QDialog):
             self, self._rate)
         star_row.addWidget(self._star_bar_w)
         star_row.addStretch(1)
-        pl.addLayout(star_row)
+        jl.addLayout(star_row)
 
         # 自动评星建议星(SuperPicky V2, D8): 单独一行放星级下面, 避免与
         # 5 颗星挤一行导致右栏超宽「采纳建议」文字被裁; 建议星灰色显示,
@@ -371,10 +384,10 @@ class PhotoViewer(QDialog):
         self._sync_adopt_slot()
         auto_row.addWidget(self.adopt_slot)
         auto_row.addStretch(1)
-        pl.addLayout(auto_row)
+        jl.addLayout(auto_row)
 
         # R4-f/C-20/K11: 保留状态分组标题(三态轴)
-        pl.addWidget(self._group_title(t("保留状态 · 长期去留",
+        jl.addWidget(self._group_title(t("保留状态 · 长期去留",
                                          "Pick status · long-term")))
         pick_row = QHBoxLayout()
         pick_row.setSpacing(4)
@@ -391,7 +404,7 @@ class PhotoViewer(QDialog):
             self.pick_btns[k] = b
             pick_row.addWidget(b)
         pick_row.addStretch(1)
-        pl.addLayout(pick_row)
+        jl.addLayout(pick_row)
 
         from PySide6.QtWidgets import QLineEdit
         self.pick_note_edit = QLineEdit()
@@ -400,8 +413,57 @@ class PhotoViewer(QDialog):
             "Note (stored in BirdTrace only; Enter to save)"))
         self.pick_note_edit.textEdited.connect(self._note_started)
         self.pick_note_edit.editingFinished.connect(self._note_commit)
-        pl.addWidget(self.pick_note_edit)
+        jl.addWidget(self.pick_note_edit)
         self._note_pid = None
+        panel_lay.addWidget(judgment_box)
+
+        # ---- 信息区(可滚动: 识别结果 + 元数据 + 标签/作品集 + 版权 + 连拍组) ----
+        self.info_scroll = QScrollArea()
+        self.info_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.info_scroll.setWidgetResizable(True)
+        self.info_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.info_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # 键盘翻图(←→)由查看器 QShortcut 接管; 滚动区自身不抢焦点(备注框除外)
+        self.info_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.info_scroll.viewport().setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        info_host = QWidget()
+        info_host.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        pl = QVBoxLayout(info_host)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(10)
+        self.info_scroll.setWidget(info_host)
+        panel_lay.addWidget(self.info_scroll, 1)
+        self.info_host = info_host
+
+        self.navi = QLabel("")
+        self.navi.setObjectName("Hint")
+        self.navi.setText(t("1 / 1  ·  ← → 切换\n滚轮缩放 · 拖动平移 · 双击复位",
+                            "1 / 1  ·  ← → to switch\nWheel zoom · drag to pan · "
+                            "double-click to reset"))
+        pl.addWidget(self.navi)
+
+        pl.addWidget(QLabel(t("识别结果", "Identification results")))
+        self.records_box = QVBoxLayout()
+        self.records_box.setSpacing(8)
+        pl.addLayout(self.records_box)
+
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setTextFormat(Qt.RichText)
+        self.info.setStyleSheet(f"background:transparent;font-size:13px;color:{theme.LABEL_2};")
+        self.info.setOpenExternalLinks(False)
+        self.info.linkActivated.connect(self._path_clicked)
+        pl.addWidget(self.info)
+
+        # C6: 单张星级写回文件失败时的可见状态（库内星级已保存，不回滚）
+        self.wb_lab = QLabel("")
+        self.wb_lab.setWordWrap(True)
+        self.wb_lab.setVisible(False)
+        self.wb_lab.setStyleSheet(
+            f"background:transparent;font-size:12px;color:{theme.ORANGE};")
+        pl.addWidget(self.wb_lab)
 
         # 标签/作品集(1.0冲刺⑭⑮): 一行展示+编辑入口(勾选式编辑器)
         tag_row = QHBoxLayout()
@@ -541,9 +603,10 @@ class PhotoViewer(QDialog):
 
         split.addWidget(panel)
         split.setStretchFactor(0, 1)
-        # 面板宽=内容自适应(0.8.6): 信息区/底部动作区 sizeHint 推导, 夹[320,460]
+        # 面板宽=内容自适应(0.8.6): 判断区/信息区/底部动作区 sizeHint 推导, 夹[320,460]
         from ..theme.widgets import panel_width_of
-        panel_w = max(panel_width_of(info_host, 320, 460, pad=16),
+        panel_w = max(panel_width_of(judgment_box, 320, 460, pad=16),
+                      panel_width_of(info_host, 320, 460, pad=16),
                       panel_width_of(self.actions_box, 320, 460, pad=16))
         panel.setFixedWidth(panel_w)
 
@@ -574,6 +637,58 @@ class PhotoViewer(QDialog):
         if et in (QEvent.Type.LanguageChange, QEvent.Type.FontChange) \
                 or (dpr_ev is not None and et == dpr_ev):
             self._sync_adopt_slot()
+
+    # ---------- 快捷键让位 / 关闭刷新(P1-4/P1-5) ----------
+    @staticmethod
+    def _is_text_input(w) -> bool:
+        """与 review_page._is_text_input 同口径: 文本输入/可编辑下拉获得
+        焦点时, 数字/字母/方向键是输入动作, 单键命令让位。"""
+        from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QLineEdit,
+                                       QPlainTextEdit, QTextEdit)
+        return isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit,
+                              QAbstractSpinBox, QComboBox))
+
+    def _hotkey_allowed(self) -> bool:
+        from PySide6.QtWidgets import QApplication
+        fw = QApplication.focusWidget()
+        if fw is None:
+            return True
+        if fw is not self and not self.isAncestorOf(fw):
+            return True
+        return not self._is_text_input(fw)
+
+    def _single_key(self, fn):
+        """P1-5: 包一层焦点判断, 输入框聚焦时不触发单键命令。"""
+        def _run():
+            if self._hotkey_allowed():
+                fn()
+        return _run
+
+    def _mark_dirty(self):
+        """P1-4: 记录查看器内有改动, 关闭时统一通知主窗口一次。"""
+        self._dirty = True
+
+    def _flush_changes(self) -> bool:
+        """P1-4: 打开期间 K/P/X/打星/备注只标记脏; 关闭时一次发
+        library_changed, 让时间线角标/筛选与当前页刷新(不再逐次整页刷新)。"""
+        if not getattr(self, "_dirty", False):
+            return False
+        self._dirty = False
+        win = self.win
+        if win is not None and hasattr(win, "library_changed"):
+            try:
+                win.library_changed.emit()
+            except Exception:
+                pass
+        return True
+
+    def closeEvent(self, e):
+        self._flush_changes()
+        super().closeEvent(e)
+
+    def reject(self):
+        self._flush_changes()
+        super().reject()
 
     # ---------- ⑬视频播放 ----------
     def _build_video_player(self) -> QWidget:
@@ -638,7 +753,11 @@ class PhotoViewer(QDialog):
 
     # ---------- 数据 ----------
     def _load(self):
-        photo, recs = self.lib.photo_detail(self.ids[self.index])
+        cur_pid = self.ids[self.index]
+        # P1-5: 兜底——旧照片的未提交备注标记绝不能带到新照片
+        if getattr(self, "_note_pid", None) not in (None, cur_pid):
+            self._note_pid = None
+        photo, recs = self.lib.photo_detail(cur_pid)
         self.photo = photo
         self.recs = recs
         # 连拍组级操作行: 属于连拍组(≥2张)才显示(0.8.6)
@@ -688,11 +807,7 @@ class PhotoViewer(QDialog):
                     self.view.set_image("")
                     self.view.set_placeholder(
                         unreadable_image_text(photo["path"]))
-        self.navi.setText(
-            t(f"{self.index + 1} / {len(self.ids)}  ·  ← → 切换\n"
-              "滚轮缩放 · 拖动平移 · 双击复位",
-              f"{self.index + 1} / {len(self.ids)}  ·  ← → to switch\n"
-              "Wheel zoom · drag to pan · double-click to reset"))
+        self._sync_nav_ui()
         # 视频归档(⑬): 视频走播放页(内嵌QMediaPlayer, 不跳系统播放器),
         # 缩略图沿用抽帧缓存; 离线/缺失文案与照片一致
         is_vid = bool(photo.get("is_video")) and not missing
@@ -779,6 +894,19 @@ class PhotoViewer(QDialog):
         self._sync_pick_ui()
         self._sync_tags_lab()
 
+    def _sync_nav_ui(self):
+        """P1-2: 同步页码「第 i / N」、navi 提示与两侧翻页按钮可用状态。"""
+        n = len(self.ids)
+        i = self.index + 1 if n else 0
+        self.navi.setText(
+            t(f"{i} / {n}  ·  ← → 切换\n"
+              "滚轮缩放 · 拖动平移 · 双击复位",
+              f"{i} / {n}  ·  ← → to switch\n"
+              "Wheel zoom · drag to pan · double-click to reset"))
+        self.page_lab.setText(t(f"第 {i} / {n}", f"{i} / {n}"))
+        self.prev_btn.setEnabled(self.index > 0)
+        self.next_btn.setEnabled(self.index < n - 1)
+
     # ---------- 选片(1.0冲刺①+⑨) ----------
     def _rate(self, n: int):
         if not self.photo:
@@ -790,12 +918,16 @@ class PhotoViewer(QDialog):
         self.photo["rating"] = n
         self._sync_pick_ui()
         self._refresh_writeback_status()
+        # P1-4: 打星与保留统一语义——只标记脏, 关闭查看器时一次通知主窗口
+        self._mark_dirty()
 
     def _pick(self, pick: str):
         if not self.photo:
             return
         pid = self.ids[self.index]
-        note = self.pick_note_edit.text().strip() if pick else ""
+        # P1-5: 备注只取当前照片输入框(切图时已提交并重置, 不会串图);
+        # 「清除保留」也保留备注(显式传当前备注, 不再清空 pick_note)
+        note = self.pick_note_edit.text().strip()
         confirmed = set()
         if pick == "reject":
             from .last_usable import confirm_last_usable, show_blocked
@@ -822,44 +954,50 @@ class PhotoViewer(QDialog):
             self.lib.set_pick([pid], pick, note)
         self.photo["pick"] = pick
         self.photo["pick_note"] = note
+        self._note_pid = None
         self._sync_pick_ui()
-        # RC4 模块二 #1: 查看器修改人工决定后发变更通知(查重窗口重读 DB)
-        if self.win is not None and hasattr(self.win, "library_changed"):
-            try:
-                self.win.library_changed.emit()
-            except Exception:
-                pass
+        # P1-4: 不逐次刷新主窗口; 关闭查看器时由 _flush_changes 统一发一次
+        self._mark_dirty()
 
     def _note_started(self):
         # 用户真正敲字才记录目标照片; 程序化setText(textChanged)不触发,
         # 切图时不会把上一张的备注误写进下一张
         self._note_pid = self.ids[self.index]
 
-    def _note_commit(self):
+    def _commit_pending_note(self) -> bool:
+        """P1-5: 提交备注框里尚未回车的编辑(仅当前照片)。
+
+        切图前调用: 成功/无待提交 → True; 用户在「拒绝」保护确认里取消
+        或写库被阻止 → False(保留输入与待提交标记, 调用方据此不切图)。
+        提交后只标记脏, 关闭查看器时统一通知主窗口(P1-4)。"""
         pid = getattr(self, "_note_pid", None)
         if pid is None or not self.photo or pid != self.ids[self.index]:
-            return
-        self._note_pid = None
-        pick = self.photo.get("pick") or ""
+            self._note_pid = None
+            return True
         note = self.pick_note_edit.text().strip()
+        if note == (self.photo.get("pick_note") or ""):
+            self._note_pid = None
+            return True
+        pick = self.photo.get("pick") or ""
         if pick == "reject":
             from .last_usable import confirm_last_usable, show_blocked
             ok, confirmed = confirm_last_usable(self, self.lib, [pid])
             if not ok:
-                return
+                return False
             res = self.lib.set_pick_checked(
                 [pid], pick, confirmed_risks=confirmed, note=note)
             if not res.get("ok"):
                 show_blocked(self, res.get("blocked") or [])
-                return
+                return False
         else:
             self.lib.set_pick([pid], pick, note)
         self.photo["pick_note"] = note
-        if self.win is not None and hasattr(self.win, "library_changed"):
-            try:
-                self.win.library_changed.emit()
-            except Exception:
-                pass
+        self._note_pid = None
+        self._mark_dirty()
+        return True
+
+    def _note_commit(self):
+        self._commit_pending_note()
 
     def _refresh_writeback_status(self):
         """C6: 显示当前照片的文件星级写回失败状态（不撤销库内星级）。"""
@@ -905,7 +1043,11 @@ class PhotoViewer(QDialog):
             b.setChecked(bool(k) and k == pick)
             b.blockSignals(False)
             b.setStyleSheet(pick_button_style(PICK_ON.get(k)))
-        if getattr(self, "_note_pid", None) is None:
+        # P1-5: 仅当输入框正在编辑「当前照片」时保留未提交文字; 切图后
+        # (_note_pid != 当前 id)总是重置为当前照片备注, 旧备注不串图
+        cur_pid = self.ids[self.index]
+        if getattr(self, "_note_pid", None) != cur_pid:
+            self._note_pid = None
             self.pick_note_edit.blockSignals(True)
             self.pick_note_edit.setText(
                 (self.photo or {}).get("pick_note") or "")
@@ -935,6 +1077,11 @@ class PhotoViewer(QDialog):
             text = t("建议星：淘汰", "Suggested stars: reject")
         elif n_ar == -1:
             text = t("建议星：无鸟", "Suggested stars: no bird")
+        elif ar is None and reason == "low_confidence":
+            # P1-1 冻结基线: 低置信 = 未评估(待确认物种), 不是淘汰
+            text = t("建议星：待确认物种 · 暂未评分",
+                     "Suggested stars: pending species confirmation · "
+                     "not scored yet")
         elif ar is None and reason == "detection_failed":
             text = t("建议星：未评分", "Suggested stars: unscored")
         lab.setText(text)
@@ -976,11 +1123,8 @@ class PhotoViewer(QDialog):
         if n:
             self.photo["rating"] = int(state.get("auto_rating") or 0)
             self._sync_pick_ui()
-            if self.win is not None and hasattr(self.win, "library_changed"):
-                try:
-                    self.win.library_changed.emit()
-                except Exception:
-                    pass
+            # P1-4: 采纳建议星同属打星, 统一延迟到关闭时一次刷新
+            self._mark_dirty()
         else:
             # 选中→写入之间状态又变了: 重读并以库内为准刷新 UI
             st2 = self.lib.auto_rating_state(pid) or {}
@@ -1301,6 +1445,7 @@ class PhotoViewer(QDialog):
                 except Exception:
                     pass
             return
+        self._note_pid = None
         self.ids.pop(self.index)
         if self.index >= len(self.ids):
             self.index = max(0, len(self.ids) - 1)
@@ -1325,14 +1470,21 @@ class PhotoViewer(QDialog):
 
     # ---------- 导航 ----------
     def _prev(self):
-        if self.index > 0:
-            self.index -= 1
-            self._load()
+        if self.index <= 0:
+            return
+        # P1-5: 切图前提交未回车备注; 用户取消拒绝保护确认时不切图
+        if not self._commit_pending_note():
+            return
+        self.index -= 1
+        self._load()
 
     def _next(self):
-        if self.index < len(self.ids) - 1:
-            self.index += 1
-            self._load()
+        if self.index >= len(self.ids) - 1:
+            return
+        if not self._commit_pending_note():
+            return
+        self.index += 1
+        self._load()
 
 def open_photo_viewer(lib, win, photo_id: int, ids: list[int], *,
                       owner=None, on_closed=None, viewer_cls=None):

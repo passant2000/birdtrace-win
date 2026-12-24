@@ -8,7 +8,8 @@
 - Q = 0.65×pct(head_sharpness) + 0.35×pct(crop_aesthetic),
   pct(v) = bisect_left(批内排序池, v) / 池大小; 飞鸟/对焦/曝光加减分首版后置不加;
 - 硬门槛先于排序池(淘汰者不入池、不占配额分母):
-  无鸟→-1; 置信度<0.50→0; 眼<0.3 且 喙<0.3→1(angle_poor);
+  无鸟→-1; 置信度<0.50 且物种未确认→NULL(未评估, 待确认物种, 不是 0 淘汰;
+  已人工确认物种则不再因置信度判未评估); 眼<0.3 且 喙<0.3→1(angle_poor);
   head_sharpness<100→0; crop_aesthetic<3.5→0;
   crop_aesthetic 缺失(TopIQ 未算/失败/非法)不得伪装成正常评分或按 0 算
   百分位: 返回 rating=None/reason=incomplete_metrics(未评分、可重试),
@@ -190,6 +191,8 @@ class PhotoMetricsV2:
     species: Optional[str] = None    # 鸟种(生效记录 eff_code), None=未识别
     detection_ok: bool = True        # False=detection_failed(未评分, 可重试)
     keypoint_state: str = STATE_VISIBLE
+    species_confirmed: bool = False  # 人工已确认物种(confirmed_code 非空):
+    #                                  已确认后不再因置信度<门槛判未评估
     # 以下三项为后续版本预留(与 SuperPicky PhotoMetricsV2 字段对齐);
     # 首版后置: compute_q 不读取它们(不加分/不扣分)。
     is_flying: bool = False
@@ -208,7 +211,8 @@ class PhotoMetricsV2:
 
 @dataclass
 class RatingV2Result:
-    """V2 定星结果: rating=-1/0/1/2/3, None=未评分(detection_failed)。"""
+    """V2 定星结果: rating=-1/0/1/2/3, None=未评估/未评分
+    (detection_failed/low_confidence/incomplete_metrics)。"""
     rating: Optional[int]
     q_score: Optional[float] = None
     reason_key: str = ""
@@ -251,9 +255,11 @@ def gate_photo(photo: PhotoMetricsV2,
     conf = _num(photo.confidence)
     if conf is None:
         return RatingV2Result(None, reason_key=REASON_INCOMPLETE_METRICS)
-    if conf < min_confidence:
+    # 冻结基线: 低置信(物种未确认) = 未评估(auto_rating=NULL), 不是 0 淘汰;
+    # 人工确认物种后不再因置信度被拦下, 按技术指标正常参与分配。
+    if conf < min_confidence and not photo.species_confirmed:
         return RatingV2Result(
-            0, reason_key=REASON_LOW_CONFIDENCE,
+            None, reason_key=REASON_LOW_CONFIDENCE,
             reason_args={"confidence": conf,
                          "threshold": min_confidence})
     best_eye = _num(photo.best_eye)
