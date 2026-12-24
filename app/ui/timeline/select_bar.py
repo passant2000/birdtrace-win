@@ -319,6 +319,25 @@ class SelectBarMixin:
                 pass   # 僵尸控件(重建间隙)忽略
         self._sync_sel_ui()
 
+    def _adoptable_selected_ids(self) -> list[int]:
+        """当前选区里可采纳建议星的 id（auto_rating 1–3 且 rating=0）。
+
+        口径复用 db.ADOPTABLE_AUTO_RATING_SQL（与 lib.adoptable_auto_rating_ids
+        同义，这里按 500 分块以避开 SQLite 参数上限）；不缓存结果：显示
+        张数与执行批量采纳都以库内当前值为准。"""
+        ids = sorted(self._selected)
+        if not ids:
+            return []
+        from ...db import ADOPTABLE_AUTO_RATING_SQL
+        out: list[int] = []
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            out.extend(int(r["id"]) for r in self.lib.conn.execute(
+                f"SELECT id FROM photos WHERE id IN ({q}) AND "
+                f"{ADOPTABLE_AUTO_RATING_SQL} ORDER BY id", chunk))
+        return out
+
     def _sync_sel_ui(self):
         n = len(self._selected)
         hidden = self._hidden_selected_count()
@@ -363,6 +382,37 @@ class SelectBarMixin:
             btn = getattr(self, attr, None)
             if btn is not None:
                 btn.setEnabled(has_sel)
+        # P1-8: 「更多▾」里的「采纳所选建议星（N）」——N=选区里真正符合
+        # 采纳条件的张数（建议 1–3★ 且尚未评星；绝不覆盖已有人工星）。
+        act = getattr(self, "adopt_sel_act", None)
+        if act is not None:
+            adopt_n = len(self._adoptable_selected_ids()) if has_sel else 0
+            act.setText(t(f"采纳所选建议星（{adopt_n}）",
+                          f"Adopt suggested stars ({adopt_n})"))
+            act.setEnabled(bool(has_sel and adopt_n > 0))
+            if has_sel and adopt_n == 0:
+                tip = t(
+                    "所选照片里没有可采纳的建议星（只采纳建议 1–3★ 且尚无"
+                    "人工星的照片，不会覆盖已有人工星）",
+                    "No adoptable suggested stars in the selection (only "
+                    "1–3★ suggestions on photos with no manual rating are "
+                    "adopted; manual ratings are never overwritten)")
+            elif has_sel:
+                tip = t(
+                    f"把所选里 {adopt_n} 张可采纳的建议星写入人工星级"
+                    "（只作用建议 1–3★ 且尚未评星的照片，绝不覆盖已有人工"
+                    "星；完成后可撤销）",
+                    f"Adopt suggested stars for the {adopt_n} eligible "
+                    "selected photo(s) (only 1–3★ suggestions on unrated "
+                    "photos; manual ratings are never overwritten; undoable)")
+            else:
+                tip = t(
+                    "把所选里可采纳的建议星写入人工星级（只作用建议 1–3★ "
+                    "且尚未评星的照片，绝不覆盖已有人工星）",
+                    "Adopt suggested stars for the selection (only 1–3★ "
+                    "suggestions on unrated photos; manual ratings are never "
+                    "overwritten)")
+            act.setToolTip(tip)
         # 会改变选区的控件只在「正在选择」态可用——已完成选择后不得误改集合
         if hasattr(self, "all_btn"):
             self.all_btn.setEnabled(selecting)
@@ -666,6 +716,92 @@ class SelectBarMixin:
         try:
             from ..notify_popup import NotifyPopup
             NotifyPopup.show(self.win, txt, ms=5500)
+        except Exception:
+            pass
+
+    def _batch_adopt_selected(self):
+        """P1-8 批量采纳所选建议星（「更多▾」入口）。
+
+        只采纳符合条件（auto_rating 1–3 且 rating=0）的照片，绝不覆盖已有
+        人工星；调用 lib.adopt_auto_rating(photo_ids=...)（写库时再次校验
+        采纳条件）。整批只入 MarkUndo 一步，可通过通知条「撤销」/Ctrl+Z
+        一次还原；成功后清空选区并强制刷新网格角标/筛选。"""
+        ids = self._require_selection_ids()
+        if not ids:
+            return
+        adopt_ids = self._adoptable_selected_ids()
+        if not adopt_ids:
+            self._sync_sel_ui()
+            self._adopt_none_toast()
+            return
+        # 撤销步：改库前入栈快照（旧 rating/pick/note）；采纳后按快照逐张
+        # 还原。撤销标签按最多数的建议星取值（混合时仅影响标签文案）。
+        from collections import Counter
+        stars: list[int] = []
+        for i in range(0, len(adopt_ids), 500):
+            chunk = adopt_ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            stars.extend(int(r["auto_rating"]) for r in self.lib.conn.execute(
+                f"SELECT auto_rating FROM photos WHERE id IN ({q})", chunk))
+        rep_star = Counter(stars).most_common(1)[0][0] if stars else 1
+        mu = self._mark_undo()
+        if mu is not None:
+            mu.push_rating(adopt_ids, rep_star)
+        try:
+            n = self.lib.adopt_auto_rating(photo_ids=adopt_ids)
+        except Exception as exc:
+            if mu is not None:
+                mu.discard_last(kind="rating", ids=adopt_ids)
+            try:
+                from ..notify_popup import NotifyPopup
+                NotifyPopup.show(self.win, t(
+                    f"采纳建议星失败：{exc}（未修改任何记录）",
+                    f"Adopting suggested stars failed: {exc} "
+                    "(nothing changed)"), ms=4000)
+            except Exception:
+                pass
+            return
+        if not n:
+            if mu is not None:
+                mu.discard_last(kind="rating", ids=adopt_ids)
+            self._sync_sel_ui()
+            self._adopt_none_toast()
+            return
+        # 成功：清空选区 + 强制重建（建议星/角标不在 _data_sig 里）
+        self._finish_batch_selection(True)
+        if self.win is not None and hasattr(self.win, "library_changed"):
+            try:
+                self.win.library_changed.emit()
+            except Exception:
+                pass
+        skipped = max(0, len(ids) - n)
+        txt = t(f"已采纳 {n} 张建议星",
+                f"Adopted suggested stars for {n} photo(s)")
+        if skipped:
+            txt += t(f"（跳过 {skipped} 张：已有人工星或无可用建议）",
+                     f" ({skipped} skipped: already rated or no suggestion)")
+        txt += t("（选区已清除）", " (selection cleared)")
+        try:
+            from ..notify_popup import NotifyPopup
+            if mu is not None:
+                NotifyPopup.show(self.win, txt,
+                                 action_text=t("撤销", "Undo"),
+                                 action_fn=self._undo_last_mark)
+            else:
+                NotifyPopup.show(self.win, txt, ms=4500)
+        except Exception:
+            pass
+
+    def _adopt_none_toast(self):
+        """P1-8: 选区里没有可采纳建议星时的轻提示。"""
+        try:
+            from ..notify_popup import NotifyPopup
+            NotifyPopup.show(self.win, t(
+                "所选照片没有可采纳的建议星（只采纳建议 1–3★ 且尚未评星"
+                "的照片，不会覆盖已有人工星）",
+                "No adoptable suggested stars in the selection (only 1–3★ "
+                "suggestions on unrated photos; manual ratings are never "
+                "overwritten)"), ms=3500)
         except Exception:
             pass
 
@@ -1533,6 +1669,16 @@ class SelectBarMixin:
         self.more_btn = QPushButton(t("更多", "More"))
         self.more_btn.setCursor(Qt.PointingHandCursor)
         mm = make_menu(self.more_btn)
+        # P1-8: 批量采纳建议星（只作用建议 1–3★ 且 rating=0；不覆盖人工星）
+        self.adopt_sel_act = mm.addAction(t("采纳所选建议星（0）",
+                                            "Adopt suggested stars (0)"))
+        self.adopt_sel_act.setToolTip(t(
+            "把所选里可采纳的建议星写入人工星级（只作用建议 1–3★ 且尚未"
+            "评星的照片，绝不覆盖已有人工星；完成后可撤销）",
+            "Adopt suggested stars for the selection (only 1–3★ "
+            "suggestions on unrated photos; manual ratings are never "
+            "overwritten; undoable)"))
+        self.adopt_sel_act.triggered.connect(self._batch_adopt_selected)
         a_rere = mm.addAction(t("重新识别…", "Re-identify…"))
         a_rere.setToolTip(t("对所选照片重新识别（增量默认不动人工确认）",
                             "Re-identify the selected photos"))

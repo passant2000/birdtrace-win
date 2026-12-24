@@ -632,7 +632,148 @@ check(page_b._sel_state() == "cancelled" and not page_b._selected
 page_b.close()
 lib_b.close()
 
-# 汇总: 1~3b/6 走 assert(到这里即已通过); 新增分区(4/5d/7)看 CHECKS
+# ---- 8) P1-8 批量采纳所选建议星: 只作用 1–3★且 rating=0; 不覆盖人工星; 可撤销 ----
+print("\n[8] P1-8 批量采纳建议星（混合选区/人工星保护/作用张数/撤销）")
+from app.ui.notify_popup import NotifyPopup as _NP
+_D_ADOPT = Path("data/_timeline_adopt_check")
+if _D_ADOPT.exists():
+    shutil.rmtree(_D_ADOPT)
+_seed_synthetic(_D_ADOPT, 12)
+lib_ap = Library(_D_ADOPT)
+_ap_ids = [r["id"] for r in lib_ap.conn.execute(
+    "SELECT id FROM photos ORDER BY id").fetchall()]
+# 混合集: 已人工评星(2★/5★) + 未评星可采纳(1/2/3★建议) +
+# 不可采纳建议(0/-1/NULL) + 不同 pick/pick_note
+_manual2, _manual5, _adopt1, _adopt2, _adopt3, _zero, _nobird, _none = \
+    _ap_ids[:8]
+_AP_STATES = {
+    _manual2: (2, "keep", "keep-note", 3, "top_quota"),
+    _manual5: (5, "", "", 1, "low_sharpness"),
+    _adopt1: (0, "pending", "note-A", 1, "top_quota"),
+    _adopt2: (0, "reject", "", 3, "low_sharpness"),
+    _adopt3: (0, "", "", 2, "eye_capped"),
+    _zero: (0, "", "", 0, "low_aesthetics"),
+    _nobird: (0, "", "", -1, "no_bird"),
+    _none: (0, "", "", None, "low_confidence"),
+}
+for _pid, (_r, _pk, _nt, _ar, _reason) in _AP_STATES.items():
+    lib_ap.conn.execute(
+        "UPDATE photos SET rating=?, pick=?, pick_note=?, auto_rating=?, "
+        "auto_reason=? WHERE id=?",
+        (_r, _pk, _nt, _ar, _reason, _pid))
+lib_ap.conn.commit()
+
+
+def _ap_rows():
+    return {int(r["id"]): (int(r["rating"] or 0), r["pick"] or "",
+                           r["pick_note"] or "", r["auto_rating"],
+                           r["auto_reason"] or "")
+            for r in lib_ap.conn.execute(
+                "SELECT id, rating, pick, pick_note, auto_rating, auto_reason "
+                "FROM photos ORDER BY id").fetchall()}
+
+
+_ap_before = _ap_rows()
+_ap_selected = set(_AP_STATES)
+_adoptable_expected = [_adopt1, _adopt2, _adopt3]   # 仅这 3 张符合条件
+
+page_ap = TimelinePage(lib_ap, None)
+page_ap.resize(1300, 800)
+page_ap.show()
+page_ap.refresh(force=True)
+settle(600)
+page_ap.select_btn.click()
+settle(300)
+page_ap._selected = set(_ap_selected)
+page_ap._sync_sel_ui()
+settle(200)
+_act = getattr(page_ap, "adopt_sel_act", None)
+check(_act is not None and _act in page_ap.more_btn.menu().actions(),
+      "P1-8 批量采纳入口在「更多」菜单中")
+check(_act.text() == "采纳所选建议星（3）" and _act.isEnabled(),
+      f"P1-8 显示将作用张数 N=3 (得 {_act.text()!r}, enabled={_act.isEnabled()})")
+check("3" in _act.toolTip(),
+      f"P1-8 tooltip 标明可采纳张数 (得 {_act.toolTip()!r})")
+
+# 只选不可采纳/已有人工星的混合集 → 显示 0 且禁用
+page_ap._selected = {_manual2, _manual5, _zero, _nobird, _none}
+page_ap._sync_sel_ui()
+settle(150)
+check(_act.text() == "采纳所选建议星（0）" and not _act.isEnabled(),
+      f"P1-8 无可采纳项: 显示 0 且禁用 (得 {_act.text()!r}, "
+      f"enabled={_act.isEnabled()})")
+
+# 选回混合集并触发批量采纳；拦截通知条(取到撤销回调)
+page_ap._selected = set(_ap_selected)
+page_ap._sync_sel_ui()
+settle(150)
+_ap_pops = []
+_orig_np_ap = _NP.show
+_NP.show = staticmethod(
+    lambda parent, text, action_text=None, action_fn=None, **kw:
+    _ap_pops.append((text, action_text, action_fn)))
+try:
+    _act.trigger()
+    settle(400)
+finally:
+    _NP.show = staticmethod(_orig_np_ap)
+_ap_after = _ap_rows()
+check(not page_ap._selected and not page_ap._select_mode
+      and page_ap._sel_state() == "browse",
+      "P1-8 采纳成功: 选区清空并回到普通浏览")
+check(bool(_ap_pops) and "已采纳 3 张建议星" in _ap_pops[-1][0]
+      and _ap_pops[-1][1] == "撤销" and callable(_ap_pops[-1][2]),
+      f"P1-8 完成提示含张数与撤销 (得 {_ap_pops[-1] if _ap_pops else None})")
+# 可采纳的 rating 被写; 自动建议/原因不变
+check(all(_ap_after[p][0] == _AP_STATES[p][3]
+          for p in _adoptable_expected),
+      f"P1-8 可采纳 3 张 rating 写入建议星 "
+      f"(得 {[(p, _ap_after[p][0]) for p in _adoptable_expected]})")
+# 已有人工星不覆盖
+check(_ap_after[_manual2][0] == 2 and _ap_after[_manual5][0] == 5,
+      f"P1-8 已有人工星不变 (manual2={_ap_after[_manual2][0]}, "
+      f"manual5={_ap_after[_manual5][0]})")
+# 不可采纳建议(0/-1/NULL)不写
+check(_ap_after[_zero][0] == 0 and _ap_after[_nobird][0] == 0
+      and _ap_after[_none][0] == 0,
+      f"P1-8 不可采纳建议不写 rating "
+      f"(0/-1/NULL={_ap_after[_zero][0]}/{_ap_after[_nobird][0]}/"
+      f"{_ap_after[_none][0]})")
+# 所有 pick/pick_note/auto_rating/auto_reason 不变；其他照片全字段不变
+check(all(_ap_after[p][1] == _ap_before[p][1]
+          and _ap_after[p][2] == _ap_before[p][2]
+          for p in _ap_before),
+      "P1-8 批量采纳不改变任何 pick/pick_note")
+check(all(_ap_after[p][3] == _ap_before[p][3]
+          and _ap_after[p][4] == _ap_before[p][4] for p in _ap_before),
+      "P1-8 批量采纳不改变 auto_rating/auto_reason")
+_other_ids = [p for p in _ap_before
+              if p not in _adoptable_expected]
+check(all(_ap_after[p] == _ap_before[p] for p in _other_ids),
+      f"P1-8 其余 {len(_other_ids)} 张照片逐字段不变")
+# MarkUndo 整批一步：撤销后 3 张 rating 回到 0，人工星/其他字段仍不变
+_mu_ap = page_ap._mark_undo()
+check(_mu_ap is not None and len(_mu_ap._steps) == 1
+      and sorted(_mu_ap._steps[-1]["ids"]) == sorted(_adoptable_expected),
+      f"P1-8 整批采纳只入 MarkUndo 一步 "
+      f"(steps={len(_mu_ap._steps) if _mu_ap else None}, "
+      f"ids={_mu_ap._steps[-1]['ids'] if _mu_ap and _mu_ap._steps else None})")
+if _ap_pops and callable(_ap_pops[-1][2]):
+    _ap_pops[-1][2]()          # 通知条「撤销」= _undo_last_mark
+    settle(350)
+_ap_undo = _ap_rows()
+check(all(_ap_undo[p][0] == 0 for p in _adoptable_expected)
+      and _ap_undo[_manual2][0] == 2 and _ap_undo[_manual5][0] == 5
+      and all(_ap_undo[p][1:] == _ap_before[p][1:] for p in _ap_before),
+      f"P1-8 撤销后仅采纳的 3 张 rating 回 0，人工星/pick/建议星不变 "
+      f"(adopt={[(p, _ap_undo[p][0]) for p in _adoptable_expected]}, "
+      f"manual={_ap_undo[_manual2][0]}/{_ap_undo[_manual5][0]})")
+page_ap.close()
+settle(200)
+lib_ap.close()
+shutil.rmtree(_D_ADOPT, ignore_errors=True)
+
+# 汇总: 1~3b/6 走 assert(到这里即已通过); 新增分区(4/5d/7/8)看 CHECKS
 fails = [m for m, ok in CHECKS if not ok]
 print("ALL PASS" if not fails else "FAILED: " + " | ".join(fails))
 sys.exit(1 if fails else 0)

@@ -341,9 +341,9 @@ def run(app, holder):
     check(page.mark_btn.objectName() == "Primary", "「标记」为主按钮样式")
     check(not hasattr(page, "rere_btn"), "「重新识别」不再是独立主按钮")
     mm_txts = [a.text() for a in page.more_btn.menu().actions()]
-    check(mm_txts == ["重新识别…", "写回XMP", "把星级写回照片…",
-                      "识别视频帧…"],
-          f"「更多▾」四项 (得{mm_txts})")
+    check(mm_txts == ["采纳所选建议星（0）", "重新识别…", "写回XMP",
+                      "把星级写回照片…", "识别视频帧…"],
+          f"「更多▾」五项(含 P1-8 批量采纳建议星) (得{mm_txts})")
     m_txts = [a.text() for a in page.mark_btn.menu().actions()]
     check(m_txts == ["保留 (K)", "待定 (P)", "拒绝 (X)", "清除标记 (U)",
                      "", "★", "★★", "★★★", "★★★★", "★★★★★",

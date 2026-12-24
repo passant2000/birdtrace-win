@@ -134,6 +134,11 @@ def run(app):
                              (r, p, PID[key]))
         lib.conn.commit()
         MarkUndo.get(lib).clear()
+        # P1-10: 清掉持久化的范围/开关/位置/窗口尺寸，隔离各阶段——
+        # 本脚本旧阶段都把每次 open_dlg 当全新实例；P1-10 专项在 [P25]
+        # 单独验证「同批重开恢复」。
+        lib.conn.execute("DELETE FROM settings WHERE key='dlg:cull_dialog'")
+        lib.conn.commit()
 
     def state_of(key):
         r = lib.conn.execute("SELECT rating, pick FROM photos WHERE id=?",
@@ -325,6 +330,7 @@ def run(app):
     check(not d.isVisible(),
           "P13 第 5 次 → 走过末尾: 无改动直接关闭(不出小结)")
     close_dlg(d)
+    reset_states()          # 清掉上一步持久化的「跳过已完成=False」
     d = open_dlg()          # 全新实例, 「跳过已完成」默认勾着
     QTest.keyClick(d, Qt.Key_Right)
     app.processEvents()
@@ -1069,6 +1075,104 @@ def run(app):
     check(d._cur_id() == PID["A"] and d.stack.currentIndex() == 0,
           f"P24c 未决定范围: 切回离开占位页落到 A (got cur={d._cur_id()}, "
           f"stack={d.stack.currentIndex()})")
+    close_dlg(d)
+
+    # ---------- P25: P1-10 状态持久化（范围/开关/位置按指纹恢复 + 从头开始） ----------
+    print("[P25] P1-10 过片状态持久化: 同批重开恢复范围/开关/位置; "
+          "从头开始重置; 换批不误用指纹")
+    from app.core import prefs as _prefs
+    reset_states()
+    d = open_dlg()
+    # 设「未决定」范围(队列=[A,B]) + 关「跳过已完成」+ 关「自动前进」;
+    # 手动 → 到第 2 张 B
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    d.chk_skip.setChecked(False)
+    d.chk_auto.setChecked(False)
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_Right)
+    app.processEvents()
+    check(d._scope == 2 and d._cur_id() == PID["B"]
+          and d.pos_lab.text() == "第 2 / 2",
+          f"P25 前置: 未决定范围第 2/2 张=B, 两开关关 (got scope={d._scope}, "
+          f"cur={d._cur_id()}, pos={d.pos_lab.text()!r})")
+    close_dlg(d)
+    _m = _prefs.recall(lib, "cull_dialog")
+    _fp_full = _m.get("fp")
+    check(bool(_fp_full) and _m.get("scope") == 2
+          and _m.get("skip") is False and _m.get("auto") is False
+          and _m.get("cur_id") == PID["B"]
+          and int(_m.get("w", 0)) >= 640 and int(_m.get("h", 0)) >= 440,
+          f"P25 关闭时已存指纹/范围/开关/位置/尺寸 (got {_m})")
+    # 同一批照片重开（默认继续上次）：范围/两开关/当前张都恢复
+    d = open_dlg()
+    check(d._scope == 2 and d.scope_combo.currentData() == 2
+          and d._skip_done is False and not d.chk_skip.isChecked()
+          and d._auto_adv is False and not d.chk_auto.isChecked(),
+          f"P25 同批重开: 范围=未决定, 跳过已完成=关, 自动前进=关 (got "
+          f"scope={d._scope}, skip={d.chk_skip.isChecked()}, "
+          f"auto={d.chk_auto.isChecked()})")
+    check(d._cur_id() == PID["B"] and d.pos_lab.text() == "第 2 / 2",
+          f"P25 同批重开: 位置恢复到 B(第 2 / 2) (got cur={d._cur_id()}, "
+          f"pos={d.pos_lab.text()!r})")
+    check(getattr(d, "restart_btn", None) is not None
+          and d.restart_btn.isVisible(),
+          "P25 同批重开: 提供「从头开始」入口")
+    # 点「从头开始」→ 范围/开关回默认、回到第 1 张、计数清空
+    QTest.keyClick(d, Qt.Key_4)       # 先制造一条本次会话计数
+    app.processEvents()
+    check(d.counter_lab.text().startswith("本次：打星 1"),
+          f"P25 从头开始前有会话计数 (got {d.counter_lab.text()!r})")
+    d.restart_btn.click()
+    app.processEvents()
+    check(d._scope == 0 and d.scope_combo.currentData() == 0
+          and d._skip_done is True and d.chk_skip.isChecked()
+          and d._auto_adv is True and d.chk_auto.isChecked()
+          and d._cur_id() == IDS[0] and d.pos_lab.text() == "第 1 / 5",
+          f"P25 从头开始: 全部/两开关开/第 1 张 (got scope={d._scope}, "
+          f"skip={d.chk_skip.isChecked()}, auto={d.chk_auto.isChecked()}, "
+          f"cur={d._cur_id()}, pos={d.pos_lab.text()!r})")
+    check(d.counter_lab.text().startswith("本次：打星 0")
+          and not d.restart_btn.isVisible(),
+          f"P25 从头开始: 计数清零且入口隐藏 (got {d.counter_lab.text()!r})")
+    close_dlg(d)
+
+    # 换一批（不同 id 集）重开：指纹不匹配 → 不恢复上次范围/开关，按默认
+    reset_states()
+    d = open_dlg()
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    d.chk_skip.setChecked(False)
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_Right)
+    app.processEvents()
+    close_dlg(d)
+    _sub_ids = [PID["A"], PID["B"], PID["C"]]
+    d = open_dlg(_sub_ids)
+    check(d._scope == 0 and d.chk_skip.isChecked()
+          and d.chk_auto.isChecked() and d._cur_id() == PID["A"]
+          and not d.restart_btn.isVisible(),
+          f"P25 换批不恢复旧指纹: 默认全部/两开关开/首张 (got "
+          f"scope={d._scope}, skip={d.chk_skip.isChecked()}, "
+          f"auto={d.chk_auto.isChecked()}, cur={d._cur_id()}, "
+          f"restart_btn={d.restart_btn.isVisible()})")
+    close_dlg(d)
+    # 记录指纹确实按 id 集（同批换顺序也匹配）
+    reset_states()
+    d = open_dlg()
+    d.scope_combo.setCurrentIndex(2)
+    app.processEvents()
+    d.chk_skip.setChecked(False)
+    app.processEvents()
+    QTest.keyClick(d, Qt.Key_Right)
+    app.processEvents()
+    close_dlg(d)
+    d = open_dlg(list(reversed(IDS)))
+    check(d._scope == 2 and not d.chk_skip.isChecked()
+          and d._cur_id() == PID["B"],
+          f"P25 指纹按 id 集: 同批反序重开仍恢复范围/开关/当前张 B (got "
+          f"scope={d._scope}, skip={d.chk_skip.isChecked()}, "
+          f"cur={d._cur_id()})")
     close_dlg(d)
 
     # ---------- P23b⑥: 当前张在别处被删除(放最后: 会真删夹具照片) ----------

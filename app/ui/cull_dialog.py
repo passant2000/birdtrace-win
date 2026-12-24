@@ -53,6 +53,14 @@ SCOPE_NAMES = {0: ("全部", "All"), 1: ("未评星", "Unrated"),
                2: ("未决定", "Undecided"), 3: ("待定", "Pending")}
 
 
+def _ids_fingerprint(ids) -> str:
+    """P1-10: 打开列表指纹（按照片 id 集合，顺序/重复不影响）——用于判断
+    重开的是否同一批照片，从而恢复范围/开关/位置。"""
+    import hashlib
+    uniq = sorted({int(i) for i in (ids or [])})
+    return hashlib.sha1(",".join(map(str, uniq)).encode("ascii")).hexdigest()
+
+
 class CullDialog(QDialog):
     def __init__(self, lib, win, photo_ids: list[int], parent=None,
                  handlers: dict | None = None):
@@ -72,12 +80,37 @@ class CullDialog(QDialog):
         self._cur_photo: dict | None = None
         self._pick_ops: dict[int, list] = {}    # 会话内依次打上的标记
         self._rating_ops: dict[int, list] = {}  # 会话内依次打上的星级
+        # P1-10: 打开列表指纹 + 持久化的范围/开关/位置（键 cull_dialog，与
+        # 窗口尺寸同键；仅同一批照片才恢复，换批用默认值）。
+        self._fp = _ids_fingerprint(self._ids)
+        self._resume_pid: int | None = None
+        self._resumed = False
+        m = prefs.recall(lib, "cull_dialog")
+        if self._ids and m.get("fp") == self._fp:
+            try:
+                saved_scope = int(m.get("scope", 0))
+            except (TypeError, ValueError):
+                saved_scope = 0
+            if saved_scope in SCOPE_NAMES:
+                self._scope = saved_scope
+            self._auto_adv = bool(m.get("auto", True))
+            self._skip_done = bool(m.get("skip", True))
+            cur = m.get("cur_id")
+            if cur is not None:
+                try:
+                    self._resume_pid = int(cur)
+                except (TypeError, ValueError):
+                    self._resume_pid = None
+            self._resumed = (self._resume_pid is not None
+                             or self._scope != 0
+                             or not self._auto_adv
+                             or not self._skip_done)
         self._build_ui()
         self._install_keys()
-        self._rebuild_scope()
+        self._rebuild_scope(resume_pid=self._resume_pid if self._resumed
+                            else None)
         # 窗口大小/最大化接着上次(prefs.recall/recall, 键 cull_dialog);
         # 首次打开(没存过尺寸)用约 90% 可用桌面, 并直接最大化
-        m = prefs.recall(lib, "cull_dialog")
         if m.get("w") and m.get("h"):
             w = int(m["w"]) if int(m["w"]) >= 640 else 1200
             h = int(m["h"]) if int(m["h"]) >= 440 else 780
@@ -136,11 +169,11 @@ class CullDialog(QDialog):
         ctl.setSpacing(14)
         self.chk_auto = QCheckBox(t("完成后自动前进",
                                     "Auto-advance when done"))
-        self.chk_auto.setChecked(True)
+        self.chk_auto.setChecked(self._auto_adv)
         self.chk_auto.toggled.connect(self._auto_toggled)
         ctl.addWidget(self.chk_auto)
         self.chk_skip = QCheckBox(t("跳过已完成", "Skip completed"))
-        self.chk_skip.setChecked(True)
+        self.chk_skip.setChecked(self._skip_done)
         self.chk_skip.toggled.connect(self._skip_toggled)
         ctl.addWidget(self.chk_skip)
         ctl.addWidget(QLabel(t("范围", "Scope")))
@@ -157,12 +190,28 @@ class CullDialog(QDialog):
             self.scope_combo.setItemData(
                 self.scope_combo.count() - 1, t(*tip),
                 Qt.ItemDataRole.ToolTipRole)
-        self.scope_combo.setCurrentIndex(0)
+        scope_idx = self.scope_combo.findData(self._scope)
+        self.scope_combo.setCurrentIndex(scope_idx if scope_idx >= 0 else 0)
         self.scope_combo.currentIndexChanged.connect(self._scope_changed)
         # activated: 小结页上重选「同一个」范围也要生效(currentIndexChanged
         # 只在变化时发); 两个信号都进 _scope_changed, 同选择会去重
         self.scope_combo.activated.connect(self._scope_changed)
         ctl.addWidget(self.scope_combo)
+        # P1-10: 同一批照片重开默认继续上次；这里提供显式「从头开始」入口
+        # （重置范围/开关/位置并清空本次计数），仅恢复过状态时显示。
+        self.restart_btn = QPushButton(t("从头开始", "Start over"))
+        self.restart_btn.setAutoDefault(False)
+        self.restart_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.restart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.restart_btn.setToolTip(t(
+            "重置范围为「全部」、打开「自动前进/跳过已完成」，并从第 1 张"
+            "重新开始（清空本次会话计数）",
+            "Reset the scope to All, turn auto-advance/skip-completed on, "
+            "and start again from the first photo (clears this session's "
+            "counts)"))
+        self.restart_btn.setVisible(self._resumed)
+        self.restart_btn.clicked.connect(self._restart_from_beginning)
+        ctl.addWidget(self.restart_btn)
         ctl.addStretch(1)
         # 自动预选(2026-12-15): 只给建议、等你确认——完全相同组取最早导入,
         # 画面相似组按 星级→AI美学→拍摄时间 建议保留一张, 见 auto_cull_dialog
@@ -516,15 +565,19 @@ class CullDialog(QDialog):
                 return j
         return len(self._scope_ids)
 
-    def _rebuild_scope(self, anchor: bool = False):
+    def _rebuild_scope(self, anchor: bool = False,
+                       resume_pid: int | None = None):
         """重建范围(7.5 六个重建点共用): 重读快照 → 过滤 → 定位 → reload
         → 刷新下拉张数。anchor=True 且当前张仍是成员时停在当前张
-        (重新激活/撤销), 否则按进入定位规则。"""
+        (重新激活/撤销); resume_pid 是 P1-10 重开恢复的位置（仍是成员时
+        回到该张），否则按进入定位规则。"""
         self._refresh_snapshot()
         cur = self._cur_id()
         self._scope_ids = [pid for pid in self._ids if self._in_scope(pid)]
         if anchor and cur is not None and cur in self._scope_ids:
             self._idx = self._scope_ids.index(cur)
+        elif resume_pid is not None and resume_pid in self._scope_ids:
+            self._idx = self._scope_ids.index(resume_pid)
         else:
             self._idx = self._start_index()
         self._reload()
@@ -1315,9 +1368,44 @@ class CullDialog(QDialog):
         self._rebuild_scope()
 
     # ---------- 收尾 ----------
-    def done(self, r):
-        """记住常规尺寸与是否最大化(prefs, 键 cull_dialog): 最大化时存
-        normalGeometry(还原后的尺寸), 存不到就用打开时的常规尺寸兜底。"""
+    def _restart_from_beginning(self):
+        """P1-10: 「从头开始」——范围/两个开关回默认、从第 1 张开始、清空
+        本次会话计数（与重新打开一份全新会话一致，只是不用关窗）。"""
+        self._scope = 0
+        self._auto_adv = True
+        self._skip_done = True
+        self._pick_ops = {}
+        self._rating_ops = {}
+        self._ended = False
+        self._resume_pid = None
+        self._resumed = False
+        try:
+            self.restart_btn.setVisible(False)
+            for chk, val in ((self.chk_auto, True), (self.chk_skip, True)):
+                chk.blockSignals(True)
+                chk.setChecked(val)
+                chk.blockSignals(False)
+            self.scope_combo.blockSignals(True)
+            idx = self.scope_combo.findData(0)
+            if idx >= 0:
+                self.scope_combo.setCurrentIndex(idx)
+            self.scope_combo.blockSignals(False)
+            self.act_row_w.setVisible(True)
+            self.hint_lab.setText(self._hint_browse)
+            self.stack.setCurrentIndex(0)
+            self.status_lab.setText("")
+            self._status_timer.stop()
+        except Exception:
+            pass
+        self._rebuild_scope()
+        if self._scope_ids:
+            self._idx = 0            # 「从头开始」= 第 1 张
+            self._reload()
+        self._save_state()
+
+    def _save_state(self):
+        """P1-10: 记住窗口尺寸/最大化 + 打开列表指纹 + 范围/开关/位置
+        （prefs 键 cull_dialog；位置用当前照片 id，重开时按成员恢复）。"""
         try:
             g = self.normalGeometry() if self.isMaximized() else self.geometry()
             w, h = g.width(), g.height()
@@ -1325,11 +1413,23 @@ class CullDialog(QDialog):
                 w, h = self._normal_w, self._normal_h   # 打开时的常规尺寸
             if w < 640 or h < 440:
                 w, h = self.width(), self.height()
-            prefs.remember(self.lib, "cull_dialog",
-                           {"w": int(w), "h": int(h),
-                            "max": bool(self.isMaximized())})
+            prefs.remember(self.lib, "cull_dialog", {
+                "w": int(w), "h": int(h),
+                "max": bool(self.isMaximized()),
+                "fp": self._fp,
+                "scope": int(self._scope),
+                "skip": bool(self._skip_done),
+                "auto": bool(self._auto_adv),
+                "cur_id": self._cur_id(),
+            })
         except Exception:
             pass                # 设置表异常不拦关闭
+
+    def done(self, r):
+        """记住常规尺寸与是否最大化 + P1-10 范围/开关/位置（prefs, 键
+        cull_dialog）: 最大化时存 normalGeometry(还原后的尺寸), 存不到就用
+        打开时的常规尺寸兜底。"""
+        self._save_state()
         super().done(r)
 
     # P1-18: 单例复用刷新契约
@@ -1342,22 +1442,80 @@ class CullDialog(QDialog):
             cb(result)
 
     def reopen(self, photo_ids, handlers=None, on_closed=None):
+        """复用窗口换上下文/回调。P1-10: 同一批照片（按 id 集合指纹）默认
+        继续上次（保留范围/开关/位置与会话计数）；换成另一批则清空会话计数，
+        若有该批的持久化状态就恢复，否则按默认值从进入定位开始。"""
         if on_closed is not None:
             self._on_closed_cb = on_closed
         self._handlers = handlers or {}
-        self._ids = [int(i) for i in (photo_ids or [])]
+        new_ids = [int(i) for i in (photo_ids or [])]
+        new_fp = _ids_fingerprint(new_ids)
+        same_batch = bool(new_ids) and new_fp == self._fp
+        old_cur = self._cur_id()
+        if same_batch:
+            self._ids = new_ids
+            self._resume_pid = old_cur
+            self._ended = False
+            self._cur_photo = None
+            try:
+                self.act_row_w.setVisible(True)
+                self.hint_lab.setText(self._hint_browse)
+                self.stack.setCurrentIndex(0)
+                self.status_lab.setText("")
+                self._status_timer.stop()
+                self.restart_btn.setVisible(True)
+            except Exception:
+                pass
+            self._rebuild_scope(resume_pid=self._resume_pid)
+            return
+        # 换了一批：旧会话计数清空；按新批指纹查持久化状态（默认全部/开/开）
+        saved = prefs.recall(self.lib, "cull_dialog")
+        saved_match = bool(new_ids) and saved.get("fp") == new_fp
+        self._ids = new_ids
+        self._fp = new_fp
         self._scope_ids = []
         self._st = {}
         self._idx = 0
         self._scope = 0
+        self._auto_adv = True
+        self._skip_done = True
+        self._resume_pid = None
+        self._resumed = False
+        if saved_match:
+            try:
+                sc = int(saved.get("scope", 0))
+            except (TypeError, ValueError):
+                sc = 0
+            if sc in SCOPE_NAMES:
+                self._scope = sc
+            self._auto_adv = bool(saved.get("auto", True))
+            self._skip_done = bool(saved.get("skip", True))
+            cur = saved.get("cur_id")
+            if cur is not None:
+                try:
+                    self._resume_pid = int(cur)
+                except (TypeError, ValueError):
+                    self._resume_pid = None
+            self._resumed = (self._resume_pid is not None
+                             or self._scope != 0
+                             or not self._auto_adv
+                             or not self._skip_done)
         self._ended = False
         self._cur_photo = None
         self._pick_ops = {}
         self._rating_ops = {}
         try:
+            self.chk_auto.blockSignals(True)
+            self.chk_auto.setChecked(self._auto_adv)
+            self.chk_auto.blockSignals(False)
+            self.chk_skip.blockSignals(True)
+            self.chk_skip.setChecked(self._skip_done)
+            self.chk_skip.blockSignals(False)
             self.scope_combo.blockSignals(True)
-            self.scope_combo.setCurrentIndex(0)
+            idx = self.scope_combo.findData(self._scope)
+            self.scope_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.scope_combo.blockSignals(False)
+            self.restart_btn.setVisible(self._resumed)
         except Exception:
             pass
         try:
@@ -1368,7 +1526,8 @@ class CullDialog(QDialog):
             self._status_timer.stop()
         except Exception:
             pass
-        self._rebuild_scope()
+        self._rebuild_scope(resume_pid=self._resume_pid if self._resumed
+                            else None)
 
 
 def open_cull_dialog(lib, win, photo_ids, *, owner=None, handlers=None,

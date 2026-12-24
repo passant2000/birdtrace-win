@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import (QEvent, QRectF, QRect, Qt,
+from PySide6.QtCore import (QEvent, QPointF, QRectF, QRect, Qt,
                             Signal, QUrl)
 from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFrame,
                                QLabel, QPushButton, QScrollArea, QSplitter,
                                QVBoxLayout, QWidget)
 
-from ..core import rating_sync, regions
+from ..core import prefs, rating_sync, regions
 from ..i18n import t, sname
 from .. import theme
 from ..theme.widgets import badge, make_star_bar, pick_button_style
@@ -91,15 +91,39 @@ class ZoomableView(QGraphicsView):
         self._user_zoomed = False
         self._draw_cb = None         # 重画模式回调(QRectF)
 
-    def set_image(self, path: str) -> bool:
-        """加载原图; 空路径/解码失败也会清空旧图并返回 False(BT-MED-001)。"""
+    def set_image(self, path: str, keep_view: bool = False) -> bool:
+        """加载原图; 空路径/解码失败也会清空旧图并返回 False(BT-MED-001)。
+
+        P1-10: keep_view=True 且当前处于用户手动缩放态时，换图保留缩放
+        变换与视口中心对焦点（按相对位置映射到新图）；自动适配态仍按新图
+        重新适配。keep_view=False（默认/新开/其它对话框）或空路径/解码
+        失败时复位为自适应。"""
+        old_pm = self._item.pixmap()
+        old_rect = QRectF(self._scene.sceneRect())
+        keep = (keep_view and self._user_zoomed and not old_pm.isNull()
+                and old_rect.width() > 0 and old_rect.height() > 0)
+        rel_center = None
+        if keep:
+            c = self.mapToScene(self.viewport().rect().center())
+            rel_center = ((c.x() - old_rect.x()) / old_rect.width(),
+                          (c.y() - old_rect.y()) / old_rect.height())
         pm = QPixmap(path) if path else QPixmap()
         ok = not pm.isNull()
         self._item.setPixmap(pm)
-        self._scene.setSceneRect(QRectF(pm.rect()))
-        self._need_fit = True
-        self._user_zoomed = False
-        self._fit_if_ready()
+        new_rect = QRectF(pm.rect())
+        self._scene.setSceneRect(new_rect)
+        if ok and keep:
+            # 保留用户的缩放/平移：不改 transform；对焦点按相对位置恢复
+            self._need_fit = False
+            if rel_center is not None:
+                self.centerOn(QPointF(
+                    new_rect.x() + rel_center[0] * new_rect.width(),
+                    new_rect.y() + rel_center[1] * new_rect.height()))
+        else:
+            # 新开 / 自动适配态 / 空路径 / 解码失败：复位为自适应
+            self._need_fit = True
+            self._user_zoomed = False
+            self._fit_if_ready()
         return ok
 
     def set_placeholder(self, text: str | None):
@@ -228,7 +252,17 @@ class PhotoViewer(QDialog):
         # 实例由 window_registry 统一持有/复用/清理（见 open_photo_viewer）。
         self.setModal(False)
         self.setWindowModality(Qt.NonModal)
-        self.resize(1200, 780)
+        # P1-10: 窗口几何（尺寸/最大化）用 prefs 记忆（键 viewer）
+        m = prefs.recall(lib, "viewer")
+        if m.get("w") and m.get("h"):
+            w = int(m["w"]) if int(m["w"]) >= 640 else 1200
+            h = int(m["h"]) if int(m["h"]) >= 440 else 780
+            self.resize(w, h)
+            if m.get("max"):
+                self.setWindowState(self.windowState() | Qt.WindowMaximized)
+        else:
+            self.resize(1200, 780)
+        self._normal_w, self._normal_h = self.width(), self.height()
         self._dirty = False   # P1-4: 打开期间的改动延迟到关闭时一次刷新主窗口
         self._build_ui()
         QShortcut(QKeySequence(Qt.Key_Left), self,
@@ -253,7 +287,8 @@ class PhotoViewer(QDialog):
             QShortcut(QKeySequence(k), self, self._single_key(fn))
         # 兜底: 任何走 accept()/done()/reject() 的关闭路径都冲刷一次改动
         self.finished.connect(lambda _r=0: self._flush_changes())
-        self._load()
+        # 新开查看器：缩放复位按新图自适应
+        self._load(keep_view=False)
 
     def open_photo(self, photo_id: int, ids: list[int]):
         """复用同一查看器实例切换当前照片/导航列表（独立非模态窗口）。"""
@@ -263,7 +298,8 @@ class PhotoViewer(QDialog):
         self._note_pid = None
         self.ids = list(ids or [])
         self.index = self.ids.index(photo_id) if photo_id in self.ids else 0
-        self._load()
+        # P1-10: 从外部重新打开（新开）复位缩放；会话内 ←→ 翻图保留
+        self._load(keep_view=False)
 
     @property
     def assets(self):
@@ -682,13 +718,38 @@ class PhotoViewer(QDialog):
                 pass
         return True
 
+    def _save_geometry(self):
+        """P1-10: 记住窗口尺寸/最大化（prefs 键 viewer；最大化时存还原
+        后的 normalGeometry，取不到就用打开时的尺寸兜底）。"""
+        try:
+            g = self.normalGeometry() if self.isMaximized() else self.geometry()
+            w, h = g.width(), g.height()
+            if w < 640 or h < 440:
+                w, h = self._normal_w, self._normal_h
+            if w < 640 or h < 440:
+                w, h = self.width(), self.height()
+            prefs.remember(self.lib, "viewer", {
+                "w": int(w), "h": int(h),
+                "max": bool(self.isMaximized()),
+            })
+        except Exception:
+            pass
+
     def closeEvent(self, e):
         self._flush_changes()
+        self._save_geometry()
         super().closeEvent(e)
 
     def reject(self):
         self._flush_changes()
+        self._save_geometry()
         super().reject()
+
+    def done(self, r):
+        # 任何走 accept()/done() 的关闭路径也记一次几何（幂等）
+        self._flush_changes()
+        self._save_geometry()
+        super().done(r)
 
     # ---------- ⑬视频播放 ----------
     def _build_video_player(self) -> QWidget:
@@ -752,7 +813,7 @@ class PhotoViewer(QDialog):
         self._vplayer.setSource(QUrl())
 
     # ---------- 数据 ----------
-    def _load(self):
+    def _load(self, keep_view: bool = True):
         cur_pid = self.ids[self.index]
         # P1-5: 兜底——旧照片的未提交备注标记绝不能带到新照片
         if getattr(self, "_note_pid", None) not in (None, cur_pid):
@@ -803,7 +864,9 @@ class PhotoViewer(QDialog):
             if not photo.get("is_video"):
                 # BT-MED-001: 文件存在但无法解码（损坏/格式不符）→清空旧图
                 # 并显示明确说明，不误报为丢失/离线、不空白。
-                if not self.view.set_image(photo["path"]):
+                # P1-10: 会话内翻图保留手动缩放/对焦点（新开时 keep_view=False）
+                if not self.view.set_image(photo["path"],
+                                           keep_view=keep_view):
                     self.view.set_image("")
                     self.view.set_placeholder(
                         unreadable_image_text(photo["path"]))

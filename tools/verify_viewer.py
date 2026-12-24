@@ -413,6 +413,104 @@ def main():
                 (rt, pk, nt, pid))
         lib.conn.commit()
 
+    # ---------- [12] P1-10 查看器状态: 会话内缩放/对焦点保留 + 窗口几何记忆 ----------
+    print("[12] P1-10 查看器: 会话内翻图保留缩放/对焦点; 窗口几何 prefs 记忆")
+    from app.core import prefs as _prefs
+    _old_viewer_pref = lib.get_setting("dlg:viewer", "")
+    try:
+        dz = PhotoViewer(lib, None, ids[0], ids[:3])
+        dz.show()
+        wait(400)
+        dz.setWindowState(Qt.WindowState.WindowNoState)
+        dz.resize(1000, 660)
+        wait(300)
+
+        # 手动缩放后翻到下一张: transform 与视口中心对焦点保持不变
+        dz.view._zoom_by(2.0)
+        wait(100)
+        t_before = dz.view.transform().m11()
+        rect_b = dz.view._scene.sceneRect()
+        c_b = dz.view.mapToScene(dz.view.viewport().rect().center())
+        rel_b = ((c_b.x() - rect_b.x()) / rect_b.width(),
+                 (c_b.y() - rect_b.y()) / rect_b.height())
+        check(dz.view._user_zoomed and not dz.view._need_fit,
+              f"P1-10 前置: 手动缩放生效 (user_zoomed={dz.view._user_zoomed}, "
+              f"m11={t_before:.4f})")
+        dz.next_btn.click()
+        wait(400)
+        t_after = dz.view.transform().m11()
+        rect_a = dz.view._scene.sceneRect()
+        c_a = dz.view.mapToScene(dz.view.viewport().rect().center())
+        rel_a = ((c_a.x() - rect_a.x()) / rect_a.width(),
+                 (c_a.y() - rect_a.y()) / rect_a.height())
+        check(dz.index == 1 and dz.view._user_zoomed
+              and not dz.view._need_fit
+              and abs(t_after - t_before) < 1e-6,
+              f"P1-10 会话内翻图保留手动缩放 "
+              f"(m11 {t_before:.4f}->{t_after:.4f}, "
+              f"user_zoomed={dz.view._user_zoomed}, "
+              f"need_fit={dz.view._need_fit})")
+        check(abs(rel_a[0] - rel_b[0]) < 0.10
+              and abs(rel_a[1] - rel_b[1]) < 0.10,
+              f"P1-10 翻图保留对焦点 "
+              f"(相对中心 {rel_b[0]:.2f},{rel_b[1]:.2f} -> "
+              f"{rel_a[0]:.2f},{rel_a[1]:.2f})")
+
+        # 恢复自动适配态后翻图仍跟随视口适配
+        dz.view._user_zoomed = False
+        dz.view.fit()
+        wait(180)
+        dz.next_btn.click()
+        wait(350)
+        rw, rh, _, _ = fill_ratio(dz.view)
+        check(not dz.view._user_zoomed and max(rw, rh) > 0.95,
+              f"P1-10 自动适配态翻图仍重新适配视口 "
+              f"(user_zoomed={dz.view._user_zoomed}, max_fill="
+              f"{max(rw, rh):.2f})")
+
+        # 新开(open_photo)复位缩放为自适应
+        dz.view._zoom_by(2.0)
+        wait(100)
+        check(dz.view._user_zoomed, "P1-10 前置: open_photo 前已手动缩放")
+        dz.open_photo(ids[0], ids[:3])
+        wait(400)
+        rw2, rh2, _, _ = fill_ratio(dz.view)
+        check(not dz.view._user_zoomed and max(rw2, rh2) > 0.95,
+              f"P1-10 新开(open_photo)复位为自适应 "
+              f"(user_zoomed={dz.view._user_zoomed}, "
+              f"max_fill={max(rw2, rh2):.2f})")
+
+        # 窗口几何(尺寸)记忆: 设 1000x660 关闭 → prefs 有 w/h → 重开恢复
+        dz.setWindowState(Qt.WindowState.WindowNoState)
+        dz.resize(1000, 660)
+        wait(300)
+        dz.close()
+        wait(300)
+        m = _prefs.recall(lib, "viewer")
+        check(int(m.get("w", 0)) == 1000 and int(m.get("h", 0)) == 660
+              and m.get("max") is False,
+              f"P1-10 关闭时窗口几何已写入 prefs (got {m})")
+        dz2 = PhotoViewer(lib, None, ids[0], ids[:3])
+        dz2.show()
+        wait(450)
+        check(abs(dz2.width() - 1000) <= 4
+              and abs(dz2.height() - 660) <= 4,
+              f"P1-10 重开恢复窗口尺寸≈1000x660 "
+              f"(got {dz2.width()}x{dz2.height()})")
+        rw3, rh3, _, _ = fill_ratio(dz2.view)
+        check(not dz2.view._user_zoomed and max(rw3, rh3) > 0.95,
+              f"P1-10 重开不强制恢复上次缩放, 仍按视口自适应 "
+              f"(user_zoomed={dz2.view._user_zoomed}, "
+              f"max_fill={max(rw3, rh3):.2f})")
+        dz2.close()
+        wait(250)
+    finally:
+        if _old_viewer_pref:
+            lib.set_setting("dlg:viewer", _old_viewer_pref)
+        else:
+            lib.conn.execute("DELETE FROM settings WHERE key='dlg:viewer'")
+            lib.conn.commit()
+
     print()
     print("FAILED" if FAILED["v"] else "ALL PASS")
     app.quit()
