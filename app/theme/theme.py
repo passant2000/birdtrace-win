@@ -47,6 +47,11 @@ LIGHT = {
     "OLIVE": "#6F7A3E",
     "PRIMARY_HOVER": "#0071EB", "PRIMARY_PRESSED": "#0062CC",
     "PRIMARY_DISABLED": "#B8D6FF", "LINK_HOVER": "#0062CC",
+    # P2-3: 禁用态文字专用令牌（原 LABEL_3 #AEAEB2 压 FILL #EFEFF3 仅 1.93:1）。
+    # 浅色 DISABLED_TEXT #7C7C80 压 FILL 3.62:1 / 压 CARD 4.16:1；
+    # PRIMARY_DISABLED_TEXT #56565B 压 PRIMARY_DISABLED #B8D6FF 4.90:1。
+    "DISABLED_TEXT": "#7C7C80",
+    "PRIMARY_DISABLED_TEXT": "#56565B",
     "DANGER_BG": "rgba(255,59,48,26)",
     # 开关关状态轨道(此前写死浅灰, 深色下成了整卡最亮的元素)
     "TRACK_OFF": "#E9E9EA",
@@ -72,6 +77,10 @@ DARK = {
     "LABEL_2_ON_SIDEBAR": "#98989F",
     "PRIMARY_HOVER": "#2A94FF", "PRIMARY_PRESSED": "#1180E8",
     "PRIMARY_DISABLED": "#274568", "LINK_HOVER": "#6FB2FF",
+    # P2-3: 深色禁用态文字 #8E8E93 压 FILL #3A3A3C 3.48:1 / CARD 4.27:1；
+    # 主按钮禁用白字压 #274568 9.82:1（保持原高对比）。
+    "DISABLED_TEXT": "#8E8E93",
+    "PRIMARY_DISABLED_TEXT": "#FFFFFF",
     "DANGER_BG": "rgba(255,69,58,44)",
     "TRACK_OFF": "#39393D",
     "SEG_BG": "#3A3A3C", "SEG_ON": "#636366",
@@ -94,6 +103,8 @@ GREEN_TEXT = LIGHT["GREEN_TEXT"]
 ORANGE_TEXT = LIGHT["ORANGE_TEXT"]
 RED_TEXT = LIGHT["RED_TEXT"]
 ON_ACCENT = LIGHT["ON_ACCENT"]
+DISABLED_TEXT = LIGHT["DISABLED_TEXT"]
+PRIMARY_DISABLED_TEXT = LIGHT["PRIMARY_DISABLED_TEXT"]
 LABEL_2_ON_SIDEBAR = LIGHT["LABEL_2_ON_SIDEBAR"]
 FILL = LIGHT["FILL"]
 CARD = LIGHT["CARD"]
@@ -241,7 +252,7 @@ QPushButton {{
 }}
 QPushButton:hover {{ background: {c["HOVER"]}; }}
 QPushButton:pressed {{ background: {c["PRESSED"]}; }}
-QPushButton:disabled {{ color: {c["LABEL_3"]}; }}
+QPushButton:disabled {{ color: {c["DISABLED_TEXT"]}; }}
 
 QPushButton#Primary {{
     background: {c["BLUE"]}; color: white; font-weight: 600; font-size: 15px;
@@ -249,7 +260,7 @@ QPushButton#Primary {{
 }}
 QPushButton#Primary:hover {{ background: {c["PRIMARY_HOVER"]}; }}
 QPushButton#Primary:pressed {{ background: {c["PRIMARY_PRESSED"]}; }}
-QPushButton#Primary:disabled {{ background: {c["PRIMARY_DISABLED"]}; color: white; }}
+QPushButton#Primary:disabled {{ background: {c["PRIMARY_DISABLED"]}; color: {c["PRIMARY_DISABLED_TEXT"]}; }}
 
 QPushButton#Danger {{ background: {c["DANGER_BG"]}; color: {c["RED"]}; }}
 QPushButton#Link {{ background: transparent; color: {c["BLUE"]}; padding: 4px 8px; }}
@@ -294,7 +305,7 @@ QToolButton {{
 }}
 QToolButton:hover {{ background: {c["HOVER"]}; }}
 QToolButton:pressed {{ background: {c["PRESSED"]}; }}
-QToolButton:disabled {{ color: {c["LABEL_3"]}; }}
+QToolButton:disabled {{ color: {c["DISABLED_TEXT"]}; }}
 /* 「工具▾」(InstantPopup): 右侧留出箭头位 */
 QToolButton#ToolsBtn {{ padding-right: 28px; }}
 QToolButton::menu-indicator {{
@@ -310,7 +321,7 @@ QMenu {{
 }}
 QMenu::item {{ padding: 7px 30px 7px 14px; border-radius: 8px; background: transparent; }}
 QMenu::item:selected {{ background: {c["SEL_BG"]}; }}
-QMenu::item:disabled {{ color: {c["LABEL_3"]}; }}
+QMenu::item:disabled {{ color: {c["DISABLED_TEXT"]}; }}
 QMenu::separator {{ height: 1px; background: {c["SEP"]}; margin: 6px 10px; }}
 QMenu::icon {{ margin-left: 8px; }}
 
@@ -454,6 +465,8 @@ def _set_module_colors(c: dict):
         c["BLUE"], c["GREEN"], c["RED"], c["ORANGE"]
     g["GREEN_TEXT"], g["ORANGE_TEXT"], g["RED_TEXT"], g["ON_ACCENT"] = \
         c["GREEN_TEXT"], c["ORANGE_TEXT"], c["RED_TEXT"], c["ON_ACCENT"]
+    g["DISABLED_TEXT"] = c["DISABLED_TEXT"]
+    g["PRIMARY_DISABLED_TEXT"] = c["PRIMARY_DISABLED_TEXT"]
     g["LABEL_2_ON_SIDEBAR"] = c["LABEL_2_ON_SIDEBAR"]
     g["FILL"], g["CARD"], g["HOVER"], g["PRESSED"] = \
         c["FILL"], c["CARD"], c["HOVER"], c["PRESSED"]
@@ -489,15 +502,16 @@ def _apply_palette(app, c: dict):
     # V07(2026-12-23)修: 原先把 Active/Inactive/Disabled 三组的
     # Text/WindowText/ButtonText 全设成 LABEL_3——没有 QSS 规则兜底的
     # 普通 QLabel(如「第 1 / 5」「范围」)整片变成 1.98:1 的浅灰。
-    # 现在正文组用 LABEL, 只有 Disabled 组保留 LABEL_3 的禁用态灰
-    # (与全局 QSS 的 :disabled 规则同一档)。
+    # 现在正文组用 LABEL; P2-3 起 Disabled 组用 DISABLED_TEXT（浅色压
+    # FILL 3.62:1 / 深色 3.48:1，与全局 QSS 的 :disabled 规则同一档）。
     for grp in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
         p.setColor(grp, QPalette.ColorRole.Text, QColor(c["LABEL"]))
         p.setColor(grp, QPalette.ColorRole.WindowText, QColor(c["LABEL"]))
         p.setColor(grp, QPalette.ColorRole.ButtonText, QColor(c["LABEL"]))
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText,
                  QPalette.ColorRole.ButtonText):
-        p.setColor(QPalette.ColorGroup.Disabled, role, QColor(c["LABEL_3"]))
+        p.setColor(QPalette.ColorGroup.Disabled, role,
+                   QColor(c["DISABLED_TEXT"]))
     app.setPalette(p)
 
 

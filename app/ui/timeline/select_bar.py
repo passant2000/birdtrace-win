@@ -1578,7 +1578,7 @@ class SelectBarMixin:
         self.rm_btn.setStyleSheet(
             f"QPushButton{{color:{theme.RED};background:transparent;"
             f"border:1px solid {theme.RED};border-radius:10px;}}"
-            f"QPushButton:disabled{{color:{theme.LABEL_3};"
+            f"QPushButton:disabled{{color:{theme.DISABLED_TEXT};"
             f"border-color:{theme.SEP};}}")
         self.rm_btn.setCursor(Qt.PointingHandCursor)
         self.rm_btn.clicked.connect(self._batch_remove)

@@ -584,7 +584,7 @@ class BatchSpotDialog(QDialog):
         b_un.setStyleSheet(
             f"QPushButton{{color:{theme.RED};background:transparent;"
             f"border:1px solid {theme.RED};border-radius:10px;}}"
-            f"QPushButton:disabled{{color:{theme.LABEL_3};"
+            f"QPushButton:disabled{{color:{theme.DISABLED_TEXT};"
             f"border-color:{theme.SEP};}}")
         b_un.clicked.connect(self._unmount_all)
         row.addWidget(b_un)

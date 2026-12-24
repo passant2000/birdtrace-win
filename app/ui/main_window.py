@@ -397,7 +397,9 @@ class MainWindow(QMainWindow):
         nav_host.setObjectName("SidebarNav")
         self._nav_lay = QVBoxLayout(nav_host)
         self._nav_lay.setContentsMargins(0, 0, 0, 0)
-        self._nav_lay.setSpacing(2)
+        # P2-1: 项间距 2→1，给矮窗口/150%多留一截余量（15 项累计约 20px），
+        # 避免只差十几像素就触发滚动、把首项「首页」顶部裁成半截
+        self._nav_lay.setSpacing(1)
         self.nav_scroll.setWidget(nav_host)
         lay.addWidget(self.nav_scroll, 1)
 
@@ -528,7 +530,7 @@ class MainWindow(QMainWindow):
             cur = next((b for b in self._nav_buttons.values()
                         if b.isChecked()), None)
             if cur is not None:
-                self.nav_scroll.ensureWidgetVisible(cur, 0, 8)
+                self._ensure_nav_visible(cur)
         except Exception:
             pass
 
@@ -574,6 +576,47 @@ class MainWindow(QMainWindow):
             p.drawRect(QRectF(0, vp.height() - h, vp.width(), h))
         p.end()
 
+    # ---------- 侧栏滚动 ----------
+    def _nav_item_visible(self, btn) -> bool:
+        """导航项完整落在滚动视口内（不含额外的淡出带余量）。"""
+        vp = self.nav_scroll.viewport()
+        top = btn.mapTo(vp, btn.rect().topLeft()).y()
+        bot = btn.mapTo(vp, btn.rect().bottomRight()).y()
+        return top >= 0 and bot <= vp.height()
+
+    def _ensure_nav_visible(self, btn):
+        """把导航项滚入可视区，且不让视口上缘停在导航项中间(P2-1)。
+
+        `QScrollArea.ensureWidgetVisible` 只滚最小距离：矮窗口/150%下
+        有时只滚十几像素，把首项「首页」顶部笔画裁掉（观感「自贝」）。
+        这里滚完把上缘吸附到导航项边界：先试该被切项顶部（首项即 0），
+        选中项仍完整可见就停；否则把该项整体滚出上缘，绝不露半截。"""
+        self.nav_scroll.ensureWidgetVisible(btn, 0, 8)
+        sb = self.nav_scroll.verticalScrollBar()
+        v = sb.value()
+        if v <= sb.minimum():
+            return
+        vp = self.nav_scroll.viewport()
+        host = self.nav_scroll.widget()
+        crossing = None
+        for b in self._nav_buttons.values():
+            if self._nav_lay.indexOf(b) < 0 or not b.isVisible():
+                continue
+            top = b.mapTo(vp, b.rect().topLeft()).y()
+            bot = b.mapTo(vp, b.rect().bottomRight()).y()
+            if top < 0 < bot:
+                crossing = b
+                break
+        if crossing is None:
+            return
+        item_top = crossing.mapTo(host, crossing.rect().topLeft()).y()
+        sb.setValue(item_top)
+        if self._nav_item_visible(btn):
+            return
+        sb.setValue(item_top + crossing.height())
+        if not self._nav_item_visible(btn):
+            sb.setValue(v)
+
     # ---------- 行为 ----------
     def switch_to(self, key: str):
         # 旧键映射(UI重设计c5): 成就页已并入生涯页, 旧调用/--open-page
@@ -600,7 +643,7 @@ class MainWindow(QMainWindow):
         # 那一项可能被淡出带盖住半截——150%缩放实测)
         btn = self._nav_buttons.get(key)
         if btn is not None:
-            self.nav_scroll.ensureWidgetVisible(btn, 0, 8)
+            self._ensure_nav_visible(btn)
         # 离开时间线时退出多选模式(用户预期: 切页回来=浏览状态)
         if key != "timeline":
             tl = self.pages.get("timeline")

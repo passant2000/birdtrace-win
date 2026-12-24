@@ -524,7 +524,7 @@ class PhotoViewer(QDialog):
         self.remove_btn.setStyleSheet(
             f"QPushButton{{color:{theme.RED};background:transparent;"
             f"border:1px solid {theme.RED};border-radius:10px;}}"
-            f"QPushButton:disabled{{color:{theme.LABEL_3};"
+            f"QPushButton:disabled{{color:{theme.DISABLED_TEXT};"
             f"border-color:{theme.SEP};}}")
         self.remove_btn.clicked.connect(self._remove_photo)
         self.share_btn = QPushButton(t("生成分享卡", "Create share card"))

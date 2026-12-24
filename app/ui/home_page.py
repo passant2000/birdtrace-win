@@ -151,21 +151,41 @@ class _StatButton(QPushButton):
         p.end()
 
 
+class _QuickChip(QPushButton):
+    """快捷入口/导览条目的胶囊按钮(P2-2)。
+
+    图标 + 文字恰好撑满 sizeHint 时，QPushButton 在多倍缩放/字体取整下
+    会把末尾字符省略；这里让 sizeHint 多留 6px 横向余量，保证文案完整
+    显示（FlowLayout 按 sizeHint 排版，不再挤压文本）。"""
+
+    def sizeHint(self) -> QSize:
+        s = super().sizeHint()
+        return QSize(s.width() + 6, s.height())
+
+
 def _chip(text: str, icon_name: str = "", emoji: str = "") -> QPushButton:
     """小胶囊按钮(快捷入口/导览条目), 可带图标; 没有图标字体时文字前留 emoji。"""
     if icon_name and icons.available():
-        b = QPushButton(text)
+        b = _QuickChip(text)
         icons.set_icon(b, icon_name, theme.LABEL_2, 15)
     else:
-        b = QPushButton(f"{emoji} {text}" if emoji else text)
+        b = _QuickChip(f"{emoji} {text}" if emoji else text)
     b.setObjectName("Chip")
     b.setCursor(Qt.CursorShape.PointingHandCursor)
+    # P2-2: 完整文案进 tooltip，极端窄宽/长语言下也能看到全文
+    b.setToolTip(text)
     return b
 
 
 def daily_bird_card(lib, win) -> QFrame | None:
     """每日一鸟横幅(自 timeline_page._daily_bird_banner 搬家): 文化库
-    确定性轮换, 点击跳转物种详情。"""
+    确定性轮换, 点击跳转物种详情。
+
+    P2-4 设计意图核实: 这是**照片优先**的卡片——当日鸟种在库里有照片时，
+    左侧放该鸟种代表照（档位最高、不含拒绝片）；只有库里确实没有这个
+    鸟种的照片时，才用 `_MonogramTile`（鸟名首字衬线字牌）作有意设计的
+    文化卡片兜底（替代此前对不上号的通用小鸟 emoji），不是用字牌代替
+    照片。截图里出现「大」字牌是因为示例库恰好没有当日鸟种的照片。"""
     try:
         from ..core.culture import get_culture
         pool = get_culture().daily_pool()

@@ -4,8 +4,11 @@
 一、子进程 QT_SCALE_FACTOR=1.0 与 1.5(真实平台, 不设 QT_QPA_PLATFORM):
    主窗口 resize(860, 540), 逐页断言:
      · 页面滚动区 horizontalScrollBar().maximum() == 0(可见滚动区无横向溢出);
-     · 页头(PageHeader)高度 ≤ 120 逻辑像素;
-     · 侧栏滚动区 verticalScrollBar() 存在、允许滚动、当前选中项完整可见;
+     · 页头(PageHeader)高度 ≤ 120 逻辑像素（年鉴页接受 3 行 147px 现状，
+       改验功能入口可见可点 + 预览区不被页头遮挡 + 布局协调，P2-6）;
+     · 侧栏滚动区 verticalScrollBar() 存在、允许滚动、当前选中项完整可见，
+       且首项「首页」不被视口上缘裁成半截（P2-1）;
+     · 首页「快速开始」5 个胶囊文案完整不省略、带完整 tooltip（P2-2）;
    另查 R10/V05/B1: 鸟种详情 860×540 档位「特大」无横向滚动条、页签行
    仅在概览页签有筛选/档位、文化空页签头部卡高度与概览一致; 作品集详情
    随宽度重排、860 无横向滚动条。
@@ -133,6 +136,195 @@ def _nav_selected_visible(win):
     return top >= 0 and bot <= vp.height()
 
 
+def _nav_first_geometry(win):
+    """侧栏首项「首页」相对滚动视口的 (top, bottom)。"""
+    vp = win.nav_scroll.viewport()
+    home = win._nav_buttons.get("home")
+    if home is None:
+        return None
+    top = home.mapTo(vp, home.rect().topLeft()).y()
+    bot = home.mapTo(vp, home.rect().bottomRight()).y()
+    return top, bot
+
+
+def _nav_first_not_clipped(win):
+    """首项要么完整可见(top>=0)，要么完整滚出(bottom<=0)，绝不露半截。"""
+    g = _nav_first_geometry(win)
+    if g is None:
+        return False
+    top, bot = g
+    return top >= 0 or bot <= 0
+
+
+def _rect_in(widget, ancestor):
+    """widget 映射到 ancestor 坐标系后的 (x1, y1, x2, y2)。"""
+    tl = widget.mapTo(ancestor, widget.rect().topLeft())
+    br = widget.mapTo(ancestor, widget.rect().bottomRight())
+    return tl.x(), tl.y(), br.x(), br.y()
+
+
+def _overlap(a, b):
+    return (min(a[2], b[2]) > max(a[0], b[0])
+            and min(a[3], b[3]) > max(a[1], b[1]))
+
+
+def _yearbook_checks(win, scale_s):
+    """P2-6: 年鉴 860×540 页头接受 3 行(147px)现状，改验真实可用性。"""
+    page = win.pages["yearbook"]
+    headers = _visible_headers(page)
+    hh = [h.height() for h in headers]
+    hdr = headers[0] if headers else None
+    check(hdr is not None and 0 < hh[0] <= 180,
+          f"[{scale_s}] 页 yearbook: 页头存在且为可接受 3 行布局 "
+          f"(实际高度 {hh}，目标 ≤120 的机械豁免已移除)")
+    scroll = getattr(page, "scroll", None)
+    check(scroll is not None and scroll.isVisible()
+          and scroll.height() > 0 and scroll.viewport().height() > 0,
+          f"[{scale_s}] 页 yearbook: 预览滚动区可见且高度>0 "
+          f"(scroll={getattr(scroll, 'height', lambda: -1)()}, "
+          f"viewport={scroll.viewport().height() if scroll is not None else -1})")
+    if hdr is not None and scroll is not None:
+        _hx1, _hy1, _hx2, hbot = _rect_in(hdr, page)
+        sx1, stop, sx2, sbot = _rect_in(scroll, page)
+        check(stop >= hbot - 1,
+              f"[{scale_s}] 页 yearbook: 预览区不被页头遮挡 "
+              f"(页头底 {hbot} ≤ 滚动区顶 {stop})")
+        check(sx1 >= 0 and stop >= 0 and sx2 <= page.width() + 1
+              and sbot <= page.height() + 1,
+              f"[{scale_s}] 页 yearbook: 预览区在页面内 "
+              f"({sx1},{stop}..{sx2},{sbot} / {page.width()}×{page.height()})")
+        check(scroll.height() >= 150,
+              f"[{scale_s}] 页 yearbook: 预览区高度 {scroll.height()} ≥ 150 "
+              f"(布局协调，不被工具栏挤没)")
+    # 5 个下拉 + 导出 PDF 必须可见可点、互不重叠、都在页面内
+    names = ("year_combo", "chapter_combo", "theme_combo", "cover_combo",
+             "zoom_combo", "pdf_btn")
+    controls, bad = [], []
+    for n in names:
+        w = getattr(page, n, None)
+        if w is None or not w.isVisible() or not w.isEnabled() \
+                or w.width() <= 0 or w.height() <= 0:
+            bad.append(n)
+            continue
+        r = _rect_in(w, page)
+        if r[0] < 0 or r[1] < 0 or r[2] > page.width() \
+                or r[3] > page.height():
+            bad.append(f"{n}越界{r}")
+        controls.append((n, r))
+    check(not bad,
+          f"[{scale_s}] 页 yearbook: 5 下拉 + 导出 PDF 可见可点且不越界 "
+          f"(坏项={bad})")
+    ov = []
+    for i in range(len(controls)):
+        for j in range(i + 1, len(controls)):
+            if _overlap(controls[i][1], controls[j][1]):
+                ov.append((controls[i][0], controls[j][0]))
+    check(not ov,
+          f"[{scale_s}] 页 yearbook: 页头各控件互不重叠 (重叠={ov})")
+    poster = getattr(page, "poster_btn", None)
+    more = getattr(page, "more_btn", None)
+    if poster is not None and poster.isVisible():
+        r = _rect_in(poster, page)
+        ok = (poster.isEnabled() and r[0] >= 0 and r[1] >= 0
+              and r[2] <= page.width() and r[3] <= page.height())
+        check(ok, f"[{scale_s}] 页 yearbook: 导出长图按钮可见可点 {r}")
+    else:
+        acts = [a.text() for a in more.menu().actions()] \
+            if more is not None and more.menu() is not None else []
+        ok = (more is not None and more.isVisible() and more.isEnabled()
+              and poster is not None and poster.text() in acts)
+        check(ok,
+              f"[{scale_s}] 页 yearbook: 窄宽下导出长图收进「更多」可点 "
+              f"(more={getattr(more, 'isVisible', lambda: False)()}, "
+              f"菜单项={acts})")
+
+
+def _home_quick_checks(win, scale_s, app):
+    """P2-2: 首页「快速开始」5 个胶囊文案完整不省略、tooltip 完整。"""
+    from PySide6.QtWidgets import QLabel, QPushButton
+    from app.i18n import t
+    win.switch_to("home")
+    pump(app, 500)
+    hp = win.pages["home"]
+    card = None
+    for lab in hp.content.findChildren(QLabel):
+        if lab.text() == t("快速开始", "Quick start"):
+            card = lab.parentWidget()
+            break
+    if card is None:
+        check(False, f"[{scale_s}] 首页快速开始卡未找到")
+        return
+    chips = [b for b in card.findChildren(QPushButton)
+             if b.objectName() == "Chip" and b.isVisible()]
+    check(len(chips) == 5,
+          f"[{scale_s}] 首页快速开始 5 个次级按钮 (实际 {len(chips)})")
+    wanted = (t("时间线", "Timeline"), t("查重取舍…", "Dedup && cull…"),
+              t("导出…", "Export…"), t("记录中心…", "Bird report…"),
+              t("静态站…", "Static site…"))
+    got = [b.text() for b in chips]
+    check(all(w in got for w in wanted),
+          f"[{scale_s}] 首页快速开始按钮文案完整 ({got})")
+    bad = []
+    for b in chips:
+        tw = b.fontMetrics().horizontalAdvance(b.text())
+        need = tw + (19 if not b.icon().isNull() else 0)  # 图标15 + 间距4
+        avail = b.width() - 24                           # QSS 左右 padding 12
+        if avail < need or b.toolTip() != b.text():
+            bad.append((b.text(), b.width(), tw, avail, need,
+                        b.toolTip() == b.text()))
+    check(not bad,
+          f"[{scale_s}] 首页快速开始按钮不省略 (可用宽≥文本+图标, "
+          f"tooltip=全文; 坏项={bad})")
+
+
+def _wcag_lum(hex_color):
+    h = hex_color.lstrip("#")
+    vals = []
+    for i in (0, 2, 4):
+        c = int(h[i:i + 2], 16) / 255.0
+        vals.append(c / 12.92 if c <= 0.03928
+                    else ((c + 0.055) / 1.055) ** 2.4)
+    r, g, b = vals
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _wcag_ratio(a, b):
+    la, lb = _wcag_lum(a), _wcag_lum(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _disabled_contrast_checks():
+    """P2-3: 浅/深禁用态按钮文字对比度 WCAG 实算 ≥ 3:1。"""
+    from app.theme import theme
+    for mode, c in (("light", theme.LIGHT), ("dark", theme.DARK)):
+        for fg_key, bg_key in (
+                ("DISABLED_TEXT", "FILL"),
+                ("DISABLED_TEXT", "CARD"),
+                ("DISABLED_TEXT", "BG"),
+                ("PRIMARY_DISABLED_TEXT", "PRIMARY_DISABLED")):
+            r = _wcag_ratio(c[fg_key], c[bg_key])
+            check(r >= 3.0,
+                  f"[P2-3 {mode}] {fg_key} {c[fg_key]} vs {bg_key} "
+                  f"{c[bg_key]} = {r:.2f}:1 ≥ 3:1")
+        qss = theme._build_qss(c, mode)
+        need = {
+            "QPushButton:disabled": c["DISABLED_TEXT"],
+            "QPushButton#Primary:disabled": c["PRIMARY_DISABLED_TEXT"],
+            "QToolButton:disabled": c["DISABLED_TEXT"],
+            "QMenu::item:disabled": c["DISABLED_TEXT"],
+        }
+        miss = []
+        for sel, color in need.items():
+            marker = f"{sel} {{"
+            idx = qss.find(marker)
+            block = qss[idx:qss.find("}", idx) + 1] if idx >= 0 else ""
+            if idx < 0 or color.lower() not in block.lower():
+                miss.append(sel)
+        check(not miss,
+              f"[P2-3 {mode}] 全局 QSS 禁用态使用新令牌 (缺={miss})")
+
+
 def check_dialog(app, name, dlg, log):
     """resize(1024,600) 后: 不超出该尺寸 + 对话框内无可见横向滚动条。"""
     from PySide6.QtCore import Qt
@@ -256,17 +448,58 @@ def child_main(scale_s: str) -> int:
                 headers = _visible_headers(page)
                 hh = [h.height() for h in headers]
                 if key == "yearbook":
-                    # 软件内年鉴模块(YS)已并入且任务书明确本批不改
-                    # yearbook_page.py; 其 860 宽页头为 3 行(147px),
-                    # 只检查滚动区/侧栏, 页头高度记录不判失败
-                    check(bool(headers),
-                          f"[{scale_s}] 页 {key}: 页头存在(冻结模块, 高度"
-                          f"{hh} 仅记录不计入 ≤120 判定)")
+                    # P2-6: 接受 860 宽 3 行(147px)现状，改验真实可用性：
+                    # 主入口可见可点 + 预览区不被遮挡 + 布局协调
+                    _yearbook_checks(win, scale_s)
                 else:
                     check(bool(headers) and all(x <= 120 for x in hh),
                           f"[{scale_s}] 页 {key}: 页头高 {hh} ≤ 120 逻辑像素")
                 check(_nav_selected_visible(win),
                       f"[{scale_s}] 页 {key}: 侧栏当前选中项完整可见")
+                check(_nav_first_not_clipped(win),
+                      f"[{scale_s}] 页 {key}: 侧栏首项「首页」不被上缘裁成半截 "
+                      f"(几何={_nav_first_geometry(win)})")
+
+            # ---- P2-1: 860×540 @150% 首项裁切复现场景（两行状态条 + 临时识别） ----
+            print(f"[{scale_s}] P2-1 侧栏首项裁切场景")
+            win.switch_to("home")
+            pump(app, 250)
+            old_status = win.status_chip.text()
+            win.status_chip.setText("库内 123456 张照片\n1234 鸟种 · 已同步")
+            pump(app, 250)
+            win.switch_to("tempid")
+            pump(app, 350)
+            vp = win.nav_scroll.viewport()
+            home = win._nav_buttons["home"]
+            ht = home.mapTo(vp, home.rect().topLeft()).y()
+            hb = home.mapTo(vp, home.rect().bottomRight()).y()
+            check(ht >= 0 and _nav_selected_visible(win),
+                  f"[{scale_s}] 860×540 P2-1: 两行状态条下切「临时识别」，"
+                  f"首项顶部 y={ht} ≥ 0（底部 {hb}），选中项完整可见="
+                  f"{_nav_selected_visible(win)}")
+            # 三行状态条更矮：确实要滚一点时，首项要么完整可见要么整项滚出，
+            # 不允许只露下半截；选中项仍完整可见
+            win.switch_to("home")
+            pump(app, 200)
+            win.status_chip.setText(
+                "库内 123456 张照片\n1234 鸟种 · 已同步\n导入与识别并行进行")
+            pump(app, 250)
+            win.switch_to("tempid")
+            pump(app, 350)
+            g3 = _nav_first_geometry(win)
+            check(g3 is not None and _nav_selected_visible(win)
+                  and (g3[0] >= 0 or g3[1] <= 0),
+                  f"[{scale_s}] 860×540 P2-1: 三行状态条下首项不露半截 "
+                  f"(几何={g3})、选中项完整可见="
+                  f"{_nav_selected_visible(win)}")
+            win.switch_to("home")
+            pump(app, 200)
+            win.status_chip.setText(old_status)
+            pump(app, 250)
+
+            # ---- P2-2: 首页快速开始 5 个胶囊文案完整 ----
+            print(f"[{scale_s}] P2-2 首页快速开始按钮")
+            _home_quick_checks(win, scale_s, app)
 
             # ---- R10 / V05 / B1 鸟种详情专项 ----
             print(f"[{scale_s}] 鸟种详情 R10/V05/B1")
@@ -759,6 +992,9 @@ def main() -> int:
         return child_main(args[1])
     if args and args[0] == "--invariant":
         return invariant_main()
+    print("\n================ P2-3 禁用态对比度(WCAG 实算) ================",
+          flush=True)
+    _disabled_contrast_checks()
     os.environ.pop("QT_QPA_PLATFORM", None)
     env = os.environ.copy()
     env.pop("QT_QPA_PLATFORM", None)

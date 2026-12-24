@@ -168,7 +168,7 @@ class HelpDialog(QDialog):
             "border-radius:8px;}"
             f"QPushButton:hover{{background:{theme.HOVER};}}"
             f"QPushButton:pressed{{background:{theme.PRESSED};}}"
-            f"QPushButton:disabled{{color:{theme.LABEL_3};}}")
+            f"QPushButton:disabled{{color:{theme.DISABLED_TEXT};}}")
         self._btn_dec = QPushButton("A-")
         self._btn_dec.setToolTip(t("缩小正文字号", "Smaller body text"))
         self._btn_dec.setFixedWidth(36)

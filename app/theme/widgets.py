@@ -813,7 +813,7 @@ class _DatePopup(QDialog):
             f"selection-background-color:{theme.BLUE};"
             f"selection-color:white;}}"
             f"QCalendarWidget QAbstractItemView:disabled{{"
-            f"color:{theme.LABEL_3};}}"
+            f"color:{theme.DISABLED_TEXT};}}"
             f"QCalendarWidget QTableView{{background:{theme.CARD};"
             f"color:{theme.LABEL};selection-background-color:{theme.BLUE};}}"
             f"QCalendarWidget QHeaderView::section{{background:{theme.CARD};"
