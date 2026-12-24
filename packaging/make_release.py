@@ -325,7 +325,11 @@ def prune_dist(d: Path) -> int:
     # 2) 翻译只留中英
     tr = pyside / "translations"
     if tr.is_dir():
-        keep_qm = {"qt_zh_CN.qm", "qt_en.qm", "qt_zh.qm"}
+        # P1-1: 运行时加载 qt_zh_CN.qm 本地化 Qt 标准按钮; 该 .qm 是依赖
+        # 清单, 必须同时保留其列出的 qtbase/qtmultimedia 中文目录, 否则
+        # QTranslator.load 失败, 中文界面按钮仍回退英文。
+        keep_qm = {"qt_zh_CN.qm", "qtbase_zh_CN.qm", "qtmultimedia_zh_CN.qm",
+                   "qt_en.qm", "qt_zh.qm"}
         for f in tr.glob("*.qm"):
             if f.name not in keep_qm:
                 kill(f)

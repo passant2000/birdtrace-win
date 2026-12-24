@@ -1897,6 +1897,10 @@ class SettingsPage(QWidget):
         self.lib.set_setting("lang", lang)
         from .. import i18n
         i18n.set_lang(lang)
+        # P1-1: Qt 标准按钮翻译随语言即时安装/移除, 再重建窗口
+        from PySide6.QtWidgets import QApplication
+        from ..qt_i18n import apply_qt_translator
+        apply_qt_translator(QApplication.instance(), lang)
         self._rebuild_window()
 
     def _save_theme(self, idx: int):

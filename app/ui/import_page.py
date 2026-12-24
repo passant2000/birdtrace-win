@@ -1210,7 +1210,7 @@ class ImportPage(QWidget):
               f"鸟点：{spot_txt}\n"
               f"导入方式：{mode_txt}\n\n"
               "地区决定识别使用的物种名录与先验——确认无误再开始导入。"
-              "\n（选错了？点 No 返回修改后再点「开始导入」）",
+              "\n（选错了？点『否』返回修改后再点「开始导入」）",
               f"Shooting region: {region_txt}\n"
               f"Spot: {spot_txt}\n"
               f"Import mode: {mode_txt}\n\n"

@@ -376,6 +376,12 @@ def main():
         _i18n.set_lang(_row[0] if _row and _row[0] in ("zh", "en") else "zh")
     except Exception:
         pass
+    # P1-1: 中文界面加载 Qt 自带 qt_zh_CN.qm, 使启动保护/恢复对话框的
+    # 标准按钮也显示中文(读取失败时 i18n 默认 zh, 仍按 zh 安装; 缺 .qm
+    # 静默回退英文, 不影响启动)
+    from . import i18n as _i18n
+    from .qt_i18n import apply_qt_translator
+    apply_qt_translator(app, _i18n.lang())
     _gate = startup_gate(_root, ui=_QtStartupUI())
     if _gate.status != "ready" or _gate.library is None:
         print(f"startup blocked: {_gate.reason} {_gate.message}")  # i18n:ok
@@ -396,6 +402,7 @@ def main():
     theme.apply_theme(app, lib.get_setting("theme", "system"))
     from . import i18n
     i18n.set_lang(lib.get_setting("lang", "zh"))
+    apply_qt_translator(app, i18n.lang())
     # WP-G3: 启动早期应用待安装的数据包(在填充鸟种表之前)。成功后置空
     # species_data_version, 让 fill_species 用新中文名/濒危等级覆盖重刷。
     from .core import data_pack
