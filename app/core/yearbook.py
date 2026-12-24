@@ -948,6 +948,16 @@ class YearbookDoc:
             if g:
                 hi[g] = self._prov_value(p)
         max_v = max(hi.values()) if hi else 1
+        # P1-3(=A-6, WS-12 同规则): 没有任何能落到中国省界的省市数据时
+        # (provinces 为空, 或只有国家级等无省映射的 region), 不画省轮廓
+        # ——否则无数据省一律填 pal.card, 浅色主题下就是一张白色中国
+        # 轮廓(像地图没加载出来); 改为说明文字, 鸟点与排行仍照常绘制。
+        has_prov = bool(hi)
+        if not has_prov:
+            pg.text(pg.r(box.left(), box.top() + MAP_H / 2 - 5,
+                         box.width(), 10),
+                    t("照片没有省市信息", "No province info in photos"),
+                    3.2, pal.ink2, align=Qt.AlignCenter)
         pg.p.save()
         pg.p.setRenderHint(QPainter.Antialiasing)
         # 坐标系整体搬到地图单位: 平移/缩放都要按设备像素(mm→px 乘 k)。
@@ -957,17 +967,18 @@ class YearbookDoc:
         sc = scale * pg.k
         pg.p.scale(sc, sc)
         pen_units = 0.3 / scale             # 变换后 ≈0.3mm 的省界细线
-        for name, path in province_paths():
-            if name in hi:
-                # 填色强度按鸟种数(2026-12-14: 以前只分「有/无」两档)
-                frac = (hi[name] / max_v) ** 0.7 if max_v else 0.0
-                fill = _mix(pal.hi, pal.accent, 0.12 + 0.88 * frac)
-            else:
-                fill = QColor(pal.card)
-            pg.p.setBrush(fill)
-            pg.p.setPen(QPen(QColor("#C9D4DC" if pal is LIGHT
-                                    else "#2E3C48"), pen_units))
-            pg.p.drawPath(path)
+        if has_prov:
+            for name, path in province_paths():
+                if name in hi:
+                    # 填色强度按鸟种数(2026-12-14: 以前只分「有/无」两档)
+                    frac = (hi[name] / max_v) ** 0.7 if max_v else 0.0
+                    fill = _mix(pal.hi, pal.accent, 0.12 + 0.88 * frac)
+                else:
+                    fill = QColor(pal.card)
+                pg.p.setBrush(fill)
+                pg.p.setPen(QPen(QColor("#C9D4DC" if pal is LIGHT
+                                        else "#2E3C48"), pen_units))
+                pg.p.drawPath(path)
         # 鸟点(有坐标才画; 点径按照片数, 白描边) —— 半径 mm→地图单位。
         # 最大 2.2mm + 0.8 透明填充(2026-12-15 验收: 旧 3.5mm 实心点把
         # 北京/天津整省盖住); 标签在 restore 之后画, 永远压不到点。
@@ -1004,7 +1015,7 @@ class YearbookDoc:
         # 图例行: 左=省份填色(鸟种数 少→多), 右=鸟点点径
         ly = box.bottom() + 4.5
         lx = MARGIN
-        if provs:
+        if has_prov:
             pg.text(pg.r(lx, ly, 34, 3.6),
                     t("省份填色 · 鸟种数", "Province fill · species"),
                     2.4, pal.ink3)
