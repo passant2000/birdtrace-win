@@ -241,7 +241,8 @@ class ActionsMixin:
                   f"https://{cfg['project']}.pages.dev?\n"
                   "Incremental: existing assets are skipped; the project is "
                   "created automatically on first deploy."),
-                ) != QMessageBox.Yes:
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         from ..sync_task import SyncTask
         SyncTask.start(self.lib, self.win, self)
@@ -320,7 +321,8 @@ class ActionsMixin:
                       f"rating yet, and {m} of them carry a rating inside "
                       f"their file. Apply these {m}? (Photos already rated "
                       "in BirdTrace are not touched)"),
-                    ) != QMessageBox.Yes:
+                    QMessageBox.Yes | QMessageBox.No,
+                    defaultButton=QMessageBox.No) != QMessageBox.Yes:
                 return
             n = apply_file_ratings(self.lib, found)   # 界面线程一次性写库  # i18n:ok
             self.lib._mark_dirty_tx(photo_ids=[pid for pid, _s in found])

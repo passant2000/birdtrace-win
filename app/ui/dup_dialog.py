@@ -3160,7 +3160,8 @@ class DupDialog(QDialog):
                 "compare view will open after applying.")
         if QMessageBox.question(
                 self, t("全部采用建议", "Apply all suggestions"), body,
-                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         mu = MarkUndo.get(self.lib)
         state = {"ids": None, "undo_ids": None, "outcome": None,

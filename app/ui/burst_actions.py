@@ -15,6 +15,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QProgressDialog
 
 from ..i18n import t
+from .confirm import ask_yes_no
 
 
 def group_photo_ids(lib, photo_id: int) -> list[int]:
@@ -59,6 +60,20 @@ def change_group_species(lib, win, parent, photo_id: int,
             return
         code = dlg.selected_code
     if not code:
+        return
+    sp = lib.species_info(code)
+    name_cn = (sp["cn"] if sp else None) or code
+    name_en = (sp["en"] if sp else None) or code
+    if not ask_yes_no(
+            parent, t("整组改鸟种", "Change group species"),
+            t(f"把这 {len(ids)} 张连拍整组改判为「{name_cn}」？\n\n"
+              "将写入人工确认标记并覆盖整组现有鸟种（包括人工确认过的），"
+              "后续自动识别不会再改动。",
+              f"Re-assign the whole {len(ids)}-photo burst to "
+              f"\"{name_en}\"?\n\nManual confirmations are written for the "
+              "whole group, overwriting its current species (including "
+              "manual verdicts); later automatic recognition will not "
+              "change them.")):
         return
     n = lib.set_species_batch(ids, code)
     _after_change(lib, win)
@@ -280,8 +295,9 @@ def _merge_adjacent(lib, win, parent_widget, photo_id: int):
             t(f"把 {len(cands)} 张同鸟种相邻帧并入本组（共 {len(members)+len(cands)}"
               " 张，整组锁定防重算打散）？",
               f"Merge {len(cands)} adjacent same-species frame(s) into "
-              f"this burst ({len(members)+len(cands)} total, locked)?")
-            ) != QMessageBox.Yes:
+              f"this burst ({len(members)+len(cands)} total, locked)?"),
+            QMessageBox.Yes | QMessageBox.No,
+            defaultButton=QMessageBox.No) != QMessageBox.Yes:
         return
     lib.merge_into_group(members + cands)
     _after_change(lib, win)

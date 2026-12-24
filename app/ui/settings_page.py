@@ -1538,7 +1538,8 @@ class SettingsPage(QWidget):
         if QMessageBox.question(
                 self, t("为历史照片补算建议星",
                         "Backfill suggested stars"), msg,
-                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         ctl = self._controller()
         fn = getattr(ctl, "start_auto_rating_backfill", None)
@@ -2139,7 +2140,8 @@ class SettingsPage(QWidget):
               f"\n\n下载并暂存后重启鸟迹生效。现在更新吗？",
               f"Data pack {ver} ({built})\nNotes: {notes}\n\nFiles:\n{flist}"
               f"\n\nIt installs after a restart. Update now?"),
-            QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.Yes | QMessageBox.No,
+            defaultButton=QMessageBox.No)
         if r == QMessageBox.Yes:
             self._start_data_download(remote)
 

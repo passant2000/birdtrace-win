@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox,
                                QVBoxLayout, QWidget)
 
 from ...i18n import t, sname
+from ..confirm import ask_yes_no
 from ... import theme
 from ...core import prefs, rating_sync
 from ...media import ensure_thumbnail
@@ -593,8 +594,9 @@ class SelectBarMixin:
             if p_done_q != 0:
                 btn_go = box.addButton(
                     t("继续重算", "Re-score now"), QMessageBox.AcceptRole)
-            box.addButton(t("取消", "Cancel"), QMessageBox.RejectRole)
-            box.setDefaultButton(btn_backfill if btn_go is None else btn_go)
+            btn_cancel = box.addButton(t("取消", "Cancel"),
+                                       QMessageBox.RejectRole)
+            box.setDefaultButton(btn_cancel)
             box.exec()
             clicked = box.clickedButton()
             if clicked is btn_backfill:
@@ -604,7 +606,8 @@ class SelectBarMixin:
                 return
         elif QMessageBox.question(
                 self, t("重新自动评星", "Re-rate suggested stars"), msg,
-                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         try:
             res = self.lib.rerate_auto_rating(ids)
@@ -924,6 +927,17 @@ class SelectBarMixin:
                   "This works on videos only — select videos on the "
                   "timeline first."))
             return
+        if not ask_yes_no(
+                self, t("识别视频帧", "Identify video frames"),
+                t(f"对选中的 {len(vids)} 个视频抽帧识别？\n\n"
+                  "会抽取视频帧运行识别模型，并把识别结果写入识别记录；"
+                  "该操作耗时较长。继续吗？",
+                  f"Identify frames from the {len(vids)} selected "
+                  "video(s)?\n\nFrames are extracted and run through the "
+                  "recognition model, and the results are written to the "
+                  "identification records; this can take a while. "
+                  "Continue?")):
+            return
         if not hasattr(self, "_vpipe"):
             a = assets_dir()
             from ...ai.pipeline import RecognitionPipeline
@@ -1014,6 +1028,17 @@ class SelectBarMixin:
             return
         ids = self._require_selection_ids()
         if not ids:
+            return
+        if not ask_yes_no(
+                self, t("写回 XMP", "Write back XMP"),
+                t(f"把所选 {len(ids)} 张照片的鸟种关键词、拍摄日期与版权信息"
+                  "写回照片文件的 XMP 数据段？\n\n仅处理 JPEG；原图像素不动，"
+                  "但会直接改写照片文件，且不可撤销。",
+                  f"Write species keywords, shooting date and copyright "
+                  f"into the XMP segment of the {len(ids)} selected photo "
+                  "file(s)?\n\nJPEG only; pixels are untouched, but the "
+                  "photo files are rewritten directly and this cannot be "
+                  "undone.")):
             return
         prog = QProgressDialog(t("正在写回 XMP…", "Writing XMP…"),
                                t("取消", "Cancel"), 0, len(ids), self.win)
@@ -1205,7 +1230,8 @@ class SelectBarMixin:
                   f"{len(missing)} of the {len(ids)} selected photos have "
                   "missing original files; those will fail to identify, and "
                   "the rest will be identified normally. Continue?"),
-                QMessageBox.Yes | QMessageBox.No)
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No)
             if r != QMessageBox.Yes:
                 return
         r = QMessageBox.question(
@@ -1334,7 +1360,8 @@ class SelectBarMixin:
                   f"Old hash: {old_hash[:12]}...\nNew hash: {new_hash[:12]}...\n\n"
                   "Only confirm if this is the same photo; No keeps the "
                   "original record unchanged."),
-                QMessageBox.Yes | QMessageBox.No)
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No)
             return q == QMessageBox.Yes
         n = self.lib.relink_photos(Path(d), confirm_mismatch=_confirm_mismatch)
         if n:
@@ -1665,7 +1692,8 @@ class SelectBarMixin:
         msg += self._batch_scope_note()
         if QMessageBox.question(
                 self, t("批量改鸟种", "Batch change species"),
-                msg, QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                msg, QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         self.lib.set_species_batch(ids, code)
         self.win.library_changed.emit()
@@ -1728,6 +1756,16 @@ class SelectBarMixin:
                     self, t("把星级写回照片", "Write ratings back to files"),
                     t("所选照片里没有已评星级的。",
                       "None of the selected photos has a star rating."))
+                return
+            if not ask_yes_no(
+                    self, t("把星级写回照片", "Write ratings back to files"),
+                    t(f"把所选 {len(targets)} 张照片的星级写进照片文件？\n\n"
+                      "仅 JPEG 的 XMP Rating 会被写入，原图像素不动，但会"
+                      "直接改写照片文件，且不可撤销。",
+                      f"Write the star ratings of the {len(targets)} selected "
+                      "photos into their files?\n\nOnly the JPEG XMP Rating "
+                      "is written; pixels are untouched, but the photo files "
+                      "are rewritten directly and this cannot be undone.")):
                 return
         else:
             n = self.lib.conn.execute(

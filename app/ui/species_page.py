@@ -1039,7 +1039,8 @@ class SpeciesPage(QWidget):
                 f"{n_hit} of them already had the target species among "
                 "their candidates (low-risk correction).")
         r = QMessageBox.question(self, t("批量改鸟种", "Batch change species"),
-                                 msg, QMessageBox.Yes | QMessageBox.No)
+                                 msg, QMessageBox.Yes | QMessageBox.No,
+                                 defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         self.lib.set_species_batch(ids, code, from_code=self.current_code)
@@ -1097,7 +1098,8 @@ class SpeciesPage(QWidget):
               f"photos as \"{sp['en'] if sp else code}\"?\n\nThey will "
               "count toward species stats; the annotation can be removed "
               "later in the viewer."),
-            QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.Yes | QMessageBox.No,
+            defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         # BT-REV-001: 单事务批量标注；任一失败整体回滚，无部分写入。

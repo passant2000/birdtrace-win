@@ -403,7 +403,9 @@ class ReviewPage(QWidget):
               "以后仍可重新识别或手工标注。",
               "No bird in this photo?\nIt will move from \"Pending review\" "
               "to \"Unidentified\"; you can still re-identify or annotate "
-              "it later."))
+              "it later."),
+            QMessageBox.Yes | QMessageBox.No,
+            defaultButton=QMessageBox.No)
         if r == QMessageBox.StandardButton.Yes:
             self.lib.mark_not_bird(item["photo_id"])
             self._drop_row(item["record_id"])

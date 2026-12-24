@@ -645,7 +645,9 @@ class ImportPage(QWidget):
                   "记录一致）。按内容重新链接这些记录？",
                   f"{len(moved)} file(s) look moved/renamed (content hash "
                   "matches a library record). Relink these records by "
-                  "content?"))
+                  "content?"),
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No)
             if q == QMessageBox.Yes:
                 n = 0
                 for e in moved:
@@ -671,7 +673,9 @@ class ImportPage(QWidget):
                   f"Region: {region_txt}\n"
                   f"Spot: {spot_txt}\n"
                   "Mode: reference (files stay in place)\n\n"
-                  "Recognition starts right after import. Import now?"))
+                  "Recognition starts right after import. Import now?"),
+                QMessageBox.Yes | QMessageBox.No,
+                defaultButton=QMessageBox.No)
             if q == QMessageBox.Yes:
                 # 上一次导入还在跑就不叠加启动(同页只有一个ImportThread)
                 if self.import_thread is not None \
@@ -1212,7 +1216,9 @@ class ImportPage(QWidget):
               f"Import mode: {mode_txt}\n\n"
               "The region decides which species list and prior are used "
               "for ID — confirm before importing.\n"
-              "(Wrong? Click No to go back and fix it.)"))
+              "(Wrong? Click No to go back and fix it.)"),
+            QMessageBox.Yes | QMessageBox.No,
+            defaultButton=QMessageBox.No)
         if r != QMessageBox.Yes:
             return
         self.lib.set_setting("default_region", region)
