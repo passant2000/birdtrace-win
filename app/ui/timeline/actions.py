@@ -216,9 +216,11 @@ class ActionsMixin:
               f"{res['dest']}\n\nDrag the folder to Cloudflare Pages to "
               "publish; index.html also opens locally.") + excl_note)
 
-    def _sync_site_cloud(self):
+    def _sync_site_cloud(self, force: bool = False):
         """同步到云端(2026-12-01): 静态站直传 Cloudflare Pages,  # i18n:ok
         wrangler同款直传+增量(check-missing只补缺)。  # i18n:ok
+        force=True = 强制全量重传: 跳过 check-missing, 所有文件重传一遍  # i18n:ok
+        (修复云端漏图/404; 由独立菜单入口触发, 默认仍走增量)。  # i18n:ok
         2026-12-19(RC1 反馈): 模态进度框改为非模态独立进度小窗+侧栏  # i18n:ok
         状态条(app/ui/sync_ui.py), 任务纳管/取消/退出编排见  # i18n:ok
         app/ui/sync_task.py——同步期间主窗口照常可用; 确认对话框保持  # i18n:ok
@@ -233,7 +235,24 @@ class ActionsMixin:
                   "Fill in the Account ID and API token under Settings → "
                   "Cloud sync (static site) first."))
             return
-        if QMessageBox.question(
+        if force:
+            if QMessageBox.question(
+                    self,
+                    t("同步到云端（强制全量重传）",
+                      "Sync to cloud (force full re-upload)"),
+                    t(f"重建静态站并把所有文件强制全量重传到 "  # i18n:ok
+                      f"https://{cfg['project']}.pages.dev ？\n"  # i18n:ok
+                      "将跳过「云端已有」判断，逐个重传全部文件（耗时更长、"
+                      "消耗流量更多），用于修复云端漏图/404。",
+                      f"Rebuild the site and force a full re-upload of every "
+                      f"file to https://{cfg['project']}.pages.dev?\n"
+                      "The existing-asset check is skipped and every file is "
+                      "uploaded again (slower, more data) — use this to "
+                      "repair missing images or 404s."),
+                    QMessageBox.Yes | QMessageBox.No,
+                    defaultButton=QMessageBox.No) != QMessageBox.Yes:
+                return
+        elif QMessageBox.question(
                 self, t("同步到云端", "Sync to cloud"),  # i18n:ok
                 t(f"重建静态站并部署到 https://{cfg['project']}.pages.dev ？\n"  # i18n:ok
                   "增量上传：云端已有内容自动跳过；首次部署自动创建项目。",  # i18n:ok
@@ -245,7 +264,11 @@ class ActionsMixin:
                 defaultButton=QMessageBox.No) != QMessageBox.Yes:
             return
         from ..sync_task import SyncTask
-        SyncTask.start(self.lib, self.win, self)
+        SyncTask.start(self.lib, self.win, self, force=force)
+
+    def _sync_site_cloud_force(self):
+        """菜单「同步到云端（强制全量重传）…」入口：跳过云端查重全量重传。"""
+        self._sync_site_cloud(force=True)
 
     def _read_file_ratings(self):
         """从照片文件读取星级(2026-12-13): 把其他软件(支持 XMP/EXIF 分级的软件/资源管理器等)  # i18n:ok
@@ -388,6 +411,14 @@ class ActionsMixin:
             "Publish the static site to Cloudflare Pages in one click "
             "(incremental); set the Account ID and API token in Settings "
             "first"))
+        a_force = m.addAction(t("同步到云端（强制全量重传）…",
+                                "Sync to cloud (force full re-upload)…"))
+        a_force.setToolTip(t(
+            "跳过「云端已有」判断，把所有文件重新上传一遍，用于修复云端"
+            "漏图/404；耗时更长，通常请用普通「同步到云端…」",
+            "Skip the existing-asset check and re-upload every file to fix "
+            "missing images/404s on the site; slower — normally use "
+            "\u201cSync to cloud\u2026\u201d"))
         m.addSection(t("整理", "Organize"))
         a_dup = m.addAction(t("查重取舍…", "Dedup && cull…"))
         a_dup.setToolTip(t(
@@ -411,7 +442,8 @@ class ActionsMixin:
         a_rep.triggered.connect(self._open_birdreport)
         a_site.triggered.connect(self._open_site)
         a_day.triggered.connect(self._open_day_card)
-        a_sync.triggered.connect(self._sync_site_cloud)
+        a_sync.triggered.connect(lambda: self._sync_site_cloud())
+        a_force.triggered.connect(self._sync_site_cloud_force)
         a_rate.triggered.connect(self._read_file_ratings)
         # B15: 窄窗口(最小窗口 860)下页头的「连拍折叠」「批量分享卡…」
         # 收进本菜单; 宽窗口也保留菜单项(状态与头部按钮同步)

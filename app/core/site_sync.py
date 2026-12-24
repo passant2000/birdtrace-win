@@ -16,6 +16,8 @@
 哈希 = blake3( base64(文件内容) + 扩展名(无点) ) 的 hex 前 32 字符
 （wrangler pages/hash.ts 同款，"blake3(base64+ext)" 不是对原始字节）。
 增量 = Cloudflare 按 hash 判断缺失，已上传过的内容不再传。
+强制全量（deploy_folder(force=True)）= 跳过 check-missing，所有文件重传一遍
+（用于云端漏图/404 等误判场景）。
 
 设置存储（settings 表）：
   cf_account_id  明文（非机密）
@@ -1141,8 +1143,12 @@ def save_deployed_site_url(lib, out: dict) -> str:
 
 def deploy_folder(acc: str, token: str, project: str, folder: Path,
                   progress=None, cancel_check=None, *, cleanup: bool = True,
-                  state_dir=None, lib=None) -> dict:
+                  state_dir=None, lib=None, force: bool = False) -> dict:
     """上传文件夹并创建生产部署。
+
+    force=False（默认）走增量：先 check-missing 问云端哪些哈希缺失，
+    只补传缺失内容。force=True 强制全量重传：跳过 check-missing 查询，
+    把所有文件都视为缺失并全部上传（用于修复云端漏图/404 等误判）。
 
     返回 {id,url,aliases,project_url,url_source,cleanup,removed_assets}。
     部署前先 ensure_project 自动创建不存在的项目（创建失败则中止，
@@ -1180,7 +1186,14 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
 
     _tick("hash", 0, 1)
     manifest, files = build_manifest(folder, progress=_tick)
-    _tick("missing", 0, 1, t("查询云端已有内容…", "Querying existing assets…"))
+    if force:
+        _tick("missing", 0, 1, t(
+            "强制全量：跳过云端已有内容检查，准备全部重传…",
+            "Force full re-upload: skipping the existing-asset check, "
+            "uploading everything…"))
+    else:
+        _tick("missing", 0, 1, t("查询云端已有内容…",
+                                 "Querying existing assets…"))
 
     # 0) 项目不存在先创建（首次同步；创建失败则中止，未上传任何文件）。
     #    项目名被占用时 ensure_project 会自动加随机后缀，后续所有接口
@@ -1206,15 +1219,20 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
                 return fn(new)
             raise
 
-    # 1) 哪些内容云端还没有
-    missing = []
-    for i in range(0, len(files), CHECK_CHUNK):
-        chunk = files[i:i + CHECK_CHUNK]
-        r = _authed(lambda j: _api(
-            "POST", "/pages/assets/check-missing", j,
-            json_body={"hashes": [f["hash"] for f in chunk]}, timeout=120))
-        missing.extend(r or [])
-    missing_set = set(missing)
+    # 1) 哪些内容云端还没有。force=True（强制全量重传）跳过 check-missing：
+    #    把全部哈希都视为缺失，下面 todo 即 files 全量上传（修复云端漏图）。
+    if force:
+        missing_set = {f["hash"] for f in files}
+    else:
+        missing = []
+        for i in range(0, len(files), CHECK_CHUNK):
+            chunk = files[i:i + CHECK_CHUNK]
+            r = _authed(lambda j: _api(
+                "POST", "/pages/assets/check-missing", j,
+                json_body={"hashes": [f["hash"] for f in chunk]},
+                timeout=120))
+            missing.extend(r or [])
+        missing_set = set(missing)
 
     # 2) 分桶补传（大文件优先，桶=30个文件且≤24MB base64）
     todo = sorted((f for f in files if f["hash"] in missing_set),
@@ -1247,6 +1265,9 @@ def deploy_folder(acc: str, token: str, project: str, folder: Path,
         _authed(_do)
         uploaded += len(bucket)
         _tick("upload", uploaded, len(todo),
+              t(f"全量重传 {uploaded}/{len(todo)}",
+                f"Re-uploading all assets {uploaded}/{len(todo)}")
+              if force else
               t(f"补传新内容 {uploaded}/{len(todo)}（已有内容跳过）",
                 f"Uploading new assets {uploaded}/{len(todo)} "
                 "(existing skipped)"))

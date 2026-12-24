@@ -133,6 +133,7 @@ def main():
                     self.build_urls = []
                     self.deploy_inputs = []
                     self.deploy_order = []
+                    self.deploy_forces = []
 
             def install(prepare_ret, deploy_results):
                 ctx = Ctx()
@@ -143,10 +144,12 @@ def main():
                     return prepare_ret
 
                 def deploy(acc, token, project, folder, progress=None,
-                           cancel_check=None, *, cleanup=True, state_dir=None):
+                           cancel_check=None, *, cleanup=True, state_dir=None,
+                           force=False):
                     snap = snapshot_site(folder)
                     ctx.deploy_inputs.append(snap)
                     ctx.deploy_order.append(project)
+                    ctx.deploy_forces.append(force)
                     order.append(("deploy", project))
                     idx = len(ctx.deploy_inputs) - 1
                     out = dict(deploy_results[min(idx, len(deploy_results) - 1)])
@@ -185,6 +188,8 @@ def main():
                   and ctx.deploy_order == ["myproj-ab12"]
                   and out.get("deploy_count") == 1,
                   f"{ctx.deploy_order} / {out.get('deploy_count')}")
+            check("[A3b] 默认 force=False(仍走增量)",
+                  ctx.deploy_forces == [False], str(ctx.deploy_forces))
             check("[A4] 部署后回写 site_url + 实际项目名写回设置",
                   lib.get_setting("site_url")
                   == "https://myproj-ab12.pages.dev"
@@ -311,6 +316,29 @@ def main():
             okE, whyE = seo_ok(ctxE.deploy_inputs[-1],
                                "https://proj-ab12.pages.dev")
             check("[E2] 构建 SEO 地址按实际子域", okE, whyE)
+
+            # ---- F: force=True 透传到 deploy_folder ----
+            print("[F] force=True 透传到 deploy_folder(强制全量重传)")
+            lib6 = make_lib(root / "lib6")
+            made_libs.append(lib6)
+            ctxF = install(("projf",
+                            {"name": "projf",
+                             "subdomain": "projf.pages.dev"}),
+                           [{"id": "dF", "url": "u",
+                             "aliases": [],
+                             "project_url": "https://projf.pages.dev",
+                             "url_source": "subdomain", "cleanup": None}])
+            resF, outF = sync_task.run_sync_pipeline(lib6, {
+                "account": "acc", "token": "tok", "project": "projf"},
+                force=True)
+            check("[F1] force=True 传给 deploy_folder",
+                  ctxF.deploy_forces == [True], str(ctxF.deploy_forces))
+            check("[F2] 部署/回写流程照常完成",
+                  outF.get("deploy_count") == 1
+                  and outF.get("site_url_result") == "updated"
+                  and lib6.get_setting("site_url")
+                  == "https://projf.pages.dev",
+                  f'{outF.get("deploy_count")}/{outF.get("site_url_result")}')
 
             for _l in made_libs:
                 try:

@@ -63,7 +63,8 @@ BUILD_STEP = 0.06        # 假建站每张图的间隔(秒) → 建站阶段约 
 UPLOAD_BUCKETS = 12      # 假上传的桶数(每桶 0.25s → 约 3s)
 
 REC = {"prog": [], "open_urls": [], "deploy_calls": 0, "build_calls": 0,
-       "build_cancel_seen": False, "upload_ticks": 0, "build_site_urls": []}
+       "build_cancel_seen": False, "upload_ticks": 0, "build_site_urls": [],
+       "deploy_forces": []}
 MODE = {"kind": "ok"}   # ok / fail
 BOXES: list[str] = []      # 被拦下的 QMessageBox 调用(不应出现)
 UNCAUGHT: list[str] = []   # sys/threading excepthook 收集
@@ -275,10 +276,11 @@ def install_fakes():
 
     def fake_deploy_folder(acc, token, project, folder, progress=None,
                            cancel_check=None, *, cleanup=True,
-                           state_dir=None):
+                           state_dir=None, force=False):
         """契约签名; stage ∈ hash/missing/upload/final/deploy;
         cancel_check()=True → 抛 SyncCancelled; MODE=fail 时抛 SyncError。"""
         REC["deploy_calls"] += 1
+        REC["deploy_forces"].append(force)
         if progress:
             progress("hash", 3, 3, f"核对文件 3/3（{project}）")
         if progress:
@@ -427,6 +429,9 @@ def run_light(app, win):
           f"⑤ 出现「已同步到云端」通知(texts={texts})")
     check(not bar.isVisible(), "⑤ 任务结束后状态条消失")
     check(app.activeModalWidget() is None, "⑤ 结束后无模态框")
+    check(bool(REC["deploy_forces"])
+          and all(f is False for f in REC["deploy_forces"]),
+          f"⑤ 普通同步 force=False(默认仍走增量, 得{REC['deploy_forces']})")
     # 截结束通知(浅色)
     from app.ui.notify_popup import NotifyPopup
     target = next((p for p in list(NotifyPopup._alive) if p.isVisible()),

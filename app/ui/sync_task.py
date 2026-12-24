@@ -92,11 +92,13 @@ def _confirmed_url(out: dict) -> str:
 
 
 def run_sync_pipeline(lib, cfg: dict, *, build_progress=None,
-                      deploy_progress=None, cancel_check=None):
+                      deploy_progress=None, cancel_check=None,
+                      force: bool = False):
     """一次「同步到云端」的完整流程（后台线程与联调脚本共用）：
     1) 先准备项目（不存在则创建；重名自动加随机后缀）并取项目信息和
        初始正式网址（项目 subdomain）；已有自定义网站地址则保留它；
-    2) 用该网址作为构建期覆盖（不写库）建站 → 部署；
+    2) 用该网址作为构建期覆盖（不写库）建站 → 部署；force=True 时
+       透传给 deploy_folder 做强制全量重传（跳过 check-missing）；
     3) 若部署接口确认的最终网址（如自定义域名 alias）与构建所用网址
        不同，则用确认后的网址重建并重新部署（最多 MAX_REDEPLOYS 次）；
     4) 成功后把接口真实网址回写 site_url（自定义域名保留）；fallback/
@@ -146,7 +148,8 @@ def run_sync_pipeline(lib, cfg: dict, *, build_progress=None,
                                  cancel_check=cancel_check)
             out = site_sync.deploy_folder(
                 acc, token, project, tmp, progress=deploy_progress,
-                cancel_check=cancel_check, state_dir=lib.root)
+                cancel_check=cancel_check, state_dir=lib.root,
+                force=force)
             deploys += 1
             confirmed = _confirmed_url(out)
             target = existing_custom or confirmed
@@ -179,11 +182,12 @@ class SyncTask(QObject):
     progress = Signal(int, str)
     finished = Signal(str, str, str)
 
-    def __init__(self, lib, win, page):
+    def __init__(self, lib, win, page, force: bool = False):
         super().__init__(win)        # 挂在主窗口下: 随界面线程收发信号
         self.lib = lib
         self.win = win
         self.page = page
+        self._force = bool(force)    # True = 强制全量重传（跳过 check-missing）
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
         self._pct = 0                # 已发过的最大百分比(保证单调不减)
@@ -204,15 +208,16 @@ class SyncTask(QObject):
 
     # ---------- 启动/单例 ----------
     @classmethod
-    def start(cls, lib, win, page) -> "SyncTask":
+    def start(cls, lib, win, page, *, force: bool = False) -> "SyncTask":
         """触发同步入口(actions._sync_site_cloud 调用)。
 
+        force=True 时强制全量重传（跳过 check-missing 查重）。
         已有任务在跑: 不新建, 把进度小窗提到前面(C8)并原样返回。"""
         cur = current_task()
         if cur is not None and cur.is_alive():
             cur._show_window()
             return cur
-        task = cls(lib, win, page)
+        task = cls(lib, win, page, force=force)
         global _current
         _current = task
         task._begin()
@@ -292,7 +297,7 @@ class SyncTask(QObject):
             res, out = run_sync_pipeline(
                 self.lib, self._cfg, build_progress=build_cb,
                 deploy_progress=deploy_cb,
-                cancel_check=self._cancel.is_set)
+                cancel_check=self._cancel.is_set, force=self._force)
             self._emit_stage("deploy", 1, 1)
             # 详细汇总(2026-12-19 验收补): 正式网址/本次部署/因待定·拒绝·
             # 低星未上站张数/低置信提示不能丢——延迟导入防循环

@@ -38,6 +38,8 @@ mock site_sync._api 覆盖五种场景:
   [25] 同步成功后自动写 site_url：接口 aliases/subdomain/自定义域名写入；
        fallback(项目名拼接)不写；部署失败/接口失败不改写；已有自定义域名
        site_url 保留不被覆盖；旧 *.pages.dev 地址会被真实网址更新
+  [28] force=True 强制全量重传：跳过 check-missing，全部文件上传并 upsert；
+       默认 force=False 仍走 check-missing 增量（无缺失则零上传）
 注: [2] 首次部署全链的调用顺序断言已按新行为更新——部署前先 GET 项目
 信息(ensure_project)、部署后新增轮询部署详情; 原按调用索引(fa.calls[1])
 的定位改为按调用类型定位。
@@ -1308,6 +1310,81 @@ def main():
               f"{actual27e} / {seen27e}")
     finally:
         ss._suffixed_project_name = orig_suffix_fn
+
+    # [28] force=True 强制全量重传：跳过 check-missing，全部文件上传
+    print("[28] force=True 强制全量重传: 跳过 check-missing, 全部文件上传")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "a.html").write_text("<html>A</html>", encoding="utf-8")
+        (root / "s").mkdir()
+        (root / "s" / "b.css").write_text("body{}", encoding="utf-8")
+        h_a = ss.file_hash(root / "a.html")
+        h_b = ss.file_hash(root / "s" / "b.css")
+        r28 = Router()
+        r28.add("GET", f"/pages/projects/{proj}",
+                {"name": proj, "subdomain": f"{proj}.pages.dev"})
+        r28.add("GET", "/upload-token", {"jwt": "J28"})
+        # 即使 check-missing 会返回空（云端全有），force 也不应调用它
+        r28.add("POST", "/pages/assets/check-missing", [])
+        r28.add("POST", "/pages/assets/upload", [])
+        r28.add("POST", "/pages/assets/upsert-hashes", {})
+        r28.add("POST", f"/pages/projects/{proj}/deployments",
+                {"id": "dep28", "url": "u28", "aliases": []})
+        r28.add("GET", "/deployments/dep28",
+                {"id": "dep28",
+                 "latest_stage": {"name": "deploy", "status": "success"}})
+        orig_api28 = ss._api
+        ss._api = r28
+        try:
+            with fast_poll():
+                out28 = ss.deploy_folder(acc, tok, proj, root, force=True)
+        finally:
+            ss._api = orig_api28
+        seq28 = [(m, tag(p)) for m, p, _kw in r28.calls]
+        seq28_tags = [t for _m, t in seq28]
+        check("[28] force=True 不调用 check-missing",
+              "check-missing" not in seq28_tags, str(seq28_tags))
+        ups28 = [kw["json_body"] for m, p, kw in r28.calls
+                 if p == "/pages/assets/upload"]
+        up_keys = sorted(it["key"] for payload in ups28 for it in payload)
+        check("[28b] force=True 上传全部文件(2个)",
+              len(ups28) == 1 and up_keys == sorted([h_a, h_b]),
+              f"{len(ups28)} 批 / {up_keys}")
+        upsert28 = [kw["json_body"]["hashes"] for m, p, kw in r28.calls
+                    if p == "/pages/assets/upsert-hashes"]
+        check("[28c] force=True 仍 upsert 全部哈希",
+              len(upsert28) == 1
+              and sorted(upsert28[0]) == sorted([h_a, h_b]),
+              str(upsert28))
+        check("[28d] 顺序 project→token→upload→upsert→deployments→轮询",
+              seq28_tags == ["project", "token", "upload", "upsert-hashes",
+                             "deployments", "deploy-detail:dep28"],
+              str(seq28_tags))
+        check("[28e] force=True 仍创建部署并返回结果",
+              out28.get("id") == "dep28", str(out28.get("id")))
+
+        # 对照: 同一目录默认 force=False 仍走 check-missing 增量查询
+        r28b = Router()
+        r28b.add("GET", f"/pages/projects/{proj}",
+                 {"name": proj, "subdomain": f"{proj}.pages.dev"})
+        r28b.add("GET", "/upload-token", {"jwt": "J28b"})
+        r28b.add("POST", "/pages/assets/check-missing", [])
+        r28b.add("POST", "/pages/assets/upsert-hashes", {})
+        r28b.add("POST", f"/pages/projects/{proj}/deployments",
+                 {"id": "dep28b", "url": "u28b", "aliases": []})
+        r28b.add("GET", "/deployments/dep28b",
+                 {"id": "dep28b",
+                  "latest_stage": {"name": "deploy", "status": "success"}})
+        ss._api = r28b
+        try:
+            with fast_poll():
+                ss.deploy_folder(acc, tok, proj, root)
+        finally:
+            ss._api = orig_api28
+        tags28b = [tag(p) for _m, p, _kw in r28b.calls]
+        check("[28f] 默认 force=False 仍调用 check-missing 且无上传",
+              "check-missing" in tags28b and "upload" not in tags28b,
+              str(tags28b))
 
     # 汇总
     print()
