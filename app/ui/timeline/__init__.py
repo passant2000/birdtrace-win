@@ -468,8 +468,19 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
         # 全选口径(2026-12-13修): 有任一筛选生效(鸟种胶囊/评分/选片/标签/
         # 作品集/鸟点/置信度/建议星)时「全选」只选当前筛选出的照片;
         # _visible_ids 取连拍折叠之前的raw
+        # P0-2(日聚焦): 时间树点某日(_group_day)后内容区只显示当天, 全选/
+        # 过片/批量/标题计数必须同口径收窄到当天(旧行为: 屏幕只见当天,
+        # 全选却作用于全库)。时间树仍用未按日收窄的 raw 构建, 否则点一天
+        # 后树里只剩那一天, 无法再点到别的日期。
+        tree_raw = raw
+        if self._group_day:
+            focus = self._group_day
+            raw = {ym: [p for p in v
+                        if self._iso_date(p.get("taken_at")) == focus]
+                   for ym, v in raw.items() if ym.startswith(focus[:7])}
+            raw = {ym: v for ym, v in raw.items() if v}
         self._view_narrowed = bool(self._tl_sp) or bool(
-            ri or pi or ti or ci_col or si or ci or sug)
+            ri or pi or ti or ci_col or si or ci or sug) or bool(self._group_day)
         self._visible_ids = {p["id"] for v in raw.values() for p in v}
         # 显示顺序(连拍折叠之前, TL3过片入口按此顺序处理全部可见照片)
         self._visible_order = [p["id"] for v in raw.values() for p in v]
@@ -632,7 +643,7 @@ class TimelinePage(FiltersMixin, SelectBarMixin, MonthViewMixin, ActionsMixin,
                                      year_ids, head_txt=head_txt)
 
         self.content_lay.addStretch(1)
-        self._build_tree(raw)
+        self._build_tree(tree_raw)
         self._rebuild_chips()
         self._restore_scroll_after_rebuild()
         self._tl_sig = self._data_sig()

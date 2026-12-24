@@ -419,8 +419,10 @@ class SelectBarMixin:
                 # 连拍封面: 在组内左右翻看(0.8-③"展开看全组")
                 self._open(pid, list(group_ids))
                 return
-            ids = [r["id"] for r in self.lib.conn.execute(
-                "SELECT id FROM photos ORDER BY id")]
+            # P0-1: 翻页列表=当前可见顺序(与过片入口 TL3 同口径), 保留
+            # 当前筛选/日期/鸟种/排序上下文; pid 不在可见集(兜底)只开单张
+            order = list(getattr(self, "_visible_order", []) or [])
+            ids = order if pid in order else [pid]
             self._open(pid, ids)
 
     def _select_range(self, anchor: int, target: int):
@@ -1858,15 +1860,17 @@ class SelectBarMixin:
         m.addAction(wa)
 
     def _ctx_open(self, pid: int):
-        """右键「打开」=左键同路径: 连拍封面在组内翻看, 其余按库序进查看器。"""
+        """右键「打开」=左键同路径: 连拍封面在组内翻看, 其余按当前可见
+        顺序进查看器(P0-1, 保留筛选上下文)。"""
         from ..burst_actions import group_photo_ids
         if self._collapse_on():
             gids = group_photo_ids(self.lib, pid)
             if len(gids) > 1:
                 self._open(pid, gids)
                 return
-        ids = [r["id"] for r in self.lib.conn.execute(
-            "SELECT id FROM photos ORDER BY id")]
+        # P0-1: 与左键同口径取当前可见顺序; pid 不在可见集(兜底)只开单张
+        order = list(getattr(self, "_visible_order", []) or [])
+        ids = order if pid in order else [pid]
         self._open(pid, ids)
 
     def _show_in_explorer(self, pid: int):
