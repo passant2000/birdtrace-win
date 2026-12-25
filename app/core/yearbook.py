@@ -512,8 +512,6 @@ class YearbookDoc:
                   (1.0, QColor(8, 10, 10, 225))))
         pg.text(pg.r(MARGIN, MARGIN, 40, 4), "BirdTrace", 3.4, "#FFFFFF",
                 serif=True, tracking=0.06)
-        pg.line(MARGIN + 26, MARGIN + 2.2, PAGE_W - MARGIN - 60,
-                MARGIN + 2.2, "#FFFFFF", 0.2)
         pg.text(pg.r(PAGE_W - MARGIN - 62, MARGIN, 62, 4),
                 t("年度摄影年鉴 · ANNUAL YEARBOOK",
                   "ANNUAL YEARBOOK"), 2.4, "#FFFFFF",
