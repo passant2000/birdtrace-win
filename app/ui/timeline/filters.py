@@ -738,7 +738,7 @@ class FiltersMixin:
 
     def set_filters(self, rating=None, rating_min=None, pick=None, tag=None,
                     collection=None, spot=None, conf=None, suggest=None,
-                    species=None):
+                    species=None, reset=False):
         """程序化设置筛选(WP-Q2 show_timeline_filtered 等调用): 传None=该项不动。
         rating: 1~5=★N+ / "none"=未评星; rating_min: int(★N+);
         pick: "keep"/"pending"/"reject"/"none"(未标);
@@ -746,8 +746,34 @@ class FiltersMixin:
         tag/collection: id; spot: 鸟点名;
         species: 鸟种 code(P2-5 鸟种/鸟点详情「在时间线查看」; 同时把时间树
         范围复位到全库, 让该鸟种/鸟点的照片全部可见);
-        suggest: True="有建议星未采纳", False=清除该项。
+        suggest: True="有建议星未采纳", False=清除该项;
+        reset: True=先把全部筛选维度(六/七维下拉、鸟种胶囊、时间树范围与日
+        聚焦)还原为「全部」, 再套用本次传入项(智能视图卡等跳转用, 避免旧
+        残留筛选把目标结果交成空集)。
         设置后刷新一次并存 tl_filters。"""
+        if reset:
+            # 与 _clear_all_filters 同口径清空六维+建议星+鸟种胶囊+树范围/
+            # 日聚焦; 仅改控件/页面状态(挡信号), 刷新与落库由本方法末尾统一做
+            combos = (self.rating_filter, self.pick_filter, self.tag_filter,
+                      self.col_filter, self.spot_filter, self.conf_filter,
+                      getattr(self, "suggest_filter", None))
+            for c in combos:
+                if c is not None:
+                    c.blockSignals(True)
+            try:
+                for c in combos:
+                    if c is not None:
+                        c.setCurrentIndex(0)
+            finally:
+                for c in combos:
+                    if c is not None:
+                        c.blockSignals(False)
+            self._tl_sp = None
+            self._chips_key = None
+            self._chips_all = False
+            self._chips_open = False
+            self._group_level = "month"
+            self._group_day = None
         plan = []
         if rating is not None:
             plan.append((self.rating_filter, self._rating_index(rating)))

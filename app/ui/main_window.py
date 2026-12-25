@@ -777,11 +777,16 @@ class MainWindow(QMainWindow):
 
     def show_timeline_filtered(self, **kw):
         """公开接口: 切到时间线并套用筛选(首页待办卡/作品集页调用)。
-        参数取值见 timeline.filters.set_filters; 页面没有该方法时只切页。"""
+        参数取值见 timeline.filters.set_filters; 页面没有该方法时只切页。
+        跳转默认 reset=True: 先清掉其它筛选维度/鸟种胶囊/日聚焦, 只保留
+        本次目标筛选(智能视图卡显示的是全库实时计数, 不能与旧筛选取交集
+        导致空结果)。"""
         self.switch_to("timeline")
         tl = self.pages.get("timeline")
         fn = getattr(tl, "set_filters", None)
         if callable(fn):
+            kw = dict(kw)
+            kw.setdefault("reset", True)
             fn(**kw)
 
     def open_timeline_for_collection(self, cid: int, enter_select: bool = True):
