@@ -272,6 +272,10 @@ def _gallery_hashes(g: dict) -> set[str]:
     out: set[str] = set()
     for sp in g.get("species") or []:
         out |= {p.get("h") for p in sp.get("photos") or []}
+        # 无公开照片鸟种的代表照 best 不进 photos/photos_by_h，但图鉴
+        # 卡片与生涯清单会引用 images/{best}.256.webp，必须计入清单。
+        if sp.get("best"):
+            out.add(sp.get("best"))
     for key in ("months", "days", "regions", "tags", "collections"):
         for it in g.get(key) or []:
             out |= {p.get("h") for p in it.get("photos") or []}
@@ -291,6 +295,18 @@ def _gallery_hashes(g: dict) -> set[str]:
     return {str(h) for h in out if h}
 
 
+def _gallery_rep_only(g: dict) -> set[str]:
+    """无公开照片鸟种的代表照 hash 集合（只落 256 档，不要求 1920）。"""
+    published: set[str] = set()
+    bests: set[str] = set()
+    for sp in g.get("species") or []:
+        published |= {p.get("h") for p in sp.get("photos") or []}
+        if sp.get("best"):
+            bests.add(sp.get("best"))
+    published.discard(None)
+    return {str(h) for h in bests if h and h not in published}
+
+
 def referenced_site_files(folder: Path) -> set[str] | None:
     """唯一引用集清单：gallery.json 引用到的图片档位 + 固定外壳文件。
     目录无 gallery.json 时返回 None（非静态站目录，调用方退回通用遍历）。"""
@@ -307,10 +323,14 @@ def referenced_site_files(folder: Path) -> set[str] | None:
                           "The site's gallery.json is corrupted; regenerate "
                           "the site and sync again")) from exc
     hashes = _gallery_hashes(g)
+    rep_only = _gallery_rep_only(g)
     refs: set[str] = set()
     for h in sorted(hashes):
-        # 站点每张上站照片必有 256 与 1920；缺任何一个说明站点不完整
-        for tier in ("256", "1920"):
+        # 每张引用照片必有 256 档；公开上站照片还必有 1920 灯箱档。
+        # 无公开照片鸟种的代表照只出 256 档（与 static_site 生成一致），
+        # 不要求 1920。其余档位实际存在才进清单。
+        required = ("256",) if h in rep_only else ("256", "1920")
+        for tier in required:
             p = folder / "images" / f"{h}.{tier}.webp"
             if not p.is_file():
                 raise SyncError(t(
@@ -318,7 +338,9 @@ def referenced_site_files(folder: Path) -> set[str] | None:
                     f"Site is incomplete: missing images/{h}.{tier}.webp — "
                     "regenerate the site before syncing"))
             refs.add(f"images/{h}.{tier}.webp")
-        for tier in ("640", "1280"):
+        for tier in ("640", "1280", "1920"):
+            if tier in required:
+                continue
             rel = f"images/{h}.{tier}.webp"
             if (folder / rel).is_file():
                 refs.add(rel)
