@@ -167,10 +167,10 @@ click.
 ## Download & quick start
 
 1. The recommended build is the stable release
-   **[BirdTrace 1.0.0](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0)**
-   (asset `BirdTrace-1.0.0-portable-win64.zip`). Back up your photo
+   **[BirdTrace 1.1.0](https://github.com/passant2000/birdtrace-win/releases/tag/v1.1.0)**
+   (asset `BirdTrace-1.1.0-portable-win64.zip`). Back up your photo
    library and database before use (see the
-   [1.0.0 release notes](packaging/发布说明-1.0.0-公开版.md)). Historical RC
+   [1.1.0 release notes](packaging/发布说明-1.1.0-公开版.md)). Historical RC
    and test builds (such as RC1, test12 and test13) are for traceability
    only and are not the first choice for new users. See
    [Releases](https://github.com/passant2000/birdtrace-win/releases) for

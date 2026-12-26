@@ -7,6 +7,7 @@
 - [README.md](../README.md)（中文主文档）
 - [README_EN.md](../README_EN.md)（English README）
 - [使用说明（包内手册，即《使用指南》）](../packaging/使用说明.txt) · [使用指南](../packaging/使用指南.txt)
+- [BirdTrace 1.1.0 公开版发布说明](../packaging/发布说明-1.1.0-公开版.md)
 - [BirdTrace 1.0.0 RC1 公开版发布说明](../packaging/发布说明-1.0.0-rc-公开版.md)
 - [BirdTrace 1.0.0-test13 公开版发布说明（历史）](../packaging/发布说明-1.0.0-test13-公开版.md)
 - [更新记录](../packaging/更新记录.txt)

@@ -130,9 +130,9 @@ manual sharing sends content only when you initiate it — see
 
 ## 下载与快速开始
 
-1. 推荐正式版 **[BirdTrace 1.0.0](https://github.com/passant2000/birdtrace-win/releases/tag/v1.0.0)**
-   （附件 `BirdTrace-1.0.0-portable-win64.zip`）。使用前请先备份照片库和
-   数据库（见 [1.0.0 发布说明](packaging/发布说明-1.0.0-公开版.md)）。
+1. 推荐正式版 **[BirdTrace 1.1.0](https://github.com/passant2000/birdtrace-win/releases/tag/v1.1.0)**
+   （附件 `BirdTrace-1.1.0-portable-win64.zip`）。使用前请先备份照片库和
+   数据库（见 [1.1.0 发布说明](packaging/发布说明-1.1.0-公开版.md)）。
    历史 RC 与测试版本（如 RC1、test12、test13）仅供追溯，不是新用户首选。
    到 [Releases](https://github.com/passant2000/birdtrace-win/releases)
    可查看全部版本；下载 portable zip 解压即用——没有安装器，不写注册表。
